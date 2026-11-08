@@ -1,89 +1,10 @@
 <?= view('bundle/_head', ['pageTitle' => 'Ujian', 'assetVersion' => $assetVersion, 'baseUrl' => $baseUrl, 'school' => $school]) ?>
-<body class="noselect">
-<style>
-    :root {
-        --color-background: #f4f6f9; --color-primary: #0d6efd; --color-primary-rgb: 13,110,253;
-        --color-primary-dark: #0858c2; --color-surface: #ffffff; --color-text: #212529;
-        --color-text-muted: #6c757d; --color-danger: #dc3545; --color-warning: #ffc107;
-    }
-    body { background: var(--color-background); color: var(--color-text);
-           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-           -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
-    .noselect { -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none; }
-    .loading-screen { position: fixed; inset: 0; z-index: 100001; background: var(--color-background);
-           display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--color-text); }
-    .kiosk-spinner { width: 3rem; height: 3rem; border: 0.35rem solid rgba(0,0,0,0.1);
-           border-top-color: var(--color-primary); border-radius: 50%; animation: kiosk-spin 0.8s linear infinite; margin-bottom: 16px; }
-    .spinner-border { display: inline-block; width: 1rem; height: 1rem; border: 0.2em solid currentColor;
-           border-right-color: transparent; border-radius: 50%; animation: kiosk-spin 0.6s linear infinite; }
-    @keyframes kiosk-spin { to { transform: rotate(360deg); } }
-    .form-check-input { width: 1.15em; height: 1.15em; accent-color: var(--color-primary); flex-shrink: 0; cursor: pointer; }
-    .form-control { width: 100%; padding: 12px; border: 1px solid rgba(0,0,0,0.15); border-radius: 12px;
-           font-size: 15px; background: var(--color-surface); color: var(--color-text); }
-    .form-select { width: 100%; padding: 9px 12px; border: 1px solid var(--color-primary); border-radius: 8px;
-           font-size: 14px; background: var(--color-surface); color: var(--color-text); }
-    .table { width: 100%; border-collapse: collapse; background: var(--color-surface); border-radius: 10px; }
-    .table th, .table td { padding: 10px 8px; border-bottom: 1px solid rgba(0,0,0,0.08); font-size: 14px; }
-    .alert { padding: 12px 14px; border-radius: 10px; font-size: 14px; margin-bottom: 16px; }
-    .alert-info { background: #e7f1ff; color: #0c5460; }
-    .modal { display: none; position: fixed; inset: 0; z-index: 1050; background: rgba(15,23,42,0.5);
-           align-items: center; justify-content: center; padding: 16px; }
-    .modal-dialog { width: 100%; max-width: 480px; }
-    .modal-content { background: var(--color-surface); border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,0.25); overflow: hidden; }
-    .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid rgba(0,0,0,0.08); }
-    .modal-body { padding: 20px 18px; text-align: center; }
-    .modal-footer { padding: 14px 18px; border-top: 1px solid rgba(0,0,0,0.08); display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
-    .btn-close { border: 0; background: none; font-size: 20px; line-height: 1; cursor: pointer; color: var(--color-text); padding: 4px 8px; }
-    .btn-close-white { color: #fff; }
-    .btn { display: inline-block; border: 1px solid transparent; border-radius: 10px; padding: 10px 16px;
-           font-size: 15px; font-weight: 600; cursor: pointer; color: var(--color-text); }
-    .btn-primary { background: var(--color-primary); color: #fff; }
-    .btn-success { background: #198754; color: #fff; }
-    .btn-danger { background: var(--color-danger); color: #fff; }
-    .btn-light { background: #f8f9fa; color: var(--color-text); border-color: rgba(0,0,0,0.12); }
-    .btn-link { background: none; color: var(--color-danger); text-decoration: underline; border: 0; }
-    .btn-sidebar-toggle { background: none; border: 0; color: var(--color-text); padding: 4px; cursor: pointer; }
-    .w-100 { width: 100%; }
-    .d-none { display: none; }
-    .d-flex { display: flex; }
-    .d-block { display: block; }
-    .align-items-center { align-items: center; }
-    .justify-content-center { justify-content: center; }
-    .text-center { text-align: center; }
-    .flex-column { flex-direction: column; }
-    .fw-bold { font-weight: 700; }
-    .text-primary { color: var(--color-primary); } .text-danger { color: var(--color-danger); }
-    .text-warning { color: var(--color-warning); } .text-success { color: #198754; }
-    .text-dark { color: var(--color-text); } .text-muted { color: var(--color-text-muted); } .text-white { color: #fff; }
-    .small { font-size: 13px; }
-    .rounded-3 { border-radius: 12px; }
-    .shadow-lg { box-shadow: 0 12px 40px rgba(0,0,0,0.18); }
-    .rounded-circle { border-radius: 50%; }
-    .bg-white { background: #fff; }
-    .p-3 { padding: 12px; } .px-4 { padding: 0 16px; } .py-2 { padding: 8px 0; }
-    .py-3 { padding: 12px 0; } .py-4 { padding: 16px 0; }
-    .mb-2 { margin-bottom: 8px; } .mb-3 { margin-bottom: 12px; } .mb-4 { margin-bottom: 16px; }
-    .mt-2 { margin-top: 8px; } .me-2 { margin-right: 8px; } .me-3 { margin-right: 12px; }
-    .gap-3 { gap: 12px; }
-    .border-bottom { border-bottom: 1px solid rgba(0,0,0,0.08); }
-    .flex-shrink-0 { flex-shrink: 0; }
-    .offline-overlay { display: flex; position: fixed; inset: 0; z-index: 99999; background: rgba(15,23,42,0.95);
-           align-items: center; justify-content: center; flex-direction: column; }
-    .offcanvas { position: fixed; top: 0; right: 0; height: 100vh; width: 300px; max-width: 85vw;
-           background: var(--color-surface); z-index: 1045; display: none; flex-direction: column;
-           box-shadow: -8px 0 30px rgba(0,0,0,0.15); }
-    .offcanvas.show { display: flex; }
-    .offcanvas-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid rgba(0,0,0,0.08); }
-    .offcanvas-body { padding: 16px; overflow-y: auto; }
-    .offcanvas-backdrop { display: none; position: fixed; inset: 0; z-index: 1044; background: rgba(15,23,42,0.45); }
-    .desktop-drawer-wrapper { display: none; }
-    @media (min-width: 992px) { .desktop-drawer-wrapper { display: block; } }
-    @media (min-width: 576px) { .d-sm-inline { display: inline; } }
-</style>
+<body class="k-bundle k-exam noselect">
 
 <div id="loading-screen" class="loading-screen">
     <div class="kiosk-spinner"></div>
-    <p style="margin:0">Memuat soal...</p>
+    <h1 class="k-loading-title">Menyiapkan ruang ujian</h1>
+    <p class="k-muted">Memuat soal dan jawaban yang tersimpan…</p>
 </div>
 
 <!-- LAYAR PERSIAPAN UJIAN
@@ -91,21 +12,21 @@
      pengulangan, petunjuk dari guru, peringatan auto-submit, dan token bila
      ujian memakainya. Sebelumnya kiosk melompat langsung ke soal, jadi siswa
      tidak pernah melihat petunjuk apa pun. -->
-<div id="prepareScreen" class="loading-screen" style="display:none;overflow-y:auto;align-items:flex-start">
-    <div style="width:100%;max-width:520px;padding:24px 16px">
-        <div style="background:var(--color-surface);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,0.12);overflow:hidden">
-            <div style="background:var(--color-primary);color:#fff;padding:20px;text-align:center">
-                <div style="font-size:1.8rem;line-height:1">&#128221;</div>
-                <h2 id="prepName" style="margin:6px 0 0;font-size:1.15rem">Persiapan Ujian</h2>
+<div id="prepareScreen" class="loading-screen" style="display:none">
+    <div class="k-prepare-wrap">
+        <div class="k-prep-brand"><?= esc($school['name']) ?></div>
+        <section class="k-prepare-card" aria-labelledby="prepName">
+            <div class="k-prepare-heading">
+                <p>Sebelum mulai</p>
+                <h1 id="prepName">Persiapan ujian</h1>
             </div>
-
-            <div style="padding:20px">
-                <div id="prepFacts" style="display:flex;gap:8px;text-align:center;margin-bottom:18px"></div>
+            <div class="k-prepare-body">
+                <div id="prepFacts" class="k-prep-facts"></div>
 
                 <h3 style="margin:0 0 8px;font-size:1rem">Petunjuk Ujian</h3>
-                <div id="prepDesc" style="color:var(--color-text-muted);line-height:1.7;font-size:15px"></div>
+                <div id="prepDesc"></div>
 
-                <div id="prepCheatWarn" class="alert" style="display:none;background:#f8d7da;color:#842029;margin-top:16px">
+                <div id="prepCheatWarn" class="alert k-error" style="display:none;margin-top:16px">
                     <strong>Auto-submit aktif.</strong> Ujian langsung dikumpulkan
                     jika Anda terdeteksi keluar dari halaman ujian, walau hanya sekali.
                 </div>
@@ -116,31 +37,29 @@
                         <input id="gatePassword" class="form-control" type="password" inputmode="text"
                                placeholder="Ketik token ujian..." autocomplete="off" autocapitalize="none"
                                spellcheck="false">
-                        <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:var(--color-text-muted)">
+                        <label class="k-token-reveal">
                             <input id="gateReveal" type="checkbox" class="form-check-input"> Tampilkan token
                         </label>
-                        <div style="margin-top:8px;font-size:13px;color:var(--color-text-muted)">
+                        <div class="k-token-help">
                             Tanyakan kepada pengawas bila Anda belum menerima tokennya.
                         </div>
                     </div>
 
-                    <div id="gateError" class="alert" style="display:none;background:#f8d7da;color:#842029;margin-top:14px"></div>
+                    <div id="gateError" class="alert k-error" role="alert" style="display:none;margin-top:14px"></div>
 
-                    <button id="gateSubmit" class="btn btn-primary" type="submit" style="width:100%;margin-top:16px">
-                        Mulai Ujian
-                    </button>
-                    <button id="gateBack" class="btn" type="button" style="width:100%;margin-top:8px">
-                        Kembali ke Daftar Ujian
-                    </button>
+                    <div class="k-gate-actions">
+                        <button id="gateSubmit" class="btn btn-primary" type="submit">Mulai ujian</button>
+                        <button id="gateBack" class="btn btn-light" type="button">Kembali ke daftar ujian</button>
+                    </div>
                 </form>
             </div>
-        </div>
+        </section>
     </div>
 </div>
 
 <!-- Image Lightbox Overlay -->
 <div class="image-lightbox" id="imageLightbox">
-    <div class="image-lightbox-close" id="imageLightboxClose">&times;</div>
+    <button type="button" class="image-lightbox-close" id="imageLightboxClose" aria-label="Tutup gambar">&times;</button>
     <img src="" id="imageLightboxImg" alt="Preview">
 </div>
 
@@ -176,6 +95,9 @@
     var base = window.KIOSK_BASE_URL;
     var params = new URLSearchParams(window.location.search);
     var testId = params.get('test_id') || '';
+    // Preparation can receive clicks before init resolves. The shared fullscreen
+    // listener reads this object; server configuration replaces it before starting.
+    window.EXAM_CONFIG = { apiBaseUrl: base, antiCheat: { enabled: false } };
 
     window.__bundleConfigPromise = (function () {
         window.showKioskEjected = function (message) {
@@ -266,12 +188,12 @@
 
         var fact = function (label, value) {
             var box = document.createElement('div');
-            box.style.cssText = 'flex:1;background:var(--color-background);border-radius:10px;padding:10px 6px';
+            box.className = 'k-prep-fact';
             var v = document.createElement('div');
-            v.style.cssText = 'font-weight:700;font-size:14px';
+            v.className = 'k-prep-fact__value';
             v.textContent = value;
             var l = document.createElement('div');
-            l.style.cssText = 'font-size:12px;color:var(--color-text-muted);margin-top:2px';
+            l.className = 'k-prep-fact__label';
             l.textContent = label;
             box.appendChild(v);
             box.appendChild(l);
@@ -417,7 +339,8 @@
 <!-- EXAM CONTENT -->
 <div id="examContent" style="display:none;" x-data="examApp()" x-show="ready">
     <div class="offline-overlay" x-show="storageDown" style="display:none;z-index:100000;" role="alert">
-        <div class="bg-white" style="border-radius:16px;padding:28px;max-width:450px;width:90%;text-align:center;">
+        <div class="k-state-card">
+            <div class="k-state-symbol" aria-hidden="true">!</div>
             <h3 class="fw-bold mb-3">Gagal Menyimpan Jawaban</h3>
             <p x-text="storageDownMsg"></p>
             <p>Pengiriman otomatis sudah berhenti. Jawaban tetap ada di perangkat ini. Jangan tutup atau muat ulang halaman; panggil pengawas.</p>
@@ -425,22 +348,15 @@
                 x-text="storageRetrying ? 'Mencoba menyimpan…' : 'Coba Simpan Lagi'"></button>
         </div>
     </div>
-    <!-- Offline Overlay -->
-    <div class="offline-overlay" x-show="isOffline" style="display: none;">
-        <div class="bg-white" style="border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,0.35);padding:28px;max-width:450px;width:90%;text-align:center;">
-            <div class="d-flex justify-content-center mb-4">
-                <div class="rounded-circle d-flex align-items-center justify-content-center" style="width:80px;height:80px;background:rgba(220,53,69,0.1);">
-                    <span style="font-size:2.2rem">📡</span>
-                </div>
-            </div>
-            <h3 class="fw-bold mb-3">Koneksi Terputus!</h3>
-            <p class="text-muted mb-4">Sistem mendeteksi Anda sedang offline. Ujian dihentikan sementara hingga koneksi internet Anda kembali. Harap segera sambungkan ulang perangkat Anda ke jaringan.</p>
-            <div class="py-3" style="background:#d1e7dd;color:#0f5132;padding:10px;border-radius:10px;display:flex;align-items:center;gap:10px;text-align:left">
-                <span style="font-size:1.4rem">🛡️</span>
-                <div>
-                    <strong class="d-block">Jangan Khawatir!</strong>
-                    <span class="small">Jawaban Anda sebelumnya sudah tersimpan dengan aman di dalam perangkat.</span>
-                </div>
+    <!-- Network state continues to be controlled by the shared exam renderer. -->
+    <div class="offline-overlay" x-show="isOffline" style="display:none" role="alert">
+        <div class="k-state-card">
+            <div class="k-state-symbol" aria-hidden="true">⌁</div>
+            <h3>Koneksi terputus</h3>
+            <p>Ujian berhenti sementara. Sambungkan kembali perangkat ke jaringan sekolah untuk melanjutkan.</p>
+            <div class="k-state-tip">
+                <strong>Tetap di halaman ini</strong>
+                Jawaban dicadangkan di perangkat. Tunggu konfirmasi penyimpanan setelah koneksi kembali.
             </div>
         </div>
     </div>
@@ -458,13 +374,14 @@
                 <img class="exam-topbar__logo" src="<?= esc($school['logo']) ?>" alt="">
             <?php endif; ?>
             <div class="exam-title-area">
+                <div class="exam-school-name"><?= esc($school['name']) ?></div>
                 <div class="exam-title-text" x-text="testName"></div>
                 <div class="exam-student-text" x-text="studentName"></div>
             </div>
             <div class="d-flex align-items-center gap-3">
                 <template x-if="durationMinutes > 0">
                     <div class="exam-timer-chip" :class="{'danger': timeLeft <= ((window.APP_CONFIG||{}).warning_threshold_ms || 300000)}">
-                        <span>⏱</span> <span x-text="formatTime(timeLeft)">--:--:--</span>
+                        <span class="exam-timer-label">Sisa waktu</span><span x-text="formatTime(timeLeft)">--:--:--</span>
                     </div>
                 </template>
                 <button type="button" class="btn btn-sidebar-toggle" onclick="openQuestionGrid()" aria-label="Navigasi soal">
@@ -473,7 +390,10 @@
             </div>
         </div>
 
-        <!-- Progress Bar -->
+        <div class="exam-progress-meta">
+            <span><strong x-text="countAnswered()"></strong> dari <span x-text="questions.length"></span> soal dijawab</span>
+            <span><strong x-text="countFlagged()"></strong> ditandai</span>
+        </div>
         <div class="progress-wrapper">
             <div class="progress-fill" :style="'width: ' + ((countAnswered() / questions.length) * 100) + '%'"></div>
         </div>
@@ -492,23 +412,26 @@
 
         <!-- Peredam aksi beruntun: di kiosk dipakai Toast native lewat
              CommsBridge; ini cadangan bila bridge tidak tersedia. -->
-        <div class="k-ratetoast" x-show="showRateToast" x-transition.opacity.duration.200ms
+        <div class="k-ratetoast" x-show="showRateToast"
              style="display:none" x-text="rateToastMsg"></div>
 
         <!-- Autosave Indicator -->
-        <div class="autosave-chip" x-show="showSavedToast" x-transition.opacity.duration.300ms style="display: none;">
+        <div class="autosave-chip" x-show="showSavedToast" style="display: none;">
             <span style="color:#198754;">✔</span> Tersimpan
         </div>
-        <div class="autosave-chip" x-show="showErrorToast" x-transition.opacity.duration.300ms style="display: none; background-color: rgba(220, 53, 69, 0.9);">
+        <div class="autosave-chip" x-show="showErrorToast" style="display: none; background-color: rgba(220, 53, 69, 0.9);">
             <span style="color:#fff;">✖</span> <span style="color:#fff;">Koneksi Gagal (Offline)</span>
         </div>
-        <div class="autosave-chip" x-show="isSaving" x-transition.opacity.duration.150ms style="display: none;">
+        <div class="autosave-chip" x-show="isSaving" style="display: none;">
             <span class="spinner-border" role="status" style="color:var(--color-primary);"></span> Menyimpan...
         </div>
 
         <!-- Main Content -->
         <div class="question-container">
-            <div class="question-label">Soal No. <span x-text="currentIndex + 1"></span> dari <span x-text="questions.length"></span></div>
+            <div class="k-question-heading">
+                <h1 class="question-label">Soal <span x-text="currentIndex + 1"></span> dari <span x-text="questions.length"></span></h1>
+                <span class="k-question-kind" x-text="({1:'Pilih satu jawaban',2:'Pilih semua jawaban yang tepat',3:'Jawaban tertulis',4:'Pasangkan jawaban',5:'Benar atau salah'})[currentQuestion.question_type] || ''"></span>
+            </div>
 
             <div class="question-text" x-html="currentQuestion.question_text"></div>
 
@@ -518,6 +441,7 @@
                     <template x-for="(answer, i) in currentAnswers" :key="answer.answer_id">
                         <label class="answer-option" :class="{'selected': answer.is_selected == 1}" @click="selectRadio(answer.answer_id)">
                             <input type="radio" :name="'q_' + qKey(currentQuestion)" class="form-check-input flex-shrink-0" :checked="answer.is_selected == 1">
+                            <span class="k-answer-letter" aria-hidden="true" x-text="String.fromCharCode(65 + i)"></span>
                             <div class="answer-content" x-html="answer.answer_text"></div>
                         </label>
                     </template>
@@ -530,6 +454,7 @@
                     <template x-for="(answer, i) in currentAnswers" :key="answer.answer_id">
                         <label class="answer-option" :class="{'selected': answer.is_selected == 1}">
                             <input type="checkbox" class="form-check-input flex-shrink-0" :checked="answer.is_selected == 1" @change="toggleCheckbox(answer.answer_id, $event.target.checked)">
+                            <span class="k-answer-letter" aria-hidden="true" x-text="String.fromCharCode(65 + i)"></span>
                             <div class="answer-content" x-html="answer.answer_text"></div>
                         </label>
                     </template>
@@ -539,7 +464,7 @@
             <!-- Type 3: Essay -->
             <template x-if="currentQuestion.question_type == 3">
                 <div>
-                    <textarea class="form-control" rows="8" x-model="currentQuestion.answer_text" @input="_typingQid = qKey(currentQuestion)" @input.debounce.500ms="saveAnswer(_typingQid)" placeholder="Tulis jawaban Anda di sini..."></textarea>
+                    <textarea class="form-control" rows="8" :aria-label="'Jawaban soal ' + (currentIndex + 1)" x-model="currentQuestion.answer_text" @input="_typingQid = qKey(currentQuestion)" @input.debounce.500ms="saveAnswer(_typingQid)" placeholder="Tulis jawaban Anda di sini..."></textarea>
                 </div>
             </template>
 
@@ -548,10 +473,10 @@
                 <div>
                     <div class="alert alert-info mb-4">ℹ️ Jodohkan Kiri (Premis) dengan Kanan (Jawaban) yang tepat.</div>
                     <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
-                        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;background:rgba(0,0,0,0.03);border:1px solid rgba(0,0,0,0.05);border-radius:10px;padding:12px;margin-bottom:12px">
-                            <div class="fw-bold" style="flex:1;min-width:200px" x-html="pair.left"></div>
-                            <div style="flex:1;min-width:200px">
-                                <select class="form-select" :value="pair.selected" @change="updateMatching(i, $event.target.value)">
+                        <div class="k-match-row">
+                            <div class="fw-bold" x-html="pair.left"></div>
+                            <div>
+                                <select class="form-select" :aria-label="'Pasangan jawaban ' + (i + 1)" :value="pair.selected" @change="updateMatching(i, $event.target.value)">
                                     <option value="" :selected="pair.selected === ''">-- Pilih Jawaban --</option>
                                     <template x-for="opt in currentQuestion.matchingOptions" :key="opt">
                                         <option :value="opt" x-text="opt" :selected="pair.selected === opt"></option>
@@ -604,15 +529,15 @@
         <!-- Bottom Navigation -->
         <div class="bottom-nav">
             <button class="btn-nav ghost" @click="prevQuestion()" :style="currentIndex === 0 ? 'visibility: hidden;' : ''">
-                <span>←</span> <span class="d-none d-sm-inline">Sebelumnya</span>
+                <span class="k-nav-arrow" aria-hidden="true">←</span> <span>Sebelumnya</span>
             </button>
             <button class="btn-flag" :class="{'active': currentQuestion.is_flagged}" @click="toggleFlag()">
-                <span>⚑</span>
+                <span aria-hidden="true">⚑</span> <span x-text="currentQuestion.is_flagged ? 'Ditandai' : 'Tandai'"></span>
             </button>
             <button class="btn-nav filled" @click="nextQuestion()">
-                <span class="d-none d-sm-inline" x-text="currentIndex === questions.length - 1 ? 'Selesai' : 'Selanjutnya'"></span>
-                <span x-show="currentIndex !== questions.length - 1">→</span>
-                <span x-show="currentIndex === questions.length - 1">✔</span>
+                <span x-text="currentIndex === questions.length - 1 ? 'Selesai' : 'Selanjutnya'"></span>
+                <span class="k-nav-arrow" aria-hidden="true" x-show="currentIndex !== questions.length - 1">→</span>
+                <span class="k-nav-arrow" aria-hidden="true" x-show="currentIndex === questions.length - 1">✔</span>
             </button>
         </div>
 
@@ -679,7 +604,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="fw-bold" style="margin:0"><span class="me-2">⚠</span>Konfirmasi Selesai</h5>
-                    <button type="button" class="btn-close" onclick="closeBundleModal('finishModal')">&times;</button>
+                    <button type="button" class="btn-close" onclick="closeBundleModal('finishModal')" aria-label="Tutup konfirmasi">&times;</button>
                 </div>
                 <div class="modal-body py-4">
                     <div x-show="countAnswered() < questions.length" style="background:#fff3cd;color:#664d03;border-radius:10px;padding:12px;margin-bottom:14px;">
@@ -702,7 +627,7 @@
             <div class="modal-content">
                 <div class="modal-header" style="background:var(--color-danger);color:#fff;">
                     <h5 class="fw-bold" style="margin:0">⚠ Peringatan Nilai Minimum</h5>
-                    <button type="button" class="btn-close btn-close-white" onclick="closeBundleModal('warningFinishModal')">&times;</button>
+                    <button type="button" class="btn-close btn-close-white" onclick="closeBundleModal('warningFinishModal')" aria-label="Tutup peringatan">&times;</button>
                 </div>
                 <div class="modal-body py-4">
                     <div style="font-size:3rem;color:var(--color-danger);">⚠</div>
@@ -728,7 +653,7 @@
             <div class="modal-content">
                 <div class="modal-header" style="background:var(--color-warning);">
                     <h5 class="fw-bold text-dark" style="margin:0"><span class="me-2">⚠</span>Soal Belum Lengkap</h5>
-                    <button type="button" class="btn-close" onclick="closeBundleModal('unansweredRequiredModal')">&times;</button>
+                    <button type="button" class="btn-close" onclick="closeBundleModal('unansweredRequiredModal')" aria-label="Tutup peringatan">&times;</button>
                 </div>
                 <div class="modal-body py-4">
                     <div style="font-size:3rem;color:var(--color-warning);">⚠</div>

@@ -1,23 +1,23 @@
 <?= view('bundle/_head', ['pageTitle' => 'Beranda', 'assetVersion' => $assetVersion, 'baseUrl' => $baseUrl, 'school' => $school]) ?>
-<body>
+<body class="k-bundle k-dashboard">
 <?= view('bundle/_appbar', ['school' => $school]) ?>
-<div class="k-idbar">
+<div class="k-idbar"><div class="k-idbar__inner">
     <div class="k-idbar__who">
         <div class="k-idbar__name" id="whoName">&nbsp;</div>
         <div class="k-idbar__sub" id="whoSub">memuat identitas…</div>
     </div>
-    <button class="k-btn k-btn--ghost k-btn--sm" id="btnLogout" type="button">Keluar</button>
-</div>
+    <button class="k-btn k-btn--ghost k-btn--sm" id="btnLogout" type="button">Keluar akun</button>
+</div></div>
 
-<div class="k-wrap">
+<main class="k-wrap">
     <div class="k-pagehead">
-        <h1>Daftar Ujian</h1>
-        <p>Pilih ujian yang akan dikerjakan.</p>
+        <h1>Ujian Anda</h1>
+        <p>Periksa jadwal, lalu pilih ujian yang akan dikerjakan.</p>
     </div>
-    <div id="list" class="k-stack">
-        <div class="k-card k-muted">Memuat daftar ujian…</div>
+    <div id="list" class="k-exam-list" aria-live="polite">
+        <div class="k-card k-loading" role="status"><span class="k-spinner" aria-hidden="true"></span>Memuat daftar ujian…</div>
     </div>
-</div>
+</main>
 
 <script>
     (function () {
@@ -53,9 +53,9 @@
 
         function badge(status) {
             var b = BADGE[status] || BADGE.open;
-            var n = el('span', null, b[0]);
-            n.style.cssText = 'display:inline-block;padding:3px 10px;border-radius:999px;' +
-                'font-size:13px;font-weight:600;color:' + b[1] + ';background:' + b[2];
+            var n = el('span', 'k-badge', b[0]);
+            n.style.color = b[1];
+            n.style.background = b[2];
             return n;
         }
 
@@ -64,58 +64,60 @@
         // guru lewat editor (gambar, penebalan), sama seperti di web.
         function examCard(t) {
             var av = t.availability || { status: 'open', message: '' };
-            var card = el('div', 'k-card');
+            var card = el('article', 'k-card k-exam-card');
 
-            var head = el('div');
-            head.style.cssText = 'display:flex;gap:8px;align-items:flex-start;justify-content:space-between';
-            var title = el('h3', null, t.name);
-            title.style.cssText = 'margin:0;flex:1;min-width:0';
+            var head = el('div', 'k-exam-card__head');
+            var title = el('h2', 'k-exam-card__title', t.name);
             head.appendChild(title);
             head.appendChild(badge(av.status));
             card.appendChild(head);
 
-            var meta = [];
-            meta.push(t.duration_minutes ? 'Durasi ' + t.duration_minutes + ' menit' : 'Tanpa batas waktu');
-            if (t.max_score) meta.push('Batas lulus ' + t.passing_score + '/' + t.max_score);
-            meta.push(t.is_repeatable ? 'Boleh diulang' : 'Sekali kerjakan');
-            if (t.password_required) meta.push('Perlu token');
-            var metaEl = el('p', 'k-muted', meta.join(' · '));
-            metaEl.style.margin = '8px 0 0';
-            card.appendChild(metaEl);
+            var meta = el('dl', 'k-exam-facts');
+            [
+                ['Durasi', t.duration_minutes ? t.duration_minutes + ' menit' : 'Tanpa batas'],
+                ['Pengerjaan', t.is_repeatable ? 'Boleh diulang' : 'Satu kali'],
+                t.max_score ? ['Batas lulus', t.passing_score + ' / ' + t.max_score] : null,
+                t.password_required ? ['Akses ujian', 'Dengan token'] : null
+            ].forEach(function (fact) {
+                if (!fact) return;
+                var item = el('div');
+                item.appendChild(el('dt', null, fact[0]));
+                item.appendChild(el('dd', null, fact[1]));
+                meta.appendChild(item);
+            });
+            card.appendChild(meta);
 
             if (t.begin_time || t.end_time) {
                 var jendela = 'Dibuka ' + (t.begin_time ? jam(t.begin_time) : 'kapan saja') +
-                              ' · Ditutup ' + (t.end_time ? jam(t.end_time) : 'tanpa batas');
-                var w = el('p', 'k-muted', jendela);
-                w.style.cssText = 'margin:4px 0 0;font-size:13px';
+                              '. Ditutup ' + (t.end_time ? jam(t.end_time) : 'tanpa batas') + '.';
+                var w = el('p', 'k-schedule', jendela);
                 card.appendChild(w);
             }
 
             if (av.message) {
-                var note = el('p', 'k-muted', av.message);
-                note.style.cssText = 'margin:10px 0 0;font-size:14px';
+                var note = el('p', 'k-exam-card__note', av.message);
                 card.appendChild(note);
             }
 
             var btn = el('button', 'k-btn');
             btn.type = 'button';
-            btn.style.marginTop = '14px';
+            btn.classList.add('k-exam-card__action');
 
             if (av.status === 'resume') {
-                btn.textContent = 'Lanjutkan Ujian';
+                btn.textContent = 'Lanjutkan ujian';
                 btn.onclick = function () { location.href = 'exam.html?test_id=' + t.id + '&resume=1'; };
             } else if (av.status === 'done') {
-                btn.className = 'k-btn k-btn--ghost';
-                btn.textContent = 'Lihat Hasil';
+                btn.className = 'k-btn k-btn--ghost k-exam-card__action';
+                btn.textContent = 'Lihat hasil';
                 btn.onclick = function () { location.href = 'results.html?test_id=' + t.id; };
             } else if (av.status === 'open') {
-                btn.textContent = 'Kerjakan';
+                btn.textContent = 'Mulai ujian';
                 btn.onclick = function () { location.href = 'exam.html?test_id=' + t.id; };
             } else {
                 // not_yet / closed / locked: tombolnya mati sejak awal, supaya
                 // siswa tidak masuk lalu terjebak di layar galat tanpa jalan
                 // keluar -- persis keluhan yang muncul di lapangan.
-                btn.className = 'k-btn k-btn--ghost';
+                btn.className = 'k-btn k-btn--ghost k-exam-card__action';
                 btn.textContent = av.status === 'not_yet' ? 'Belum dapat dikerjakan' : 'Tidak dapat dikerjakan';
                 btn.disabled = true;
             }
@@ -130,7 +132,7 @@
             if (retry) {
                 var b = el('button', 'k-btn');
                 b.type = 'button';
-                b.textContent = 'Coba Lagi';
+                b.textContent = 'Coba lagi';
                 b.onclick = function () { location.reload(); };
                 list.appendChild(b);
             }
@@ -145,8 +147,8 @@
                 var full = ((u.firstname || '') + ' ' + (u.lastname || '')).trim();
                 document.getElementById('whoName').textContent = full || u.username || 'Siswa';
                 document.getElementById('whoSub').textContent = u.username
-                    ? u.username + ' · bukan Anda? tekan Keluar'
-                    : 'bukan Anda? tekan Keluar';
+                    ? u.username + '. Bukan Anda? Pilih Keluar akun.'
+                    : 'Bukan Anda? Pilih Keluar akun.';
 
                 // Attempt aktif TIDAK me-redirect otomatis: siswa harus sempat
                 // memastikan dia login sebagai dirinya sendiri sebelum masuk
@@ -155,7 +157,7 @@
 
                 list.innerHTML = '';
                 if (!j.exams || !j.exams.length) {
-                    list.appendChild(el('div', 'k-card k-muted', 'Belum ada ujian yang tersedia untuk Anda.'));
+                    list.appendChild(el('div', 'k-card k-empty', 'Belum ada ujian yang tersedia untuk Anda.'));
                     return;
                 }
                 j.exams.forEach(function (t) {
@@ -165,7 +167,7 @@
                 // Sesudah ujian selesai, kiosk sengaja TIDAK lepas sendiri. Siswa
                 // yang sudah balik ke beranda tetap butuh jalan keluar yang jelas.
                 if (window.CommsBridge && window.CBTKioskHasFinishedExam && window.CBTKioskHasFinishedExam()) {
-                    var exitCard = el('div', 'k-card');
+                    var exitCard = el('div', 'k-card k-exit-card');
                     exitCard.appendChild(el('h3', null, 'Selesai mengerjakan?'));
                     exitCard.appendChild(el('p', 'k-muted', 'Keluar dari mode ujian dan kembalikan perangkat kepada pengawas.'));
                     var exitBtn = el('button', 'k-btn');

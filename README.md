@@ -155,6 +155,14 @@ Tanpa langkah itu, perangkat yang memakai EXAMBRO tetap menerima artefak lama,
 dan sistem tidak memunculkan pesan galat apa pun yang memberi tahu Anda. Gunakan
 `bundle status` untuk membandingkan versi bundle lokal, server, dan zip publik.
 
+Login, daftar ujian, persiapan/soal, hasil, dan review kios berasal dari
+`src/app/Views/bundle/`, dengan gaya khusus di
+`src/public/assets/kiosk-bundle.css`. Setelah build bundle di server, gunakan
+**Perbarui tampilan** pada layar persiapan aplikasi (bernama **Update UI** pada
+APK lama). Perubahan halaman tersebut tidak memerlukan APK baru. Perubahan
+layar native, toolbar perangkat, dialog pengawas, atau overlay Android memerlukan
+rebuild dan pemasangan APK. Jangan mengedit HTML/ZIP hasil generate secara manual.
+
 ## Build APK Android
 
 Kios Android (`cbt-kiosk-app/`) dibangun native di host Linux x86_64 tanpa

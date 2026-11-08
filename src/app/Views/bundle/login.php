@@ -1,39 +1,52 @@
 <?= view('bundle/_head', ['pageTitle' => 'Masuk', 'assetVersion' => $assetVersion, 'baseUrl' => $baseUrl, 'school' => $school]) ?>
-<body>
+<body class="k-bundle k-login">
 <?= view('bundle/_appbar', ['school' => $school]) ?>
-<div class="k-wrap" style="padding-top:5vh">
-    <div class="k-pagehead">
-        <h1>Masuk Ujian</h1>
-        <p>Gunakan akun yang diberikan sekolah.</p>
-    </div>
+<main class="k-wrap k-login-layout">
+    <section class="k-login-intro" aria-labelledby="welcomeTitle">
+        <div class="k-paper-art" aria-hidden="true">
+            <svg viewBox="0 0 180 180" fill="none">
+                <path d="M39 30l106-10 12 140-106 10z" fill="#BCDCD6"/>
+                <path d="M26 12h100l20 20v125H26z" fill="#fff"/>
+                <path d="M126 12v21h20" fill="#E5F0EE"/>
+                <path d="M45 42h43M45 52h66" stroke="#123F46" stroke-width="4" stroke-linecap="round"/>
+                <path d="M45 73h10v10H45zM45 98h10v10H45zM45 123h10v10H45z" fill="#16675C"/>
+                <path d="M68 78h52M68 103h40M68 128h52" stroke="#A7C7C2" stroke-width="4" stroke-linecap="round"/>
+                <circle cx="137" cy="135" r="28" fill="#123F46"/>
+                <path d="M123 135l9 9 18-20" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+        </div>
+        <h1 id="welcomeTitle">Selamat datang<br>di ruang ujian.</h1>
+        <p>Siapkan diri, baca setiap soal dengan teliti, dan kerjakan yang terbaik.</p>
+        <div class="k-login-guidance">
+            <strong>Sebelum mulai</strong>
+            <p>Gunakan akun Anda sendiri. Jika mengalami kendala, hubungi pengawas ruang ujian.</p>
+        </div>
+    </section>
 
-    <div class="k-card">
-        <div id="err" class="k-note k-error" style="display:none;margin-bottom:16px"></div>
-
+    <section class="k-card k-login-form" aria-labelledby="loginTitle">
+        <div class="k-pagehead">
+            <h2 id="loginTitle">Masuk ke akun</h2>
+            <p>Gunakan akun yang diberikan sekolah.</p>
+        </div>
+        <div id="err" class="k-note k-error" role="alert" style="display:none;margin-bottom:20px"></div>
         <form id="loginForm" class="k-stack" novalidate>
             <div>
-                <label class="k-label" for="username">Username</label>
-                <input class="k-input" id="username" name="username"
+                <label class="k-label" for="username">Nama pengguna</label>
+                <input class="k-input" id="username" name="username" placeholder="Nama pengguna Anda"
                        autocomplete="username" autocapitalize="none" autocorrect="off"
                        spellcheck="false" inputmode="text" required>
             </div>
             <div>
                 <label class="k-label" for="password">Password</label>
-                <input class="k-input" id="password" name="password" type="password"
+                <input class="k-input" id="password" name="password" type="password" placeholder="Password Anda"
                        autocomplete="current-password" required>
             </div>
             <button class="k-btn" id="btn" type="submit">Masuk</button>
         </form>
-    </div>
-
-    <p class="k-muted" style="text-align:center;margin-top:20px">
-        Pastikan Anda masuk dengan akun sendiri.
-    </p>
-    <p class="k-muted" style="text-align:center;margin-top:4px;font-size:13px">
-        Server: <span id="serverInfo">&nbsp;</span>
-    </p>
-</div>
-
+        <div class="k-server-info"><span>Server sekolah</span><strong id="serverInfo">&nbsp;</strong></div>
+        <p class="k-form-help">Jaga kerahasiaan akun Anda selama ujian.</p>
+    </section>
+</main>
 <script>
     (function () {
         var base = window.KIOSK_BASE_URL;
@@ -80,7 +93,7 @@
             e.preventDefault();
             var u = document.getElementById('username').value.trim();
             var p = document.getElementById('password').value;
-            if (!u || !p) { fail('Username dan password wajib diisi.'); return; }
+            if (!u || !p) { fail('Nama pengguna dan password wajib diisi.'); return; }
 
             btn.disabled = true;
             btn.textContent = 'Memeriksa…';
