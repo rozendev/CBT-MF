@@ -1,14 +1,14 @@
 <?= view('bundle/_head', ['pageTitle' => 'Hasil', 'assetVersion' => $assetVersion, 'baseUrl' => $baseUrl, 'school' => $school]) ?>
-<body>
+<body class="k-bundle">
 <?= view('bundle/_appbar', ['school' => $school]) ?>
-<div class="k-wrap">
+<main class="k-wrap k-results">
     <div class="k-pagehead">
         <h1 id="pageTitle">Hasil Ujian</h1>
         <p id="pageSubtitle">Ringkasan pengerjaan Anda.</p>
     </div>
-    <div id="summary" class="k-card k-muted">Memuat hasil…</div>
-    <div id="actions" class="k-stack" style="margin-top:16px"></div>
-</div>
+    <section id="summary" class="k-card k-result-card" aria-live="polite"><div class="k-loading" role="status"><span class="k-spinner" aria-hidden="true"></span>Memuat hasil…</div></section>
+    <div id="actions" class="k-actions"></div>
+</main>
 
 <script>
     (function () {
@@ -71,24 +71,21 @@
         // Blok nilai dibangun terpisah supaya bisa disembunyikan sampai siswa
         // menekan "Lihat Nilai" pada layar sesudah ujian.
         function scoreBlock(summary) {
-            var wrap = el('div');
-
-            var score = el('div', null, String(summary.score));
-            score.style.cssText = 'font-size:40px;font-weight:800;line-height:1.1';
-            wrap.appendChild(score);
-            wrap.appendChild(el('div', 'k-muted', 'dari ' + summary.max_score));
-
-            var stats = el('div');
-            stats.style.cssText = 'display:flex;gap:8px;margin-top:16px;text-align:center';
+            var wrap = el('div', 'k-score');
+            wrap.appendChild(el('div', 'k-score__label', 'Nilai Anda'));
+            var value = el('div', 'k-score__value');
+            value.appendChild(el('span', 'k-score__number', String(summary.score)));
+            value.appendChild(el('span', 'k-score__max', 'dari ' + summary.max_score));
+            wrap.appendChild(value);
+            var stats = el('div', 'k-score__stats');
             [
                 ['Benar', summary.correct, 'var(--kiosk-ok)'],
                 ['Salah', summary.wrong, 'var(--kiosk-danger)'],
                 ['Kosong', summary.unanswered, 'var(--kiosk-muted)']
             ].forEach(function (s) {
-                var cell = el('div');
-                cell.style.cssText = 'flex:1;border:1px solid var(--kiosk-border);border-radius:10px;padding:10px';
-                var n = el('div', null, String(s[1]));
-                n.style.cssText = 'font-size:22px;font-weight:700;color:' + s[2];
+                var cell = el('div', 'k-score__stat');
+                var n = el('div', 'k-score__count', String(s[1]));
+                n.style.color = s[2];
                 cell.appendChild(n);
                 cell.appendChild(el('div', 'k-muted', s[0]));
                 stats.appendChild(cell);
@@ -104,7 +101,7 @@
         }
 
         function render(j) {
-            box.className = 'k-card';
+            box.className = 'k-card k-result-card';
             box.innerHTML = '';
             actions.innerHTML = '';
 
@@ -115,12 +112,15 @@
                 return;
             }
 
-            if (j.test && j.test.name) box.appendChild(el('h3', null, j.test.name));
+            if (j.test && j.test.name) box.appendChild(el('h2', 'k-test-name', j.test.name));
 
             if (justFinished) {
                 document.getElementById('pageTitle').textContent = 'Ujian Selesai';
                 document.getElementById('pageSubtitle').textContent = 'Pilih tindakan sebelum keluar dari mode ujian.';
-                box.appendChild(el('p', null, 'Jawaban Anda sudah tersimpan.'));
+                var completed = el('div', 'k-completion');
+                completed.appendChild(el('span', 'k-completion__mark', '✓'));
+                completed.appendChild(el('p', null, 'Jawaban Anda sudah tersimpan.'));
+                box.appendChild(completed);
 
                 if (!j.show_score && !j.allow_review) {
                     box.appendChild(el('p', 'k-muted', 'Nilai dan pembahasan tidak ditampilkan untuk ujian ini.'));
@@ -169,7 +169,7 @@
             .then(function (r) { return r.json(); })
             .then(render)
             .catch(function () {
-                box.className = 'k-card';
+                box.className = 'k-card k-result-card';
                 box.innerHTML = '';
                 box.appendChild(el('div', 'k-note k-error', 'Tidak dapat terhubung ke server.'));
                 var retry = button('Coba Lagi', 'k-btn', function () { location.reload(); });

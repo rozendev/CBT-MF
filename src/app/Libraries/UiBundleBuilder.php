@@ -23,7 +23,12 @@ class UiBundleBuilder
         @mkdir($assetsDir, 0755, true);
 
         $baseUrl = rtrim(base_url(), '/');
-        $assetVersion = substr(hash_file('sha256', $assetsSrc . '/exam-app.js'), 0, 12);
+        // CSS is versioned with the runtime so a style-only bundle update gets
+        // fresh asset URLs in WebView as well as a new manifest hash.
+        $assetVersion = substr(hash('sha256',
+            hash_file('sha256', $assetsSrc . '/exam-app.js') .
+            hash_file('sha256', $assetsSrc . '/kiosk-bundle.css')
+        ), 0, 12);
 
         // Identitas sekolah dipanggang ke dalam bundle, bukan diambil saat
         // halaman dibuka: bundle harus tetap utuh saat jaringan sekolah putus,
@@ -45,6 +50,7 @@ class UiBundleBuilder
         copy($assetsSrc . '/activity-polling.js', "$assetsDir/activity-polling.js");
         copy($assetsSrc . '/exam-app.js', "$assetsDir/exam-app.js");
         copy($assetsSrc . '/exam-app.css', "$assetsDir/exam-app.css");
+        copy($assetsSrc . '/kiosk-bundle.css', "$assetsDir/kiosk-bundle.css");
         copy($vendorSrc . '/alpine.min.js', "$assetsDir/alpine.min.js");
         copy(FCPATH . 'vendor/sweetalert2/sweetalert2.min.js', "$assetsDir/sweetalert2.min.js");
         copy(FCPATH . 'js/kiosk-integration.js', "$assetsDir/kiosk-integration.js");
@@ -68,7 +74,9 @@ class UiBundleBuilder
         $fileHashes = [];
         $files = array_merge(array_keys($pages), [
             'assets/exam-app.js',
+            'assets/activity-polling.js',
             'assets/exam-app.css',
+            'assets/kiosk-bundle.css',
             'assets/alpine.min.js',
             'assets/sweetalert2.min.js',
             'assets/kiosk-integration.js',
