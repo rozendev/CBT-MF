@@ -63,11 +63,23 @@ class QuestionModel extends Model
     {
         $db = \Config\Database::connect();
         $db->transStart();
-        
+
+        // Bersihkan juga snapshot di test_log_answers & test_logs untuk soal ini
+        // agar penghapusan soal ikut membebaskan ruang tabel log ujian.
+        $logIds = $db->table('test_logs')
+            ->where('question_id', $id)
+            ->select('id')
+            ->get()
+            ->getResultArray();
+        $logIds = array_column($logIds, 'id');
+        if (!empty($logIds)) {
+            $db->table('test_log_answers')->whereIn('test_log_id', $logIds)->delete();
+            $db->table('test_logs')->where('question_id', $id)->delete();
+        }
+
         // Answers will be deleted via CASCADE FK or we can delete manually
-        // But CI4 migrations for answers have CASCADE
         $this->delete($id, true);
-        
+
         $db->transComplete();
         return $db->transStatus();
     }

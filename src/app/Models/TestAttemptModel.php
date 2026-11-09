@@ -213,6 +213,9 @@ class TestAttemptModel extends Model
     {
         $cache = service('cache');
         try {
+            if ($userId) {
+                $cache->delete("student_dashboard_tests_{$userId}");
+            }
             if ($testId && $userId) {
                 $cache->delete("active_attempt_{$testId}_{$userId}");
             }

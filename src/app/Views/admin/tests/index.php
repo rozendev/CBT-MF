@@ -200,20 +200,31 @@
             <!-- Other Actions -->
             <div class="col-12 mt-2"><small class="text-muted fw-semibold text-uppercase" style="letter-spacing:0.5px;">Lainnya</small></div>
 
-            <div class="col-6">
-                <button type="button" onclick="doExtendTime()" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-3 border-0 rounded-3 h-100">
-                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-success bg-opacity-10 text-success" style="width:44px;height:44px;flex-shrink:0;">
+            <div class="col-4">
+                <button type="button" onclick="doExtendTime()" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-2 border-0 rounded-3 h-100">
+                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-success bg-opacity-10 text-success" style="width:40px;height:40px;flex-shrink:0;">
                         <i class="bi bi-clock-history fs-5"></i>
                     </span>
                     <div class="text-start">
                         <div class="fw-semibold">Tambah Waktu</div>
-                        <small class="text-muted">Perpanjang durasi</small>
+                        <small class="text-muted">Perpanjang</small>
                     </div>
                 </button>
             </div>
-            <div class="col-6">
-                <button type="button" onclick="doDelete()" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-3 border-0 rounded-3 h-100">
-                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-danger bg-opacity-10 text-danger" style="width:44px;height:44px;flex-shrink:0;">
+            <div class="col-4">
+                <button type="button" onclick="doResetAttempts()" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-2 border-0 rounded-3 h-100">
+                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-warning bg-opacity-10 text-warning" style="width:40px;height:40px;flex-shrink:0;">
+                        <i class="bi bi-arrow-counterclockwise fs-5"></i>
+                    </span>
+                    <div class="text-start">
+                        <div class="fw-semibold">Reset Peserta</div>
+                        <small class="text-muted">Ulangi ujian</small>
+                    </div>
+                </button>
+            </div>
+            <div class="col-4">
+                <button type="button" onclick="doDelete()" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-2 border-0 rounded-3 h-100">
+                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-danger bg-opacity-10 text-danger" style="width:40px;height:40px;flex-shrink:0;">
                         <i class="bi bi-trash fs-5"></i>
                     </span>
                     <div class="text-start">
@@ -258,6 +269,9 @@
 <form id="extendTimeForm" method="POST" class="d-none">
     <?= csrf_field() ?>
     <input type="hidden" name="minutes" id="extendTimeMinutes">
+</form>
+<form id="resetAttemptsForm" method="POST" class="d-none">
+    <?= csrf_field() ?>
 </form>
 <?= $this->endSection() ?>
 
@@ -345,6 +359,25 @@
     function doExtendTime() {
         closeSheet();
         extendTime(ctx.id, ctx.name);
+    }
+
+    function doResetAttempts() {
+        closeSheet();
+        Swal.fire({
+            title: 'Reset Seluruh Peserta Ujian Ini?',
+            html: `Seluruh sesi, nilai, dan log jawaban peserta pada ujian <b>${ctx.name}</b> akan dihapus.<br><br><span class="text-muted small">Pengaturan ujian, jadwal, dan paket soal <b>tetap tersimpan</b> sehingga ujian siap dikerjakan ulang dari awal.</span>`,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Ya, Reset Peserta',
+            cancelButtonText: 'Batal',
+            confirmButtonColor: '#f59e0b'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                const form = document.getElementById('resetAttemptsForm');
+                form.action = '<?= base_url('/admin/tests/reset-attempts') ?>/' + ctx.id;
+                form.submit();
+            }
+        });
     }
 
     function doDelete() {

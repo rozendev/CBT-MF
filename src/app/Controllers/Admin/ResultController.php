@@ -33,6 +33,7 @@ class ResultController extends BaseController
                    AVG(ta.score) as average_score
             FROM tests t
             LEFT JOIN test_attempts ta ON ta.test_id = t.id AND ta.status = 3
+            WHERE t.deleted_at IS NULL
             GROUP BY t.id
             ORDER BY t.created_at DESC
         ";

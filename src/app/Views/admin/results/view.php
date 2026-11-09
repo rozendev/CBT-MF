@@ -47,6 +47,14 @@
                     <i class="bi bi-list-check me-1"></i>Export Detail Soal
                 </button>
             </form>
+            <?php if (!empty($attempts)): ?>
+            <form action="<?= base_url('/admin/tests/reset-attempts/' . $test->id) ?>" method="POST" class="d-inline" onsubmit="event.preventDefault(); Swal.fire({title: 'Reset Semua Hasil Ujian Ini?', text: 'Seluruh nilai dan log jawaban peserta pada ujian ini akan dihapus agar ujian siap diulang dari awal. Pastikan nilai sudah di-export!', icon: 'warning', showCancelButton: true, confirmButtonText: 'Ya, Reset Semua', cancelButtonText: 'Batal', confirmButtonColor: '#d64550'}).then((res) => { if(res.isConfirmed) this.submit(); });">
+                <?= csrf_field() ?>
+                <button type="submit" class="btn btn-sm btn-danger rounded-3">
+                    <i class="bi bi-arrow-counterclockwise me-1"></i>Reset Semua Hasil
+                </button>
+            </form>
+            <?php endif; ?>
         </div>
     </div>
     <div class="card-body p-0">

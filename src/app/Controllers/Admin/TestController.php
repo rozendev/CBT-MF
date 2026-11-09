@@ -156,17 +156,13 @@ class TestController extends BaseController
         return redirect()->back()->withInput()->with('error', 'Gagal memperbarui ujian.');
     }
 
-    public function delete($id)
+    /**
+     * Hapus seluruh test_log_answers, test_logs, dan test_attempts milik satu ujian,
+     * serta bersihkan cache Redis & cabut token sesi ujian.
+     */
+    private function _purgeTestAttempts(int $id): array
     {
-        $test = $this->testModel->find($id);
-        if (!$test) {
-            return redirect()->back()->with('error', 'Ujian tidak ditemukan.');
-        }
-
         $db = \Config\Database::connect();
-        $db->transStart();
-
-        // 1. Clean up all attempts, logs, and answers for this test
         $attempts = $db->table('test_attempts')->where('test_id', $id)->get()->getResult();
         $attemptModel = new TestAttemptModel();
         $attemptModel->clearCacheWhereIn('test_id', $id);
@@ -183,29 +179,92 @@ class TestController extends BaseController
             }
             $db->table('test_logs')->where('test_attempt_id', $attempt->id)->delete();
 
-            // Clear Redis cache
             try {
                 $redis = \App\Libraries\RedisClient::getInstance();
                 if ($redis) {
                     $redis->del("exam_answers:{$attempt->id}");
+                    \App\Libraries\WebSocketToken::revokeAttemptToken((int) $attempt->id, $redis, false);
+                    $redis->publish('exam_events', json_encode([
+                        'event'      => 'kick',
+                        'attempt_id' => (int) $attempt->id,
+                        'user_id'    => (int) $attempt->user_id,
+                        'message'    => 'Sesi ujian ini telah di-reset oleh pengawas/admin.',
+                    ]));
                 }
             } catch (\Exception $e) {
-                log_message('error', 'Redis error in TestController::delete: ' . $e->getMessage());
+                log_message('error', 'Redis error in TestController::_purgeTestAttempts: ' . $e->getMessage());
             }
         }
         $db->table('test_attempts')->where('test_id', $id)->delete();
 
-        // 2. Delete test itself (soft delete via model)
-        $this->testModel->delete($id);
+        return $attempts;
+    }
+
+    /**
+     * Reset seluruh sesi & hasil peserta pada satu ujian tanpa menghapus ujian itu sendiri,
+     * sehingga ujian siap dikerjakan ulang dari awal dan tabel test_logs/test_log_answers bersih.
+     */
+    public function resetAttempts($id)
+    {
+        $test = $this->testModel->find($id);
+        if (!$test) {
+            return redirect()->back()->with('error', 'Ujian tidak ditemukan.');
+        }
+
+        $db = \Config\Database::connect();
+        $db->transStart();
+        $attempts = $this->_purgeTestAttempts((int) $id);
+        $db->transComplete();
+
+        if ($db->transStatus() !== false) {
+            $attemptModel = new TestAttemptModel();
+            foreach ($attempts as $attempt) {
+                $attemptModel->clearCacheForAttempt($attempt->id, $attempt->test_id, $attempt->user_id);
+            }
+            $count = count($attempts);
+            $this->activityLog->log('reset_test', session('user_id'), 'test', $id, "Mereset seluruh ({$count}) sesi peserta pada ujian: {$test->name}");
+            return redirect()->back()->with('success', "Seluruh sesi & hasil peserta ({$count} sesi) untuk ujian \"{$test->name}\" berhasil di-reset. Ujian siap digunakan ulang.");
+        }
+
+        return redirect()->back()->with('error', 'Gagal mereset sesi peserta ujian.');
+    }
+
+    public function delete($id)
+    {
+        $test = $this->testModel->find($id);
+        if (!$test) {
+            return redirect()->back()->with('error', 'Ujian tidak ditemukan.');
+        }
+
+        $db = \Config\Database::connect();
+        $db->transStart();
+
+        // 1. Clean up all attempts, logs, and answers for this test
+        $attempts = $this->_purgeTestAttempts((int) $id);
+
+        // 2. Clean up test relations & static page if any
+        $db->table('test_groups')->where('test_id', $id)->delete();
+        $db->table('test_subject_sets')->where('test_id', $id)->delete();
+
+        // 3. Delete test itself permanently
+        $this->testModel->delete($id, true);
 
         $db->transComplete();
 
         if ($db->transStatus() !== false) {
+            if (!empty($test->static_page_path)) {
+                $staticFile = FCPATH . ltrim($test->static_page_path, '/');
+                if (is_file($staticFile)) {
+                    @unlink($staticFile);
+                    @rmdir(dirname($staticFile));
+                }
+            }
+            $attemptModel = new TestAttemptModel();
             foreach ($attempts as $attempt) {
                 $attemptModel->clearCacheForAttempt($attempt->id, $attempt->test_id, $attempt->user_id);
             }
             $this->activityLog->log('delete', session('user_id'), 'test', $id, "Menghapus ujian: {$test->name}");
-            return redirect()->back()->with('success', 'Ujian beserta seluruh sesi siswa berhasil dihapus.');
+            return redirect()->back()->with('success', 'Ujian beserta seluruh sesi dan log jawaban siswa berhasil dihapus.');
         }
 
         return redirect()->back()->with('error', 'Gagal menghapus ujian.');
