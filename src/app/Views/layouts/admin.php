@@ -1162,74 +1162,9 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             })
         }).start();
 
-        // ── Proctor Report Polling ─────────────────────────
-        (function() {
-            let lastCheckTime = sessionStorage.getItem('lastCheckTime') || '';
-            let seenReportIds;
-            try {
-                seenReportIds = new Set(JSON.parse(sessionStorage.getItem('seenReportIds') || '[]'));
-            } catch(e) {
-                seenReportIds = new Set();
-            }
-
-            function checkProctorReports(signal) {
-                const url = '<?= base_url('admin/notifications/proctor-reports') ?>' +
-                            (lastCheckTime ? '?since=' + encodeURIComponent(lastCheckTime) : '');
-
-                return CbtPolling.request(url, { signal, headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-                .then(r => r.json())
-                .then(res => {
-                    if (res.status === 'success' && res.reports && res.reports.length > 0) {
-                        lastCheckTime = res.server_time;
-                        sessionStorage.setItem('lastCheckTime', lastCheckTime);
-
-                        res.reports.forEach(report => {
-                            if (seenReportIds.has(report.id)) return;
-                            seenReportIds.add(report.id);
-                            sessionStorage.setItem('seenReportIds', JSON.stringify(Array.from(seenReportIds)));
-
-                            try {
-                                const ctx = new (window.AudioContext || window.webkitAudioContext)();
-                                [0, 0.15].forEach(delay => {
-                                    const osc = ctx.createOscillator();
-                                    const gain = ctx.createGain();
-                                    osc.connect(gain);
-                                    gain.connect(ctx.destination);
-                                    osc.frequency.value = 880;
-                                    gain.gain.value = 0.3;
-                                    osc.start(ctx.currentTime + delay);
-                                    osc.stop(ctx.currentTime + delay + 0.1);
-                                });
-                            } catch(e) {}
-
-                            if (typeof Swal !== 'undefined') {
-                                Swal.fire({
-                                    title: '<i class="bi bi-flag-fill" style="color: var(--warn);"></i> Laporan Pengawas!',
-                                    html: `Pengawas <strong>${report.proctor_name}</strong> menyarankan tindakan <strong>${(report.suggested_action || 'ban').toUpperCase()}</strong>.<br><br>Alasan:<br><span class="text-danger fw-bold">"${report.reason}"</span>`,
-                                    icon: 'warning',
-                                    showConfirmButton: true,
-                                    confirmButtonText: '<i class="bi bi-shield-lock"></i> Buka Suspend Menu',
-                                    showCancelButton: true,
-                                    cancelButtonText: 'Tutup',
-                                    customClass: { popup: 'rounded-4' }
-                                }).then((result) => {
-                                    if (result.isConfirmed) {
-                                        window.location.href = '<?= base_url('admin/suspend') ?>?search=' + encodeURIComponent(report.student_username || '');
-                                    }
-                                });
-                            }
-                        });
-                    } else if (res.server_time) {
-                        lastCheckTime = res.server_time;
-                        sessionStorage.setItem('lastCheckTime', lastCheckTime);
-                    }
-                });
-            }
-
-            CbtPolling.create({ key: 'reports', task: 'reports', interval: dashboardPath ? 10000 : 30000, immediate: true, run: checkProctorReports }).start();
-        })();
     </script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <?php include __DIR__ . '/_access_request_notifier.php'; ?>
     <?= $this->renderSection('scripts') ?>
     <form id="logout-form" action="<?= base_url('logout') ?>" method="POST" style="display: none;">
         <?= csrf_field() ?>

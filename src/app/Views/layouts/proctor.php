@@ -111,7 +111,7 @@
             <div class="d-flex align-items-center">
                 <span class="text-secondary fw-medium me-4"><i class="bi bi-person-circle me-1"></i> <?= esc($userName ?? session('username')) ?> (<?= esc($userRole ?? session('role')) ?>)</span>
                 
-                <?php if(session('role') === 'admin'): ?>
+                <?php if(in_array(session('role'), ['admin', 'guru'], true)): ?>
                     <a href="<?= base_url('admin/dashboard') ?>" class="btn btn-light text-primary btn-sm rounded-pill px-3 fw-medium me-2 border shadow-sm">
                         <i class="bi bi-arrow-left"></i> Panel Admin
                     </a>
@@ -151,6 +151,8 @@
 
     <!-- Bootstrap JS -->
     <script src="<?= base_url('vendor/bootstrap/js/bootstrap.bundle.min.js?v=1.1') ?>"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <?php include __DIR__ . '/_access_request_notifier.php'; ?>
     
     <?= $this->renderSection('scripts') ?>
 </body>

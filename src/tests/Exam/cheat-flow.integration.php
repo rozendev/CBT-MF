@@ -22,7 +22,12 @@ namespace {
     Config\Services::injectMock('cache', new CodeIgniter\Cache\Handlers\DummyHandler(new Config\Cache()));
     $testSession = new class {
         public bool $destroyed = false;
-        public function get($key) { return $key === 'user_id' ? 900001 : null; }
+        public array $data = [];
+        public function get($key) { return $key === 'user_id' ? 900001 : ($this->data[$key] ?? null); }
+        public function set($key, $val = null): void {
+            if (is_array($key)) { foreach ($key as $k => $v) $this->data[$k] = $v; }
+            else { $this->data[$key] = $val; }
+        }
         public function setFlashdata(...$args): void {}
         public function destroy(): void { $this->destroyed = true; }
     };
@@ -40,7 +45,7 @@ namespace {
     $db = Config\Database::connect();
     (new ReflectionProperty($db, 'DBDebug'))->setValue($db, false);
     // Connection-local TEMPORARY tables shadow real tables. No real rows touched.
-    foreach (['users','tests','test_attempts','test_logs','test_log_answers','activity_logs','settings'] as $table) {
+    foreach (['users','tests','test_attempts','test_logs','test_log_answers','activity_logs','exam_kiosk_events','student_access_requests','settings'] as $table) {
         $schema = $db->query("SHOW CREATE TABLE `$table`")->getRowArray()['Create Table'];
         $schema = preg_replace('/^CREATE TABLE/', 'CREATE TEMPORARY TABLE', $schema);
         $schema = preg_replace('/^  CONSTRAINT .*FOREIGN KEY.*\R/m', '', $schema);
@@ -229,6 +234,96 @@ namespace {
         $expect((int)$db->table('test_attempts')->where('test_id',$tid)->countAllResults(),0,'resetAttempts clears test_attempts');
         $expect((int)$db->table('tests')->where('id',$tid)->countAllResults(),1,'resetAttempts retains test row');
         echo "PASS TestController::resetAttempts purges logs and attempts while keeping test\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // Verify Student Access Request flow: submit, deduplication, strike/violation inspection, atomic resolution, late-responder invalidation, and zero post-resolution push notifications
+    require_once $source.'/app/Libraries/StudentAccessRequestService.php';
+    require_once $source.'/app/Controllers/Admin/NotificationController.php';
+
+    $db->table('test_attempts')->insert(['id'=>$aid,'test_id'=>$tid,'user_id'=>$uid,'status'=>2,'cheat_strikes'=>2,'started_at'=>date('Y-m-d H:i:s',time()-60)]);
+    $db->table('users')->where('id',$uid)->update(['is_active'=>0]);
+    $db->table('activity_logs')->insert([
+        'user_id'     => $uid,
+        'action'      => 'cheat_violation',
+        'entity_type' => 'test_attempt',
+        'entity_id'   => $aid,
+        'description' => 'Pelanggaran: tab_switch pada attempt #' . $aid . ' (Strike 2/3)',
+        'created_at'  => date('Y-m-d H:i:s'),
+    ]);
+
+    $redis->events = [];
+    $authReqCtrl = new App\Controllers\Auth\AuthController();
+    $authReqCtrl->initController($requestFor(['username'=>'diagnosis_fixture','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $subRes1 = json_decode($authReqCtrl->submitAccessRequest()->getBody(), true);
+    $reqId1 = (int) ($subRes1['request']['id'] ?? 0);
+
+    // Duplicate click while pending must NOT broadcast again or create a second row
+    $authReqCtrl2 = new App\Controllers\Auth\AuthController();
+    $authReqCtrl2->initController($requestFor(['username'=>'diagnosis_fixture','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $subRes2 = json_decode($authReqCtrl2->submitAccessRequest()->getBody(), true);
+
+    try {
+        $expect($subRes1['status'] ?? null, 'success', 'first unban request succeeds');
+        $expect($subRes1['is_new'] ?? null, true, 'first unban request is_new=true');
+        $expect($subRes1['request']['strike_count'] ?? null, 2, 'strike_count populated from attempt');
+        $expect($subRes1['request']['last_violation'] ?? null, 'Pindah Tab / Aplikasi Lain', 'last_violation translated accurately');
+        $expect($subRes2['is_new'] ?? null, false, 'duplicate click deduplicated');
+        $expect((int) ($subRes2['request']['id'] ?? 0), $reqId1, 'duplicate click returns same request ID');
+        $expect(count($redis->events), 1, 'only 1 realtime broadcast sent despite multiple student clicks');
+        echo "PASS StudentAccessRequestService populates strike/violation and deduplicates repeated clicks\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // Admin 1 resolves the request -> unbans student, unlocks attempt, clears strikes
+    $notifCtrl1 = new App\Controllers\Admin\NotificationController();
+    $notifCtrl1->initController($requestFor(['request_id'=>$reqId1,'decision'=>'approve_unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $resolveRes1 = $notifCtrl1->resolveRequest();
+    $resolveBody1 = json_decode($resolveRes1->getBody(), true);
+
+    // Admin/Guru 2 clicks late on the same request -> receives HTTP 409 invalidated
+    $notifCtrl2 = new App\Controllers\Admin\NotificationController();
+    $notifCtrl2->initController($requestFor(['request_id'=>$reqId1,'decision'=>'approve_unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $resolveRes2 = $notifCtrl2->resolveRequest();
+    $resolveBody2 = json_decode($resolveRes2->getBody(), true);
+
+    // Polling after resolution must return 0 pending access_requests (zero push notifications after answered)
+    $pollReq = new CodeIgniter\HTTP\IncomingRequest(new Config\App(), new CodeIgniter\HTTP\SiteURI(new Config\App(), 'admin/notifications/proctor-reports'), null, new CodeIgniter\HTTP\UserAgent());
+    $pollReq->setMethod('GET');
+    $pollReq->setHeader('X-Requested-With', 'XMLHttpRequest');
+    Config\Services::injectMock('request', $pollReq);
+    $notifPollCtrl = new App\Controllers\Admin\NotificationController();
+    $notifPollCtrl->initController($pollReq, new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $pollBody = json_decode($notifPollCtrl->proctorReports()->getBody(), true);
+
+    $stateAfterApprove = array_map('intval', $db->query('SELECT u.is_active,ta.status,ta.cheat_strikes FROM users u JOIN test_attempts ta ON ta.user_id=u.id WHERE ta.id=?',[$aid])->getRowArray());
+    try {
+        $expect($resolveRes1->getStatusCode(), 200, 'first responder HTTP 200');
+        $expect($resolveBody1['status'] ?? null, 'success', 'first responder status=success');
+        $expect($stateAfterApprove, ['is_active'=>1,'status'=>1,'cheat_strikes'=>0], 'student unbanned and attempt unlocked');
+        $expect($resolveRes2->getStatusCode(), 409, 'late responder HTTP 409');
+        $expect($resolveBody2['status'] ?? null, 'invalidated', 'late responder marked invalidated');
+        $expect($pollBody['access_requests'] ?? null, [], 'zero pending push notifications after request answered');
+        echo "PASS Atomic resolution unbans student, invalidates late responder (HTTP 409), and stops push notifications\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // Manual release in SuspendController supersedes pending student request and invalidates late popup clicks
+    $db->table('users')->where('id',$uid)->update(['is_active'=>0]);
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'cheat_strikes'=>1]);
+    $authReqCtrl3 = new App\Controllers\Auth\AuthController();
+    $authReqCtrl3->initController($requestFor(['username'=>'diagnosis_fixture','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $subRes3 = json_decode($authReqCtrl3->submitAccessRequest()->getBody(), true);
+    $reqId3 = (int) ($subRes3['request']['id'] ?? 0);
+
+    $suspendCtrl->release($uid);
+
+    $notifCtrl3 = new App\Controllers\Admin\NotificationController();
+    $notifCtrl3->initController($requestFor(['request_id'=>$reqId3,'decision'=>'approve_unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $resolveRes3 = $notifCtrl3->resolveRequest();
+    $resolveBody3 = json_decode($resolveRes3->getBody(), true);
+    try {
+        $expect($resolveRes3->getStatusCode(), 409, 'late click after manual release returns HTTP 409');
+        $expect($resolveBody3['status'] ?? null, 'invalidated', 'late click after manual release marked invalidated');
+        $expect($resolveBody3['resolved_status'] ?? null, 'superseded', 'manual release marks request superseded');
+        echo "PASS Manual SuspendController::release supersedes pending request and invalidates late responders\n";
     } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
 
     echo "Checks: $checks; failed scenarios: $failures\n";

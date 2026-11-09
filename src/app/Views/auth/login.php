@@ -318,11 +318,37 @@ if (!$activeTest) {
             <p class="subtitle">Selamat datang di Ujian Digital.<br>Masukkan kredensial untuk memulai.</p>
         </div>
 
-        <?php if (session()->getFlashdata('error')): ?>
-            <div class="alert-error">
-                <?= esc(session()->getFlashdata('error')) ?>
+        <?php
+            $errMsg = (string) session()->getFlashdata('error');
+            $canReq = (bool) session()->getFlashdata('can_request_access');
+            $reqType = (string) session()->getFlashdata('access_request_type');
+            if (!$canReq && $errMsg !== '') {
+                if (stripos($errMsg, 'dinonaktifkan') !== false || stripos($errMsg, 'ditangguhkan') !== false || stripos($errMsg, 'diblokir') !== false || stripos($errMsg, 'dikunci') !== false) {
+                    $canReq = true;
+                    $reqType = 'unban';
+                } elseif (stripos($errMsg, 'perangkat lain') !== false || stripos($errMsg, 'browser lain') !== false) {
+                    $canReq = true;
+                    $reqType = 'reset_session';
+                }
+            }
+        ?>
+        <?php if ($errMsg !== ''): ?>
+            <div class="alert-error" id="loginErrorAlert">
+                <div><?= esc($errMsg) ?></div>
+                <?php if ($canReq): ?>
+                    <div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(185, 28, 28, 0.2); display: flex; flex-direction: column; gap: 8px;">
+                        <button type="button"
+                                class="btn-access-request"
+                                data-request-type="<?= esc($reqType ?: 'unban') ?>"
+                                style="width: 100%; padding: 10px 14px; border-radius: 8px; border: none; background: #B91C1C; color: #FFFFFF; font-weight: 600; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
+                            <?= ($reqType === 'reset_session') ? '🔄 Ajukan Request Reset Sesi ke Pengawas/Admin' : '🔓 Ajukan Request Unban ke Pengawas/Admin' ?>
+                        </button>
+                    </div>
+                <?php endif; ?>
             </div>
         <?php endif; ?>
+
+        <div id="accessRequestStatusBox" style="display: none; margin-bottom: 20px; padding: 14px 16px; border-radius: 12px; font-size: 13.5px; line-height: 1.5; font-weight: 500;"></div>
 
         <!-- Login Form -->
         <form action="<?= base_url('login') ?>" method="POST">
@@ -356,9 +382,21 @@ if (!$activeTest) {
 
         <!-- Help Section -->
         <div class="help-link">
-            Butuh bantuan? <a href="#" id="helpLink">Hubungi panitia</a>
-            <div id="helpHint" style="display: none; margin-top: 8px; padding: 10px 14px; background: #F1F5F9; border-radius: 10px; font-size: 13px; color: var(--text-muted);">
-                Silakan hubungi panitia atau pengawas ujian di ruangan.
+            Terkendala masuk / akun terkunci? <a href="#" id="helpLink">Minta Bantuan Pengawas</a>
+            <div id="helpHint" style="display: none; margin-top: 10px; padding: 14px; background: #F1F5F9; border: 1px solid #E2E8F0; border-radius: 12px; font-size: 13px; color: var(--text-muted); text-align: left;">
+                <div style="margin-bottom: 10px; color: #334155; font-weight: 500;">
+                    Masukkan <strong>Username</strong> Anda di atas, lalu pilih jenis bantuan yang ingin dikirim ke layar Pengawas / Admin:
+                </div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <button type="button" class="btn-access-request" data-request-type="unban"
+                            style="flex: 1; min-width: 140px; padding: 9px 12px; border-radius: 8px; border: 1px solid #DC2626; background: #FEF2F2; color: #B91C1C; font-weight: 600; font-size: 12.5px; cursor: pointer;">
+                        🔓 Request Unban
+                    </button>
+                    <button type="button" class="btn-access-request" data-request-type="reset_session"
+                            style="flex: 1; min-width: 140px; padding: 9px 12px; border-radius: 8px; border: 1px solid #2563EB; background: #EFF6FF; color: #1D4ED8; font-weight: 600; font-size: 12.5px; cursor: pointer;">
+                        🔄 Request Reset Sesi
+                    </button>
+                </div>
             </div>
         </div>
     </div>
@@ -422,6 +460,125 @@ if (!$activeTest) {
             btn.disabled = true;
         }, 10);
     });
+
+    (function() {
+        var pollTimer = null;
+        var currentRequestId = 0;
+        var csrfInput = document.querySelector('input[name="<?= csrf_token() ?>"]');
+        var statusBox = document.getElementById('accessRequestStatusBox');
+
+        function showStatusBox(state, text) {
+            if (!statusBox) return;
+            statusBox.style.display = 'block';
+            if (state === 'pending') {
+                statusBox.style.background = '#EFF6FF';
+                statusBox.style.border = '1px solid #93C5FD';
+                statusBox.style.color = '#1E40AF';
+            } else if (state === 'approved') {
+                statusBox.style.background = '#DCFCE7';
+                statusBox.style.border = '1px solid #86EFAC';
+                statusBox.style.color = '#15803D';
+            } else {
+                statusBox.style.background = '#FEF2F2';
+                statusBox.style.border = '1px solid #FCA5A5';
+                statusBox.style.color = '#B91C1C';
+            }
+            statusBox.textContent = text;
+        }
+
+        function startPollingStatus(reqId) {
+            currentRequestId = reqId;
+            if (pollTimer) clearInterval(pollTimer);
+            pollTimer = setInterval(function() {
+                if (!currentRequestId) return;
+                fetch('<?= base_url('auth/access-request-status') ?>?request_id=' + encodeURIComponent(currentRequestId), {
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+                })
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    if (!data || data.status !== 'success') return;
+                    if (data.request_status === 'approved' || data.request_status === 'superseded') {
+                        clearInterval(pollTimer);
+                        pollTimer = null;
+                        showStatusBox('approved', '✅ ' + (data.message || 'Permintaan disetujui! Silakan langsung login kembali.'));
+                        var errAlert = document.getElementById('loginErrorAlert');
+                        if (errAlert) errAlert.style.display = 'none';
+                    } else if (data.request_status === 'rejected') {
+                        clearInterval(pollTimer);
+                        pollTimer = null;
+                        showStatusBox('error', '❌ ' + (data.message || 'Permintaan ditolak oleh Pengawas/Admin.'));
+                    }
+                })
+                .catch(function() {});
+            }, 4000);
+        }
+
+        document.querySelectorAll('.btn-access-request').forEach(function(btn) {
+            btn.addEventListener('click', function() {
+                var reqType = btn.getAttribute('data-request-type') || 'unban';
+                var usernameEl = document.getElementById('username');
+                var passwordEl = document.getElementById('password');
+                var username = usernameEl ? usernameEl.value.trim() : '';
+                var password = passwordEl ? passwordEl.value : '';
+
+                if (!username) {
+                    showStatusBox('error', '⚠️ Masukkan Username Anda terlebih dahulu pada kolom di atas.');
+                    if (usernameEl) usernameEl.focus();
+                    return;
+                }
+
+                btn.disabled = true;
+                var origText = btn.innerHTML;
+                btn.textContent = 'Mengirim...';
+
+                var formData = new URLSearchParams();
+                formData.append('username', username);
+                formData.append('password', password);
+                formData.append('request_type', reqType);
+                if (csrfInput) {
+                    formData.append(csrfInput.name, csrfInput.value);
+                }
+
+                fetch('<?= base_url('auth/access-request') ?>', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': 'application/json'
+                    },
+                    body: formData.toString()
+                })
+                .then(function(r) { return r.json(); })
+                .then(function(res) {
+                    if (res && res.csrf_hash && csrfInput) {
+                        csrfInput.value = res.csrf_hash;
+                    }
+                    if (res && res.status === 'already_resolved') {
+                        showStatusBox('approved', '✅ ' + res.message);
+                        btn.innerHTML = origText;
+                        btn.disabled = false;
+                        return;
+                    }
+                    if (res && res.status === 'success') {
+                        showStatusBox('pending', '⏳ ' + res.message);
+                        btn.textContent = 'Menunggu Persetujuan Pengawas...';
+                        if (res.request && res.request.id) {
+                            startPollingStatus(res.request.id);
+                        }
+                    } else {
+                        showStatusBox('error', '⚠️ ' + ((res && res.message) ? res.message : 'Gagal mengirim permintaan.'));
+                        btn.innerHTML = origText;
+                        btn.disabled = false;
+                    }
+                })
+                .catch(function() {
+                    showStatusBox('error', '⚠️ Gagal terhubung ke server. Periksa koneksi jaringan Anda.');
+                    btn.innerHTML = origText;
+                    btn.disabled = false;
+                });
+            });
+        });
+    })();
     </script>
 
 </body>

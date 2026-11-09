@@ -3,13 +3,19 @@
 namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
+use App\Libraries\StudentAccessRequestService;
 use App\Models\ActivityLogModel;
 
 class NotificationController extends BaseController
 {
     /**
-     * Returns proctor report notifications newer than the given timestamp.
-     * Used by admin layout polling to show real-time-ish alerts.
+     * Returns proctor report notifications and pending student access requests.
+     * Used by admin & proctor layout polling to show real-time alerts.
+     *
+     * JAMINAN ANTI-SPAM:
+     * Hanya student_access_requests berstatus 'pending' yang dikembalikan di `access_requests`.
+     * Begitu dijawab oleh salah satu Admin/Guru (atau di-release manual di halaman Suspend),
+     * status berubah menjadi 'approved'/'rejected'/'superseded' dan TIDAK AKAN PERNAH dikirim lagi.
      */
     public function proctorReports()
     {
@@ -45,10 +51,166 @@ class NotificationController extends BaseController
             ];
         }
 
+        $accessRequests   = [];
+        $resolvedRequests = [];
+
+        try {
+            $pendingRows = $db->table('student_access_requests sar')
+                ->select('sar.*, u.username as student_username, u.firstname, u.lastname, t.name as test_name')
+                ->join('users u', 'u.id = sar.user_id', 'inner')
+                ->join('tests t', 't.id = sar.test_id', 'left')
+                ->where('sar.status', StudentAccessRequestService::STATUS_PENDING)
+                ->where('sar.created_at >=', date('Y-m-d H:i:s', strtotime('-2 hours')))
+                ->orderBy('sar.created_at', 'ASC')
+                ->get()
+                ->getResultArray();
+
+            foreach ($pendingRows as $row) {
+                $fullName = trim(($row['firstname'] ?? '') . ' ' . ($row['lastname'] ?? ''));
+                $accessRequests[] = [
+                    'id'               => 'req_' . $row['id'],
+                    'request_id'       => (int) $row['id'],
+                    'student_id'       => (int) $row['user_id'],
+                    'student_username' => (string) ($row['student_username'] ?? 'Siswa'),
+                    'student_name'     => $fullName !== '' ? $fullName : (string) ($row['student_username'] ?? 'Siswa'),
+                    'request_type'     => (string) $row['request_type'],
+                    'exam_test_id'     => !empty($row['test_id']) ? (int) $row['test_id'] : null,
+                    'test_name'        => (string) ($row['test_name'] ?? '-'),
+                    'strike_count'     => (int) ($row['strike_count'] ?? 0),
+                    'max_strikes'      => (int) ($row['max_strikes'] ?? 2),
+                    'last_violation'   => (string) ($row['last_violation'] ?? '-'),
+                    'student_note'     => (string) ($row['student_note'] ?? ''),
+                    'created_at'       => (string) $row['created_at'],
+                ];
+            }
+
+            $recentResolved = $db->table('student_access_requests')
+                ->select('id, user_id, status, resolved_action, resolved_by_name, resolved_at')
+                ->where('status !=', StudentAccessRequestService::STATUS_PENDING)
+                ->where('resolved_at >=', date('Y-m-d H:i:s', strtotime('-10 minutes')))
+                ->orderBy('resolved_at', 'DESC')
+                ->get()
+                ->getResultArray();
+
+            foreach ($recentResolved as $rRow) {
+                $resolvedRequests[] = [
+                    'request_id'       => (int) $rRow['id'],
+                    'student_id'       => (int) $rRow['user_id'],
+                    'status'           => (string) $rRow['status'],
+                    'resolved_action'  => (string) ($rRow['resolved_action'] ?? ''),
+                    'resolved_by_name' => (string) ($rRow['resolved_by_name'] ?? 'Admin/Guru lain'),
+                    'resolved_at'      => (string) ($rRow['resolved_at'] ?? ''),
+                ];
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', '[NotificationController] Query student_access_requests gagal: ' . $e->getMessage());
+        }
+
         return $this->response->setJSON([
-            'status'  => 'success',
-            'reports' => $parsed,
-            'server_time' => date('Y-m-d H:i:s')
+            'status'            => 'success',
+            'reports'           => $parsed,
+            'access_requests'   => $accessRequests,
+            'resolved_requests' => $resolvedRequests,
+            'server_time'       => date('Y-m-d H:i:s'),
+        ]);
+    }
+
+    private function safeCsrfHash(): string
+    {
+        try {
+            return csrf_hash();
+        } catch (\Throwable $e) {
+            return '';
+        }
+    }
+
+    /**
+     * Menjawab / mengeksekusi permintaan Unban atau Reset Sesi dari siswa secara atomik.
+     * Jika sudah dijawab oleh Admin/Guru lain (atau sudah di-release dari halaman Keamanan),
+     * mengembalikan HTTP 409 dengan status 'invalidated'.
+     */
+    public function resolveRequest()
+    {
+        $requestId = (int) $this->request->getPost('request_id');
+        $decision  = trim((string) $this->request->getPost('decision'));
+
+        $allowedDecisions = ['approve_unban', 'approve_reset_session', 'reject'];
+        if ($requestId <= 0 || !in_array($decision, $allowedDecisions, true)) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Parameter permintaan tidak valid.',
+                'csrf_hash' => $this->safeCsrfHash(),
+            ]);
+        }
+
+        $actorId   = (int) session('user_id');
+        $actorName = trim((string) (session('fullname') ?: session('username') ?: 'Admin/Guru'));
+
+        $service = new StudentAccessRequestService();
+        $claim   = $service->claimRequestForResolution($requestId, $decision, $actorId, $actorName);
+
+        if (empty($claim['ok'])) {
+            if (($claim['status'] ?? '') === 'invalidated') {
+                return $this->response->setStatusCode(409)->setJSON([
+                    'status'           => 'invalidated',
+                    'message'          => $claim['message'],
+                    'resolved_status'  => $claim['resolved_status'] ?? 'resolved',
+                    'resolved_action'  => $claim['resolved_action'] ?? '',
+                    'resolved_by_name' => $claim['resolved_by_name'] ?? 'Admin/Guru lain',
+                    'resolved_at'      => $claim['resolved_at'] ?? null,
+                    'csrf_hash'        => $this->safeCsrfHash(),
+                ]);
+            }
+
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'    => 'error',
+                'message'   => $claim['message'] ?? 'Permintaan tidak ditemukan.',
+                'csrf_hash' => $this->safeCsrfHash(),
+            ]);
+        }
+
+        $reqRow    = $claim['request'];
+        $studentId = (int) $reqRow['user_id'];
+
+        $suspendCtrl = new SuspendController();
+        if ($decision === 'approve_unban') {
+            $suspendCtrl->executeReleaseForUser($studentId, false);
+        } elseif ($decision === 'approve_reset_session') {
+            $suspendCtrl->executeResetLoginForUser($studentId, false);
+        }
+
+        try {
+            (new ActivityLogModel())->log(
+                'resolve_access_request',
+                $actorId,
+                'student_access_request',
+                $requestId,
+                json_encode([
+                    'student_id'   => $studentId,
+                    'request_type' => $reqRow['request_type'] ?? '',
+                    'decision'     => $decision,
+                    'actor_name'   => $actorName,
+                ], JSON_UNESCAPED_UNICODE)
+            );
+        } catch (\Throwable $e) {
+            log_message('warning', '[NotificationController] Audit log gagal: ' . $e->getMessage());
+        }
+
+        $msg = 'Permintaan siswa telah ditolak.';
+        if ($decision === 'approve_unban') {
+            $msg = 'Akun & sesi ujian siswa berhasil dibuka kembali (Release & Reset Strike).';
+        } elseif ($decision === 'approve_reset_session') {
+            $msg = 'Sesi login siswa berhasil di-reset. Siswa kini dapat login kembali.';
+        }
+
+        return $this->response->setJSON([
+            'status'           => 'success',
+            'decision'         => $decision,
+            'request_id'       => $requestId,
+            'student_id'       => $studentId,
+            'resolved_by_name' => $actorName,
+            'message'          => $msg,
+            'csrf_hash'        => $this->safeCsrfHash(),
         ]);
     }
 }

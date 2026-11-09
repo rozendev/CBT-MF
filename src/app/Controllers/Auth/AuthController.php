@@ -7,6 +7,7 @@ use App\Libraries\DeviceBan;
 use App\Libraries\MultiLoginPolicy;
 use App\Libraries\SessionInvalidation;
 use App\Libraries\SessionTakeover;
+use App\Libraries\StudentAccessRequestService;
 use App\Libraries\UserAuthState;
 use App\Models\UserModel;
 use App\Models\ActivityLogModel;
@@ -51,11 +52,18 @@ class AuthController extends BaseController
         $wantsJson = str_contains($this->request->getHeaderLine('Accept'), 'application/json')
             || $this->request->getHeaderLine('X-Requested-With') === 'kiosk-bundle';
 
-        $fail = function (string $message) use ($wantsJson) {
+        $fail = function (string $message, array $extra = []) use ($wantsJson) {
             if ($wantsJson) {
-                return $this->response->setStatusCode(401)->setJSON(['status' => 'error', 'message' => $message]);
+                return $this->response->setStatusCode(401)->setJSON(array_merge([
+                    'status'  => 'error',
+                    'message' => $message,
+                ], $extra));
             }
-            return redirect()->back()->withInput()->with('error', $message);
+            $redirect = redirect()->back()->withInput()->with('error', $message);
+            foreach ($extra as $key => $val) {
+                $redirect = $redirect->with($key, $val);
+            }
+            return $redirect;
         };
 
         // Validate input
@@ -68,8 +76,8 @@ class AuthController extends BaseController
             return $fail('Username dan password wajib diisi.');
         }
 
-        $username = $this->request->getPost('username');
-        $password = $this->request->getPost('password');
+        $username = trim((string) $this->request->getPost('username'));
+        $password = (string) $this->request->getPost('password');
 
         // Find user
         $user = $this->userModel->getByUsername($username);
@@ -80,13 +88,41 @@ class AuthController extends BaseController
 
         // Check if account is active
         if (!$user->is_active) {
-            return $fail('Akun Anda telah dinonaktifkan. Hubungi administrator.');
+            $extra = [];
+            if (($user->role ?? '') === 'siswa') {
+                session()->set('pending_access_request_user', [
+                    'id'       => (int) $user->id,
+                    'username' => (string) $user->username,
+                    'type'     => StudentAccessRequestService::TYPE_UNBAN,
+                    'exp'      => time() + 900,
+                ]);
+                $extra = [
+                    'can_request_access'      => true,
+                    'access_request_type'     => StudentAccessRequestService::TYPE_UNBAN,
+                    'access_request_username' => (string) $user->username,
+                ];
+            }
+            return $fail('Akun Anda telah dinonaktifkan. Hubungi administrator.', $extra);
         }
 
         // Check if account is locked
         if ($this->userModel->isLocked($user)) {
             $lockedUntil = date('H:i', strtotime($user->locked_until));
-            return $fail("Akun dikunci karena terlalu banyak percobaan login. Coba lagi setelah {$lockedUntil}.");
+            $extra = [];
+            if (($user->role ?? '') === 'siswa') {
+                session()->set('pending_access_request_user', [
+                    'id'       => (int) $user->id,
+                    'username' => (string) $user->username,
+                    'type'     => StudentAccessRequestService::TYPE_UNBAN,
+                    'exp'      => time() + 900,
+                ]);
+                $extra = [
+                    'can_request_access'      => true,
+                    'access_request_type'     => StudentAccessRequestService::TYPE_UNBAN,
+                    'access_request_username' => (string) $user->username,
+                ];
+            }
+            return $fail("Akun dikunci karena terlalu banyak percobaan login. Coba lagi setelah {$lockedUntil} atau ajukan Request Unban.", $extra);
         }
 
         // Verify password
@@ -153,7 +189,17 @@ class AuthController extends BaseController
                 $decision = SessionTakeover::decide($existingToken, $storedDevice, $incomingDevice);
 
                 if ($decision === SessionTakeover::BUSY) {
-                    return $fail('Akun Anda sedang digunakan di perangkat lain. Silakan ke Administrator jika Anda merasa ini kesalahan.');
+                    session()->set('pending_access_request_user', [
+                        'id'       => (int) $user->id,
+                        'username' => (string) $user->username,
+                        'type'     => StudentAccessRequestService::TYPE_RESET_SESSION,
+                        'exp'      => time() + 900,
+                    ]);
+                    return $fail('Akun Anda sedang digunakan di perangkat lain. Silakan ke Administrator atau ajukan Request Reset Sesi di bawah.', [
+                        'can_request_access'      => true,
+                        'access_request_type'     => StudentAccessRequestService::TYPE_RESET_SESSION,
+                        'access_request_username' => (string) $user->username,
+                    ]);
                 }
 
                 if ($decision === SessionTakeover::FRESH) {
@@ -161,7 +207,17 @@ class AuthController extends BaseController
                     // ada token tidak boleh sama-sama menang.
                     $set = $redis->set($tokenKey, $loginToken, ['nx', 'ex' => SessionTakeover::TTL_SECONDS]);
                     if (!$set) {
-                        return $fail('Akun Anda sedang digunakan di perangkat lain. Silakan ke Administrator jika Anda merasa ini kesalahan.');
+                        session()->set('pending_access_request_user', [
+                            'id'       => (int) $user->id,
+                            'username' => (string) $user->username,
+                            'type'     => StudentAccessRequestService::TYPE_RESET_SESSION,
+                            'exp'      => time() + 900,
+                        ]);
+                        return $fail('Akun Anda sedang digunakan di perangkat lain. Silakan ke Administrator atau ajukan Request Reset Sesi di bawah.', [
+                            'can_request_access'      => true,
+                            'access_request_type'     => StudentAccessRequestService::TYPE_RESET_SESSION,
+                            'access_request_username' => (string) $user->username,
+                        ]);
                     }
                 } else {
                     // TAKEOVER dan CLEAR_BANNED sama-sama menimpa. Tidak perlu
@@ -439,5 +495,198 @@ class AuthController extends BaseController
     {
         $settingModel = new \App\Models\SettingModel();
         return $settingModel->getValue($key, $default);
+    }
+
+    private function safeCsrfHash(): string
+    {
+        try {
+            return csrf_hash();
+        } catch (\Throwable $e) {
+            return '';
+        }
+    }
+
+    /**
+     * Siswa mengajukan Request Unban atau Request Reset Sesi ke Pengawas & Admin.
+     * Menjamin deduplikasi: selama masih ada request 'pending', klik berulang tidak
+     * akan memicu broadcast notifikasi baru.
+     */
+    public function submitAccessRequest()
+    {
+        $jsonBody = [];
+        try {
+            if (str_contains($this->request->getHeaderLine('Content-Type'), 'application/json')) {
+                $jsonBody = $this->request->getJSON(true) ?? [];
+            }
+        } catch (\Throwable $e) {
+            $jsonBody = [];
+        }
+
+        $username    = trim((string) ($this->request->getPost('username') ?? ($jsonBody['username'] ?? '')));
+        $password    = (string) ($this->request->getPost('password') ?? ($jsonBody['password'] ?? ''));
+        $attemptId   = (int) ($this->request->getPost('attempt_id') ?? ($jsonBody['attempt_id'] ?? 0));
+        $requestType = trim((string) ($this->request->getPost('request_type') ?? ($jsonBody['request_type'] ?? '')));
+        $note        = trim((string) ($this->request->getPost('note') ?? ($jsonBody['note'] ?? '')));
+
+        $user    = null;
+        $pending = session('pending_access_request_user');
+
+        if (session('user_id')) {
+            $user = $this->userModel->find((int) session('user_id'));
+        }
+        if (!$user && $attemptId > 0) {
+            $db  = \Config\Database::connect();
+            $att = $db->table('test_attempts')->select('user_id')->where('id', $attemptId)->get()->getRowArray();
+            if (!empty($att['user_id'])) {
+                $user = $this->userModel->find((int) $att['user_id']);
+            }
+        }
+        if (!$user && $username !== '') {
+            $user = $this->userModel->getByUsername($username);
+        }
+        if (!$user && is_array($pending) && !empty($pending['id']) && (($pending['exp'] ?? 0) >= time())) {
+            $user = $this->userModel->find((int) $pending['id']);
+        }
+
+        if (!$user || ($user->role ?? '') !== 'siswa') {
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Akun siswa tidak ditemukan. Pastikan username yang dimasukkan sudah benar.',
+                'csrf_hash' => $this->safeCsrfHash(),
+            ]);
+        }
+
+        $db = \Config\Database::connect();
+        $hasPausedAttempt = $db->table('test_attempts')
+            ->where('user_id', (int) $user->id)
+            ->where('status', 2)
+            ->countAllResults() > 0;
+
+        $isBannedOrLocked = ((int) $user->is_active === 0) || $this->userModel->isLocked($user);
+        $hasRedisSession  = false;
+        $isRedisBanned    = false;
+
+        try {
+            $redis = \App\Libraries\RedisClient::getInstance();
+            if ($redis) {
+                $tok = $redis->get("user_login_token:{$user->id}");
+                if ($tok !== false && $tok !== null && $tok !== '') {
+                    $hasRedisSession = true;
+                    if ((string) $tok === 'BANNED') {
+                        $isRedisBanned = true;
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            // Best effort
+        }
+
+        if (!in_array($requestType, [StudentAccessRequestService::TYPE_UNBAN, StudentAccessRequestService::TYPE_RESET_SESSION], true)) {
+            if ($isBannedOrLocked || $hasPausedAttempt || $isRedisBanned) {
+                $requestType = StudentAccessRequestService::TYPE_UNBAN;
+            } else {
+                $requestType = StudentAccessRequestService::TYPE_RESET_SESSION;
+            }
+        }
+
+        if ($requestType === StudentAccessRequestService::TYPE_UNBAN) {
+            if (!$isBannedOrLocked && !$hasPausedAttempt && !$isRedisBanned) {
+                return $this->response->setJSON([
+                    'status'    => 'already_resolved',
+                    'message'   => 'Akun dan sesi ujian Anda sudah aktif! Silakan langsung login atau lanjutkan ujian.',
+                    'csrf_hash' => $this->safeCsrfHash(),
+                ]);
+            }
+        } else {
+            // Untuk reset_session: jika akun ternyata justru sedang di-ban, arahkan otomatis sebagai request unban
+            if ($isBannedOrLocked || $isRedisBanned) {
+                $requestType = StudentAccessRequestService::TYPE_UNBAN;
+            } elseif (!$hasRedisSession) {
+                return $this->response->setJSON([
+                    'status'    => 'already_resolved',
+                    'message'   => 'Sesi login Anda sudah bersih dan siap digunakan! Silakan langsung klik Masuk.',
+                    'csrf_hash' => $this->safeCsrfHash(),
+                ]);
+            } else {
+                // Pastikan peminta punya bukti sesi gagal login tadi atau mengirim password yang valid
+                $verifiedBySession  = is_array($pending) && (int) ($pending['id'] ?? 0) === (int) $user->id && (($pending['exp'] ?? 0) >= time());
+                $verifiedByPassword = ($password !== '' && $this->userModel->verifyPassword($password, $user->password));
+                if (!$verifiedBySession && !$verifiedByPassword && !session('user_id')) {
+                    return $this->response->setStatusCode(403)->setJSON([
+                        'status'    => 'error',
+                        'message'   => 'Silakan masukkan username dan password lalu klik Masuk terlebih dahulu sebelum meminta Reset Sesi.',
+                        'csrf_hash' => $this->safeCsrfHash(),
+                    ]);
+                }
+            }
+        }
+
+        $service = new StudentAccessRequestService();
+        $result  = $service->submitOrGetPending($user, $requestType, $note);
+
+        if (empty($result['ok'])) {
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'    => 'error',
+                'message'   => $result['message'] ?? 'Gagal mengirim permintaan.',
+                'csrf_hash' => $this->safeCsrfHash(),
+            ]);
+        }
+
+        return $this->response->setJSON([
+            'status'    => 'success',
+            'is_new'    => (bool) ($result['is_new'] ?? false),
+            'request'   => $result['request'] ?? null,
+            'message'   => $result['message'] ?? 'Permintaan berhasil dikirim.',
+            'csrf_hash' => $this->safeCsrfHash(),
+        ]);
+    }
+
+    /**
+     * Endpoint polling status permintaan akses oleh layar tunggu siswa.
+     */
+    public function checkAccessRequestStatus()
+    {
+        $requestId = (int) $this->request->getGet('request_id');
+        if ($requestId <= 0) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'  => 'error',
+                'message' => 'ID permintaan tidak valid.',
+            ]);
+        }
+
+        $db  = \Config\Database::connect();
+        $row = $db->table('student_access_requests')
+            ->select('id, user_id, request_type, status, resolved_action, resolved_by_name, resolved_at')
+            ->where('id', $requestId)
+            ->get()
+            ->getRowArray();
+
+        if (!$row) {
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'  => 'error',
+                'message' => 'Permintaan tidak ditemukan.',
+            ]);
+        }
+
+        $reqStatus = (string) ($row['status'] ?? 'pending');
+        $byName    = (string) ($row['resolved_by_name'] ?? 'Pengawas/Admin');
+        $msg       = 'Menunggu persetujuan Pengawas / Admin...';
+
+        if ($reqStatus === StudentAccessRequestService::STATUS_APPROVED || $reqStatus === StudentAccessRequestService::STATUS_SUPERSEDED) {
+            $msg = "Permintaan Anda telah disetujui oleh {$byName}! Silakan langsung login / lanjutkan ujian sekarang.";
+        } elseif ($reqStatus === StudentAccessRequestService::STATUS_REJECTED) {
+            $msg = "Permintaan Anda ditolak oleh {$byName}. Silakan hubungi pengawas ruangan secara langsung.";
+        }
+
+        return $this->response->setJSON([
+            'status'           => 'success',
+            'request_id'       => (int) $row['id'],
+            'request_type'     => (string) $row['request_type'],
+            'request_status'   => $reqStatus,
+            'resolved_action'  => (string) ($row['resolved_action'] ?? ''),
+            'resolved_by_name' => $byName,
+            'resolved_at'      => $row['resolved_at'] ?? null,
+            'message'          => $msg,
+        ]);
     }
 }

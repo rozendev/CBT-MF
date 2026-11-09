@@ -11,6 +11,8 @@ $routes->get('health', 'HealthController::index');
 $routes->get('login', 'Auth\AuthController::login');
 $routes->post('login', 'Auth\AuthController::attemptLogin');
 $routes->post('logout', 'Auth\AuthController::logout');
+$routes->post('auth/access-request', 'Auth\AuthController::submitAccessRequest');
+$routes->get('auth/access-request-status', 'Auth\AuthController::checkAccessRequestStatus');
 $routes->get('queue', 'Auth\QueueController::index');
 $routes->post('queue/ping', 'Auth\QueueController::ping');
 $routes->get('maintenance', 'Auth\AuthController::maintenance');
@@ -78,19 +80,6 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         
         $routes->get('users/print-cards', 'Admin\UserController::printCardsIndex');
         $routes->post('users/print-cards/process', 'Admin\UserController::printCardsProcess');
-        
-        // Suspend & Lock
-        $routes->get('suspend', 'Admin\SuspendController::index');
-        $routes->post('suspend/bulk-action', 'Admin\SuspendController::bulkAction');
-        $routes->post('suspend/release/(:num)', 'Admin\SuspendController::release/$1');
-        $routes->post('suspend/ban/(:num)', 'Admin\SuspendController::ban/$1');
-        $routes->post('suspend/reset/(:num)', 'Admin\SuspendController::reset/$1');
-        $routes->post('suspend/reset-strikes/(:num)', 'Admin\SuspendController::resetStrikes/$1');
-        $routes->post('suspend/reset-login/(:num)', 'Admin\SuspendController::resetLogin/$1');
-        $routes->post('suspend/unblock-ip', 'Admin\SuspendController::unblockIp');
-        $routes->get('suspend/user-attempts/(:num)', 'Admin\SuspendController::getUserAttempts/$1');
-        $routes->post('suspend/reset-attempt/(:num)', 'Admin\SuspendController::resetAttempt/$1');
-        $routes->post('suspend/reset-attempt-strikes/(:num)', 'Admin\SuspendController::resetAttemptStrikes/$1');
 
         // Groups
         $routes->get('groups', 'Admin\GroupController::index');
@@ -128,6 +117,23 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         $routes->get('logging', 'Admin\LoggingController::index');
         $routes->post('logging/export', 'Admin\LoggingController::export');
         $routes->get('logging/intruders', 'Admin\LoggingController::intruders');
+
+        // Suspend & Lock
+        $routes->get('suspend', 'Admin\SuspendController::index');
+        $routes->post('suspend/bulk-action', 'Admin\SuspendController::bulkAction');
+        $routes->post('suspend/release/(:num)', 'Admin\SuspendController::release/$1');
+        $routes->post('suspend/ban/(:num)', 'Admin\SuspendController::ban/$1');
+        $routes->post('suspend/reset/(:num)', 'Admin\SuspendController::reset/$1');
+        $routes->post('suspend/reset-strikes/(:num)', 'Admin\SuspendController::resetStrikes/$1');
+        $routes->post('suspend/reset-login/(:num)', 'Admin\SuspendController::resetLogin/$1');
+        $routes->post('suspend/unblock-ip', 'Admin\SuspendController::unblockIp');
+        $routes->get('suspend/user-attempts/(:num)', 'Admin\SuspendController::getUserAttempts/$1');
+        $routes->post('suspend/reset-attempt/(:num)', 'Admin\SuspendController::resetAttempt/$1');
+        $routes->post('suspend/reset-attempt-strikes/(:num)', 'Admin\SuspendController::resetAttemptStrikes/$1');
+
+        // Proctor Report & Student Access Request Notifications (default repo: admin only)
+        $routes->get('notifications/proctor-reports', 'Admin\NotificationController::proctorReports');
+        $routes->post('notifications/resolve-request', 'Admin\NotificationController::resolveRequest');
     });
 
     // Modules
@@ -202,9 +208,6 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
     $routes->get('results/analysis/(:num)', 'Admin\ItemAnalysisController::show/$1');
     $routes->get('results/analysis-data/(:num)', 'Admin\ItemAnalysisController::data/$1');
     $routes->get('results/analysis-export/(:num)', 'Admin\ItemAnalysisController::export/$1');
-
-    // Proctor Report Notifications (polling)
-    $routes->get('notifications/proctor-reports', 'Admin\NotificationController::proctorReports');
 });
 
 // ── Student Routes (role-protected: siswa, admin, guru) ───────────
