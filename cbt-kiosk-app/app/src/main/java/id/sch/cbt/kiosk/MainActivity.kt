@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -16,7 +17,6 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.text.InputType
 import android.util.Log
 import android.view.View
 import android.webkit.ConsoleMessage
@@ -92,6 +92,12 @@ class MainActivity : AppCompatActivity() {
     private var overlayWaivedForCurrentSession = false
     private var dndWaivedForCurrentSession = false
     private var activeBlockDialog: AlertDialog? = null
+    private var nativePresentation: NativeKioskPresentation? = null
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        window.decorView.post { nativePresentation?.updateLayout() }
+    }
 
     private val policySettingsLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -214,6 +220,7 @@ class MainActivity : AppCompatActivity() {
             tvBundleStatus = findViewById(R.id.tvBundleStatus)
             btnReloadPage = findViewById(R.id.btnReloadPage)
             btnExitKiosk = findViewById(R.id.btnExitKiosk)
+            nativePresentation = NativeKioskPresentation(this).also { it.bind() }
 
             // AppCompatActivity modern menyalurkan back lewat dispatcher ini,
             // bukan lagi selalu ke onBackPressed().
@@ -543,17 +550,18 @@ class MainActivity : AppCompatActivity() {
             builder.setTitle(getString(R.string.exit_dialog_title))
             builder.setMessage(getString(R.string.exit_dialog_message))
 
-            val input = EditText(this)
-            input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            val content = layoutInflater.inflate(R.layout.dialog_exit_password, null)
+            val input = content.findViewById<EditText>(R.id.exitCredential)
             // Beri tahu pengawas bahwa kolom ini juga menerima kode offline —
             // hanya saat amplopnya memang ada, supaya tidak menjanjikan jalur
             // yang server-nya tidak menyalakan.
-            input.hint = if (OfflineExitCode.storedEnvelope(this).enabled) {
+            val credentialLabel = if (OfflineExitCode.storedEnvelope(this).enabled) {
                 getString(R.string.exit_dialog_hint_with_code)
             } else {
                 getString(R.string.exit_dialog_hint)
             }
-            builder.setView(input)
+            content.findViewById<TextView>(R.id.exitCredentialLabel).text = credentialLabel
+            builder.setView(content)
 
             builder.setPositiveButton(getString(R.string.exit_dialog_confirm)) { dialog, _ ->
                 val enteredPassword = input.text.toString().trim()
@@ -1026,13 +1034,13 @@ class MainActivity : AppCompatActivity() {
     private fun syncSetupButtons() {
         val hasUrl = etServerUrl.text.toString().trim().isNotEmpty()
         btnStartExam.isEnabled = hasUrl
-        btnStartExam.alpha = if (hasUrl) 1f else 0.45f
         btnUpdateBundle.isEnabled = hasUrl
-        btnUpdateBundle.alpha = if (hasUrl) 1f else 0.45f
 
         val local = uiBundleManager.localVersion()
         if (local == null) {
-            setBundleStatus("Bundle UI belum terpasang — tekan \"Update UI\".")
+            setBundleStatus(getString(R.string.bundle_status_missing))
+        } else if (tvBundleStatus.text == getString(R.string.bundle_status_checking)) {
+            setBundleStatus(getString(R.string.bundle_status_local, local.take(8)))
         }
     }
 
@@ -1049,7 +1057,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         prefs.edit().putString("server_url", baseUrl).apply()
-        setBundleStatus("Memeriksa versi bundle...")
+        setBundleStatus("Memeriksa versi tampilan…")
         btnUpdateBundle.isEnabled = false
 
         kotlin.concurrent.thread(start = true, isDaemon = true, name = "BundleUpdateCheck") {
@@ -1078,7 +1086,7 @@ class MainActivity : AppCompatActivity() {
                 if (serverVersion.isBlank()) {
                     runOnUiThread {
                         btnUpdateBundle.isEnabled = true
-                        setBundleStatus("Server belum menyediakan bundle UI.")
+                        setBundleStatus("Tampilan belum tersedia di server. Hubungi pengawas.")
                     }
                     return@thread
                 }
@@ -1087,7 +1095,7 @@ class MainActivity : AppCompatActivity() {
                 if (localVersion == serverVersion) {
                     runOnUiThread {
                         btnUpdateBundle.isEnabled = true
-                        setBundleStatus("Bundle v${serverVersion.take(8)} — sudah terbaru.")
+                        setBundleStatus("Tampilan v${serverVersion.take(8)} sudah terbaru.")
                         Toast.makeText(this, getString(R.string.toast_bundle_up_to_date), Toast.LENGTH_SHORT).show()
                     }
                     return@thread
@@ -1102,7 +1110,7 @@ class MainActivity : AppCompatActivity() {
                 if (serverSha == null) {
                     runOnUiThread {
                         btnUpdateBundle.isEnabled = true
-                        setBundleStatus("Server belum mengirim sidik jari bundle — perbarui server.")
+                        setBundleStatus("Berkas belum dapat diverifikasi. Minta pengawas memperbarui server.")
                     }
                     return@thread
                 }
@@ -1110,14 +1118,14 @@ class MainActivity : AppCompatActivity() {
 
                 runOnUiThread {
                     bundleDownloadActive = true
-                    setBundleStatus("Mengunduh bundle v${serverVersion.take(8)}...")
+                    setBundleStatus("Mengunduh tampilan v${serverVersion.take(8)}…")
                 }
                 uiBundleManager.downloadDirect(
                     zipUrl,
                     serverVersion,
                     serverSha,
                     onProgress = { done, total ->
-                        runOnUiThread { setBundleStatus("Mengunduh bundle UI... ${(done * 100 / total)}%") }
+                        runOnUiThread { setBundleStatus("Mengunduh tampilan… ${(done * 100 / total)}%") }
                     },
                     onDone = { ok, message ->
                         bundleDownloadActive = false
@@ -1125,15 +1133,15 @@ class MainActivity : AppCompatActivity() {
                             btnUpdateBundle.isEnabled = true
                             val installed = uiBundleManager.localVersion()
                             when {
-                                !ok -> setBundleStatus("Update gagal: $message")
+                                !ok -> setBundleStatus("Pembaruan gagal: $message")
                                 // Unduhan berhasil tapi isinya versi lain =
                                 // yang datang bukan berkas terbaru (mis. masih
                                 // tertahan cache CDN). Katakan apa adanya.
                                 installed != serverVersion ->
                                     setBundleStatus("Server memberi v${installed?.take(8)}, bukan v${serverVersion.take(8)}. Coba lagi sebentar.")
                                 else -> {
-                                    setBundleStatus("Bundle v${serverVersion.take(8)} terpasang.")
-                                    Toast.makeText(this, "Bundle UI diperbarui.", Toast.LENGTH_SHORT).show()
+                                    setBundleStatus("Tampilan v${serverVersion.take(8)} terpasang.")
+                                    Toast.makeText(this, "Tampilan diperbarui.", Toast.LENGTH_SHORT).show()
                                 }
                             }
                             syncSetupButtons()
@@ -1323,9 +1331,9 @@ class MainActivity : AppCompatActivity() {
             if (serverBundleVersion.isNotBlank() && serverBundleVersion != localBundleVersion) {
                 // Sekadar pemberitahuan; ujian tetap boleh jalan dengan bundle
                 // yang ada supaya jaringan bermasalah tidak membatalkan ujian.
-                setBundleStatus("Bundle v${localBundleVersion.take(8)} — tersedia v${serverBundleVersion.take(8)}.")
+                setBundleStatus("Tampilan v${localBundleVersion.take(8)} tersimpan. Tersedia v${serverBundleVersion.take(8)}.")
             } else {
-                setBundleStatus("Bundle v${localBundleVersion.take(8)} — sudah terbaru.")
+                setBundleStatus("Tampilan v${localBundleVersion.take(8)} sudah terbaru.")
             }
 
             continueExamAfterResolvedPolicies()
@@ -1401,7 +1409,7 @@ class MainActivity : AppCompatActivity() {
     private fun continueExamFlowAfterImport() {
         val savedUrl = prefs.getString("server_url", "") ?: ""
         if (savedUrl.isNullOrBlank()) {
-            Toast.makeText(this, "Bundle terpasang. Isi URL server lalu klik Mulai Ujian.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Tampilan terpasang. Isi alamat server, lalu pilih Masuk ke ujian.", Toast.LENGTH_LONG).show()
             return
         }
         startExamAndLockKiosk(savedUrl)
@@ -1474,6 +1482,7 @@ class MainActivity : AppCompatActivity() {
                         val pct = if (level != -1 && scale != -1) (level * 100 / scale.toFloat()).toInt() else 0
                         val isCharging = it.getIntExtra(BatteryManager.EXTRA_STATUS, -1) == BatteryManager.BATTERY_STATUS_CHARGING
                         tvBatteryStatus.text = "$pct%"
+                        tvBatteryStatus.contentDescription = getString(R.string.battery_accessibility, pct)
                     }
                 }
             }
@@ -1525,6 +1534,7 @@ class MainActivity : AppCompatActivity() {
             Log.e("MainActivity", "Error updating network status", e)
             tvNetworkStatus.text = "--"
         }
+        tvNetworkStatus.contentDescription = getString(R.string.network_accessibility, tvNetworkStatus.text)
     }
 
     private fun unregisterStatusReceivers() {

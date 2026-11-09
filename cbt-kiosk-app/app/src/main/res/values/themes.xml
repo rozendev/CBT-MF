@@ -4,5 +4,60 @@
         <item name="android:statusBarColor">@color/surface_dark</item>
         <item name="android:navigationBarColor">@color/surface_dark</item>
         <item name="android:windowBackground">@color/surface_bg</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
+        <item name="colorAccent">@color/accent_primary</item>
+        <item name="colorControlActivated">@color/accent_primary</item>
+        <item name="android:colorAccent">@color/accent_primary</item>
+        <item name="alertDialogTheme">@style/Theme.CBTKiosk.Dialog</item>
+    </style>
+    <style name="Theme.CBTKiosk.Dialog" parent="Theme.AppCompat.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_card</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="colorAccent">@color/accent_primary</item>
+        <item name="buttonBarPositiveButtonStyle">@style/Kiosk.DialogButton</item>
+        <item name="buttonBarNegativeButtonStyle">@style/Kiosk.DialogButton</item>
+    </style>
+    <style name="Kiosk.DialogButton" parent="Widget.AppCompat.Button.ButtonBar.AlertDialog">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:textColor">@color/text_accent</item>
+    </style>
+    <style name="Kiosk.PrimaryButton" parent="Widget.AppCompat.Button">
+        <item name="android:background">@drawable/bg_button_primary</item>
+        <item name="backgroundTint">@null</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:textColor">@color/button_primary_text</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:paddingHorizontal">20dp</item>
+        <item name="android:paddingVertical">14dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+    <style name="Kiosk.SecondaryButton" parent="Kiosk.PrimaryButton">
+        <item name="android:background">@drawable/bg_button_secondary</item>
+        <item name="android:textColor">@color/button_secondary_text</item>
+    </style>
+    <style name="Kiosk.TextButton" parent="Kiosk.SecondaryButton">
+        <item name="android:background">@drawable/bg_button_text</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingHorizontal">12dp</item>
+        <item name="android:paddingVertical">12dp</item>
+    </style>
+    <style name="Kiosk.Body" parent="">
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/text_secondary</item>
+        <item name="android:lineSpacingExtra">4dp</item>
+    </style>
+    <style name="Kiosk.Label" parent="">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
     </style>
 </resources>

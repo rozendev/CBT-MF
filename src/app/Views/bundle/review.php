@@ -1,17 +1,17 @@
 <?= view('bundle/_head', ['pageTitle' => 'Review', 'assetVersion' => $assetVersion, 'baseUrl' => $baseUrl, 'school' => $school]) ?>
-<body>
+<body class="k-bundle">
 <?= view('bundle/_appbar', ['school' => $school]) ?>
-<div class="k-wrap">
+<main class="k-wrap k-review">
     <div class="k-pagehead">
         <h1>Review Jawaban</h1>
         <p>Bandingkan jawaban Anda dengan kuncinya.</p>
     </div>
-    <div id="review" class="k-stack">
-        <div class="k-card k-muted">Memuat review…</div>
+    <div id="review" class="k-review-list" aria-live="polite">
+        <div class="k-card k-loading" role="status"><span class="k-spinner" aria-hidden="true"></span>Memuat review…</div>
     </div>
-    <button class="k-btn k-btn--ghost" type="button" style="margin-top:16px"
+    <button class="k-btn k-btn--ghost k-review-back" type="button"
             onclick="location.href='dashboard.html'">Kembali ke Beranda</button>
-</div>
+</main>
 
 <script>
     (function () {
@@ -43,9 +43,8 @@
                 var accent = !answered ? 'var(--kiosk-border)'
                     : (showCorrect ? (p.is_correct ? 'var(--kiosk-ok)' : 'var(--kiosk-danger)') : 'var(--kiosk-primary)');
 
-                var row = el('div');
-                row.style.cssText = 'border-left:4px solid ' + accent +
-                    ';padding:8px 0 8px 12px;margin-bottom:8px';
+                var row = el('div', 'k-review-pair');
+                row.style.borderLeftColor = accent;
 
                 row.appendChild(el('div', 'k-muted', p.left));
 
@@ -75,15 +74,14 @@
 
                 wrap.innerHTML = '';
                 j.questions.forEach(function (q, i) {
-                    var card = el('div', 'k-card');
+                    var card = el('article', 'k-card k-review-card');
 
-                    card.appendChild(el('div', 'k-muted', 'Soal ' + (i + 1) + ' dari ' + j.questions.length));
+                    card.appendChild(el('h2', 'k-question-index', 'Soal ' + (i + 1) + ' dari ' + j.questions.length));
 
                     // question_text & answer_text berasal dari editor guru dan memang
                     // boleh mengandung markup (gambar, format) — innerHTML disengaja
                     // di sini, berbeda dengan nama ujian di dashboard yang teks polos.
-                    var qt = el('div');
-                    qt.style.cssText = 'margin:8px 0 14px;font-size:17px';
+                    var qt = el('div', 'k-review-question');
                     qt.innerHTML = q.question_text || '';
                     card.appendChild(qt);
 
@@ -98,30 +96,29 @@
                     var userAns = (q.user_answers || []).map(function (a) { return a.answer_text; });
                     var answered = userAns.length > 0;
 
-                    var mine = el('div');
-                    mine.style.cssText = 'border-left:4px solid ' +
-                        (answered ? 'var(--kiosk-primary)' : 'var(--kiosk-border)') +
-                        ';padding-left:12px;margin-bottom:8px';
+                    var comparison = el('div', 'k-answer-comparison');
+                    var mine = el('div', 'k-review-answer');
+                    mine.style.borderLeftColor = answered ? 'var(--kiosk-primary)' : 'var(--kiosk-border)';
                     mine.appendChild(el('div', 'k-muted', 'Jawaban Anda'));
-                    var mineVal = el('div');
-                    mineVal.style.cssText = 'font-weight:600';
+                    var mineVal = el('div', 'k-review-answer__value');
                     if (answered) { mineVal.innerHTML = userAns.join(', '); }
                     else { mineVal.textContent = '(tidak dijawab)'; mineVal.style.color = 'var(--kiosk-muted)'; }
                     mine.appendChild(mineVal);
-                    card.appendChild(mine);
+                    comparison.appendChild(mine);
 
                     var correct = (q.correct_answers || []).map(function (a) { return a.answer_text; });
                     if (j.show_correct && correct.length) {
-                        var key = el('div');
-                        key.style.cssText = 'border-left:4px solid var(--kiosk-ok);padding-left:12px';
+                        var key = el('div', 'k-review-answer');
+                        key.style.borderLeftColor = 'var(--kiosk-ok)';
                         key.appendChild(el('div', 'k-muted', 'Kunci jawaban'));
                         var keyVal = el('div');
                         keyVal.style.cssText = 'font-weight:600;color:var(--kiosk-ok)';
                         keyVal.innerHTML = correct.join(', ');
                         key.appendChild(keyVal);
-                        card.appendChild(key);
+                        comparison.appendChild(key);
                     }
 
+                    card.appendChild(comparison);
                     wrap.appendChild(card);
                 });
             })

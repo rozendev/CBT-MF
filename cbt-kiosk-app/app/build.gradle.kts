@@ -68,6 +68,9 @@ android {
         // Kode yang diuji di sini memang mencatat log di jalur galatnya, dan
         // itu bukan yang sedang diuji — biarkan mengembalikan nilai bawaan.
         unitTests.isReturnDefaultValues = true
+        // Exercise the real layouts/theme on the JVM without starting kiosk services.
+        // https://robolectric.org/getting-started/
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -88,6 +91,7 @@ dependencies {
 
     // Testing
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
     // org.json di android.jar hanya stub; unit test butuh implementasi asli.
     testImplementation("org.json:json:20231013")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
