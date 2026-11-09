@@ -139,7 +139,7 @@ final class ProctorAction
     {
         $db = \Config\Database::connect();
         $attemptRows = $db->table('test_attempts')
-            ->select('id')
+            ->select('id, test_id, user_id')
             ->where('user_id', $userId)
             ->whereIn('status', [0, 1, 2])
             ->get()
@@ -164,6 +164,10 @@ final class ProctorAction
         $db->transComplete();
 
         UserAuthState::invalidateCache($userId);
+        $attemptModel = new TestAttemptModel();
+        foreach ($attemptRows as $row) {
+            $attemptModel->clearCacheForAttempt((int) ($row['id'] ?? 0), (int) ($row['test_id'] ?? 0), (int) ($row['user_id'] ?? $userId));
+        }
 
         try {
             (new ActivityLogModel())->log('proctor_lock', $actorId, 'user', $userId, "Mengunci akun user #{$userId}");

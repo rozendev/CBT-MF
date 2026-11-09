@@ -39,6 +39,7 @@
                 <option value="">-- Aksi Massal --</option>
                 <option value="ban">Ban (Suspend)</option>
                 <option value="unban">Release (Unban)</option>
+                <option value="reset_strikes">Reset Strike</option>
                 <option value="reset_login">Reset Sesi Login</option>
             </select>
             <button type="button" class="btn btn-accent btn-sm" onclick="submitBulkAction()"><i class="bi bi-lightning-charge-fill me-1"></i>Terapkan</button>
@@ -138,6 +139,12 @@
                                     </button>
                                 <?php endif; ?>
 
+                                <?php if ($u->total_strikes > 0): ?>
+                                    <button type="button" onclick="singleAction('<?= base_url('/admin/suspend/reset-strikes/' . $u->id) ?>', 'Konfirmasi Reset Strike', 'Reset seluruh strike pelanggaran <?= esc(addslashes($u->username)) ?> tanpa menghapus jawaban?', 'Ya, Reset Strike', '#f59e0b')" class="btn btn-sm btn-outline-warning fw-semibold" title="Reset Strike Pelanggaran">
+                                        <i class="bi bi-flag me-1"></i> Reset Strike
+                                    </button>
+                                <?php endif; ?>
+
                                 <?php if ($u->total_attempts > 0): ?>
                                     <button type="button" class="btn btn-sm btn-outline-danger fw-semibold" onclick="showResetModal(<?= $u->id ?>, '<?= esc($u->username) ?>')">
                                         <i class="bi bi-arrow-counterclockwise me-1"></i> Reset Ujian
@@ -223,14 +230,15 @@
                             <tr>
                                 <th>Nama Ujian</th>
                                 <th>Status</th>
+                                <th>Strikes</th>
                                 <th>Skor</th>
                                 <th>Waktu Mulai</th>
-                                <th width="15%">Aksi</th>
+                                <th width="24%">Aksi</th>
                             </tr>
                         </thead>
                         <tbody id="attemptsTableBody">
                             <tr>
-                                <td colspan="5" class="text-center py-3">
+                                <td colspan="6" class="text-center py-3">
                                     <div class="spinner-border text-primary spinner-border-sm" role="status"></div> Memuat data...
                                 </td>
                             </tr>
@@ -340,7 +348,7 @@
         document.getElementById('formResetAll').setAttribute('action', '<?= base_url('/admin/suspend/reset/') ?>' + userId);
         
         const tbody = document.getElementById('attemptsTableBody');
-        tbody.innerHTML = '<tr><td colspan="5" class="text-center py-3"><div class="spinner-border text-primary spinner-border-sm"></div> Memuat data...</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-3"><div class="spinner-border text-primary spinner-border-sm"></div> Memuat data...</td></tr>';
         
         const modal = new bootstrap.Modal(document.getElementById('resetModal'));
         modal.show();
@@ -359,30 +367,82 @@
                 tbody.innerHTML = '';
                 
                 if (data.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="5" class="text-center py-3 text-muted">Tidak ada progress ujian.</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="6" class="text-center py-3 text-muted">Tidak ada progress ujian.</td></tr>';
                     setTimeout(() => window.location.reload(), 1500);
                     return;
                 }
 
                 data.forEach(attempt => {
+                    const strikes = parseInt(attempt.cheat_strikes || 0);
+                    const status = parseInt(attempt.status || 0);
+                    const canResetStrike = strikes > 0 || status === 2;
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
                         <td class="fw-bold">${attempt.title}</td>
                         <td>${getStatusBadge(attempt.status)}</td>
+                        <td>${strikes > 0 ? `<span class="strike-chip"><i class="bi bi-flag-fill"></i> ${strikes}</span>` : '<span class="strike-chip zero">0</span>'}</td>
                         <td>${attempt.score !== null ? parseFloat(attempt.score).toFixed(2) : '-'}</td>
                         <td class="small text-muted">${attempt.started_at || '-'}</td>
                         <td>
-                            <button type="button" class="btn btn-sm btn-outline-danger w-100" onclick="deleteAttempt(${attempt.id})">
-                                <i class="bi bi-trash"></i> Hapus
-                            </button>
+                            <div class="d-flex gap-1">
+                                ${canResetStrike ? `
+                                <button type="button" class="btn btn-sm btn-outline-warning flex-fill" onclick="resetAttemptStrikes(${attempt.id})" title="Reset Strike & Buka Pause">
+                                    <i class="bi bi-flag"></i> Reset Strike
+                                </button>` : ''}
+                                <button type="button" class="btn btn-sm btn-outline-danger flex-fill" onclick="deleteAttempt(${attempt.id})" title="Hapus Progress">
+                                    <i class="bi bi-trash"></i> Hapus
+                                </button>
+                            </div>
                         </td>
                     `;
                     tbody.appendChild(tr);
                 });
             })
             .catch(error => {
-                document.getElementById('attemptsTableBody').innerHTML = '<tr><td colspan="5" class="text-center py-3 text-danger">Gagal memuat data.</td></tr>';
+                document.getElementById('attemptsTableBody').innerHTML = '<tr><td colspan="6" class="text-center py-3 text-danger">Gagal memuat data.</td></tr>';
             });
+    }
+
+    function resetAttemptStrikes(attemptId) {
+        Swal.fire({
+            title: 'Reset Strike Ujian Ini?',
+            text: 'Strike pelanggaran akan diatur ulang ke 0 (dan sesi Paused dibuka kembali) tanpa menghapus jawaban siswa.',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Ya, Reset Strike',
+            cancelButtonText: 'Batal',
+            confirmButtonColor: '#f59e0b'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                const formData = new FormData();
+                formData.append('<?= csrf_token() ?>', '<?= csrf_hash() ?>');
+
+                fetch('<?= base_url('/admin/suspend/reset-attempt-strikes/') ?>' + attemptId, {
+                    method: 'POST',
+                    body: formData
+                })
+                .then(response => response.json())
+                .then(res => {
+                    if (res.status === 'success') {
+                        Swal.fire({
+                            title: 'Berhasil',
+                            text: res.message,
+                            icon: 'success',
+                            toast: true,
+                            position: 'top-end',
+                            timer: 2000,
+                            showConfirmButton: false
+                        });
+                        fetchAttempts();
+                    } else {
+                        Swal.fire('Gagal', res.message, 'error');
+                    }
+                })
+                .catch(error => {
+                    Swal.fire('Error', 'Terjadi kesalahan pada server.', 'error');
+                });
+            }
+        });
     }
 
     function deleteAttempt(attemptId) {

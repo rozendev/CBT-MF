@@ -23,6 +23,7 @@ namespace {
     $testSession = new class {
         public bool $destroyed = false;
         public function get($key) { return $key === 'user_id' ? 900001 : null; }
+        public function setFlashdata(...$args): void {}
         public function destroy(): void { $this->destroyed = true; }
     };
     Config\Services::injectMock('session', $testSession);
@@ -172,6 +173,64 @@ namespace {
     $login = $auth->attemptLogin();
     try { $expect($login->getStatusCode(),401,'inactive account login denied'); echo "PASS inactive account rejected by AuthController\n"; }
     catch(Throwable $e){ $failures++;echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // Verify SuspendController::release unlocks strangled status=2 attempt and clears strikes
+    require_once $source.'/app/Controllers/Admin/SuspendController.php';
+    $db->table('users')->where('id',$uid)->update(['is_active'=>0]);
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'cheat_strikes'=>3]);
+    $suspendCtrl = new App\Controllers\Admin\SuspendController();
+    $suspendCtrl->initController($requestFor([]),new CodeIgniter\HTTP\Response(new Config\App()),service('logger'));
+    $suspendCtrl->release($uid);
+    $afterRelease = array_map('intval', $db->query('SELECT u.is_active,ta.status,ta.cheat_strikes FROM users u JOIN test_attempts ta ON ta.user_id=u.id WHERE ta.id=?',[$aid])->getRowArray());
+    try {
+        $expect($afterRelease,['is_active'=>1,'status'=>1,'cheat_strikes'=>0],'release restores active status and clears strikes');
+        echo "PASS SuspendController::release unlocks status=2 attempt\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // Verify SuspendController::resetStrikes and resetAttemptStrikes
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'cheat_strikes'=>2]);
+    $suspendCtrl->resetStrikes($uid);
+    $afterResetStrikes = array_map('intval', $db->query('SELECT u.is_active,ta.status,ta.cheat_strikes FROM users u JOIN test_attempts ta ON ta.user_id=u.id WHERE ta.id=?',[$aid])->getRowArray());
+    try {
+        $expect($afterResetStrikes,['is_active'=>1,'status'=>1,'cheat_strikes'=>0],'resetStrikes clears strikes and unlocks active user attempt');
+        echo "PASS SuspendController::resetStrikes clears strikes and unlocks paused attempt\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'cheat_strikes'=>1]);
+    $ajaxRes = $suspendCtrl->resetAttemptStrikes($aid);
+    $afterResetAttemptStrikes = array_map('intval', $db->query('SELECT ta.status,ta.cheat_strikes FROM test_attempts ta WHERE ta.id=?',[$aid])->getRowArray());
+    try {
+        $expect(json_decode($ajaxRes->getBody(),true)['status']??null,'success','resetAttemptStrikes JSON status');
+        $expect($afterResetAttemptStrikes,['status'=>1,'cheat_strikes'=>0],'resetAttemptStrikes state');
+        echo "PASS SuspendController::resetAttemptStrikes clears attempt strikes via AJAX\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // Verify FinalizeExams auto-submits expired status=2 attempt
+    require_once $source.'/app/Commands/FinalizeExams.php';
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'score'=>null,'started_at'=>date('Y-m-d H:i:s',time()-7200)]);
+    $finalizeCmd = new App\Commands\FinalizeExams(service('logger'), service('commands'));
+    $finalizeCmd->run(['grace-seconds'=>120]);
+    $afterFinalize = $db->query('SELECT status FROM test_attempts WHERE id=?',[$aid])->getRowArray();
+    try {
+        $expect((int)($afterFinalize['status']??0),3,'FinalizeExams finalizes expired status=2 attempt');
+        echo "PASS FinalizeExams finalizes expired status=2 attempt\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // Verify TestController::resetAttempts purges test_log_answers, test_logs, and test_attempts while keeping the test
+    require_once $source.'/app/Controllers/Admin/TestController.php';
+    $db->table('test_logs')->insert(['id'=>900001,'test_attempt_id'=>$aid,'question_id'=>900001,'question_text'=>'Q','question_type'=>1,'question_difficulty'=>1,'display_order'=>1,'num_answers'=>1,'is_unsure'=>0]);
+    $db->table('test_log_answers')->insert(['id'=>900001,'test_log_id'=>900001,'answer_id'=>900001,'answer_text'=>'A','is_correct'=>1,'display_order'=>1,'position'=>1,'is_selected'=>1]);
+    $testCtrl = new App\Controllers\Admin\TestController();
+    $testCtrl->initController($requestFor([]),new CodeIgniter\HTTP\Response(new Config\App()),service('logger'));
+    $testCtrl->resetAttempts($tid);
+    try {
+        $expect((int)$db->table('test_log_answers')->countAllResults(),0,'resetAttempts clears test_log_answers');
+        $expect((int)$db->table('test_logs')->countAllResults(),0,'resetAttempts clears test_logs');
+        $expect((int)$db->table('test_attempts')->where('test_id',$tid)->countAllResults(),0,'resetAttempts clears test_attempts');
+        $expect((int)$db->table('tests')->where('id',$tid)->countAllResults(),1,'resetAttempts retains test row');
+        echo "PASS TestController::resetAttempts purges logs and attempts while keeping test\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
     echo "Checks: $checks; failed scenarios: $failures\n";
     exit($failures > 0 ? 1 : 0);
 }

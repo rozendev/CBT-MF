@@ -85,10 +85,12 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         $routes->post('suspend/release/(:num)', 'Admin\SuspendController::release/$1');
         $routes->post('suspend/ban/(:num)', 'Admin\SuspendController::ban/$1');
         $routes->post('suspend/reset/(:num)', 'Admin\SuspendController::reset/$1');
+        $routes->post('suspend/reset-strikes/(:num)', 'Admin\SuspendController::resetStrikes/$1');
         $routes->post('suspend/reset-login/(:num)', 'Admin\SuspendController::resetLogin/$1');
         $routes->post('suspend/unblock-ip', 'Admin\SuspendController::unblockIp');
         $routes->get('suspend/user-attempts/(:num)', 'Admin\SuspendController::getUserAttempts/$1');
         $routes->post('suspend/reset-attempt/(:num)', 'Admin\SuspendController::resetAttempt/$1');
+        $routes->post('suspend/reset-attempt-strikes/(:num)', 'Admin\SuspendController::resetAttemptStrikes/$1');
 
         // Groups
         $routes->get('groups', 'Admin\GroupController::index');
@@ -165,6 +167,7 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
     $routes->get('tests/edit/(:num)', 'Admin\TestController::edit/$1');
     $routes->post('tests/update/(:num)', 'Admin\TestController::update/$1');
     $routes->post('tests/extend-time/(:num)', 'Admin\TestController::extendTime/$1');
+    $routes->post('tests/reset-attempts/(:num)', 'Admin\TestController::resetAttempts/$1');
     $routes->delete('tests/delete/(:num)', 'Admin\TestController::delete/$1');
     
     // Test Configurations (Peserta & Set Soal)

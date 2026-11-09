@@ -40,8 +40,10 @@ class FinalizeExams extends BaseCommand
 
         $db = Database::connect();
 
-        // Find active attempts where (started_at + duration + grace) < NOW.
+        // Find active or paused/locked attempts where (started_at + duration + grace) < NOW.
         // Only considers tests with a positive duration (timed exams).
+        // Including status = 2 ensures attempts locked by anti-cheat or proctor eject
+        // are still auto-submitted and scored once their exam window expires.
         //
         // Jangan pakai NOW(): started_at ditulis CI4 dalam zona aplikasi
         // (Asia/Jakarta), sedangkan NOW() mengikuti zona server MariaDB yang
@@ -57,7 +59,7 @@ class FinalizeExams extends BaseCommand
                    t.duration_minutes, t.name AS test_name
             FROM test_attempts ta
             INNER JOIN tests t ON t.id = ta.test_id
-            WHERE ta.status = 1
+            WHERE ta.status IN (1, 2)
               AND t.duration_minutes > 0
               AND ta.started_at IS NOT NULL
               AND (UNIX_TIMESTAMP(ta.started_at) + (t.duration_minutes * 60) + ?) < UNIX_TIMESTAMP(?)
