@@ -126,3 +126,5 @@ _modules/*
 
 /results/
 /phpunit.xml
+/writable/imports/*
+!/writable/imports/.gitkeep

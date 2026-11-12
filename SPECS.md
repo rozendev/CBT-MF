@@ -46,3 +46,14 @@
 - Hasil lokal: 65 tes Android lulus (9 baru), APK debug dan release unsigned berhasil; 117 tes Node Resilience lulus; 30 tes builder Android selesai (29 lulus, 1 skip). Browser Chromium: 14 skenario lulus pada lebar 320/390/1280, termasuk lima jenis soal, timer, autosave, offline/reconnect, hasil/review, exit ditolak, ejected, dan finish diblokir saat simpan gagal. Render native memakai Robolectric; WebView asli tidak dirender oleh tes JVM.
 - Build fixture menjalankan builder/template PHP asli dengan settings/API/bridge tiruan, memverifikasi 13 berkas ZIP + hash/version, aset shell lokal, dan batas 300 KB (fixture tanpa logo: 95.327 byte). Tidak menguji login/backend produksi, kebijakan perangkat Android/OEM, atau staging. Perintah browser: `node src/tests/Kiosk/bundle-ui.browser.cjs` dengan Playwright/Chromium tersedia; `PLAYWRIGHT_MODULE`/`CHROMIUM_PATH` dapat menentukan lokasi instalasi.
 - Rollout: setelah merge, `sudo bash scripts/cbt.sh bundle build`, lalu Perbarui tampilan/Update UI di aplikasi. UI bundle dapat dipakai APK lama; perubahan layar native memerlukan rebuild/pasang APK. Artefak generated dan layanan produksi tidak diubah dalam pekerjaan ini.
+
+# Instans demo publik — disetujui 2026-11-12
+
+- Tujuan: instans demo terpisah dari produksi untuk subdomain khusus. Branch `feat/demo-instance` dari `origin/main` (`d7422ff`).
+- Lokasi runtime: git worktree `CBT-MF/demo` (di-exclude lokal lewat `.git/info/exclude`). Kode demo = snapshot branch ini, tidak ikut perubahan belum-commit di `CBT-MF/src`. Update demo: `git pull` di worktree lalu `scripts/demo.sh up`.
+- Stack: `docker-compose.yml` + override `docker-compose.demo.yml`, project `cbt-mf-demo`, prefix container `cbtdemo_*`, jaringan dan volume sendiri. Nginx host port `8090`; `cloudflared` dinonaktifkan (subdomain diarahkan operator ke `http://<host>:8090`). Redis maxmemory diturunkan.
+- Isolasi dari produksi: tidak berbagi DB, Redis, `writable/`, `src/.env`, maupun port 8080. Produksi `cbtmin1_*` tidak disentuh.
+- Data: `DemoSeeder` mengisi admin, guru, siswa, kelas, bank soal, dan ujian contoh. Kredensial demo publik tertulis di README demo dan halaman login tidak diubah.
+- Reset: service `demo-reset` menjalankan `docker/demo/reset.sh` setiap `DEMO_RESET_HOURS` (default 3): drop+create DB, migrate, seed, flush Redis, bersihkan upload/sesi/cache.
+- Di luar cakupan: pembatasan fitur di kode aplikasi, konfigurasi DNS/Cloudflare, Railway.
+- Trade-off: pengunjung tetap bisa mengubah data/sandi admin sampai reset berikutnya; snapshot butuh sinkron manual; instans tambahan memakai RAM/CPU host yang sama dengan produksi.
