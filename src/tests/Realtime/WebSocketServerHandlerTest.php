@@ -4,6 +4,7 @@ namespace Tests\Realtime;
 
 use App\Libraries\KioskEventQueue;
 use App\Libraries\SessionInvalidation;
+use App\Libraries\StudentIdleSession;
 use App\Libraries\WebSocketServerHandler;
 use App\Libraries\WebSocketToken;
 use PHPUnit\Framework\TestCase;
@@ -421,5 +422,117 @@ class WebSocketServerHandlerTest extends TestCase
         $this->assertCount(0, $ghostProctor->sent);
         $handler->broadcastToProctors(['event' => 'auto_submit', 'user_id' => 101], 5);
         $this->assertCount(0, $ghostProctor->sent, 'Closed proctor socket must not leak into proctorRooms');
+    }
+
+    public function testStudentHandshakeAndPruneEnforceThirtyMinuteIdleTtlAndTokenOwnership(): void
+    {
+        $now     = 1_700_000_000;
+        $redis   = new FakeAsyncRedis();
+        $handler = new WebSocketServerHandler($redis, static function () use (&$now): int {
+            return $now;
+        });
+
+        // 1) Reject student onOpen when user_idle_state is already >= 30m expired
+        $redis->kv[WebSocketToken::studentTokenKey('exp-tok')] = (string) json_encode([
+            'user_id'      => 201,
+            'attempt_id'   => 501,
+            'test_id'      => 5,
+            'auth_version' => 1,
+            'login_token'  => 'login-exp',
+        ]);
+        $redis->kv['user_login_token:201'] = 'login-exp';
+        $redis->kv[StudentIdleSession::idleKey(201)] = (string) json_encode([
+            'login_token'    => 'login-exp',
+            'last_active_at' => $now - 1800,
+            'expires_at'     => $now,
+            'revoked_at'     => null,
+        ]);
+
+        $rejectedIdle = new FakeWsConnection('ws_token=exp-tok');
+        $handler->onOpen($rejectedIdle);
+        $this->assertSame(1, $rejectedIdle->closeCalls, 'Expired idle student must be rejected on WS handshake');
+        $this->assertCount(0, $rejectedIdle->sent);
+
+        // 2) Reject student onOpen when login_token does not match user_login_token (e.g. logged out / missing)
+        $redis->kv[WebSocketToken::studentTokenKey('missing-login')] = (string) json_encode([
+            'user_id'      => 202,
+            'attempt_id'   => 502,
+            'test_id'      => 5,
+            'auth_version' => 1,
+            'login_token'  => 'login-missing',
+        ]);
+        unset($redis->kv['user_login_token:202']);
+        $rejectedNoLogin = new FakeWsConnection('ws_token=missing-login');
+        $handler->onOpen($rejectedNoLogin);
+        $this->assertSame(1, $rejectedNoLogin->closeCalls, 'Student without active user_login_token must be rejected');
+
+        // 3) Active student connects cleanly; pong at 25m does NOT drop connection (active < 30m),
+        //    but once idle crosses 30m or ws_student_token is revoked, pruneStaleConnections closes socket cleanly
+        //    so client falls back to HTTP polling
+        $redis->kv[WebSocketToken::studentTokenKey('live-tok')] = (string) json_encode([
+            'user_id'      => 203,
+            'attempt_id'   => 503,
+            'test_id'      => 5,
+            'auth_version' => 1,
+            'login_token'  => 'login-live',
+        ]);
+        $redis->kv['user_login_token:203'] = 'login-live';
+        $redis->kv[StudentIdleSession::idleKey(203)] = (string) json_encode([
+            'login_token'    => 'login-live',
+            'last_active_at' => $now,
+            'expires_at'     => $now + 1800,
+            'revoked_at'     => null,
+        ]);
+
+        $liveConn = new FakeWsConnection('ws_token=live-tok');
+        $liveConn->onCloseCallback = static fn (FakeWsConnection $c) => $handler->onClose($c);
+        $handler->onOpen($liveConn);
+        $this->assertSame(0, $liveConn->closeCalls);
+        $this->assertSame('connected', $liveConn->sent[0]['event'] ?? null);
+
+        // Advance 25 minutes and send pong -> still within 30m TTL, must stay open
+        $now += 1500;
+        $handler->onMessage($liveConn, (string) json_encode(['event' => 'pong']));
+        $handler->pruneStaleConnections();
+        $this->assertSame(0, $liveConn->closeCalls, 'Student < 30m idle with pong must remain connected');
+
+        // Advance past 30m (even though student kept sending pong!) -> server closes socket
+        $now += 300; // total +1800s without active update
+        $handler->onMessage($liveConn, (string) json_encode(['event' => 'pong']));
+        $handler->pruneStaleConnections();
+        $this->assertSame(1, $liveConn->closeCalls, 'WS server must close idle >= 30m student socket even if pong was received');
+
+        // 4) session_expired Pub/Sub closes only matching login_token and preserves newer login_token
+        $redis->kv[WebSocketToken::studentTokenKey('new-tok')] = (string) json_encode([
+            'user_id'      => 204,
+            'attempt_id'   => 504,
+            'test_id'      => 5,
+            'auth_version' => 1,
+            'login_token'  => 'login-new',
+        ]);
+        $redis->kv['user_login_token:204'] = 'login-new';
+        $redis->kv[StudentIdleSession::idleKey(204)] = (string) json_encode([
+            'login_token'    => 'login-new',
+            'last_active_at' => $now,
+            'expires_at'     => $now + 1800,
+            'revoked_at'     => null,
+        ]);
+        $newConn = new FakeWsConnection('ws_token=new-tok');
+        $handler->onOpen($newConn);
+        $this->assertSame(0, $newConn->closeCalls);
+
+        $handler->broadcastEvent([
+            'event'       => 'session_expired',
+            'user_id'     => 204,
+            'login_token' => 'login-old',
+        ]);
+        $this->assertSame(0, $newConn->closeCalls, 'Stale session_expired event for old login_token must NOT close newer socket');
+
+        $handler->broadcastEvent([
+            'event'       => 'session_expired',
+            'user_id'     => 204,
+            'login_token' => 'login-new',
+        ]);
+        $this->assertSame(1, $newConn->closeCalls, 'Matching session_expired event must close socket cleanly');
     }
 }

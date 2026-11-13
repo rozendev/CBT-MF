@@ -179,14 +179,16 @@ final class UserAuthState
                 return;
             }
 
-            $tokenKey = "user_login_token:{$userId}";
-            $stored   = $redis->get($tokenKey);
-
-            if (is_string($stored) && $stored !== '' && hash_equals($stored, $sessionLoginToken)) {
-                $redis->del($tokenKey);
-                $redis->del(SessionTakeover::deviceKey($userId));
+            $owned = StudentIdleSession::clearIfOwned($redis, $userId, $sessionLoginToken);
+            if ($owned) {
                 $redis->zRem('active_sessions', $userId);
                 $redis->zRem('login_queue', $userId);
+                WebSocketToken::revokeAllForUser($userId, $redis, false);
+                $redis->publish('exam_events', (string) json_encode([
+                    'event'       => 'session_expired',
+                    'user_id'     => $userId,
+                    'login_token' => $sessionLoginToken,
+                ], JSON_UNESCAPED_UNICODE));
             }
         } catch (\Throwable $e) {
             log_message('warning', "UserAuthState::clearSessionTrackingIfOwned gagal untuk user #{$userId}: " . $e->getMessage());
@@ -217,6 +219,8 @@ final class UserAuthState
                 $redis->del("user_login_token:{$userId}");
                 $redis->del(SessionTakeover::deviceKey($userId));
             }
+            StudentIdleSession::forceRevokeInRedis($redis, $userId, time(), 'revoked');
+            WebSocketToken::revokeAllForUser($userId, $redis, false);
             $redis->zRem('active_sessions', $userId);
             $redis->zRem('login_queue', $userId);
 
