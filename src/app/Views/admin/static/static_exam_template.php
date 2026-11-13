@@ -693,8 +693,9 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             var data = {};
             try { data = await res.json(); } catch (e) {}
             updateCsrf(data);
-            if (res.status === 401 || res.status === 403) {
-                window.location.href = API_BASE + '/login';
+            if (res.status === 401 || res.status === 403 || data.action === 'logout') {
+                finishing = true;
+                window.location.href = window.__KIOSK_BUNDLE__ ? 'login.html' : (API_BASE + '/login');
                 throw new Error('session-expired');
             }
             if (!res.ok || data.status === 'error') {

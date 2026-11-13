@@ -1630,6 +1630,19 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                              .always((res) => {
                                  if (!res || res.status !== 'success') {
                                      const status = typeof res?.status === 'number' ? res.status : 400;
+                                     if (status === 401 || status === 403 || res?.action === 'logout') {
+                                         this.syncRetryStopped = true;
+                                         this.stopRealtime?.();
+                                         window.__antiCheat?.stop();
+                                         if (document.fullscreenElement) document.exitFullscreen().catch(function(){});
+                                         const msg = res?.responseJSON?.message || res?.message || 'Sesi Anda telah berakhir atau dihentikan.';
+                                         Swal.fire('Sesi Berakhir', msg, 'error').then(() => {
+                                             if (typeof logoutAndRedirect === 'function') logoutAndRedirect('<?= base_url('/login') ?>');
+                                             else window.location.href = '<?= base_url('/login') ?>';
+                                         });
+                                         resolve();
+                                         return;
+                                     }
                                      const retry = params.retryAttempt || 0;
                                      if (isRetryableStatus(status) && retry < MAX_RETRIES) {
                                          const delay = retryDelay('sync', retry + 1, res);

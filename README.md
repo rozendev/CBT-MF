@@ -119,7 +119,7 @@ sudo bash scripts/cbt.sh <grup> <perintah>
 | --- | --- |
 | `docker` | `up`, `down`, `restart`, `logs`, `status` |
 | `app` | `shell`, `php`, `composer` |
-| `db` | `shell`, `root`, `export`, `import`, `reset-password` |
+| `db` | `shell`, `root`, `export`, `import`, `reset-password`, `unban-admin` |
 | `redis` | `shell`, `flush` |
 | `bundle` | `build`, `status` |
 | `data` | `images`, `optimize`, `cache-clear`, `finalize`, `prune-kiosk` |

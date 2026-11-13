@@ -243,7 +243,10 @@ class ExamApiController extends BaseController
             (int) $userId,
             (int) $attempt->id,
             (int) $test->id,
-            \App\Libraries\SessionInvalidation::normalizeVersion($user->auth_version ?? session('auth_version') ?? 1)
+            \App\Libraries\SessionInvalidation::normalizeVersion($user->auth_version ?? session('auth_version') ?? 1),
+            null,
+            true,
+            session('role') === 'siswa' ? (is_string(session('login_token')) ? session('login_token') : null) : null
         );
 
         return $this->response->setJSON([

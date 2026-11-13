@@ -1084,6 +1084,20 @@
                         }).always((res) => {
                             if (!res || res.status !== 'success') {
                                 const status = typeof res?.status === 'number' ? res.status : 400;
+                                if (status === 401 || status === 403 || res?.action === 'logout') {
+                                    this.syncRetryStopped = true;
+                                    this.stopRealtime?.();
+                                    window.__antiCheat?.stop();
+                                    if (document.fullscreenElement) document.exitFullscreen().catch(function(){});
+                                    const loginUrl = window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login');
+                                    const msg = res?.responseJSON?.message || res?.message || 'Sesi Anda telah berakhir atau dihentikan.';
+                                    Swal.fire('Sesi Berakhir', msg, 'error').then(() => {
+                                        if (typeof logoutAndRedirect === 'function') logoutAndRedirect(loginUrl);
+                                        else window.location.href = loginUrl;
+                                    });
+                                    resolve();
+                                    return;
+                                }
                                 const retry = params.retryAttempt || 0;
                                 if (isRetryableStatus(status) && retry < MAX_RETRIES) {
                                     const delay = retryDelay('sync', retry + 1, res);
@@ -1167,12 +1181,15 @@
                                 // HTTP 200 TIDAK berarti tersimpan: server bisa menolak
                                 // dengan {status:'error'}. Menampilkan toast "tersimpan"
                                 // di sini membuat jawaban hilang tanpa disadari siswa.
-                                if (res && res.status === 'kicked') {
+                                if (res && (res.status === 'kicked' || res.action === 'logout')) {
                                      window.__antiCheat?.stop();
                                     this.isSaving = false;
+                                    this.stopRealtime?.();
                                     if (document.fullscreenElement) document.exitFullscreen().catch(function(){});
-                                    Swal.fire('Informasi', res.message, 'info').then(() => {
-                                        window.location.href = API + '/login';
+                                    const loginUrl = window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login');
+                                    Swal.fire('Informasi', res.message || 'Sesi Anda telah berakhir atau dihentikan.', 'info').then(() => {
+                                        if (typeof logoutAndRedirect === 'function') logoutAndRedirect(loginUrl);
+                                        else window.location.href = loginUrl;
                                     });
                                     resolve();
                                     return;
@@ -1196,9 +1213,13 @@
                                 if (err.status === 401 || err.status === 403) {
                                      window.__antiCheat?.stop();
                                     this.isSaving = false;
+                                    this.stopRealtime?.();
                                     if (document.fullscreenElement) document.exitFullscreen().catch(function(){});
-                                    Swal.fire('Sesi Berakhir', 'Sesi Anda telah habis atau dihentikan.', 'error').then(() => {
-                                        window.location.href = API + '/login';
+                                    const loginUrl = window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login');
+                                    const msg = (err.responseJSON && err.responseJSON.message) || 'Sesi Anda telah habis atau dihentikan.';
+                                    Swal.fire('Sesi Berakhir', msg, 'error').then(() => {
+                                        if (typeof logoutAndRedirect === 'function') logoutAndRedirect(loginUrl);
+                                        else window.location.href = loginUrl;
                                     });
                                     resolve();
                                 } else {

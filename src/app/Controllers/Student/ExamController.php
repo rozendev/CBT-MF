@@ -261,7 +261,10 @@ class ExamController extends BaseController
             (int) $userId,
             (int) $attempt->id,
             (int) $id,
-            \App\Libraries\SessionInvalidation::normalizeVersion(session('auth_version') ?? 1)
+            \App\Libraries\SessionInvalidation::normalizeVersion(session('auth_version') ?? 1),
+            null,
+            true,
+            session('role') === 'siswa' ? (is_string(session('login_token')) ? session('login_token') : null) : null
         );
 
         return view('student/exam/take', [

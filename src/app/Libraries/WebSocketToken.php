@@ -34,6 +34,11 @@ final class WebSocketToken
         return "attempt_ws_token:{$attemptId}";
     }
 
+    public static function userAttemptsKey(int|string $userId): string
+    {
+        return "user_ws_attempts:{$userId}";
+    }
+
     /**
      * Terbitkan token WebSocket siswa baru sambil mencabut token lama milik
      * attempt yang sama bila ada.
@@ -44,7 +49,8 @@ final class WebSocketToken
         int $testId,
         int $authVersion = 1,
         ?object $redis = null,
-        bool $resolveRedis = true
+        bool $resolveRedis = true,
+        ?string $loginToken = null
     ): string {
         $token  = bin2hex(random_bytes(16));
         $client = $redis ?? ($resolveRedis ? RedisClient::getInstance() : null);
@@ -60,15 +66,26 @@ final class WebSocketToken
                 $client->del(self::studentTokenKey($previous));
             }
 
-            $payload = json_encode([
+            $payloadArr = [
                 'user_id'      => $userId,
                 'attempt_id'   => $attemptId,
                 'test_id'      => $testId,
                 'auth_version' => SessionInvalidation::normalizeVersion($authVersion),
-            ], JSON_UNESCAPED_UNICODE);
+            ];
+            if (is_string($loginToken) && $loginToken !== '') {
+                $payloadArr['login_token'] = $loginToken;
+            }
+            $payload = json_encode($payloadArr, JSON_UNESCAPED_UNICODE);
 
             $client->setex(self::studentTokenKey($token), self::TTL_SECONDS, (string) $payload);
             $client->setex($attemptKey, self::TTL_SECONDS, $token);
+            if ($userId > 0 && $attemptId > 0 && method_exists($client, 'sAdd')) {
+                $attemptsKey = self::userAttemptsKey($userId);
+                $client->sAdd($attemptsKey, (string) $attemptId);
+                if (method_exists($client, 'expire')) {
+                    $client->expire($attemptsKey, self::TTL_SECONDS);
+                }
+            }
         } catch (\Throwable $e) {
             log_message('error', 'WebSocketToken::issueStudentToken gagal menulis ke Redis: ' . $e->getMessage());
         }
@@ -169,6 +186,41 @@ final class WebSocketToken
             if (self::revokeAttemptToken($attemptId, $client, false)) {
                 $count++;
             }
+        }
+
+        return $count;
+    }
+
+    /**
+     * Cabut seluruh token WebSocket siswa milik user tanpa query SQL melalui
+     * indeks set `user_ws_attempts:{userId}` di Redis.
+     */
+    public static function revokeAllForUser(
+        int $userId,
+        ?object $redis = null,
+        bool $resolveRedis = true
+    ): int {
+        if ($userId <= 0) {
+            return 0;
+        }
+
+        $client = $redis ?? ($resolveRedis ? RedisClient::getInstance() : null);
+        if ($client === null) {
+            return 0;
+        }
+
+        $count = 0;
+        try {
+            $attemptsKey = self::userAttemptsKey($userId);
+            if (method_exists($client, 'sMembers')) {
+                $attemptIds = $client->sMembers($attemptsKey);
+                if (is_array($attemptIds) && $attemptIds !== []) {
+                    $count = self::revokeUserAttemptTokens($userId, $attemptIds, $client, false);
+                }
+            }
+            $client->del($attemptsKey);
+        } catch (\Throwable $e) {
+            log_message('warning', "WebSocketToken::revokeAllForUser gagal untuk user #{$userId}: " . $e->getMessage());
         }
 
         return $count;
