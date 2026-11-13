@@ -48,9 +48,9 @@ class ExamApiController extends BaseController
         // Check for active attempt
         $attempt = $this->attemptModel->getActiveAttemptCached($testId, $userId);
 
-        // Attempt terkunci: jangan kirim soal. Bundle memakai reason ini untuk
+        // Attempt terkunci/paused: jangan kirim soal. Bundle memakai reason ini untuk
         // menampilkan layar "dikeluarkan" alih-alih halaman ujian.
-        if ($attempt && (int) $attempt->status === 2) {
+        if ($attempt && \App\Libraries\AttemptStatus::fromRaw($attempt->status)?->blocksResumption()) {
             return $this->response->setJSON([
                 'status'  => 'error',
                 'reason'  => 'ejected',
@@ -410,22 +410,8 @@ class ExamApiController extends BaseController
             return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized']);
         }
 
-        // Status 2 = attempt dikunci (pelanggaran atau tindakan pengawas).
-        // Sebelumnya hanya 3 dan 4 yang ditolak, sehingga siswa yang sudah
-        // dikunci -- termasuk lewat ban -- tetap bisa menyimpan jawaban.
-        if ((int) $attempt->status === 2) {
-            return $this->response->setJSON([
-                'status'  => 'kicked',
-                'reason'  => 'locked',
-                'message' => 'Ujian Anda dihentikan oleh pengawas.',
-            ]);
-        }
-
-        if ($attempt->status == 3) {
-            return $this->response->setJSON(['status' => 'kicked', 'message' => 'Ujian telah diselesaikan.']);
-        }
-        if ($attempt->status == 4) {
-            return $this->response->setJSON(['status' => 'kicked', 'message' => 'Ujian telah dikunci.']);
+        if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
+            return $blocked;
         }
 
         // Server-side time validation: reject saves after duration expires
@@ -450,21 +436,6 @@ class ExamApiController extends BaseController
                     return $this->response->setJSON([
                         'status' => 'error',
                         'message' => 'Halaman ujian statis sudah kadaluarsa. Hubungi pengawas.'
-                    ]);
-                }
-
-                // Validate within exam time window
-                $now = date('Y-m-d H:i:s');
-                if ($test->begin_time && $now < $test->begin_time) {
-                    return $this->response->setJSON([
-                        'status' => 'error',
-                        'message' => 'Ujian belum dimulai.'
-                    ]);
-                }
-                if ($test->end_time && $now > $test->end_time) {
-                    return $this->response->setJSON([
-                        'status' => 'error',
-                        'message' => 'Waktu ujian telah berakhir.'
                     ]);
                 }
             }
@@ -538,15 +509,8 @@ class ExamApiController extends BaseController
             return $this->response->setJSON(['status' => 'error', 'message' => 'Invalid attempt.']);
         }
 
-        // Status 2 = attempt dikunci (pelanggaran atau tindakan pengawas).
-        // Sebelumnya hanya 3 dan 4 yang ditolak, sehingga siswa yang sudah
-        // dikunci -- termasuk lewat ban -- tetap bisa menyimpan jawaban.
-        if ((int) $attempt->status === 2) {
-            return $this->response->setJSON([
-                'status'  => 'kicked',
-                'reason'  => 'locked',
-                'message' => 'Ujian Anda dihentikan oleh pengawas.',
-            ]);
+        if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
+            return $blocked;
         }
 
         if (!$this->passesKioskGate((int) $attemptId, (int) $userId, 'exam/auto-sync')) {
@@ -591,19 +555,15 @@ class ExamApiController extends BaseController
             ]);
         }
 
-        if ($attempt && (int) $attempt->status === 2) {
-            return $this->response->setJSON([
-                'status'  => 'kicked',
-                'reason'  => 'locked',
-                'message' => 'Ujian Anda dihentikan oleh pengawas.',
-            ]);
-        }
-
         if ($attempt) {
+            if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
+                return $blocked;
+            }
             $this->flushRedisAnswersToDb($attempt->id);
             $scorer = new \App\Libraries\ScoringEngine();
             $scorer->calculateAndSaveScore($attempt->id);
             $this->activityLog->log('finish_test', $userId, 'test', $testId, 'Menyelesaikan ujian (static)');
+            $this->attemptModel->clearCacheForAttempt((int) $attempt->id, (int) $attempt->test_id, (int) $userId);
         }
 
         return $this->response->setJSON([
@@ -631,15 +591,8 @@ class ExamApiController extends BaseController
             return $this->response->setJSON(['status' => 'error', 'message' => 'Invalid attempt.']);
         }
 
-        // Status 2 = attempt dikunci (pelanggaran atau tindakan pengawas).
-        // Sebelumnya hanya 3 dan 4 yang ditolak, sehingga siswa yang sudah
-        // dikunci -- termasuk lewat ban -- tetap bisa menyimpan jawaban.
-        if ((int) $attempt->status === 2) {
-            return $this->response->setJSON([
-                'status'  => 'kicked',
-                'reason'  => 'locked',
-                'message' => 'Ujian Anda dihentikan oleh pengawas.',
-            ]);
+        if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
+            return $blocked;
         }
 
         $this->flushRedisAnswersToDb($attemptId);
@@ -647,6 +600,34 @@ class ExamApiController extends BaseController
         $score = $scorer->calculateScorePreview($attemptId);
 
         return $this->response->setJSON(['status' => 'success', 'score' => $score]);
+    }
+
+    private function nonWorkableAttemptResponse(object $attempt): ?\CodeIgniter\HTTP\ResponseInterface
+    {
+        $status = \App\Libraries\AttemptStatus::fromRaw($attempt->status);
+        if ($status !== null && $status->canAcceptWork()) {
+            return null;
+        }
+
+        if ($status === \App\Libraries\AttemptStatus::PAUSED) {
+            return $this->response->setJSON([
+                'status'  => 'kicked',
+                'reason'  => 'locked',
+                'message' => 'Ujian Anda dihentikan oleh pengawas.',
+            ]);
+        }
+
+        if ($status === \App\Libraries\AttemptStatus::COMPLETED) {
+            return $this->response->setJSON([
+                'status'  => 'kicked',
+                'message' => 'Ujian telah diselesaikan.',
+            ]);
+        }
+
+        return $this->response->setJSON([
+            'status'  => 'kicked',
+            'message' => 'Ujian telah dikunci.',
+        ]);
     }
 
     /**

@@ -104,49 +104,13 @@ class SuspendController extends BaseController
         return redirect()->to('/admin/suspend')->with('success', "User {$user->username} telah di-BAN.");
     }
 
-    private function _doRelease($userId)
+    private function _doRelease($userId): bool
     {
-        $now = date('Y-m-d H:i:s');
-        $this->userModel->update($userId, ['is_active' => 1, 'unbanned_at' => $now]);
-        \App\Libraries\UserAuthState::invalidateCache((int) $userId);
-
-        $db = \Config\Database::connect();
-        $attempts = $db->table('test_attempts')
-            ->select('id, test_id, user_id')
-            ->where('user_id', $userId)
-            ->groupStart()
-                ->where('status', 2)
-                ->orWhere('cheat_strikes >', 0)
-            ->groupEnd()
-            ->get()
-            ->getResult();
-
-        $this->attemptModel->clearCacheWhereIn('user_id', $userId);
-
-        $db->table('test_attempts')
-           ->where('user_id', $userId)
-           ->where('status', 2)
-           ->update(['status' => 1, 'cheat_strikes' => 0, 'updated_at' => $now]);
-
-        $db->table('test_attempts')
-           ->where('user_id', $userId)
-           ->where('cheat_strikes >', 0)
-           ->update(['cheat_strikes' => 0, 'updated_at' => $now]);
-
-        foreach ($attempts as $attempt) {
-            $this->attemptModel->clearCacheForAttempt((int) $attempt->id, (int) $attempt->test_id, (int) $attempt->user_id);
-        }
-
-        try {
-            $redis = \App\Libraries\RedisClient::getInstance();
-            if ($redis) {
-                $redis->del("user_login_token:{$userId}");
-                $redis->del(SessionTakeover::deviceKey($userId));
-                $redis->del("ban_signal:{$userId}");
-            }
-        } catch (\Exception $e) {
-            log_message('error', 'Redis error on release: ' . $e->getMessage());
-        }
+        return \App\Libraries\AttemptTransition::releaseSuspendedUser(
+            \Config\Database::connect(),
+            $this->attemptModel,
+            (int) $userId
+        );
     }
 
     public function release($userId)
@@ -156,58 +120,21 @@ class SuspendController extends BaseController
             return redirect()->to('/admin/suspend')->with('error', 'User tidak ditemukan.');
         }
 
-        $this->_doRelease($userId);
+        if (!$this->_doRelease($userId)) {
+            return redirect()->to('/admin/suspend')->with('error', "Gagal me-release user {$user->username}.");
+        }
 
         return redirect()->to('/admin/suspend')->with('success', "User {$user->username} telah di-RELEASE.");
     }
 
-    private function _doResetStrikes($userId)
+    private function _doResetStrikes($userId): bool
     {
-        $now = date('Y-m-d H:i:s');
-        $user = $this->userModel->find($userId);
-        $this->userModel->update($userId, ['unbanned_at' => $now]);
-        \App\Libraries\UserAuthState::invalidateCache((int) $userId);
-
-        $db = \Config\Database::connect();
-        $attempts = $db->table('test_attempts')
-            ->select('id, test_id, user_id')
-            ->where('user_id', $userId)
-            ->groupStart()
-                ->where('status', 2)
-                ->orWhere('cheat_strikes >', 0)
-            ->groupEnd()
-            ->get()
-            ->getResult();
-
-        $this->attemptModel->clearCacheWhereIn('user_id', $userId);
-
-        if ($user && (int) $user->is_active === 1) {
-            $db->table('test_attempts')
-               ->where('user_id', $userId)
-               ->where('status', 2)
-               ->update(['status' => 1, 'cheat_strikes' => 0, 'updated_at' => $now]);
-        }
-
-        $db->table('test_attempts')
-           ->where('user_id', $userId)
-           ->where('cheat_strikes >', 0)
-           ->update(['cheat_strikes' => 0, 'updated_at' => $now]);
-
-        foreach ($attempts as $attempt) {
-            $this->attemptModel->clearCacheForAttempt((int) $attempt->id, (int) $attempt->test_id, (int) $attempt->user_id);
-        }
-
-        try {
-            (new \App\Models\ActivityLogModel())->log(
-                'reset_strikes',
-                (int) session('user_id'),
-                'user',
-                (int) $userId,
-                "Mereset strike pelanggaran user #{$userId}"
-            );
-        } catch (\Throwable $e) {
-            log_message('error', 'Audit error on resetStrikes: ' . $e->getMessage());
-        }
+        return \App\Libraries\AttemptTransition::resetStrikesForUser(
+            \Config\Database::connect(),
+            $this->attemptModel,
+            (int) $userId,
+            (int) session('user_id')
+        );
     }
 
     public function resetStrikes($userId)
@@ -423,49 +350,16 @@ class SuspendController extends BaseController
      */
     public function resetAttemptStrikes($attemptId)
     {
-        $db = \Config\Database::connect();
-        $attempt = $db->table('test_attempts')->where('id', $attemptId)->get()->getRow();
-        if (!$attempt) {
-            return $this->response->setJSON(['status' => 'error', 'message' => 'Sesi ujian tidak ditemukan.']);
-        }
+        $result = \App\Libraries\AttemptTransition::resetStrikesForAttempt(
+            \Config\Database::connect(),
+            $this->attemptModel,
+            (int) $attemptId,
+            (int) session('user_id')
+        );
 
-        $now = date('Y-m-d H:i:s');
-        $user = $this->userModel->find($attempt->user_id);
-
-        $this->attemptModel->clearCacheWhereIn('id', $attemptId);
-
-        $update = [
-            'cheat_strikes' => 0,
-            'updated_at'    => $now,
-        ];
-        if ((int) $attempt->status === 2 && (!$user || (int) $user->is_active === 1)) {
-            $update['status'] = 1;
-        }
-
-        $ok = $db->table('test_attempts')->where('id', $attemptId)->update($update);
-        if (!$ok) {
-            return $this->response->setJSON(['status' => 'error', 'message' => 'Gagal mereset strike ujian.']);
-        }
-
-        if ($user) {
-            $this->userModel->update($attempt->user_id, ['unbanned_at' => $now]);
-            \App\Libraries\UserAuthState::invalidateCache((int) $attempt->user_id);
-        }
-
-        $this->attemptModel->clearCacheForAttempt((int) $attempt->id, (int) $attempt->test_id, (int) $attempt->user_id);
-
-        try {
-            (new \App\Models\ActivityLogModel())->log(
-                'reset_strikes',
-                (int) session('user_id'),
-                'test_attempt',
-                (int) $attemptId,
-                "Mereset strike pelanggaran attempt #{$attemptId} (user #{$attempt->user_id})"
-            );
-        } catch (\Throwable $e) {
-            log_message('error', 'Audit error on resetAttemptStrikes: ' . $e->getMessage());
-        }
-
-        return $this->response->setJSON(['status' => 'success', 'message' => 'Strike ujian berhasil di-reset.']);
+        return $this->response->setJSON([
+            'status'  => $result['ok'] ? 'success' : 'error',
+            'message' => $result['message'],
+        ]);
     }
 }

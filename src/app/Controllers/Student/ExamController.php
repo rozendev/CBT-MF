@@ -144,6 +144,11 @@ class ExamController extends BaseController
             return redirect()->to('/student/dashboard')->with('error', 'Ujian telah selesai atau belum dimulai.');
         }
 
+        $attemptStatus = \App\Libraries\AttemptStatus::fromRaw($attempt->status);
+        if (!$attemptStatus || !$attemptStatus->canAcceptWork()) {
+            return redirect()->to('/student/dashboard')->with('error', 'Sesi ujian Anda sedang dikunci atau dijeda oleh pengawas.');
+        }
+
         $test = $this->testModel->findCached($id);
 
         $gate = \App\Libraries\KioskPresence::check($test, $attempt, (int) $userId);
@@ -301,19 +306,8 @@ class ExamController extends BaseController
             ]);
         }
 
-        // Check if student was kicked/banned/finished
-        if ((int) $attempt->status === 2) {
-            return $this->response->setJSON([
-                'status'  => 'kicked',
-                'reason'  => 'locked',
-                'message' => 'Ujian Anda dihentikan oleh pengawas.',
-            ]);
-        }
-        if ($attempt->status == 3) {
-            return $this->response->setJSON(['status' => 'kicked', 'message' => 'Ujian Anda telah diselesaikan (waktu habis/dikumpulkan).']);
-        }
-        if ($attempt->status == 4) {
-            return $this->response->setJSON(['status' => 'kicked', 'message' => 'Ujian Anda telah dikunci karena melanggar aturan.']);
+        if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
+            return $blocked;
         }
 
         // Server-side time validation: reject saves after duration expires
@@ -391,6 +385,10 @@ class ExamController extends BaseController
         $userId = session('user_id');
         $attempt = $this->attemptModel->getActiveAttemptCached($id, $userId);
         
+        if ($attempt && !\App\Libraries\AttemptStatus::fromRaw($attempt->status)?->canAcceptWork()) {
+            return redirect()->to('/student/dashboard')->with('error', 'Sesi ujian sedang dikunci dan tidak dapat dikumpulkan.');
+        }
+
         if ($attempt && !$this->passesKioskGate((int) $id, $attempt, (int) $userId, 'student/exam/finish')) {
             return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
         }
@@ -467,6 +465,9 @@ class ExamController extends BaseController
         if (!$attempt || (string)$attempt->user_id !== (string)$userId) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Invalid attempt.']);
         }
+        if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
+            return $blocked;
+        }
 
         if (!$this->passesKioskGate((int) $attempt->test_id, $attempt, (int) $userId, 'student/exam/auto-sync')) {
             return $this->response->setStatusCode(403)->setJSON([
@@ -498,6 +499,9 @@ class ExamController extends BaseController
         if (!$attempt || (string)$attempt->user_id !== (string)$userId) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Invalid attempt.']);
         }
+        if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
+            return $blocked;
+        }
 
         // Flush redis cache first
         $this->flushRedisAnswersToDb($attemptId);
@@ -509,6 +513,34 @@ class ExamController extends BaseController
         return $this->response->setJSON([
             'status' => 'success',
             'score' => $score
+        ]);
+    }
+
+    private function nonWorkableAttemptResponse(object $attempt): ?\CodeIgniter\HTTP\ResponseInterface
+    {
+        $status = \App\Libraries\AttemptStatus::fromRaw($attempt->status);
+        if ($status !== null && $status->canAcceptWork()) {
+            return null;
+        }
+
+        if ($status === \App\Libraries\AttemptStatus::PAUSED) {
+            return $this->response->setJSON([
+                'status'  => 'kicked',
+                'reason'  => 'locked',
+                'message' => 'Ujian Anda dihentikan oleh pengawas.',
+            ]);
+        }
+
+        if ($status === \App\Libraries\AttemptStatus::COMPLETED) {
+            return $this->response->setJSON([
+                'status'  => 'kicked',
+                'message' => 'Ujian Anda telah diselesaikan (waktu habis/dikumpulkan).',
+            ]);
+        }
+
+        return $this->response->setJSON([
+            'status'  => 'kicked',
+            'message' => 'Ujian Anda telah dikunci karena melanggar aturan.',
         ]);
     }
 

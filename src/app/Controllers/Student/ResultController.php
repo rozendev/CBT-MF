@@ -44,18 +44,24 @@ class ResultController extends BaseController
             return redirect()->to('/student/dashboard')->with('error', 'Anda belum mengerjakan ujian ini.');
         }
 
-        if ($attempt->status != 3) {
+        $attemptStatus = \App\Libraries\AttemptStatus::fromRaw($attempt->status);
+        if ($attemptStatus !== \App\Libraries\AttemptStatus::COMPLETED) {
+            if ($attemptStatus && $attemptStatus->blocksResumption()) {
+                return redirect()->to('/student/dashboard')->with('error', 'Ujian ini sedang dikunci oleh pengawas.');
+            }
             return redirect()->to('/student/exam/take/' . $testId)->with('info', 'Ujian ini belum selesai.');
         }
 
-        $globals = $this->visibilityGlobals();
-        $showScore = ExamVisibility::resolve($test->show_score_after_exam, $globals['show_score']);
-        $showCorrect = ExamVisibility::resolve($test->show_correct_answers, $globals['show_correct']);
-        $allowReview = ExamVisibility::resolve($test->allow_review, $globals['allow_review']);
+        $globals     = $this->visibilityGlobals();
+        $visibility  = ExamVisibility::resolveTest($test, $globals);
+        $showScore   = $visibility['show_score'];
+        $showCorrect = $visibility['show_correct'];
+        $allowReview = $visibility['allow_review'];
 
-        $totalQuestions = 0;
-        $correctCount = 0;
-        $wrongCount = 0;
+        $totalQuestions  = 0;
+        $correctCount    = 0;
+        $wrongCount      = 0;
+        $pendingCount    = 0;
         $unansweredCount = 0;
 
         if ($showScore) {
@@ -63,52 +69,24 @@ class ResultController extends BaseController
             $logs = $db->table('test_logs')
                         ->where('test_attempt_id', $attempt->id)
                         ->get()->getResult();
-            $totalQuestions = count($logs);
-
-            foreach ($logs as $log) {
-                if ($log->question_type == 3) {
-                    if (empty(trim($log->answer_text ?? ''))) {
-                        $unansweredCount++;
-                    } elseif ($log->score > 0) {
-                        $correctCount++;
-                    } else {
-                        $wrongCount++;
-                    }
-                } elseif ($log->question_type == 4 || $log->question_type == 5) {
-                    // Menjodohkan & Benar/Salah menyimpan pilihan sebagai JSON
-                    // {kiri: kanan} di test_logs.answer_text, bukan lewat
-                    // is_selected -- menghitungnya dari test_log_answers selalu
-                    // membuahkan nol dan soal terjawab pun masuk hitungan kosong.
-                    $picked = json_decode((string) ($log->answer_text ?? ''), true);
-                    $answered = 0;
-                    if (is_array($picked)) {
-                        foreach ($picked as $right) {
-                            if (trim((string) $right) !== '') {
-                                $answered++;
-                            }
-                        }
-                    }
-                    if ($answered == 0) {
-                        $unansweredCount++;
-                    } elseif ($log->score > 0) {
-                        $correctCount++;
-                    } else {
-                        $wrongCount++;
-                    }
-                } else {
-                    $answered = $db->table('test_log_answers')
-                                    ->where('test_log_id', $log->id)
-                                    ->where('is_selected', 1)
-                                    ->countAllResults();
-                    if ($answered == 0) {
-                        $unansweredCount++;
-                    } elseif ($log->score > 0) {
-                        $correctCount++;
-                    } else {
-                        $wrongCount++;
-                    }
+            $answersByLogId = [];
+            $logIds = array_map(static fn (object $row): int => (int) $row->id, $logs);
+            if (!empty($logIds)) {
+                $rawAnswers = $db->table('test_log_answers')
+                    ->select('test_log_id, is_selected')
+                    ->whereIn('test_log_id', $logIds)
+                    ->get()->getResult();
+                foreach ($rawAnswers as $ansRow) {
+                    $answersByLogId[$ansRow->test_log_id][] = $ansRow;
                 }
             }
+
+            $summary         = \App\Libraries\QuestionScoreState::summarize($logs, $answersByLogId);
+            $totalQuestions  = $summary['total'];
+            $correctCount    = $summary['correct'];
+            $wrongCount      = $summary['wrong'];
+            $pendingCount    = $summary['pending'];
+            $unansweredCount = $summary['unanswered'];
         }
 
         $passingScore = $test->passing_score ?: 0;
@@ -124,6 +102,7 @@ class ResultController extends BaseController
             'totalQuestions'  => $totalQuestions,
             'correctCount'    => $correctCount,
             'wrongCount'      => $wrongCount,
+            'pendingCount'    => $pendingCount,
             'unansweredCount' => $unansweredCount,
             'passingScore'    => $passingScore,
             'isPassed'        => $isPassed,
@@ -139,18 +118,19 @@ class ResultController extends BaseController
             return redirect()->to('/student/dashboard')->with('error', 'Ujian tidak ditemukan.');
         }
 
-        $globals = $this->visibilityGlobals();
-        $allowReview = ExamVisibility::resolve($test->allow_review, $globals['allow_review']);
+        $globals     = $this->visibilityGlobals();
+        $visibility  = ExamVisibility::resolveTest($test, $globals);
+        $allowReview = $visibility['allow_review'];
         if (!$allowReview) {
             return redirect()->to('/student/results/view/' . $testId)->with('error', 'Review tidak diizinkan untuk ujian ini.');
         }
 
-        $showScore = ExamVisibility::resolve($test->show_score_after_exam, $globals['show_score']);
-        $showCorrect = ExamVisibility::resolve($test->show_correct_answers, $globals['show_correct']);
+        $showScore   = $visibility['show_score'];
+        $showCorrect = $visibility['show_correct'];
 
         $attempt = $this->attemptModel->where('test_id', $testId)
                                       ->where('user_id', $userId)
-                                      ->where('status', 3)
+                                      ->where('status', \App\Libraries\AttemptStatus::COMPLETED->value)
                                       ->orderBy('id', 'DESC')
                                       ->first();
 

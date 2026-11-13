@@ -167,6 +167,47 @@ namespace {
         } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
     }
     $db->resetTransStatus();
+    require_once $source.'/app/Libraries/ProctorAction.php';
+    $redis->kv = []; $redis->events = [];
+    $db->table('users')->where('id',$uid)->update(['is_active'=>1]);
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>1,'cheat_strikes'=>0]);
+    $proctor = new App\Libraries\ProctorAction();
+    $failedLock = $proctor->lockAccount($uid, 1);
+    $afterFailedLock = array_map('intval', $db->query('SELECT u.is_active,ta.status FROM users u JOIN test_attempts ta ON ta.user_id=u.id WHERE ta.id=?',[$aid])->getRowArray());
+    try {
+        $expect($failedLock['ok']??null,false,'ProctorAction::lockAccount reports false on SQL failure');
+        $expect($afterFailedLock,['is_active'=>1,'status'=>1],'ProctorAction::lockAccount rollback keeps account & attempt active');
+        $expect($redis->events,[],'ProctorAction::lockAccount rollback emits no ghost ban');
+        $expect($redis->kv['user_login_token:'.$uid]??null,null,'ProctorAction::lockAccount rollback writes no BANNED sentinel');
+        echo "PASS ProctorAction::lockAccount SQL failure publishes no ghost ban\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    $db->query('ALTER TABLE users ADD COLUMN auth_version INT NOT NULL DEFAULT 1, ADD COLUMN cred_version INT NOT NULL DEFAULT 1, ADD COLUMN cred_grace_until DATETIME NULL');
+    $db->resetTransStatus(); $redis->kv = []; $redis->events = [];
+    $committedLock = $proctor->lockAccount($uid, 1);
+    $afterCommittedLock = array_map('intval', $db->query('SELECT u.is_active,ta.status FROM users u JOIN test_attempts ta ON ta.user_id=u.id WHERE ta.id=?',[$aid])->getRowArray());
+    try {
+        $expect($committedLock['ok']??null,true,'ProctorAction::lockAccount succeeds when transaction commits');
+        $expect($afterCommittedLock,['is_active'=>0,'status'=>2],'ProctorAction::lockAccount persists inactive account and status=2');
+        $expect($redis->events[0]['event']??null,'ban','ProctorAction::lockAccount publishes ban after commit');
+        $expect($redis->kv['ban_signal:'.$uid]??null,'1','ProctorAction::lockAccount writes ban_signal after commit');
+        echo "PASS ProctorAction::lockAccount commits ban and realtime notifications\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // auto_submit_on_cheat must never finalize an already-locked status=2 attempt (2 -> 3)
+    $db->table('users')->where('id',$uid)->update(['is_active'=>1]);
+    $db->table('tests')->where('id',$tid)->update(['auto_submit_on_cheat'=>1]);
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'score'=>null,'cheat_strikes'=>1]);
+    $redis->kv = []; $redis->events = [];
+    $lockedAutoSubmit = (new App\Libraries\ExamService())->handleCheat($aid, $uid, 'tab_switch');
+    $afterLockedAutoSubmit = $db->query('SELECT status FROM test_attempts WHERE id=?',[$aid])->getRowArray();
+    try {
+        $expect($lockedAutoSubmit['action']??null,'kick','auto_submit_on_cheat rejects locked status=2 attempt');
+        $expect((int)($afterLockedAutoSubmit['status']??0),2,'locked status=2 attempt remains status=2');
+        echo "PASS auto_submit_on_cheat rejects already-locked status=2 attempt\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+    $db->table('tests')->where('id',$tid)->update(['auto_submit_on_cheat'=>0]);
+
     $db->table('users')->where('id',$uid)->update(['is_active'=>0]);
     $auth = new App\Controllers\Auth\AuthController();
     $auth->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'fixture-only-not-a-real-password']),new CodeIgniter\HTTP\Response(new Config\App()),service('logger'));
@@ -205,15 +246,19 @@ namespace {
         echo "PASS SuspendController::resetAttemptStrikes clears attempt strikes via AJAX\n";
     } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
 
-    // Verify FinalizeExams auto-submits expired status=2 attempt
+    // Verify FinalizeExams auto-submits expired status=2 attempt and skips soft-deleted tests
     require_once $source.'/app/Commands/FinalizeExams.php';
     $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'score'=>null,'started_at'=>date('Y-m-d H:i:s',time()-7200)]);
+    $db->table('tests')->insert(['id'=>900002,'name'=>'Deleted Test','user_id'=>$uid,'duration_minutes'=>60,'begin_time'=>date('Y-m-d H:i:s'),'is_enabled'=>1,'deleted_at'=>date('Y-m-d H:i:s')]);
+    $db->table('test_attempts')->insert(['id'=>900002,'test_id'=>900002,'user_id'=>$uid,'status'=>1,'cheat_strikes'=>0,'started_at'=>date('Y-m-d H:i:s',time()-7200)]);
     $finalizeCmd = new App\Commands\FinalizeExams(service('logger'), service('commands'));
     $finalizeCmd->run(['grace-seconds'=>120]);
     $afterFinalize = $db->query('SELECT status FROM test_attempts WHERE id=?',[$aid])->getRowArray();
+    $afterDeletedTestFinalize = $db->query('SELECT status FROM test_attempts WHERE id=?',[900002])->getRowArray();
     try {
         $expect((int)($afterFinalize['status']??0),3,'FinalizeExams finalizes expired status=2 attempt');
-        echo "PASS FinalizeExams finalizes expired status=2 attempt\n";
+        $expect((int)($afterDeletedTestFinalize['status']??0),1,'FinalizeExams skips attempts for soft-deleted tests');
+        echo "PASS FinalizeExams finalizes expired status=2 and skips soft-deleted tests\n";
     } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
 
     // Verify TestController::resetAttempts purges test_log_answers, test_logs, and test_attempts while keeping the test

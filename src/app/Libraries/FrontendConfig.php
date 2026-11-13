@@ -46,13 +46,23 @@ class FrontendConfig
             'ws_reconnect_cap_ms'   => 30000,
             'grace_seconds'         => 60,
 
-            'status' => [
-                'banned'   => 2,
-                'finished' => 3,
-            ],
+            'status' => self::statusCodes(),
         ];
 
         return self::$cache;
+    }
+
+    /**
+     * Pure status codes exposed to frontend JS (`CBT_CONFIG.status`).
+     *
+     * @return array{banned: int, finished: int}
+     */
+    public static function statusCodes(): array
+    {
+        return [
+            'banned'   => AttemptStatus::PAUSED->value,
+            'finished' => AttemptStatus::COMPLETED->value,
+        ];
     }
 
     public static function value(string $key, $default = null)
