@@ -221,6 +221,7 @@ reg db      root        do_db_root          0 "Buka MariaDB sebagai root"
 reg db      export      do_db_export        0 "Ekspor database ke berkas .sql"
 reg db      import      do_db_import        1 "Impor berkas .sql (menimpa data)"
 reg db      reset-password do_db_reset_pw   0 "Setel ulang password admin"
+reg db      unban-admin do_db_unban_admin   0 "Buka ban atau kunci akun admin"
 
 reg redis   shell       do_redis_shell      0 "Buka redis-cli"
 reg redis   flush       do_redis_flush      1 "Hapus seluruh isi Redis"
@@ -714,6 +715,64 @@ do_db_reset_pw() {
     # merusak kuerinya.
     printf "SET @u := %s; SET @h := %s;\nUPDATE users SET password = @h WHERE username = @u AND role = 'admin';\nSELECT ROW_COUNT() AS diubah;\n" \
         "$(sql_quote "$user")" "$(sql_quote "$hash")" | db_exec
+}
+
+do_db_unban_admin() {
+    local c db target=""
+    case "${1:-}" in
+        -h|--help)
+            printf 'Pemakaian: sudo ./scripts/cbt.sh db unban-admin [username | --user <username> | --all | --list]\n'
+            return 0
+            ;;
+    esac
+
+    c=$(php_container); db=$(db_container)
+    require_container "$c"
+    require_container "$db"
+
+    if [ $# -gt 0 ]; then
+        case "$1" in
+            --list|--all)
+                [ $# -eq 1 ] || die "Pemakaian: ./scripts/cbt.sh db unban-admin $1"
+                docker exec --user 33:33 "$c" php spark auth:unban-admin "$1"
+                return
+                ;;
+            --user)
+                target="${2:-}"
+                [ $# -eq 2 ] && [ -n "$target" ] || die "Pemakaian: ./scripts/cbt.sh db unban-admin --user <username>"
+                case "$target" in -*) die "Username tidak boleh diawali '-'." ;; esac
+                docker exec --user 33:33 "$c" php spark auth:unban-admin --user "$target"
+                return
+                ;;
+            -*)
+                die "Opsi tidak dikenal: $1
+Pilihan yang didukung: --user <username>, --all, --list"
+                ;;
+            *)
+                [ $# -eq 1 ] || die "Pemakaian: ./scripts/cbt.sh db unban-admin [username | --user <username> | --all | --list]"
+                docker exec --user 33:33 "$c" php spark auth:unban-admin --user "$1"
+                return
+                ;;
+        esac
+    fi
+
+    docker exec --user 33:33 "$c" php spark auth:unban-admin --list
+    printf '\n'
+    if ! read -r -p "Username admin [admin] (ketik --all untuk semua, q untuk batal): " target; then
+        [ -n "$target" ] || { printf '\n'; info "Dibatalkan."; return 0; }
+    fi
+    target=$(printf '%s' "$target" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    if [ "$target" = "q" ] || [ "$target" = "Q" ]; then
+        info "Dibatalkan."
+        return 0
+    fi
+    target=${target:-admin}
+    if [ "$target" = "--all" ]; then
+        docker exec --user 33:33 "$c" php spark auth:unban-admin --all
+    else
+        case "$target" in -*) die "Username tidak boleh diawali '-'." ;; esac
+        docker exec --user 33:33 "$c" php spark auth:unban-admin --user "$target"
+    fi
 }
 
 # 4. Redis Operations
