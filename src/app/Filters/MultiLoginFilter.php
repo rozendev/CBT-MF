@@ -3,7 +3,9 @@
 namespace App\Filters;
 
 use App\Libraries\MultiLoginPolicy;
-use App\Libraries\SessionTakeover;
+use App\Libraries\RedisClient;
+use App\Libraries\StudentIdleSession;
+use App\Libraries\WebSocketToken;
 use CodeIgniter\Filters\FilterInterface;
 use CodeIgniter\HTTP\RequestInterface;
 use CodeIgniter\HTTP\ResponseInterface;
@@ -18,9 +20,9 @@ class MultiLoginFilter implements FilterInterface
             return;
         }
 
-        // Allow Admin and Guru to have multiple active sessions and bypass maintenance
+        // Admin dan Guru bebas multi-login dan tidak dikenai batas idle 30 menit siswa
         $role = $session->get('role');
-        if (in_array($role, ['admin', 'guru'])) {
+        if (in_array($role, ['admin', 'guru'], true)) {
             return;
         }
 
@@ -34,56 +36,140 @@ class MultiLoginFilter implements FilterInterface
             // DB unreachable, don't block
         }
 
-        // Setelan dibaca lewat penyelesai bersama, BUKAN dengan membuka
-        // kunci cache milik SettingModel sendiri. Membacanya langsung berarti
-        // menebak bentuk nilai yang disimpan pihak lain, dan tebakan itu
-        // (`=== '0'`) meleset persis ketika barisnya bertipe boolean —
-        // sakelar admin mati, filter tetap menegakkan.
-        if (!MultiLoginPolicy::isEnabled()) {
-            return;
+        $multiLoginEnabled = MultiLoginPolicy::isEnabled();
+        $userId            = (int) $session->get('user_id');
+        $currentToken      = $session->get('login_token');
+        $path              = ltrim($request->getPath(), '/');
+        $now               = time();
+        $rawLastActive     = $session->get('last_active_at');
+        $sessionLastActive = is_numeric($rawLastActive) ? (int) $rawLastActive : null;
+        $isPassive         = StudentIdleSession::isPassivePath($path);
+
+        if (!is_string($currentToken) || $currentToken === '') {
+            return $this->enforceLocalSessionIdle($request, $session, $sessionLastActive, $now, $isPassive);
         }
 
-        $userId = $session->get('user_id');
-        $currentToken = $session->get('login_token');
-
-        if (!$currentToken) {
-            return; // Legacy session or not fully logged in yet
-        }
-
-        // Use Redis to track active login tokens per user
+        $redis    = null;
+        $decision = null;
         try {
-            $redis = \App\Libraries\RedisClient::getInstance();
-            if ($redis) {
-                $key = "user_login_token:{$userId}";
-                $storedToken = $redis->get($key);
-
-                if ($storedToken && $storedToken !== $currentToken) {
-                    $session->destroy();
-                    
-                    $message = 'Akun ini telah digunakan untuk login di perangkat atau browser lain. Sesi Anda diakhiri demi keamanan.';
-                    if ($storedToken === 'BANNED') {
-                        $message = 'Akun Anda telah ditangguhkan/diblokir oleh Admin. Hubungi pengawas ujian.';
-                    }
-                    
-                    return redirect()->to('/login')->with('error', $message);
-                }
-                
-                // Perpanjang umur sesi yang masih dipakai. Penanda perangkat
-                // ikut diperpanjang supaya umurnya tidak pernah menyimpang dari
-                // tokennya: pendamping yang mati lebih dulu akan mengunci siswa
-                // dari sesinya sendiri persis seperti sebelum fitur ini ada,
-                // justru di ujian panjang yang paling membutuhkannya.
-                $redis->expire($key, SessionTakeover::TTL_SECONDS);
-                $redis->expire(SessionTakeover::deviceKey($userId), SessionTakeover::TTL_SECONDS);
+            $redis = RedisClient::getInstance();
+            if ($redis !== null) {
+                $clientIdemKey = $request->getHeaderLine('X-Idempotency-Key');
+                $decision      = StudentIdleSession::evaluateAndApply(
+                    $redis,
+                    $userId,
+                    $currentToken,
+                    $path,
+                    $now,
+                    $clientIdemKey !== '' ? $clientIdemKey : null,
+                    $sessionLastActive
+                );
             }
-        } catch (\Exception $e) {
-            // If Redis fails, log and continue (don't block user)
+        } catch (\Throwable $e) {
+            // Redis gagal: fallback non-destruktif ke timestamp sesi lokal
             log_message('error', 'MultiLoginFilter Redis error: ' . $e->getMessage());
+            $decision = null;
         }
+
+        if ($redis === null || !is_array($decision)) {
+            return $this->enforceLocalSessionIdle($request, $session, $sessionLastActive, $now, $isPassive);
+        }
+
+        $status = $decision['status'] ?? '';
+        $reason = (string) ($decision['reason'] ?? '');
+
+        if ($status === StudentIdleSession::STATUS_SUPERSEDED) {
+            if ($reason === 'banned') {
+                $session->destroy();
+                return StudentIdleSession::buildDenyResponse(
+                    $request,
+                    'Akun Anda telah ditangguhkan/diblokir oleh Admin. Hubungi pengawas ujian.',
+                    'banned'
+                );
+            }
+
+            if ($multiLoginEnabled) {
+                $session->destroy();
+                return StudentIdleSession::buildDenyResponse(
+                    $request,
+                    'Akun ini telah digunakan untuk login di perangkat atau browser lain. Sesi Anda diakhiri demi keamanan.',
+                    'superseded'
+                );
+            }
+
+            // Saat multi-login dimatikan admin, sesi lama tetap diizinkan berdampingan
+            // namun tetap dikenai batas idle 30 menit miliknya sendiri tanpa mengganggu
+            // kunci Redis milik login terbaru.
+            return $this->enforceLocalSessionIdle($request, $session, $sessionLastActive, $now, $isPassive);
+        }
+
+        if ($status === StudentIdleSession::STATUS_EXPIRED_FIRST) {
+            try {
+                WebSocketToken::revokeAllForUser($userId, $redis, false);
+                $redis->zRem('active_sessions', (string) $userId);
+                $redis->publish('exam_events', (string) json_encode([
+                    'event'       => 'session_expired',
+                    'user_id'     => $userId,
+                    'login_token' => $currentToken,
+                    'reason'      => 'idle_timeout',
+                ], JSON_UNESCAPED_UNICODE));
+            } catch (\Throwable $cleanupEx) {
+                log_message('warning', 'MultiLoginFilter cleanup error: ' . $cleanupEx->getMessage());
+            }
+
+            $session->destroy();
+            return StudentIdleSession::buildDenyResponse(
+                $request,
+                'Sesi Anda telah berakhir karena tidak ada aktivitas selama 30 menit. Silakan login kembali.',
+                'idle_timeout'
+            );
+        }
+
+        if ($status === StudentIdleSession::STATUS_EXPIRED_CACHED) {
+            $session->destroy();
+            $message = $reason === 'revoked'
+                ? 'Sesi Anda telah dihentikan. Silakan login kembali.'
+                : 'Sesi Anda telah berakhir karena tidak ada aktivitas selama 30 menit. Silakan login kembali.';
+
+            return StudentIdleSession::buildDenyResponse(
+                $request,
+                $message,
+                $reason !== '' ? $reason : 'idle_timeout'
+            );
+        }
+
+        if ($status === StudentIdleSession::STATUS_VALID_ACTIVE) {
+            $session->set('last_active_at', (int) ($decision['last_active_at'] ?? $now));
+        }
+
+        return null;
     }
 
     public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)
     {
         // No post-processing needed
+    }
+
+    private function enforceLocalSessionIdle(
+        RequestInterface $request,
+        object $session,
+        ?int $sessionLastActive,
+        int $now,
+        bool $isPassive
+    ): ?ResponseInterface {
+        if ($sessionLastActive !== null && ($now - $sessionLastActive) >= StudentIdleSession::IDLE_TTL_SECONDS) {
+            $session->destroy();
+            return StudentIdleSession::buildDenyResponse(
+                $request,
+                'Sesi Anda telah berakhir karena tidak ada aktivitas selama 30 menit. Silakan login kembali.',
+                'idle_timeout'
+            );
+        }
+
+        if (!$isPassive) {
+            $session->set('last_active_at', $now);
+        }
+
+        return null;
     }
 }
