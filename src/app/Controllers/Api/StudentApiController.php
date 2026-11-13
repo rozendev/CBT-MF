@@ -57,10 +57,9 @@ class StudentApiController extends BaseController
         $activeAttempt = null;
         $exams = [];
         foreach ($tests as $t) {
-            // Sama persis dengan DashboardController — lewat satu penyelesai
-            // yang sama, bukan lewat pola yang ditiru lalu menyimpang.
-            $canShowScore = ExamVisibility::resolve($t->show_score_after_exam, $globals['show_score']);
-            $canAllowReview = ExamVisibility::resolve($t->allow_review, $globals['allow_review']);
+            $vis = ExamVisibility::resolveTest($t, $globals);
+            $canShowScore = $vis['show_score'];
+            $canAllowReview = $vis['allow_review'];
 
             $exams[] = [
                 'id' => (int) $t->id,
@@ -163,27 +162,7 @@ class StudentApiController extends BaseController
      */
     private function availability($t): array
     {
-        $status = $t->attempt_status !== null ? (int) $t->attempt_status : null;
-
-        if ($status === 0 || $status === 1) {
-            return ['status' => 'resume', 'message' => 'Anda punya pengerjaan yang belum selesai.'];
-        }
-        if ($status === 2) {
-            return ['status' => 'locked', 'message' => 'Ujian dikunci karena pelanggaran. Hubungi pengawas.'];
-        }
-        if ($status === 3 && empty($t->is_repeatable)) {
-            return ['status' => 'done', 'message' => 'Ujian ini sudah Anda kerjakan.'];
-        }
-
-        $now = time();
-        if (!empty($t->begin_time) && $now < strtotime((string) $t->begin_time)) {
-            return ['status' => 'not_yet', 'message' => 'Ujian belum dibuka.'];
-        }
-        if (!empty($t->end_time) && $now > strtotime((string) $t->end_time)) {
-            return ['status' => 'closed', 'message' => 'Waktu ujian sudah berakhir.'];
-        }
-
-        return ['status' => 'open', 'message' => ''];
+        return \App\Libraries\AttemptStatus::resolveStudentAvailability($t, $t->attempt_status ?? null);
     }
 
     public function review()
@@ -207,14 +186,15 @@ class StudentApiController extends BaseController
         if (!$attempt) {
             return $this->response->setStatusCode(404)->setJSON(['status' => 'error', 'message' => 'Anda belum mengerjakan ujian ini.']);
         }
-        if ((int) $attempt->status !== 3) {
+        if (\App\Libraries\AttemptStatus::fromRaw($attempt->status) !== \App\Libraries\AttemptStatus::COMPLETED) {
             return $this->response->setStatusCode(409)->setJSON(['status' => 'error', 'message' => 'Ujian ini belum selesai.']);
         }
 
-        $globals = ExamVisibility::globals();
-        $showScore = ExamVisibility::resolve($test->show_score_after_exam, $globals['show_score']);
-        $showCorrect = ExamVisibility::resolve($test->show_correct_answers, $globals['show_correct']);
-        $allowReview = ExamVisibility::resolve($test->allow_review, $globals['allow_review']);
+        $globals     = ExamVisibility::globals();
+        $visibility  = ExamVisibility::resolveTest($test, $globals);
+        $showScore   = $visibility['show_score'];
+        $showCorrect = $visibility['show_correct'];
+        $allowReview = $visibility['allow_review'];
 
         // Tegakkan di server, bukan di klien. Sebelum ini $allowReview hanya ikut
         // terkirim sebagai field lalu diperiksa review.php setelah fetch selesai —
@@ -227,52 +207,56 @@ class StudentApiController extends BaseController
             ]);
         }
 
-        // Copy struktur ResultController::view + review() ke JSON (lihat file referensi,
-        // baris 30-210): summary counts, per-question data, kunci jawaban hanya bila $showCorrect.
-        // --- referensi data ---
         $db = \Config\Database::connect();
         $logs = $db->table('test_logs')->where('test_attempt_id', $attempt->id)->orderBy('display_order', 'ASC')->get()->getResult();
 
-        $summary = ['total' => count($logs), 'correct' => 0, 'wrong' => 0, 'unanswered' => 0, 'score' => (float) ($attempt->score ?? 0), 'max_score' => (float) ($test->max_score ?? 0)];
+        $answersByLogId = [];
+        $logIds = array_map(static fn (object $row): int => (int) $row->id, $logs);
+        if (!empty($logIds)) {
+            $rawAnswers = $db->table('test_log_answers')
+                ->whereIn('test_log_id', $logIds)
+                ->orderBy('display_order', 'ASC')
+                ->get()->getResult();
+            foreach ($rawAnswers as $ansRow) {
+                $answersByLogId[$ansRow->test_log_id][] = $ansRow;
+            }
+        }
+
+        $summary = [
+            'total'      => count($logs),
+            'correct'    => 0,
+            'wrong'      => 0,
+            'pending'    => 0,
+            'unanswered' => 0,
+            'score'      => (float) ($attempt->score ?? 0),
+            'max_score'  => (float) ($test->max_score ?? 0),
+        ];
         $questions = [];
         foreach ($logs as $log) {
+            $raw        = $answersByLogId[$log->id] ?? [];
+            $scoreState = \App\Libraries\QuestionScoreState::classify($log, $raw);
+            $summary[$scoreState]++;
+
             $q = [
-                'question_id' => (int) $log->question_id,
-                'question_text' => $log->question_text,
-                'question_type' => (int) $log->question_type,
-                'is_unsure' => (int) ($log->is_unsure ?? 0),
-                'score' => (float) ($log->score ?? 0),
-                'user_answers' => [],
+                'question_id'     => (int) $log->question_id,
+                'question_text'   => $log->question_text,
+                'question_type'   => (int) $log->question_type,
+                'is_unsure'       => (int) ($log->is_unsure ?? 0),
+                'score'           => (float) ($log->score ?? 0),
+                'score_state'     => $scoreState,
+                'user_answers'    => [],
                 'correct_answers' => [],
             ];
             if ((int) $log->question_type === 3) {
-                // Kunci 'answer_text', sama seperti cabang lain: klien membaca
-                // satu nama field untuk semua tipe soal.
                 $q['user_answers'] = trim((string) ($log->answer_text ?? '')) === '' ? [] : [['answer_text' => $log->answer_text]];
-                if (empty($q['user_answers'])) {
-                    $summary['unanswered']++;
-                } elseif ($log->score > 0) {
-                    $summary['correct']++;
-                } else {
-                    $summary['wrong']++;
-                }
             } elseif ((int) $log->question_type === 4 || (int) $log->question_type === 5) {
-                // Menjodohkan & Benar/Salah tidak memakai is_selected sama sekali:
-                // pilihan siswa disimpan sebagai JSON {kiri: kanan} di
-                // test_logs.answer_text (lihat ExamApiController::autosave).
-                // Membacanya lewat test_log_answers seperti tipe lain selalu
-                // menghasilkan daftar kosong -- soal yang jelas terjawab pun
-                // tampil "(tidak dijawab)" dan ikut terhitung kosong.
                 $picked = json_decode((string) ($log->answer_text ?? ''), true);
                 if (!is_array($picked)) {
                     $picked = [];
                 }
 
-                // Baris test_log_answers menyimpan pasangan benar "kiri|::|kanan".
-                $rows = $db->table('test_log_answers')->where('test_log_id', $log->id)->orderBy('display_order', 'ASC')->get()->getResult();
                 $pairs = [];
-                $answeredPairs = 0;
-                foreach ($rows as $a) {
+                foreach ($raw as $a) {
                     $parts = explode('|::|', (string) $a->answer_text);
                     if (count($parts) !== 2) {
                         continue;
@@ -280,15 +264,10 @@ class StudentApiController extends BaseController
                     $left  = trim($parts[0]);
                     $right = trim($parts[1]);
                     $mine  = trim((string) ($picked[$left] ?? ''));
-                    if ($mine !== '') {
-                        $answeredPairs++;
-                    }
                     $pairs[] = [
                         'left'       => $left,
                         'user'       => $mine,
                         'correct'    => $showCorrect ? $right : null,
-                        // Ikut $showCorrect seperti cabang tipe soal lain: tanpa ini
-                        // benar/salah tiap pasangan tetap bocor walau kunci disembunyikan.
                         'is_correct' => $showCorrect ? ($mine !== '' && $mine === $right) : null,
                     ];
                 }
@@ -302,17 +281,9 @@ class StudentApiController extends BaseController
                         $q['correct_answers'][] = ['answer_text' => $pair['left'] . ' → ' . $pair['correct']];
                     }
                 }
-
-                if ($answeredPairs === 0) {
-                    $summary['unanswered']++;
-                } elseif ($log->score > 0) {
-                    $summary['correct']++;
-                } else {
-                    $summary['wrong']++;
-                }
             } else {
-                $raw = $db->table('test_log_answers')->where('test_log_id', $log->id)->orderBy('display_order', 'ASC')->get()->getResult();
-                $userSel = []; $correctSet = [];
+                $userSel = [];
+                $correctSet = [];
                 foreach ($raw as $a) {
                     if ($showCorrect && (int) $a->is_correct === 1) {
                         $correctSet[] = ['answer_id' => (int) $a->answer_id, 'answer_text' => $a->answer_text];
@@ -323,13 +294,6 @@ class StudentApiController extends BaseController
                 }
                 $q['user_answers'] = $userSel;
                 $q['correct_answers'] = $correctSet;
-                if (empty($userSel)) {
-                    $summary['unanswered']++;
-                } elseif ($log->score > 0) {
-                    $summary['correct']++;
-                } else {
-                    $summary['wrong']++;
-                }
             }
             $questions[] = $q;
         }

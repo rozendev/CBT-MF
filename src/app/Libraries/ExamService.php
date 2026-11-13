@@ -513,10 +513,12 @@ LUA;
                 throw new \RuntimeException('Cannot begin auto-submit transaction');
             }
             $fresh = $db->query('SELECT * FROM test_attempts WHERE id = ? AND user_id = ? FOR UPDATE', [$attemptId, $userId])->getRow();
-            if (!$fresh || !in_array((int) $fresh->status, [0, 1, 2, 3], true)) {
-                throw new \RuntimeException('Invalid auto-submit attempt');
+            $freshStatus = $fresh ? AttemptStatus::fromRaw($fresh->status) : null;
+            if (!$freshStatus || (!$freshStatus->canAutoSubmitOnCheat() && $freshStatus !== AttemptStatus::COMPLETED)) {
+                $db->transRollback();
+                return ['status' => 'error', 'action' => 'kick', 'message' => 'Sesi ujian tidak dapat dikumpulkan.'];
             }
-            if ((int) $fresh->status !== 3) {
+            if ($freshStatus !== AttemptStatus::COMPLETED) {
                 if (!(new \App\Libraries\ScoringEngine())->calculateAndSaveScore($attemptId)
                     || !$db->table('test_attempts')->where('id', $attemptId)->update([
                         'cheat_strikes' => min(255, max(0, (int) $fresh->cheat_strikes) + 1),

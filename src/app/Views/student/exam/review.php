@@ -44,6 +44,7 @@
     }
     .question-number.correct { background: #198754; }
     .question-number.wrong { background: #dc3545; }
+    .question-number.pending { background: #0284c7; }
     .question-number.unanswered { background: #6c757d; }
     .question-number.partial { background: #fd7e14; }
 
@@ -75,6 +76,7 @@
     }
     .question-score-badge.correct { background: rgba(25,135,84,0.1); color: #198754; }
     .question-score-badge.wrong { background: rgba(220,53,69,0.1); color: #dc3545; }
+    .question-score-badge.pending { background: rgba(2,132,199,0.12); color: #0284c7; }
     .question-score-badge.unanswered { background: rgba(108,117,125,0.1); color: #6c757d; }
 
     .question-body {
@@ -190,43 +192,12 @@
 
         <!-- Summary -->
         <?php
-            $totalQ = count($logs);
-            $correctQ = 0; $wrongQ = 0; $unansweredQ = 0;
-            foreach ($logs as $log) {
-                if ($log->score > 0) $correctQ++;
-                elseif ($log->score === null || $log->score == 0) {
-                    $hasAnswer = false;
-                    $logAnswers = $answers[$log->log_id] ?? [];
-                    if ($log->question_type == 3) {
-                        $hasAnswer = !empty(trim($log->answer_text ?? ''));
-                    } else {
-                        foreach ($logAnswers as $a) {
-                            if ($a->is_selected) { $hasAnswer = true; break; }
-                        }
-                    }
-                    if ($hasAnswer) $wrongQ++; else $unansweredQ++;
-                }
-            }
-        ?>
-        <!-- Summary -->
-        <?php
-            $totalQ = count($logs);
-            $correctQ = 0; $wrongQ = 0; $unansweredQ = 0;
-            foreach ($logs as $log) {
-                if ($log->score > 0) $correctQ++;
-                elseif ($log->score === null || $log->score == 0) {
-                    $hasAnswer = false;
-                    $logAnswers = $answers[$log->log_id] ?? [];
-                    if ($log->question_type == 3) {
-                        $hasAnswer = !empty(trim($log->answer_text ?? ''));
-                    } else {
-                        foreach ($logAnswers as $a) {
-                            if ($a->is_selected) { $hasAnswer = true; break; }
-                        }
-                    }
-                    if ($hasAnswer) $wrongQ++; else $unansweredQ++;
-                }
-            }
+            $summary     = \App\Libraries\QuestionScoreState::summarize($logs, $answers);
+            $totalQ      = $summary['total'];
+            $correctQ    = $summary['correct'];
+            $wrongQ      = $summary['wrong'];
+            $pendingQ    = $summary['pending'];
+            $unansweredQ = $summary['unanswered'];
         ?>
         <div class="card border-0 shadow-sm mb-4" style="border-radius: 14px;">
             <div class="card-body p-3">
@@ -241,6 +212,11 @@
                         <span class="summary-chip" style="background: rgba(220,53,69,0.1); color: #dc3545;">
                             <i class="bi bi-x-circle"></i> <?= $wrongQ ?> Salah
                         </span>
+                        <?php if ($pendingQ > 0): ?>
+                        <span class="summary-chip" style="background: rgba(2,132,199,0.12); color: #0284c7;">
+                            <i class="bi bi-hourglass-split"></i> <?= $pendingQ ?> Menunggu Koreksi
+                        </span>
+                        <?php endif; ?>
                         <span class="summary-chip" style="background: rgba(108,117,125,0.1); color: #6c757d;">
                             <i class="bi bi-dash-circle"></i> <?= $unansweredQ ?> Kosong
                         </span>
@@ -256,58 +232,66 @@
 
         <!-- Questions -->
         <?php
-            $typeLabels = [1 => 'Pilihan Ganda', 2 => 'Pilihan Ganda Kompleks', 3 => 'Essay', 4 => 'Menjodohkan', 5 => 'Benar/Salah'];
             $no = 0;
             foreach ($logs as $log):
                 $no++;
                 $logAnswers = $answers[$log->log_id] ?? [];
-                $hasAnswer = false;
-                if ($log->question_type == 3) {
-                    $hasAnswer = !empty(trim($log->answer_text ?? ''));
-                } else {
-                    foreach ($logAnswers as $a) {
-                        if ($a->is_selected) { $hasAnswer = true; break; }
-                    }
-                }
-
-                if ($log->score > 0) {
-                    $status = 'correct';
-                } elseif (!$hasAnswer) {
-                    $status = 'unanswered';
-                } else {
-                    $status = 'wrong';
-                }
+                $hasAnswer  = \App\Libraries\QuestionScoreState::hasStudentAnswer($log, $logAnswers);
+                $status     = \App\Libraries\QuestionScoreState::classify($log, $logAnswers);
         ?>
         <div class="review-question-card">
-            <div class="question-header" onclick="this.nextElementSibling.classList.toggle('open')">
+            <button type="button" class="question-header w-100 border-0 bg-transparent text-start" aria-expanded="false" onclick="var b = this.nextElementSibling; var open = b.classList.toggle('open'); this.setAttribute('aria-expanded', open ? 'true' : 'false');">
                 <div class="question-number <?= !empty($showScore) ? $status : 'neutral' ?>" style="<?= empty($showScore) ? 'background:#6c757d; color:#fff;' : '' ?>"><?= $no ?></div>
                 <div class="question-meta">
-                    <div class="q-type"><?= $typeLabels[$log->question_type] ?? 'Soal' ?></div>
+                    <div class="q-type"><?= \App\Libraries\QuestionScoreState::questionTypeLabel((int) $log->question_type) ?></div>
                     <div class="q-preview"><?= esc(strip_tags($log->question_text)) ?></div>
                 </div>
                 <?php if (!empty($showScore)): ?>
                     <div class="question-score-badge <?= $status ?>">
                         <?php if ($status === 'correct'): ?>
                             <i class="bi bi-check-circle-fill me-1"></i><?= number_format($log->score, 1) ?>
+                        <?php elseif ($status === 'pending'): ?>
+                            <i class="bi bi-hourglass-split me-1"></i>Menunggu
                         <?php elseif ($status === 'wrong'): ?>
-                            <i class="bi bi-x-circle-fill me-1"></i><?= number_format($log->score, 1) ?>
+                            <i class="bi bi-x-circle-fill me-1"></i><?= number_format($log->score ?? 0, 1) ?>
                         <?php else: ?>
                             <i class="bi bi-dash me-1"></i>0
                         <?php endif; ?>
                     </div>
                 <?php endif; ?>
                 <i class="bi bi-chevron-down text-muted" style="transition: transform 0.2s;"></i>
-            </div>
+            </button>
 
             <div class="question-body">
                 <div class="question-text"><?= $log->question_text ?></div>
 
                 <?php if ($log->question_type == 3): ?>
                     <!-- Essay -->
-                    <div class="answer-option <?= $hasAnswer ? (!empty($showScore) ? ($log->score > 0 ? 'selected-correct' : 'selected-wrong') : 'neutral') : 'neutral' ?>">
+                    <?php
+                        $essayBoxClass = 'neutral';
+                        $essayLabel    = 'Jawaban Anda';
+                        $essayLabelCls = 'text-primary';
+                        if (!$hasAnswer) {
+                            $essayLabelCls = 'text-muted';
+                        } elseif (!empty($showScore)) {
+                            if ($status === 'correct') {
+                                $essayBoxClass = 'selected-correct';
+                                $essayLabelCls = 'text-success';
+                            } elseif ($status === 'pending') {
+                                $essayLabel    = 'Jawaban Anda (Menunggu Koreksi)';
+                                $essayLabelCls = 'text-info';
+                            } else {
+                                $essayBoxClass = 'selected-wrong';
+                                $essayLabelCls = 'text-danger';
+                            }
+                        }
+                    ?>
+                    <div class="answer-option <?= $essayBoxClass ?>">
                         <div class="answer-icon">
-                            <?php if ($hasAnswer && !empty($showScore) && $log->score > 0): ?>
+                            <?php if ($hasAnswer && !empty($showScore) && $status === 'correct'): ?>
                                 <i class="bi bi-check"></i>
+                            <?php elseif ($hasAnswer && !empty($showScore) && $status === 'pending'): ?>
+                                <i class="bi bi-hourglass-split"></i>
                             <?php elseif ($hasAnswer && !empty($showScore)): ?>
                                 <i class="bi bi-x"></i>
                             <?php else: ?>
@@ -316,8 +300,8 @@
                         </div>
                         <div>
                             <div class="answer-text"><?= $hasAnswer ? nl2br(esc($log->answer_text)) : '<em class="text-muted">Tidak dijawab</em>' ?></div>
-                            <div class="answer-label <?= $hasAnswer ? (!empty($showScore) ? ($log->score > 0 ? 'text-success' : 'text-danger') : 'text-primary') : 'text-muted' ?>">
-                                Jawaban Anda
+                            <div class="answer-label <?= $essayLabelCls ?>">
+                                <?= $essayLabel ?>
                             </div>
                         </div>
                     </div>

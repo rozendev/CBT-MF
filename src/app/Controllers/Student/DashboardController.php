@@ -38,22 +38,9 @@ class DashboardController extends BaseController
             $globals = \App\Libraries\ExamVisibility::globals();
 
             foreach ($availableTests as $t) {
-                // results_visible tetap jadi lapis di antaranya: kolom itu
-                // keputusan guru untuk ujian ini, jadi ia menang atas setelan
-                // global meski show_score_after_exam belum diisi.
-                if ($t->show_score_after_exam === null && isset($t->results_visible)) {
-                    $t->can_show_score = (bool) $t->results_visible;
-                } else {
-                    $t->can_show_score = \App\Libraries\ExamVisibility::resolve(
-                        $t->show_score_after_exam,
-                        $globals['show_score']
-                    );
-                }
-
-                $t->can_allow_review = \App\Libraries\ExamVisibility::resolve(
-                    $t->allow_review,
-                    $globals['allow_review']
-                );
+                $vis = \App\Libraries\ExamVisibility::resolveTest($t, $globals);
+                $t->can_show_score   = $vis['show_score'];
+                $t->can_allow_review = $vis['allow_review'];
             }
             
             // Simpan ke cache selama 60 detik

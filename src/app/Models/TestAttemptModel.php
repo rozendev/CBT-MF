@@ -45,7 +45,7 @@ class TestAttemptModel extends Model
     {
         return $this->where('test_id', $testId)
                     ->where('user_id', $userId)
-                    ->whereIn('status', [0, 1, 2]) // Not completed or locked
+                    ->whereIn('status', \App\Libraries\AttemptStatus::activeQueryValues()) // Not completed or locked
                     ->orderBy('id', 'DESC')
                     ->first();
     }

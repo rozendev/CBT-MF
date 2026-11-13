@@ -54,12 +54,14 @@ class FinalizeExams extends BaseCommand
         // berapa pun zona servernya.
         $now = \CodeIgniter\I18n\Time::now()->format('Y-m-d H:i:s');
 
+        $sweepStatuses = implode(', ', \App\Libraries\AttemptStatus::expirySweepRawValues());
         $sql = "
             SELECT ta.id AS attempt_id, ta.user_id, ta.test_id, ta.started_at,
                    t.duration_minutes, t.name AS test_name
             FROM test_attempts ta
             INNER JOIN tests t ON t.id = ta.test_id
-            WHERE ta.status IN (1, 2)
+            WHERE ta.status IN ({$sweepStatuses})
+              AND t.deleted_at IS NULL
               AND t.duration_minutes > 0
               AND ta.started_at IS NOT NULL
               AND (UNIX_TIMESTAMP(ta.started_at) + (t.duration_minutes * 60) + ?) < UNIX_TIMESTAMP(?)
