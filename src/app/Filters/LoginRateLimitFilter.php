@@ -16,17 +16,37 @@ class LoginRateLimitFilter implements FilterInterface
             return;
         }
 
-        $ip = $request->getIPAddress();
+        $ip          = $request->getIPAddress();
+        $rawUsername = method_exists($request, 'getPost') ? $request->getPost('username') : null;
+        $username    = is_string($rawUsername) ? trim($rawUsername) : '';
+        $wantsJson   = str_contains($request->getHeaderLine('Accept'), 'application/json')
+            || $request->getHeaderLine('X-Requested-With') === 'kiosk-bundle';
 
         try {
             $max   = LoginThrottle::maxAttempts();
             $count = LoginThrottle::hit($ip);
 
+            $pairBlocked = false;
+            if ($username !== '') {
+                $pairMax   = LoginThrottle::pairMaxAttempts();
+                $pairCount = LoginThrottle::hitPair($ip, $username);
+                if ($pairCount !== null && $pairCount > $pairMax) {
+                    $pairBlocked = true;
+                }
+            }
+
             // Redis tak tersedia (getInstance null) → hit() null → lolos (fail-open).
-            if ($count !== null && $count > $max) {
+            if (($count !== null && $count > $max) || $pairBlocked) {
+                $msg = 'Terlalu banyak percobaan login. Silakan coba lagi dalam 15 menit.';
+                if ($wantsJson) {
+                    return service('response')->setStatusCode(429)->setJSON([
+                        'status'  => 'error',
+                        'message' => $msg,
+                    ]);
+                }
                 return redirect()->back()
                     ->withInput()
-                    ->with('error', 'Terlalu banyak percobaan login dari koneksi Anda. Silakan coba lagi dalam 15 menit.');
+                    ->with('error', $msg);
             }
         } catch (\Throwable $e) {
             // Keputusan A — FAIL-OPEN: satu blip/beku Redis tak boleh melumpuhkan

@@ -109,6 +109,7 @@ namespace {
         public function hLen($key) { return count($this->hashes[$key] ?? []); }
         public function hDel($key, ...$fields) { foreach ($fields as $f) unset($this->hashes[$key][$f]); return 1; }
         public function expire($key, $ttl) { return true; }
+        public function persist($key) { return true; }
         public function eval($script, $args = [], $numKeys = 0) {
             if ($numKeys >= 1 && isset($args[0])) {
                 $key = $args[0];
@@ -255,6 +256,7 @@ namespace {
         'end_time' => date('Y-m-d H:i:s', time() - 600), // schedule ended, attempt still active
         'is_enabled' => 1, 'exam_mode' => 'static', 'require_kiosk' => 0, 'max_score' => 100,
     ]);
+    $db->table('test_groups')->insert(['test_id' => $staticTid, 'group_id' => $gid]);
     $db->table('test_attempts')->insert([
         'id' => $staticAid, 'test_id' => $staticTid, 'user_id' => $uid, 'status' => 1,
         'started_at' => date('Y-m-d H:i:s', time() - 300),

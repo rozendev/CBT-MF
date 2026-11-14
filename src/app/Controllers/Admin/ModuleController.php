@@ -19,7 +19,11 @@ class ModuleController extends BaseController
 
     public function index()
     {
-        $modules = $this->moduleModel->getModulesWithDetails()->paginate(10);
+        $query = $this->moduleModel->getModulesWithDetails();
+        if ($this->isGuruRole()) {
+            $query->where('modules.user_id', $this->actorUserId());
+        }
+        $modules = $query->paginate(10);
         $pager   = $this->moduleModel->pager;
 
         return view('admin/modules/index', [
@@ -44,10 +48,13 @@ class ModuleController extends BaseController
         
         if ($exists) {
             if ($exists->deleted_at !== null) {
+                if (!$this->canAccessOwnedResource($exists->user_id)) {
+                    return redirect()->back()->withInput()->with('error', 'Modul dengan nama ini sudah pernah dibuat oleh pengguna lain. Gunakan nama modul lain.');
+                }
                 // Restore the soft-deleted module
                 $data = [
                     'is_enabled' => $this->request->getPost('is_enabled') ? 1 : 0,
-                    'user_id'    => session('user_id'),
+                    'user_id'    => $this->actorUserId(),
                 ];
                 if ($this->moduleModel->reuseDeletedModule($exists->id, $data)) {
                     $this->activityLog->log('update', session('user_id'), 'module', $exists->id, "Me-restore modul: {$name}");
@@ -79,6 +86,9 @@ class ModuleController extends BaseController
         if (!$module) {
             return redirect()->to('/admin/modules')->with('error', 'Modul tidak ditemukan.');
         }
+        if (!$this->canAccessOwnedResource($module->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/modules', 'Anda tidak memiliki akses ke modul ini.');
+        }
 
         return view('admin/modules/form', ['module' => $module]);
     }
@@ -88,6 +98,9 @@ class ModuleController extends BaseController
         $module = $this->moduleModel->find($id);
         if (!$module) {
             return redirect()->to('/admin/modules')->with('error', 'Modul tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($module->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/modules', 'Anda tidak memiliki akses ke modul ini.');
         }
 
         $rules = [
@@ -126,6 +139,9 @@ class ModuleController extends BaseController
         $module = $this->moduleModel->find($id);
         if (!$module) {
             return redirect()->back()->with('error', 'Modul tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($module->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/modules', 'Anda tidak memiliki akses untuk menghapus modul ini.');
         }
 
         if ($id == 1) {

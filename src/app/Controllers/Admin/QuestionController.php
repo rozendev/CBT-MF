@@ -27,53 +27,71 @@ class QuestionController extends BaseController
         $this->activityLog   = new ActivityLogModel();
     }
 
-    public function index()
+    /**
+     * Daftar subjek terkelompok per modul, dibatasi ke milik guru jika actor ber-role guru.
+     */
+    private function getGroupedSubjects(): array
     {
-        $subjectId = $this->request->getGet('subject_id');
-        
-        $questions = $this->questionModel->getQuestionsWithDetails((int)$subjectId)->paginate(15);
-        $pager     = $this->questionModel->pager;
-        
-        // Fetch subjects grouped by module for the filter dropdown
-        $dbSubjects = $this->subjectModel->select('subjects.*, modules.name as module_name')
-                                         ->join('modules', 'modules.id = subjects.module_id')
-                                         ->orderBy('modules.name', 'ASC')
-                                         ->orderBy('subjects.name', 'ASC')
-                                         ->findAll();
-        
+        $query = $this->subjectModel->select('subjects.*, modules.name as module_name')
+            ->join('modules', 'modules.id = subjects.module_id');
+        if ($this->isGuruRole()) {
+            $query->where('subjects.user_id', $this->actorUserId());
+        }
+        $dbSubjects = $query->orderBy('modules.name', 'ASC')
+            ->orderBy('subjects.name', 'ASC')
+            ->findAll();
+
         $subjectsByModule = [];
         foreach ($dbSubjects as $sub) {
             $subjectsByModule[$sub->module_name][] = $sub;
         }
 
+        return $subjectsByModule;
+    }
+
+    public function index()
+    {
+        $subjectId = $this->request->getGet('subject_id');
+        $subjectIdInt = (int) $subjectId;
+        if ($this->isGuruRole() && $subjectIdInt > 0) {
+            $subject = $this->subjectModel->find($subjectIdInt);
+            if ($subject && !$this->canAccessOwnedResource($subject->user_id)) {
+                return $this->denyOwnershipRedirect('/admin/questions', 'Anda tidak memiliki akses ke subjek ini.');
+            }
+        }
+
+        $query = $this->questionModel->getQuestionsWithDetails($subjectIdInt);
+        if ($this->isGuruRole()) {
+            $query->where('subjects.user_id', $this->actorUserId());
+        }
+        $questions = $query->paginate(15);
+        $pager     = $this->questionModel->pager;
+
         return view('admin/questions/index', [
             'questions'        => $questions,
             'pager'            => $pager,
-            'subjectsByModule' => $subjectsByModule,
+            'subjectsByModule' => $this->getGroupedSubjects(),
             'subjectId'        => $subjectId,
         ]);
     }
 
     public function create()
     {
-        $dbSubjects = $this->subjectModel->select('subjects.*, modules.name as module_name')
-                                         ->join('modules', 'modules.id = subjects.module_id')
-                                         ->orderBy('modules.name', 'ASC')
-                                         ->orderBy('subjects.name', 'ASC')
-                                         ->findAll();
-        
-        $subjectsByModule = [];
-        foreach ($dbSubjects as $sub) {
-            $subjectsByModule[$sub->module_name][] = $sub;
+        $reqSubjectId = (int) $this->request->getGet('subject_id');
+        if ($this->isGuruRole() && $reqSubjectId > 0) {
+            $subject = $this->subjectModel->find($reqSubjectId);
+            if ($subject && !$this->canAccessOwnedResource($subject->user_id)) {
+                return $this->denyOwnershipRedirect('/admin/questions', 'Anda tidak memiliki akses ke subjek ini.');
+            }
         }
 
         return view('admin/questions/form', [
             'question'         => null,
             'answers'          => [],
-            'subjectsByModule' => $subjectsByModule,
+            'subjectsByModule' => $this->getGroupedSubjects(),
             'subjectId'        => $this->request->getGet('subject_id'),
-            'topics'           => $this->request->getGet('subject_id')
-                ? (new TopicModel())->getTopicsBySubject((int) $this->request->getGet('subject_id'))
+            'topics'           => $reqSubjectId
+                ? (new TopicModel())->getTopicsBySubject($reqSubjectId)
                 : []
         ]);
     }
@@ -86,6 +104,14 @@ class QuestionController extends BaseController
         $subjectId = (int) $this->request->getGet('subject_id');
         if ($subjectId <= 0) {
             return $this->response->setJSON([]);
+        }
+
+        $subject = $this->subjectModel->find($subjectId);
+        if (!$subject) {
+            return $this->response->setJSON([]);
+        }
+        if (!$this->canAccessOwnedResource($subject->user_id)) {
+            return $this->denyOwnershipJson('Anda tidak memiliki akses ke subjek ini.');
         }
 
         $topics = (new TopicModel())->getTopicsBySubject($subjectId);
@@ -106,6 +132,23 @@ class QuestionController extends BaseController
 
         if (!$this->validate($rules)) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+        }
+
+        $targetSubjectId = (int) $this->request->getPost('subject_id');
+        $targetSubject   = $this->subjectModel->find($targetSubjectId);
+        if (!$targetSubject) {
+            return redirect()->back()->withInput()->with('error', 'Subjek tujuan tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($targetSubject->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/questions', 'Anda tidak memiliki akses untuk menambah soal ke subjek ini.');
+        }
+
+        $topicId = $this->request->getPost('topic_id') ?: null;
+        if ($topicId !== null) {
+            $validTopic = (new TopicModel())->where('id', (int) $topicId)->where('subject_id', $targetSubjectId)->first();
+            if (!$validTopic) {
+                return redirect()->back()->withInput()->with('error', 'Topik tidak sesuai dengan subjek yang dipilih.');
+            }
         }
 
         $type = (int) $this->request->getPost('type');
@@ -148,7 +191,7 @@ class QuestionController extends BaseController
 
     public function preview($id)
     {
-        $question = $this->questionModel->select('questions.*, subjects.name as subject_name, modules.name as module_name')
+        $question = $this->questionModel->select('questions.*, subjects.name as subject_name, subjects.user_id as owner_user_id, modules.name as module_name')
             ->join('subjects', 'subjects.id = questions.subject_id')
             ->join('modules', 'modules.id = subjects.module_id')
             ->where('questions.id', $id)
@@ -156,6 +199,10 @@ class QuestionController extends BaseController
 
         if (!$question) {
             return '<div class="p-4 text-center text-danger"><i class="bi bi-exclamation-triangle-fill fs-1"></i><br>Soal tidak ditemukan.</div>';
+        }
+        if (!$this->canAccessOwnedResource($question->owner_user_id)) {
+            return $this->response->setStatusCode(403)
+                ->setBody('<div class="p-4 text-center text-danger"><i class="bi bi-shield-lock-fill fs-1"></i><br>Anda tidak memiliki akses ke soal ini.</div>');
         }
 
         $answers = $this->answerModel->getAnswersByQuestion($id);
@@ -168,28 +215,23 @@ class QuestionController extends BaseController
 
     public function edit($id)
     {
-        $question = $this->questionModel->find($id);
+        $question = $this->questionModel->select('questions.*, subjects.user_id as owner_user_id')
+            ->join('subjects', 'subjects.id = questions.subject_id')
+            ->where('questions.id', $id)
+            ->first();
         if (!$question) {
             return redirect()->to('/admin/questions')->with('error', 'Soal tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($question->owner_user_id)) {
+            return $this->denyOwnershipRedirect('/admin/questions', 'Anda tidak memiliki akses ke soal ini.');
         }
 
         $answers = $this->answerModel->getAnswersByQuestion($id);
 
-        $dbSubjects = $this->subjectModel->select('subjects.*, modules.name as module_name')
-                                         ->join('modules', 'modules.id = subjects.module_id')
-                                         ->orderBy('modules.name', 'ASC')
-                                         ->orderBy('subjects.name', 'ASC')
-                                         ->findAll();
-        
-        $subjectsByModule = [];
-        foreach ($dbSubjects as $sub) {
-            $subjectsByModule[$sub->module_name][] = $sub;
-        }
-
         return view('admin/questions/form', [
             'question'         => $question,
             'answers'          => $answers,
-            'subjectsByModule' => $subjectsByModule,
+            'subjectsByModule' => $this->getGroupedSubjects(),
             'subjectId'        => $question->subject_id,
             'topics'           => (new TopicModel())->getTopicsBySubject($question->subject_id)
         ]);
@@ -197,9 +239,15 @@ class QuestionController extends BaseController
 
     public function update($id)
     {
-        $question = $this->questionModel->find($id);
+        $question = $this->questionModel->select('questions.*, subjects.user_id as owner_user_id')
+            ->join('subjects', 'subjects.id = questions.subject_id')
+            ->where('questions.id', $id)
+            ->first();
         if (!$question) {
             return redirect()->to('/admin/questions')->with('error', 'Soal tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($question->owner_user_id)) {
+            return $this->denyOwnershipRedirect('/admin/questions', 'Anda tidak memiliki akses ke soal ini.');
         }
 
         $rules = [
@@ -213,6 +261,23 @@ class QuestionController extends BaseController
 
         if (!$this->validate($rules)) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+        }
+
+        $targetSubjectId = (int) $this->request->getPost('subject_id');
+        $targetSubject   = $this->subjectModel->find($targetSubjectId);
+        if (!$targetSubject) {
+            return redirect()->back()->withInput()->with('error', 'Subjek tujuan tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($targetSubject->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/questions', 'Anda tidak memiliki akses ke subjek tujuan tersebut.');
+        }
+
+        $topicId = $this->request->getPost('topic_id') ?: null;
+        if ($topicId !== null) {
+            $validTopic = (new TopicModel())->where('id', (int) $topicId)->where('subject_id', $targetSubjectId)->first();
+            if (!$validTopic) {
+                return redirect()->back()->withInput()->with('error', 'Topik tidak sesuai dengan subjek yang dipilih.');
+            }
         }
 
         $type = (int) $this->request->getPost('type');
@@ -251,9 +316,15 @@ class QuestionController extends BaseController
 
     public function delete($id)
     {
-        $question = $this->questionModel->find($id);
+        $question = $this->questionModel->select('questions.id, subjects.user_id as owner_user_id')
+            ->join('subjects', 'subjects.id = questions.subject_id')
+            ->where('questions.id', $id)
+            ->first();
         if (!$question) {
             return redirect()->back()->with('error', 'Soal tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($question->owner_user_id)) {
+            return $this->denyOwnershipRedirect('/admin/questions', 'Anda tidak memiliki akses untuk menghapus soal ini.');
         }
 
         if ($this->questionModel->forceDeleteWithAnswers($id)) {
@@ -270,6 +341,24 @@ class QuestionController extends BaseController
         
         if (empty($ids) || !is_array($ids)) {
             return redirect()->back()->with('error', 'Tidak ada soal yang dipilih untuk dihapus.');
+        }
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn ($id) => $id > 0)));
+        if (empty($ids)) {
+            return redirect()->back()->with('error', 'Tidak ada soal yang dipilih untuk dihapus.');
+        }
+
+        if ($this->isGuruRole()) {
+            $ownedRows = $this->questionModel
+                ->select('questions.id')
+                ->join('subjects', 'subjects.id = questions.subject_id')
+                ->whereIn('questions.id', $ids)
+                ->where('subjects.user_id', $this->actorUserId())
+                ->findAll();
+            $ownedIds = array_map(static fn ($row) => (int) $row->id, $ownedRows);
+            if (count($ownedIds) !== count($ids)) {
+                return $this->denyOwnershipRedirect('/admin/questions', 'Anda tidak memiliki akses untuk menghapus sebagian atau seluruh soal yang dipilih.');
+            }
         }
 
         $deletedCount = 0;

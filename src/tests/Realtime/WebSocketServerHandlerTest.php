@@ -133,6 +133,12 @@ class WebSocketServerHandlerTest extends TestCase
             'test_id'      => $testId,
             'auth_version' => $authVersion,
         ]);
+        $redis->kv[SessionInvalidation::stateKey($userId)] ??= (string) json_encode([
+            'auth_version' => $authVersion,
+            'cred_version' => 1,
+            'is_active'    => 1,
+            'role'         => 'siswa',
+        ]);
 
         $conn = new FakeWsConnection('ws_token=' . $token);
         $conn->onCloseCallback = static fn (FakeWsConnection $c) => $handler->onClose($c);
@@ -153,6 +159,12 @@ class WebSocketServerHandlerTest extends TestCase
             'user_id'      => $userId,
             'test_id'      => $testId,
             'auth_version' => $authVersion,
+        ]);
+        $redis->kv[SessionInvalidation::stateKey($userId)] ??= (string) json_encode([
+            'auth_version' => $authVersion,
+            'cred_version' => 1,
+            'is_active'    => 1,
+            'role'         => 'guru',
         ]);
 
         $conn = new FakeWsConnection('proctor_token=' . $token);
@@ -432,6 +444,15 @@ class WebSocketServerHandlerTest extends TestCase
             return $now;
         });
 
+        foreach ([201, 202, 203, 204] as $uid) {
+            $redis->kv[SessionInvalidation::stateKey($uid)] = (string) json_encode([
+                'auth_version' => 1,
+                'cred_version' => 1,
+                'is_active'    => 1,
+                'role'         => 'siswa',
+            ]);
+        }
+
         // 1) Reject student onOpen when user_idle_state is already >= 30m expired
         $redis->kv[WebSocketToken::studentTokenKey('exp-tok')] = (string) json_encode([
             'user_id'      => 201,
@@ -534,5 +555,59 @@ class WebSocketServerHandlerTest extends TestCase
             'login_token' => 'login-new',
         ]);
         $this->assertSame(1, $newConn->closeCalls, 'Matching session_expired event must close socket cleanly');
+    }
+
+    public function testFailClosedMissingAuthStateAndPeriodicProctorValidation(): void
+    {
+        $now     = 1_700_000_000;
+        $redis   = new FakeAsyncRedis();
+        $handler = new WebSocketServerHandler($redis, static function () use (&$now): int {
+            return $now;
+        });
+
+        // 1) Student & proctor handshakes WITHOUT user_auth_state in Redis must fail closed
+        $redis->kv[WebSocketToken::studentTokenKey('stu-no-state')] = (string) json_encode([
+            'user_id'      => 601,
+            'attempt_id'   => 701,
+            'test_id'      => 11,
+            'auth_version' => 1,
+        ]);
+        $stuNoState = new FakeWsConnection('ws_token=stu-no-state');
+        $handler->onOpen($stuNoState);
+        $this->assertSame(1, $stuNoState->closeCalls, 'Student without user_auth_state in Redis must be rejected');
+        $this->assertCount(0, $stuNoState->sent);
+
+        $redis->kv[WebSocketToken::proctorTokenKey('proc-no-state')] = (string) json_encode([
+            'user_id'      => 602,
+            'test_id'      => 11,
+            'auth_version' => 1,
+        ]);
+        $procNoState = new FakeWsConnection('proctor_token=proc-no-state');
+        $handler->onOpen($procNoState);
+        $this->assertSame(1, $procNoState->closeCalls, 'Proctor without user_auth_state in Redis must be rejected');
+        $this->assertCount(0, $procNoState->sent);
+
+        // 2) Active proctor is closed on pruneStaleConnections when auth_version increases or user is deactivated
+        $proctor = $this->openAuthenticatedProctor($handler, $redis, 'proc-live', 603, 11, 1);
+        $handler->onMessage($proctor, (string) json_encode(['event' => 'pong']));
+        $handler->pruneStaleConnections();
+        $this->assertSame(0, $proctor->closeCalls);
+
+        $redis->kv[SessionInvalidation::stateKey(603)] = (string) json_encode([
+            'auth_version' => 2,
+            'cred_version' => 1,
+            'is_active'    => 1,
+            'role'         => 'guru',
+        ]);
+        $handler->onMessage($proctor, (string) json_encode(['event' => 'pong']));
+        $handler->pruneStaleConnections();
+        $this->assertSame(1, $proctor->closeCalls, 'Proctor with incremented auth_version must be disconnected periodically');
+
+        // 3) Active proctor is also closed when ws_proctor_token disappears from Redis
+        $proctor2 = $this->openAuthenticatedProctor($handler, $redis, 'proc-revoked', 604, 11, 1);
+        unset($redis->kv[WebSocketToken::proctorTokenKey('proc-revoked')]);
+        $handler->onMessage($proctor2, (string) json_encode(['event' => 'pong']));
+        $handler->pruneStaleConnections();
+        $this->assertSame(1, $proctor2->closeCalls, 'Proctor whose ws_proctor_token disappeared must be disconnected periodically');
     }
 }

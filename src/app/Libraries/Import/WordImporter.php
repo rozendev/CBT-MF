@@ -15,6 +15,7 @@ use PhpOffice\PhpWord\IOFactory;
 final class WordImporter
 {
     private int $actorId;
+    private string $actorRole = '';
     private array $insertedIds = [];
     /** Sepanjang kolom name di tabel modules maupun subjects. */
     private const MAX_NAME_LENGTH = 255;
@@ -60,6 +61,7 @@ final class WordImporter
         }
         $this->insertedIds = [];
         $this->actorId = (int) $job['owner'];
+        $this->actorRole = (string) ($job['options']['owner_role'] ?? '');
         $moduleId = (string) ($job['options']['module_id'] ?? '');
         $newModuleName = trim((string) ($job['options']['new_module_name'] ?? ''));
         $subjectName = trim((string) ($job['options']['subject_name'] ?? ''));
@@ -203,14 +205,24 @@ final class WordImporter
             if (mb_strlen($newModuleName) > self::MAX_NAME_LENGTH) {
                 return ['Nama modul baru maksimal ' . self::MAX_NAME_LENGTH . ' karakter.'];
             }
+            if ($this->actorRole === 'guru') {
+                $existing = $this->moduleModel->withDeleted()->where('name', $newModuleName)->first();
+                if ($existing !== null && (int) $existing->user_id !== $this->actorId) {
+                    return ['Modul dengan nama tersebut dimiliki pengguna lain.'];
+                }
+            }
             return [];
         }
 
         if (!is_string($moduleId) || !ctype_digit($moduleId) || (int) $moduleId < 1) {
             return ['Modul yang dipilih tidak valid.'];
         }
-        if ($this->moduleModel->find((int) $moduleId) === null) {
+        $module = $this->moduleModel->find((int) $moduleId);
+        if ($module === null) {
             return ['Modul yang dipilih tidak ditemukan atau sudah dihapus.'];
+        }
+        if ($this->actorRole === 'guru' && (int) $module->user_id !== $this->actorId) {
+            return ['Anda tidak memiliki akses ke modul tujuan tersebut.'];
         }
 
         return [];
@@ -287,6 +299,9 @@ final class WordImporter
     {
         $existing = $this->moduleModel->withDeleted()->where('name', $name)->first();
         if ($existing) {
+            if ($this->actorRole === 'guru' && (int) $existing->user_id !== $this->actorId) {
+                throw new WordImportException('Anda tidak memiliki akses ke modul tujuan tersebut.');
+            }
             if ($existing->deleted_at !== null) {
                 $this->moduleModel->reuseDeletedModule($existing->id, [
                     'user_id'    => $this->actorId,
@@ -313,6 +328,9 @@ final class WordImporter
     {
         $existing = $this->subjectModel->withDeleted()->where('module_id', $moduleId)->where('name', $name)->first();
         if ($existing) {
+            if ($this->actorRole === 'guru' && (int) $existing->user_id !== $this->actorId) {
+                throw new WordImportException('Anda tidak memiliki akses ke subjek tujuan tersebut.');
+            }
             if ($existing->deleted_at !== null) {
                 // Restore soft-deleted subject
                 $this->subjectModel->reuseDeletedSubject($existing->id, [

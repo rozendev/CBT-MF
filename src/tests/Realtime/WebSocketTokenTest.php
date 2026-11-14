@@ -2,6 +2,7 @@
 
 namespace Tests\Realtime;
 
+use App\Libraries\SessionInvalidation;
 use App\Libraries\WebSocketToken;
 use PHPUnit\Framework\TestCase;
 
@@ -136,8 +137,8 @@ class WebSocketTokenTest extends TestCase
 
     public function testIsTokenAllowedByAuthStateEnforcesActiveFlagAndAuthVersion(): void
     {
-        // Cache miss in Redis -> allowed (do not touch synchronous DB in WS loop)
-        $this->assertTrue(WebSocketToken::isTokenAllowedByAuthState(
+        // Cache miss in Redis -> rejected fail-closed
+        $this->assertFalse(WebSocketToken::isTokenAllowedByAuthState(
             ['user_id' => 10, 'auth_version' => 1],
             null
         ));
@@ -200,5 +201,33 @@ class WebSocketTokenTest extends TestCase
 
         // Unrelated student remains intact
         $this->assertNotFalse($redis->get('ws_student_token:' . $other));
+    }
+
+    public function testStateTtlCoversWsTokenTtlAndIssuanceExtendsExistingAuthStateTtl(): void
+    {
+        $this->assertGreaterThanOrEqual(WebSocketToken::TTL_SECONDS, SessionInvalidation::STATE_TTL_SECONDS);
+
+        $redis = new InMemoryRedisStub();
+        $stuStateKey  = SessionInvalidation::stateKey(21);
+        $procStateKey = SessionInvalidation::stateKey(22);
+
+        $redis->setex($stuStateKey, 60, (string) json_encode([
+            'auth_version' => 1,
+            'cred_version' => 1,
+            'is_active'    => 1,
+            'role'         => 'siswa',
+        ]));
+        $redis->setex($procStateKey, 60, (string) json_encode([
+            'auth_version' => 2,
+            'cred_version' => 1,
+            'is_active'    => 1,
+            'role'         => 'guru',
+        ]));
+
+        WebSocketToken::issueStudentToken(21, 501, 9, 1, $redis, false);
+        WebSocketToken::issueProctorToken(22, 9, 2, $redis, false);
+
+        $this->assertSame(SessionInvalidation::STATE_TTL_SECONDS, $redis->ttls[$stuStateKey]);
+        $this->assertSame(SessionInvalidation::STATE_TTL_SECONDS, $redis->ttls[$procStateKey]);
     }
 }

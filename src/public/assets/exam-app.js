@@ -212,29 +212,57 @@
                 const serverNow = (res.test && res.test.server_now_ms) ? res.test.server_now_ms : Date.now();
                 const timeOffset = serverNow - Date.now();
 
-                const mergedQuestions = JSON.parse(JSON.stringify(EXAM_CONFIG.questionsData));
-                const mergedAnswers = JSON.parse(JSON.stringify(EXAM_CONFIG.answersData));
+                let mergedQuestions, mergedAnswers;
 
-                if (res.answers) {
-                    for (const [qId, savedAnswers] of Object.entries(res.answers)) {
-                        if (mergedAnswers[qId]) {
-                            const savedMap = {};
-                            savedAnswers.forEach(sa => { savedMap[sa.answer_id] = sa.is_selected; });
-                            mergedAnswers[qId].forEach(ma => {
-                                if (savedMap[ma.answer_id] !== undefined) ma.is_selected = savedMap[ma.answer_id];
-                            });
+                if (Array.isArray(res.questions) && res.questions.length > 0) {
+                    mergedQuestions = res.questions.map(q => ({
+                        log_id: q.log_id,
+                        question_id: q.question_id,
+                        question_text: q.question_text,
+                        question_type: q.question_type,
+                        display_order: q.display_order,
+                        num_answers: q.num_answers,
+                        answer_text: q.answer_text || '',
+                        is_unsure: q.is_unsure || 0,
+                    }));
+                    mergedAnswers = {};
+                    mergedQuestions.forEach(q => {
+                        const key = (q.log_id !== undefined && q.log_id !== null) ? q.log_id : q.question_id;
+                        const list = (res.answers && (res.answers[q.log_id] || res.answers[q.question_id])) || [];
+                        mergedAnswers[key] = list.map(a => ({
+                            log_answer_id: a.log_answer_id,
+                            answer_id: a.answer_id,
+                            answer_text: a.answer_text,
+                            display_order: a.display_order,
+                            is_selected: a.is_selected || 0,
+                        }));
+                    });
+                } else {
+                    // Fallback hanya untuk kompatibilitas transisi bila HTML statis lama masih memuat snapshot
+                    mergedQuestions = JSON.parse(JSON.stringify(EXAM_CONFIG.questionsData || []));
+                    mergedAnswers = JSON.parse(JSON.stringify(EXAM_CONFIG.answersData || {}));
+
+                    if (res.answers) {
+                        for (const [qId, savedAnswers] of Object.entries(res.answers)) {
+                            if (mergedAnswers[qId]) {
+                                const savedMap = {};
+                                savedAnswers.forEach(sa => { savedMap[sa.answer_id] = sa.is_selected; });
+                                mergedAnswers[qId].forEach(ma => {
+                                    if (savedMap[ma.answer_id] !== undefined) ma.is_selected = savedMap[ma.answer_id];
+                                });
+                            }
                         }
                     }
-                }
-                
-                if (res.questions) {
-                    const qSavedMap = {};
-                    res.questions.forEach(q => { qSavedMap[q.question_id] = q; });
-                    mergedQuestions.forEach(mq => {
-                        if (qSavedMap[mq.question_id]) {
-                            mq.answer_text = qSavedMap[mq.question_id].answer_text || '';
-                        }
-                    });
+
+                    if (res.questions) {
+                        const qSavedMap = {};
+                        res.questions.forEach(q => { qSavedMap[q.question_id] = q; });
+                        mergedQuestions.forEach(mq => {
+                            if (qSavedMap[mq.question_id]) {
+                                mq.answer_text = qSavedMap[mq.question_id].answer_text || '';
+                            }
+                        });
+                    }
                 }
 
                 window.__examData = {
@@ -484,6 +512,10 @@
                     // di kiosk WebSocket tidak pernah terbuka, cadangan lokal tidak
                     // pernah dipulihkan, dan posisi soal terakhir hilang.
                     this.applyExamData(window.__examData || {});
+                }
+
+                if (window.__examData && !this.ready) {
+                    this.applyExamData(window.__examData);
                 }
 
                 document.addEventListener('exam-data-loaded', () => {

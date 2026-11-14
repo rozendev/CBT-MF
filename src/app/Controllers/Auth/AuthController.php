@@ -76,24 +76,15 @@ class AuthController extends BaseController
         // Find user
         $user = $this->userModel->getByUsername($username);
 
-        if (!$user) {
+        // Seragamkan pesan error agar tidak membocorkan eksistensi akun,
+        // status aktif/nonaktif, atau sisa waktu kunci kepada pihak tak tepercaya.
+        if (!$user || !$user->is_active || $this->userModel->isLocked($user)) {
             return $fail('Username atau password salah.');
-        }
-
-        // Check if account is active
-        if (!$user->is_active) {
-            return $fail('Akun Anda telah dinonaktifkan. Hubungi administrator.');
-        }
-
-        // Check if account is locked
-        if ($this->userModel->isLocked($user)) {
-            $lockedUntil = date('H:i', strtotime($user->locked_until));
-            return $fail("Akun dikunci karena terlalu banyak percobaan login. Coba lagi setelah {$lockedUntil}.");
         }
 
         // Verify password
         if (!$this->userModel->verifyPassword($password, $user->password)) {
-            $this->userModel->incrementLoginAttempts($user->id);
+            $attempts = $this->userModel->recordFailedLoginAttempt($user);
 
             // Record last failed login IP in Redis to allow admin to reset the IP rate limit when unlocking
             try {
@@ -107,16 +98,12 @@ class AuthController extends BaseController
 
             // Check if we should lock the account
             $maxAttempts = $this->getSettingValue('max_login_attempts', 5);
-            $updatedUser = $this->userModel->find($user->id);
-
-            if ($updatedUser->login_attempts >= $maxAttempts) {
+            if ($attempts >= $maxAttempts) {
                 $lockoutDuration = $this->getSettingValue('lockout_duration', 15);
                 $this->userModel->lockAccount($user->id, $lockoutDuration);
 
                 $this->activityLog->log('login_locked', $user->id, 'user', $user->id,
                     "Akun dikunci setelah {$maxAttempts} percobaan gagal");
-
-                return $fail("Akun dikunci selama {$lockoutDuration} menit karena terlalu banyak percobaan login.");
             }
 
             return $fail('Username atau password salah.');
@@ -260,11 +247,10 @@ class AuthController extends BaseController
             // Login successful — set session
             $this->userModel->recordLogin($user->id, $this->request->getIPAddress());
 
-            // Reset-on-success: selama ada yang berhasil login di balik satu
-            // CGNAT, counter per-IP dibersihkan sehingga tak menumpuk ke blokir
-            // massal. IP-nya sama persis dengan yang di-INCR filter (keduanya
-            // getIPAddress()), jadi penghapusannya tepat sasaran.
-            \App\Libraries\LoginThrottle::clearForIp($this->request->getIPAddress());
+            // Reset-on-success hanya untuk pasangan (IP, username) yang berhasil login;
+            // penghitung global per-IP tetap berjalan agar satu akun valid di balik NAT/proxy
+            // tidak dapat dipakai mereset proteksi credential stuffing lintas akun.
+            \App\Libraries\LoginThrottle::clearForPair($this->request->getIPAddress(), (string) $username);
 
             $authState = UserAuthState::fromUserRow($user);
             UserAuthState::writeCache((int) $user->id, $authState);

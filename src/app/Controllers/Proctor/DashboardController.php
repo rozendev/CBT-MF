@@ -17,8 +17,12 @@ class DashboardController extends BaseController
     public function index()
     {
         $session = session();
-        
-        $activeExams = $this->testModel->where('is_enabled', 1)->findAll();
+
+        $query = $this->testModel->where('is_enabled', 1);
+        if ($this->isGuruRole()) {
+            $query->where('user_id', $this->actorUserId());
+        }
+        $activeExams = $query->findAll();
 
         $data = [
             'title'       => 'Proctor Dashboard',

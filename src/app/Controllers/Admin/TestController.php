@@ -20,6 +20,9 @@ class TestController extends BaseController
 
     public function index()
     {
+        if ($this->isGuruRole()) {
+            $this->testModel->where('user_id', $this->actorUserId());
+        }
         $tests = $this->testModel->orderBy('id', 'DESC')->paginate(15);
         $pager = $this->testModel->pager;
 
@@ -79,7 +82,7 @@ class TestController extends BaseController
 
         if (empty($data['password'])) $data['password'] = null;
 
-        $data['user_id'] = session('user_id');
+        $data['user_id'] = $this->actorUserId();
 
         if ($this->testModel->skipValidation(true)->insert($data)) {
             $insertId = $this->testModel->getInsertID();
@@ -98,6 +101,9 @@ class TestController extends BaseController
         if (!$test) {
             return redirect()->to('/admin/tests')->with('error', 'Ujian tidak ditemukan.');
         }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses ke ujian ini.');
+        }
 
         return view('admin/tests/form', ['test' => $test]);
     }
@@ -108,6 +114,9 @@ class TestController extends BaseController
         if (!$test) {
             return redirect()->to('/admin/tests')->with('error', 'Ujian tidak ditemukan.');
         }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses ke ujian ini.');
+        }
 
         $rules = $this->testModel->getValidationRules();
         $rules['name'] = "required|max_length[255]|is_unique[tests.name,id,{$id}]";
@@ -117,6 +126,7 @@ class TestController extends BaseController
         }
 
         $data = $this->request->getPost();
+        unset($data['user_id']);
         
         $checkboxFields = [
             'results_visible', 'report_visible', 'random_questions', 
@@ -210,6 +220,9 @@ class TestController extends BaseController
         if (!$test) {
             return redirect()->back()->with('error', 'Ujian tidak ditemukan.');
         }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses untuk mereset ujian ini.');
+        }
 
         $db = \Config\Database::connect();
         $db->transStart();
@@ -234,6 +247,9 @@ class TestController extends BaseController
         $test = $this->testModel->find($id);
         if (!$test) {
             return redirect()->back()->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses untuk menghapus ujian ini.');
         }
 
         $db = \Config\Database::connect();
@@ -275,6 +291,9 @@ class TestController extends BaseController
         $test = $this->testModel->find($id);
         if (!$test) {
             return redirect()->back()->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses untuk memperpanjang waktu ujian ini.');
         }
 
         $extraMinutes = (int) $this->request->getPost('minutes');
@@ -319,6 +338,9 @@ class TestController extends BaseController
         if (!$test) {
             return redirect()->to('/admin/tests')->with('error', 'Ujian tidak ditemukan.');
         }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses ke konfigurasi ujian ini.');
+        }
 
         $groupModel = new \App\Models\GroupModel();
         $testGroupModel = new \App\Models\TestGroupModel();
@@ -328,12 +350,15 @@ class TestController extends BaseController
         $allGroups = $groupModel->where('is_active', 1)->findAll();
         $testGroups = array_column($testGroupModel->getTestGroups($id), 'id');
 
-        $dbSubjects = $subjectModel->select('subjects.*, modules.name as module_name')
-                                   ->join('modules', 'modules.id = subjects.module_id')
-                                   ->where('subjects.is_enabled', 1)
-                                   ->orderBy('modules.name', 'ASC')
-                                   ->orderBy('subjects.name', 'ASC')
-                                   ->findAll();
+        $subjectQuery = $subjectModel->select('subjects.*, modules.name as module_name')
+            ->join('modules', 'modules.id = subjects.module_id')
+            ->where('subjects.is_enabled', 1);
+        if ($this->isGuruRole()) {
+            $subjectQuery->where('subjects.user_id', $this->actorUserId());
+        }
+        $dbSubjects = $subjectQuery->orderBy('modules.name', 'ASC')
+            ->orderBy('subjects.name', 'ASC')
+            ->findAll();
         
         $subjectsByModule = [];
         foreach ($dbSubjects as $sub) {
@@ -353,6 +378,14 @@ class TestController extends BaseController
 
     public function updateGroups($id)
     {
+        $test = $this->testModel->find($id);
+        if (!$test) {
+            return redirect()->to('/admin/tests')->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses untuk mengubah grup peserta ujian ini.');
+        }
+
         $testGroupModel = new \App\Models\TestGroupModel();
         
         // Clear existing
@@ -372,6 +405,14 @@ class TestController extends BaseController
 
     public function addSubjectSet($id)
     {
+        $test = $this->testModel->find($id);
+        if (!$test) {
+            return redirect()->to('/admin/tests')->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses ke konfigurasi ujian ini.');
+        }
+
         $rules = [
             'subjects'      => 'required',
             'topic_id'      => 'permit_empty|is_natural_no_zero',
@@ -384,12 +425,40 @@ class TestController extends BaseController
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
+        $rawSubjects = $this->request->getPost('subjects') ?? [];
+        $subjectIds  = array_values(array_unique(array_filter(
+            array_map('intval', is_array($rawSubjects) ? $rawSubjects : [$rawSubjects]),
+            static fn ($sid) => $sid > 0
+        )));
+        if (empty($subjectIds)) {
+            return redirect()->back()->withInput()->with('error', 'Pilih minimal satu subjek yang valid.');
+        }
+
+        $subjectModel  = new \App\Models\SubjectModel();
+        $foundSubjects = $subjectModel->whereIn('id', $subjectIds)->findAll();
+        if (count($foundSubjects) !== count($subjectIds)) {
+            return redirect()->back()->withInput()->with('error', 'Sebagian subjek yang dipilih tidak ditemukan.');
+        }
+        foreach ($foundSubjects as $subject) {
+            if (!$this->canAccessOwnedResource($subject->user_id)) {
+                return $this->denyOwnershipRedirect("/admin/tests/config/{$id}", 'Anda tidak memiliki akses ke subjek yang dipilih.');
+            }
+        }
+
+        $topicId = $this->request->getPost('topic_id') ?: null;
+        if ($topicId !== null) {
+            $validTopic = (new \App\Models\TopicModel())->where('id', (int) $topicId)->whereIn('subject_id', $subjectIds)->first();
+            if (!$validTopic) {
+                return redirect()->back()->withInput()->with('error', 'Topik yang dipilih tidak sesuai dengan subjek set soal.');
+            }
+        }
+
         $testSubjectSetModel = new \App\Models\TestSubjectSetModel();
         $testSubjectModel = new \App\Models\TestSubjectModel();
 
         $setData = [
             'test_id'       => $id,
-            'topic_id'      => $this->request->getPost('topic_id') ?: null,
+            'topic_id'      => $topicId,
             'question_type' => $this->request->getPost('question_type'),
             'difficulty'    => $this->request->getPost('difficulty'),
             'quantity'      => $this->request->getPost('quantity'),
@@ -398,9 +467,8 @@ class TestController extends BaseController
 
         if ($testSubjectSetModel->insert($setData)) {
             $setId = $testSubjectSetModel->getInsertID();
-            $subjects = $this->request->getPost('subjects') ?? [];
             
-            foreach ($subjects as $subjectId) {
+            foreach ($subjectIds as $subjectId) {
                 $testSubjectModel->insert([
                     'test_subject_set_id' => $setId,
                     'subject_id'          => $subjectId
@@ -419,12 +487,20 @@ class TestController extends BaseController
         $testSubjectModel = new \App\Models\TestSubjectModel();
         
         $set = $testSubjectSetModel->find($setId);
-        if ($set) {
-            $testSubjectModel->where('test_subject_set_id', $setId)->delete();
-            $testSubjectSetModel->delete($setId);
-            return redirect()->back()->with('success', 'Set penarikan soal berhasil dihapus.');
+        if (!$set) {
+            return redirect()->back()->with('error', 'Set penarikan soal tidak ditemukan.');
         }
-        
-        return redirect()->back()->with('error', 'Gagal menghapus set penarikan soal.');
+
+        $test = $this->testModel->find($set->test_id);
+        if (!$test) {
+            return redirect()->to('/admin/tests')->with('error', 'Ujian terkait tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses untuk menghapus set soal ujian ini.');
+        }
+
+        $testSubjectModel->where('test_subject_set_id', $setId)->delete();
+        $testSubjectSetModel->delete($setId);
+        return redirect()->back()->with('success', 'Set penarikan soal berhasil dihapus.');
     }
 }

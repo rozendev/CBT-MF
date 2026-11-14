@@ -43,7 +43,7 @@ class Cache extends BaseConfig
      * This string is added to all cache item names to help avoid collisions
      * if you run multiple applications with the same cache engine.
      */
-    public string $prefix = '';
+    public string $prefix = 'cbt_cache:';
 
     /**
      * --------------------------------------------------------------------------
@@ -131,7 +131,7 @@ class Cache extends BaseConfig
         'timeout'    => 2,
         'async'      => false, // specific to Predis and ignored by the native Redis extension
         'persistent' => false,
-        'database'   => 0,
+        'database'   => 1,
     ];
 
     /**
@@ -224,6 +224,23 @@ class Cache extends BaseConfig
         $password = env('cache.redis.password', env('REDIS_PASSWORD', ''));
         if (!empty($password)) {
             $this->redis['password'] = $password;
+        }
+
+        // Isolasi cache CI4 ke Redis DB terpisah (default DB 1) dan prefix
+        // tersendiri agar service('cache')->clean() atau flushDB() pada DB cache
+        // tidak menghapus sesi PHP, jawaban ujian aktif, atau token WS di DB 0.
+        $cacheDb = env('cache.redis.database');
+        if ($cacheDb === null || $cacheDb === '') {
+            $cacheDb = env('CACHE_REDIS_DB');
+        }
+        $this->redis['database'] = ($cacheDb !== null && $cacheDb !== '') ? (int) $cacheDb : 1;
+
+        $cachePrefix = env('cache.prefix');
+        if ($cachePrefix === null || $cachePrefix === '') {
+            $cachePrefix = env('CACHE_PREFIX');
+        }
+        if (is_string($cachePrefix) && $cachePrefix !== '') {
+            $this->prefix = $cachePrefix;
         }
     }
 }

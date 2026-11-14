@@ -211,6 +211,7 @@ reg config  show        do_config_show       0 "Ringkasan konfigurasi aktif"
 reg config  cloudflare  do_config_cloudflare 0 "Atur atau nonaktifkan Cloudflare Tunnel"
 reg config  base-url    do_config_base_url   0 "Ubah URL publik aplikasi"
 reg config  cors        do_config_cors       0 "Atur origin tambahan yang diizinkan"
+reg config  kiosk-secret do_config_kiosk_secret 0 "Atur atau matikan KIOSK_APP_SECRET (rollout APK)"
 
 reg app     shell       do_app_shell        0 "Buka bash di container PHP"
 reg app     php         do_app_php          0 "Jalankan perintah php di container"
@@ -294,7 +295,14 @@ run_entry() {
 
 do_android_doctor() { bash "$SCRIPT_DIR/cbt-android.sh" doctor "$@"; }
 do_android_setup() { bash "$SCRIPT_DIR/cbt-android.sh" setup "$@"; }
-do_android_build() { bash "$SCRIPT_DIR/cbt-android.sh" build "$@"; }
+do_android_build() {
+    if [ -z "${KIOSK_APP_SECRET:-}" ] && [ -r "$PROJECT_DIR/src/.env" ]; then
+        local env_secret
+        env_secret=$(env_get "$PROJECT_DIR/src/.env" KIOSK_APP_SECRET 2>/dev/null || true)
+        [ -z "$env_secret" ] || export KIOSK_APP_SECRET="$env_secret"
+    fi
+    bash "$SCRIPT_DIR/cbt-android.sh" build "$@"
+}
 
 # 1. Docker
 # Compose tetap mendefinisikan cloudflared agar instalasi lama kompatibel.
@@ -698,6 +706,48 @@ do_config_cors() {
     fi
 }
 
+do_config_kiosk_secret() {
+    config_require_installed
+    local value="${1:-}" current normalized=""
+    [ $# -le 1 ] || die "Pemakaian: ./scripts/cbt.sh config kiosk-secret [generate|off|<secret>]"
+    current=$(env_get "$PROJECT_DIR/src/.env" KIOSK_APP_SECRET)
+    if [ -z "$value" ]; then
+        printf 'Status KIOSK_APP_SECRET saat ini: %s\n' "$([ -n "$current" ] && printf 'terpasang' || printf 'kosong (nonaktif — kompatibel APK lama)')"
+        warn "Peringatan rollout A7: aktifkan secret server HANYA setelah APK baru di-build ulang dengan secret sama dan terpasang di semua perangkat; APK lama akan ditolak HTTP 403 di /api/kiosk/verify-exit."
+        read -r -p "Masukkan 'generate', 'off' (kosongkan), atau nilai secret: " value
+        [ -n "$value" ] || { info "Tidak ada perubahan."; return 0; }
+    fi
+
+    case "${value,,}" in
+        off|none|disable|disabled)
+            normalized=""
+            ;;
+        generate|auto|random)
+            if command -v openssl >/dev/null 2>&1; then
+                normalized=$(openssl rand -hex 32)
+            else
+                normalized=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+            fi
+            ;;
+        *)
+            case "$value" in
+                *\'*) die "KIOSK_APP_SECRET tidak boleh mengandung kutip tunggal." ;;
+                *$'\n'*|*$'\r'*) die "KIOSK_APP_SECRET tidak boleh mengandung baris baru." ;;
+            esac
+            [ ${#value} -ge 16 ] || die "KIOSK_APP_SECRET manual minimal 16 karakter (atau gunakan 'generate')."
+            normalized="$value"
+            ;;
+    esac
+
+    env_file_set "$PROJECT_DIR/src/.env" KIOSK_APP_SECRET "$normalized" plain
+    if [ -n "$normalized" ]; then
+        ok "KIOSK_APP_SECRET diperbarui di src/.env (nilai tidak ditampilkan; baca src/.env jika perlu salin)."
+        warn "Langkah wajib berikutnya: jalankan './scripts/cbt.sh android build' dan distribusikan APK baru sebelum mengaktifkan penolakan pada perangkat lama."
+    else
+        ok "KIOSK_APP_SECRET dikosongkan di src/.env (pengecekan app_secret dinonaktifkan sementara)."
+    fi
+}
+
 do_db_reset_pw() {
     local user pass hash c
     read -r -p "Username admin [admin]: " user
@@ -779,7 +829,7 @@ Pilihan yang didukung: --user <username>, --all, --list"
 do_redis_shell() {
     local c; c=$(redis_container); require_container "$c"
     if [ -n "${REDIS_PASSWORD:-}" ]; then
-        docker exec -it "$c" redis-cli -a "$REDIS_PASSWORD" --no-auth-warning
+        docker exec -it -e "REDISCLI_AUTH=$REDIS_PASSWORD" "$c" redis-cli
     else
         docker exec -it "$c" redis-cli
     fi
@@ -791,7 +841,7 @@ do_redis_shell() {
 redis_flushall() {
     local c="$1"
     if [ -n "${REDIS_PASSWORD:-}" ]; then
-        docker exec -i "$c" redis-cli -a "$REDIS_PASSWORD" --no-auth-warning FLUSHALL 2>&1
+        docker exec -i -e "REDISCLI_AUTH=$REDIS_PASSWORD" "$c" redis-cli FLUSHALL 2>&1
     else
         docker exec -i "$c" redis-cli FLUSHALL 2>&1
     fi
@@ -1012,12 +1062,31 @@ run_backup() {
     fi
 
     REDIS_BACKUP="$BACKUP_DIR/redis_${TIMESTAMP}.rdb"
-    docker exec "$CONTAINER_REDIS" redis-cli -a "$REDIS_PASSWORD" BGSAVE 2>/dev/null || true
-    sleep 2
-    if docker cp "$CONTAINER_REDIS:/data/dump.rdb" "$REDIS_BACKUP" 2>/dev/null; then
+    local -a rcli_cmd=(docker exec)
+    if [ -n "${REDIS_PASSWORD:-}" ]; then
+        rcli_cmd+=(-e "REDISCLI_AUTH=$REDIS_PASSWORD")
+    fi
+    rcli_cmd+=("$CONTAINER_REDIS" redis-cli)
+
+    local last_before="" last_after="" elapsed=0 bgsave_ok=0
+    last_before=$("${rcli_cmd[@]}" LASTSAVE 2>/dev/null | tr -dc '0-9')
+    if "${rcli_cmd[@]}" BGSAVE >/dev/null 2>&1; then
+        while [ "$elapsed" -lt 60 ]; do
+            sleep 1
+            elapsed=$((elapsed + 1))
+            last_after=$("${rcli_cmd[@]}" LASTSAVE 2>/dev/null | tr -dc '0-9')
+            if [ -n "$last_before" ] && [ -n "$last_after" ] && [ "$last_after" != "$last_before" ]; then
+                bgsave_ok=1
+                break
+            fi
+        done
+    fi
+
+    if [ "$bgsave_ok" -eq 1 ] && docker cp "$CONTAINER_REDIS:/data/dump.rdb" "$REDIS_BACKUP" 2>/dev/null; then
         echo -e "${GREEN}[$(date '+%Y-%m-%d %H:%M:%S')] Redis backup complete: $REDIS_BACKUP${NC}"
     else
-        echo -e "${YELLOW}[$(date '+%Y-%m-%d %H:%M:%S')] Redis backup skipped (no dump.rdb found/accessible)${NC}"
+        rm -f "$REDIS_BACKUP"
+        echo -e "${YELLOW}[$(date '+%Y-%m-%d %H:%M:%S')] Redis backup skipped (BGSAVE/LASTSAVE timed out or dump.rdb inaccessible)${NC}"
     fi
 
     deleted=$(find "$BACKUP_DIR" -name "db_*.sql.gz" -mtime +$KEEP_DAYS -print -delete 2>/dev/null | wc -l)
@@ -1134,7 +1203,7 @@ run_install() {
     input_admin_user=${input_admin_user:-admin}
     
     echo "---"
-    read -sp "Masukkan password Redis (Kosongkan jika tidak butuh password): " input_redispass
+    read -sp "Masukkan password Redis (Kosongkan untuk generate otomatis): " input_redispass
     echo ""
     
     # Looping until password is provided and matches verification
@@ -1205,10 +1274,32 @@ run_install() {
     # Nilai yang tidak ditanyakan installer dibawa maju dari berkas yang ada,
     # supaya menjalankan ulang installer tidak menghapus setelan kapasitas
     # ('tune set') atau rahasia yang sudah dipasang sendiri oleh operator.
-    local buffer_pool max_conn fpm_children kiosk_secret cors_origins intruder_token
+    local buffer_pool max_conn fpm_children kiosk_secret cors_origins intruder_token mysql_root_pass
     buffer_pool=$(env_get "$PROJECT_DIR/.env" DB_BUFFER_POOL)
     max_conn=$(env_get "$PROJECT_DIR/.env" DB_MAX_CONNECTIONS)
     fpm_children=$(env_get "$PROJECT_DIR/.env" PHP_FPM_MAX_CHILDREN)
+    if [ -z "$input_redispass" ]; then
+        input_redispass=$(env_get "$PROJECT_DIR/.env" REDIS_PASSWORD)
+        if [ -z "$input_redispass" ]; then
+            if command -v openssl >/dev/null 2>&1; then
+                input_redispass=$(openssl rand -hex 24)
+            else
+                input_redispass=$(tr -dc a-f0-9 </dev/urandom | head -c 48)
+            fi
+        fi
+    fi
+
+    mysql_root_pass=$(env_get "$PROJECT_DIR/.env" MYSQL_ROOT_PASSWORD)
+    if [ -z "$mysql_root_pass" ]; then
+        if command -v openssl >/dev/null 2>&1; then
+            mysql_root_pass=$(openssl rand -hex 24)
+        else
+            mysql_root_pass=$(tr -dc a-f0-9 </dev/urandom | head -c 48)
+        fi
+        while [ "$mysql_root_pass" = "$input_dbpass" ]; do
+            mysql_root_pass="${mysql_root_pass}r"
+        done
+    fi
     if [ -n "$buffer_pool" ] && [[ ! "$buffer_pool" =~ ^[1-9][0-9]*[KkMmGg]?$ ]]; then
         die "DB_BUFFER_POOL lama tidak valid: gunakan ukuran seperti 512M atau 2G."
     fi
@@ -1223,7 +1314,7 @@ run_install() {
     cors_origins=${cors_origins:-https://appassets.androidplatform.net}
 
     for nilai in "$buffer_pool" "$max_conn" "$fpm_children" \
-                 "$kiosk_secret" "$cors_origins"; do
+                 "$kiosk_secret" "$cors_origins" "$mysql_root_pass" "$input_redispass"; do
         case "$nilai" in
             *\'*) die "Konfigurasi lama memuat kutip tunggal dan tidak dapat diserialisasi aman. Perbaiki berkas env lalu ulangi." ;;
             *$'\n'*|*$'\r'*) die "Konfigurasi lama memuat baris baru dan tidak dapat dipertahankan." ;;
@@ -1281,7 +1372,7 @@ DB_PORT=3306
 DB_DATABASE='$input_dbname'
 DB_USERNAME='$input_dbuser'
 DB_PASSWORD='$input_dbpass'
-MYSQL_ROOT_PASSWORD='$input_dbpass'
+MYSQL_ROOT_PASSWORD='$mysql_root_pass'
 
 # Kosong = 512M buffer pool dan 500 koneksi.
 DB_BUFFER_POOL='$buffer_pool'

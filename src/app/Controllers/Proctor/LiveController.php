@@ -29,6 +29,9 @@ class LiveController extends BaseController
         if (!$test) {
             return redirect()->to('/proctor')->with('error', 'Ujian tidak ditemukan.');
         }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/proctor', 'Anda tidak memiliki akses untuk memantau ujian ini.');
+        }
 
         // Get all attempts for this test, joined with user info
         $db = \Config\Database::connect();
@@ -89,6 +92,14 @@ class LiveController extends BaseController
 
         if (!$userId || !$testId || !$action || !$reason) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Data pelaporan tidak lengkap']);
+        }
+
+        $test = $this->testModel->find((int) $testId);
+        if (!$test) {
+            return $this->response->setStatusCode(404)->setJSON(['status' => 'error', 'message' => 'Ujian tidak ditemukan.']);
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipJson('Anda tidak memiliki akses untuk melaporkan peserta pada ujian ini.');
         }
 
         // Log it to ActivityLog for persistence

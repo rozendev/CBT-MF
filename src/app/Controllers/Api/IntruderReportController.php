@@ -111,22 +111,7 @@ class IntruderReportController extends BaseController
 
     private function detectIp(): string
     {
-        $request = service('request');
-
-        $cf = $request->getHeaderLine('CF-Connecting-IP');
-        if (filter_var($cf, FILTER_VALIDATE_IP)) {
-            return $cf;
-        }
-
-        $xff = $request->getHeaderLine('X-Forwarded-For');
-        if ($xff !== '') {
-            $first = trim(explode(',', $xff)[0]);
-            if (filter_var($first, FILTER_VALIDATE_IP)) {
-                return $first;
-            }
-        }
-
-        return $request->getIPAddress();
+        return service('request')->getIPAddress();
     }
 
     private function validDecimal($value): ?float
