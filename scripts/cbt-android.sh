@@ -3,6 +3,9 @@ set -euo pipefail
 
 # A root control-center invocation should build as the invoking developer.
 if [ "$EUID" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_UID:-0}" != 0 ]; then
+    if [ -n "${KIOSK_APP_SECRET:-}" ]; then
+        exec sudo --preserve-env=KIOSK_APP_SECRET -u "$SUDO_USER" -H -- bash "$0" "$@"
+    fi
     exec sudo -u "$SUDO_USER" -H -- bash "$0" "$@"
 fi
 

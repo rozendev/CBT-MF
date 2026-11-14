@@ -36,6 +36,9 @@ class ItemAnalysisController extends BaseController
         if (!$test) {
             return redirect()->to('/admin/results')->with('error', 'Ujian tidak ditemukan.');
         }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/results', 'Anda tidak memiliki akses ke analisis ujian ini.');
+        }
 
         return view('admin/results/analysis', ['test' => $test]);
     }
@@ -46,6 +49,9 @@ class ItemAnalysisController extends BaseController
         if (!$test) {
             return $this->response->setStatusCode(404)
                 ->setJSON(['status' => 'error', 'message' => 'Ujian tidak ditemukan.']);
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipJson('Anda tidak memiliki akses ke analisis ujian ini.');
         }
 
         $hasil = $this->hitung($test);
@@ -71,6 +77,9 @@ class ItemAnalysisController extends BaseController
         $test = $this->testModel->find($testId);
         if (!$test) {
             return redirect()->to('/admin/results')->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/results', 'Anda tidak memiliki akses untuk mengekspor analisis ujian ini.');
         }
 
         $nama = (string) $test->name;

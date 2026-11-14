@@ -27,18 +27,25 @@ class ResultController extends BaseController
     {
         $db = \Config\Database::connect();
         
+        $ownerFilter = '';
+        $params      = [];
+        if ($this->isGuruRole()) {
+            $ownerFilter = 'AND t.user_id = ?';
+            $params[]    = $this->actorUserId();
+        }
+
         $sql = "
             SELECT t.id, t.name, t.max_score, 
                    COUNT(ta.id) as total_attempts,
                    AVG(ta.score) as average_score
             FROM tests t
             LEFT JOIN test_attempts ta ON ta.test_id = t.id AND ta.status = 3
-            WHERE t.deleted_at IS NULL
+            WHERE t.deleted_at IS NULL {$ownerFilter}
             GROUP BY t.id
             ORDER BY t.created_at DESC
         ";
         
-        $tests = $db->query($sql)->getResult();
+        $tests = $db->query($sql, $params)->getResult();
 
         return view('admin/results/index', [
             'tests' => $tests
@@ -53,6 +60,9 @@ class ResultController extends BaseController
         $test = $this->testModel->find($testId);
         if (!$test) {
             return redirect()->to('/admin/results')->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/results', 'Anda tidak memiliki akses ke hasil ujian ini.');
         }
 
         $db = \Config\Database::connect();
@@ -98,6 +108,12 @@ class ResultController extends BaseController
         if (!$attempt) return redirect()->back();
 
         $test = $this->testModel->find($attempt->test_id);
+        if (!$test) {
+            return redirect()->to('/admin/results')->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/results', 'Anda tidak memiliki akses ke detail hasil ujian ini.');
+        }
         $userModel = new \App\Models\UserModel();
         $user = $userModel->find($attempt->user_id);
 
@@ -146,6 +162,12 @@ class ResultController extends BaseController
 
         $log = $this->testLogModel->find($logId);
         if (!$log) return redirect()->back()->with('error', 'Data tidak valid.');
+
+        $attempt = $this->attemptModel->find($log->test_attempt_id);
+        $test    = $attempt ? $this->testModel->find($attempt->test_id) : null;
+        if (!$test || !$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/results', 'Anda tidak memiliki akses untuk mengubah nilai pada ujian ini.');
+        }
 
         $this->testLogModel->update($logId, ['score' => $score]);
 
@@ -208,6 +230,11 @@ class ResultController extends BaseController
                 return $this->response->setJSON(['status' => 'error', 'message' => 'Data ujian tidak ditemukan.']);
             }
             return redirect()->back()->with('error', 'Data ujian tidak ditemukan.');
+        }
+
+        $test = $this->testModel->find($attempt->test_id);
+        if (!$test || !$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/results', 'Anda tidak memiliki akses untuk menghapus hasil ujian ini.');
         }
 
         $db->transStart();
@@ -283,6 +310,9 @@ class ResultController extends BaseController
         if (!$test) {
             return redirect()->to('/admin/results')->with('error', 'Ujian tidak ditemukan.');
         }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/results', 'Anda tidak memiliki akses ke hasil ujian ini.');
+        }
 
         $db   = \Config\Database::connect();
         $base = "
@@ -328,6 +358,9 @@ class ResultController extends BaseController
         if (!$test) {
             return redirect()->to('/admin/results')->with('error', 'Ujian tidak ditemukan.');
         }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/results', 'Anda tidak memiliki akses ke hasil ujian ini.');
+        }
 
         $question = (new \App\Models\QuestionModel())->find($questionId);
         if (!$question || (int) $question->type !== 3 || $question->answer_mode !== 'manual') {
@@ -343,7 +376,10 @@ class ResultController extends BaseController
      */
     public function gradeData(int $testId, int $questionId)
     {
-        $test     = $this->testModel->find($testId);
+        $test = $this->testModel->find($testId);
+        if ($test && !$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipJson('Anda tidak memiliki akses ke data koreksi ujian ini.');
+        }
         $question = (new \App\Models\QuestionModel())->find($questionId);
         if (!$test || !$question || (int) $question->type !== 3 || $question->answer_mode !== 'manual') {
             return $this->response->setStatusCode(404)->setJSON(['status' => 'error', 'message' => 'Data koreksi tidak ditemukan.']);
@@ -446,15 +482,19 @@ class ResultController extends BaseController
 
         $db  = \Config\Database::connect();
         $log = $db->query("
-            SELECT tl.id, tl.question_id, tl.test_attempt_id, ta.test_id, q.type, q.answer_mode
+            SELECT tl.id, tl.question_id, tl.test_attempt_id, ta.test_id, t.user_id AS test_owner_id, q.type, q.answer_mode
             FROM test_logs tl
             JOIN test_attempts ta ON ta.id = tl.test_attempt_id
+            JOIN tests t ON t.id = ta.test_id
             JOIN questions q ON q.id = tl.question_id
-            WHERE tl.id = ?
+            WHERE tl.id = ? AND t.deleted_at IS NULL
         ", [$logId])->getRow();
 
         if (!$log || (int) $log->type !== 3 || $log->answer_mode !== 'manual') {
             return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'message' => 'Soal tidak dapat dinilai lewat koreksi cepat.']);
+        }
+        if (!$this->canAccessOwnedResource($log->test_owner_id)) {
+            return $this->denyOwnershipJson('Anda tidak memiliki akses untuk menilai soal pada ujian ini.');
         }
 
         if ($score !== null && $score < 0) {

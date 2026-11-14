@@ -175,13 +175,28 @@
         };
         // exam/start menolak kalau token ujian salah. Server tetap yang menilai;
         // gerbang di bawah cuma jalan untuk mengetik dan menampilkan pesannya.
+        var readKioskDeviceId = function () {
+            try {
+                if (window.CommsBridge && typeof window.CommsBridge.getDeviceId === 'function') {
+                    return window.CommsBridge.getDeviceId() || '';
+                }
+            } catch (e) {}
+            return '';
+        };
+
         var startAttempt = function (password) {
             var body = 'test_id=' + encodeURIComponent(testId);
             if (password) body += '&password=' + encodeURIComponent(password);
+            var devId = readKioskDeviceId();
+            if (devId) body += '&device_id=' + encodeURIComponent(devId);
             return fetch(base + '/api/exam/start', {
                 method: 'POST',
                 credentials: 'include',
-                headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'kiosk-bundle'
+                },
                 body: body
             }).then(function (r) { return r.json(); });
         };

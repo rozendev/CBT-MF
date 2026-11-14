@@ -209,10 +209,12 @@ services:
     #   - "127.0.0.1:6379:6379"    # localhost only
     volumes:
       - redis_data:/data
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
     # Bentuk argv menjaga password dengan spasi/#/$ tetap satu argumen.
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}", "--maxmemory", "2gb", "--maxmemory-policy", "volatile-lru"]
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      test: ["CMD-SHELL", "[ -n \"$$REDISCLI_AUTH\" ] || unset REDISCLI_AUTH; redis-cli ping | grep -qx PONG"]
       interval: 10s
       timeout: 5s
       retries: 5

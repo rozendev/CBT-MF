@@ -84,37 +84,55 @@ class UserController extends BaseController
 
     public function store()
     {
-        $rules = $this->userModel->getValidationRules();
+        $rules = $this->resolveUserValidationRules();
         $rules['password'] = 'required|min_length[6]';
 
         if (!$this->validate($rules, $this->userModel->getValidationMessages())) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            return $this->respondUserValidationErrors($this->validator->getErrors());
         }
 
         $data = $this->request->getPost();
-        unset($data['auth_version'], $data['cred_version'], $data['cred_grace_until']);
+        unset($data['id'], $data['auth_version'], $data['cred_version'], $data['cred_grace_until']);
         $data['is_active'] = $this->request->getPost('is_active') ? 1 : 0;
-        
-        // Convert empty strings to null for unique nullable fields
+
         $nullableFields = ['birthdate', 'birthplace', 'registration_number', 'ssn', 'email'];
         foreach ($nullableFields as $field) {
-            if (empty($data[$field])) {
+            if (!isset($data[$field]) || trim((string) $data[$field]) === '') {
                 $data[$field] = null;
+            } else {
+                $data[$field] = trim((string) $data[$field]);
             }
         }
 
-        // Remove empty password so it isn't hashed as empty string if somehow submitted
         if (empty($data['password'])) {
             unset($data['password']);
         }
 
         // Check if there is a soft-deleted user with the same username to reuse
-        $deletedUser = $this->userModel->findDeletedByUsername($data['username']);
+        $deletedUser = $this->userModel->findDeletedByUsername((string) $data['username']);
         if ($deletedUser) {
-            if ($this->userModel->reuseDeletedUser($deletedUser->id, $data)) {
+            $reused = false;
+            $dupErrors = [];
+            try {
+                $reused = $this->userModel->reuseDeletedUser($deletedUser->id, $data);
+            } catch (\Throwable $e) {
+                $dupErrors = $this->extractDuplicateErrors($e);
+                if ($dupErrors === []) {
+                    throw $e;
+                }
+            }
+            if ($dupErrors !== []) {
+                return $this->respondUserValidationErrors($dupErrors);
+            }
+            if (!$reused) {
+                $dbErr = $this->extractDbDuplicateErrors();
+                if ($dbErr !== []) {
+                    return $this->respondUserValidationErrors($dbErr);
+                }
+            }
+            if ($reused) {
                 $userId = $deletedUser->id;
 
-                // Clear old groups, then add new
                 $db = \Config\Database::connect();
                 $db->table('user_groups')->where('user_id', $userId)->delete();
 
@@ -127,10 +145,22 @@ class UserController extends BaseController
                 return redirect()->to('/admin/users')->with('success', 'Pengguna berhasil ditambahkan (mengaktifkan kembali data lama).');
             }
         } else {
-            if ($this->userModel->skipValidation(true)->insert($data)) {
+            $inserted = false;
+            $dupErrors = [];
+            try {
+                $inserted = (bool) $this->userModel->insert($data);
+            } catch (\Throwable $e) {
+                $dupErrors = $this->extractDuplicateErrors($e);
+                if ($dupErrors === []) {
+                    throw $e;
+                }
+            }
+            if ($dupErrors !== []) {
+                return $this->respondUserValidationErrors($dupErrors);
+            }
+            if ($inserted) {
                 $userId = $this->userModel->getInsertID();
 
-                // Handle groups
                 $groups = $this->request->getPost('groups') ?? [];
                 foreach ($groups as $groupId) {
                     $this->groupModel->addUserToGroup($userId, $groupId);
@@ -138,6 +168,15 @@ class UserController extends BaseController
 
                 $this->activityLog->log('create', session('user_id'), 'user', $userId, "Membuat pengguna: {$data['username']}");
                 return redirect()->to('/admin/users')->with('success', 'Pengguna berhasil ditambahkan.');
+            }
+
+            $dbErr = $this->extractDbDuplicateErrors();
+            if ($dbErr !== []) {
+                return $this->respondUserValidationErrors($dbErr);
+            }
+            $modelErrors = $this->userModel->errors();
+            if (!empty($modelErrors)) {
+                return $this->respondUserValidationErrors($modelErrors);
             }
         }
 
@@ -168,10 +207,7 @@ class UserController extends BaseController
             return redirect()->to('/admin/users')->with('error', 'Pengguna tidak ditemukan.');
         }
 
-        $rules = $this->userModel->getValidationRules();
-        $rules['username'] = "required|min_length[3]|max_length[100]|is_unique[users.active_username,id,{$id}]";
-        
-        // Password is optional on update
+        $rules = $this->resolveUserValidationRules((int) $id);
         if ($this->request->getPost('password')) {
             $rules['password'] = 'min_length[6]';
         } else {
@@ -179,18 +215,20 @@ class UserController extends BaseController
         }
 
         if (!$this->validate($rules, $this->userModel->getValidationMessages())) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+            return $this->respondUserValidationErrors($this->validator->getErrors());
         }
 
         $data = $this->request->getPost();
         unset($data['auth_version'], $data['cred_version'], $data['cred_grace_until']);
+        $data['id']        = (int) $id;
         $data['is_active'] = $this->request->getPost('is_active') ? 1 : 0;
 
-        // Convert empty strings to null for unique nullable fields
         $nullableFields = ['birthdate', 'birthplace', 'registration_number', 'ssn', 'email'];
         foreach ($nullableFields as $field) {
-            if (empty($data[$field])) {
+            if (!isset($data[$field]) || trim((string) $data[$field]) === '') {
                 $data[$field] = null;
+            } else {
+                $data[$field] = trim((string) $data[$field]);
             }
         }
 
@@ -216,7 +254,31 @@ class UserController extends BaseController
             $data['cred_grace_until'] = date('Y-m-d H:i:s', $nowTs + SessionInvalidation::STUDENT_GRACE_SECONDS);
         }
 
-        if ($this->userModel->skipValidation(true)->update($id, $data)) {
+        $updated = false;
+        $dupErrors = [];
+        try {
+            $updated = (bool) $this->userModel->update($id, $data);
+        } catch (\Throwable $e) {
+            $dupErrors = $this->extractDuplicateErrors($e);
+            if ($dupErrors === []) {
+                throw $e;
+            }
+        }
+        if ($dupErrors !== []) {
+            return $this->respondUserValidationErrors($dupErrors);
+        }
+        if (!$updated) {
+            $dbErr = $this->extractDbDuplicateErrors();
+            if ($dbErr !== []) {
+                return $this->respondUserValidationErrors($dbErr);
+            }
+            $modelErrors = $this->userModel->errors();
+            if (!empty($modelErrors)) {
+                return $this->respondUserValidationErrors($modelErrors);
+            }
+        }
+
+        if ($updated) {
             // Update groups
             $newGroups = $this->request->getPost('groups') ?? [];
             $oldGroups = array_column($this->groupModel->getUserGroups($id), 'id');
@@ -517,5 +579,92 @@ class UserController extends BaseController
             log_message('error', '[PrintCards] ' . $e->getMessage());
             return redirect()->back()->with('error', 'Terjadi kesalahan saat membaca file Excel.');
         }
+    }
+
+    /**
+     * Resolve UserModel validation rules with optional {id} substitution for updates.
+     */
+    private function resolveUserValidationRules(?int $ignoreId = null): array
+    {
+        $rules = $this->userModel->getValidationRules();
+        if ($ignoreId !== null) {
+            foreach ($rules as $field => $rule) {
+                $rules[$field] = str_replace('{id}', (string) $ignoreId, (string) $rule);
+            }
+        }
+        return $rules;
+    }
+
+    /**
+     * Return validation errors as 422 JSON for XHR/JSON callers or redirect with input for forms.
+     */
+    private function respondUserValidationErrors(array $errors)
+    {
+        if (
+            $this->request->isAJAX()
+            || str_contains(strtolower($this->request->getHeaderLine('Accept')), 'application/json')
+        ) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'status' => 'error',
+                'errors' => $errors,
+            ]);
+        }
+
+        return redirect()->back()->withInput()->with('errors', $errors);
+    }
+
+    /**
+     * Map a caught DB duplicate-key exception (1062) to user-facing field error messages.
+     */
+    private function extractDuplicateErrors(\Throwable $e): array
+    {
+        $code    = (int) $e->getCode();
+        $message = $e->getMessage();
+
+        return $this->mapDuplicateKeyError($code, $message);
+    }
+
+    /**
+     * Inspect the latest DB driver error when DBDebug is disabled and insert/update returns false.
+     */
+    private function extractDbDuplicateErrors(): array
+    {
+        try {
+            $err = \Config\Database::connect()->error();
+        } catch (\Throwable $e) {
+            return [];
+        }
+
+        return $this->mapDuplicateKeyError((int) ($err['code'] ?? 0), (string) ($err['message'] ?? ''));
+    }
+
+    /**
+     * Shared mapper from SQL duplicate-key error codes/messages to UserModel validation messages.
+     */
+    private function mapDuplicateKeyError(int $code, string $message): array
+    {
+        $isDuplicate = $code === 1062
+            || str_contains($message, '1062')
+            || str_contains($message, 'Duplicate entry');
+
+        if (!$isDuplicate) {
+            return [];
+        }
+
+        $messages = $this->userModel->getValidationMessages();
+        $indexMap = [
+            'uq_active_username'            => ['username',            $messages['username']['is_unique'] ?? 'Username sudah digunakan.'],
+            'uq_active_email'               => ['email',               $messages['email']['is_unique'] ?? 'Email sudah digunakan.'],
+            'uq_active_registration_number' => ['registration_number', $messages['registration_number']['is_unique'] ?? 'Nomor registrasi / NISN / NIP sudah digunakan.'],
+            'uq_active_ssn'                 => ['ssn',                 $messages['ssn']['is_unique'] ?? 'Nomor identitas (NIK) sudah digunakan.'],
+        ];
+
+        foreach ($indexMap as $indexName => [$field, $msg]) {
+            if (str_contains($message, $indexName)) {
+                return [$field => $msg];
+            }
+        }
+
+        return ['username' => 'Data identitas pengguna (username/email/NISN/NIK) sudah digunakan.'];
     }
 }

@@ -1,5 +1,21 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+fun toJavaStringLiteral(value: String): String {
+    val sb = StringBuilder("\"")
+    for (ch in value) {
+        when (ch) {
+            '\\' -> sb.append("\\\\")
+            '"' -> sb.append("\\\"")
+            '\n' -> sb.append("\\n")
+            '\r' -> sb.append("\\r")
+            '\t' -> sb.append("\\t")
+            else -> sb.append(ch)
+        }
+    }
+    sb.append("\"")
+    return sb.toString()
+}
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -21,6 +37,11 @@ android {
         versionCode = 2
         versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        val kioskAppSecret = providers.gradleProperty("CBT_KIOSK_APP_SECRET").orNull
+            ?: System.getenv("KIOSK_APP_SECRET")
+            ?: ""
+        buildConfigField("String", "KIOSK_APP_SECRET", toJavaStringLiteral(kioskAppSecret))
     }
     
     buildFeatures {

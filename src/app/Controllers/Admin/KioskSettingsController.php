@@ -46,16 +46,18 @@ class KioskSettingsController extends BaseController
         $groupedSettings = $this->settingModel->getGroupedSettings();
         $kioskSettings   = $groupedSettings['kiosk'] ?? [];
 
-        $exitPassword = (string) $this->settingModel->getValue('kiosk_exit_password', '123456');
+        $exitPassword = trim((string) $this->settingModel->getValue('kiosk_exit_password', ''));
 
         // Dihitung ulang tiap kali halaman dibuka, bukan disimpan: kode berubah
         // otomatis begitu password diganti, tanpa langkah rotasi terpisah.
         $offlineCodes = [];
-        foreach (KioskOfflineCode::upcomingDays() as $day) {
-            $offlineCodes[] = [
-                'day'  => $day,
-                'code' => KioskOfflineCode::codeForDay($exitPassword, $day),
-            ];
+        if ($exitPassword !== '') {
+            foreach (KioskOfflineCode::upcomingDays() as $day) {
+                $offlineCodes[] = [
+                    'day'  => $day,
+                    'code' => KioskOfflineCode::codeForDay($exitPassword, $day),
+                ];
+            }
         }
 
         return view('admin/kiosk/index', [
@@ -68,6 +70,12 @@ class KioskSettingsController extends BaseController
     public function update()
     {
         $postedSettings = $this->request->getPost('settings') ?? [];
+        $exitPassword   = trim((string) ($postedSettings['kiosk_exit_password'] ?? ''));
+        $passwordError  = KioskOfflineCode::validateConfiguredPassword($exitPassword);
+        if ($passwordError !== null) {
+            return redirect()->back()->withInput()->with('error', $passwordError);
+        }
+        $postedSettings['kiosk_exit_password'] = $exitPassword;
 
         // Handle boolean keys (checkbox switches)
         foreach (self::BOOLEAN_KEYS as $boolKey) {

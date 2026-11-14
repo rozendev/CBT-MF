@@ -31,8 +31,19 @@ class ExamController extends BaseController
     public function prepare($id)
     {
         $test = $this->testModel->findCached($id);
-        if (!$test || !$test->is_enabled) {
-            return redirect()->to('/student/dashboard')->with('error', 'Ujian tidak tersedia.');
+        $userId = (int) session('user_id');
+        $activeAttempt = $test ? $this->attemptModel->getActiveAttemptCached($id, $userId) : null;
+
+        $auth = (new \App\Libraries\ExamService())->authorizeTestAccess(
+            $test,
+            $userId,
+            $this->request->getIPAddress(),
+            $activeAttempt,
+            $activeAttempt !== null,
+            false
+        );
+        if (!$auth['ok']) {
+            return redirect()->to('/student/dashboard')->with('error', $auth['message']);
         }
 
         // prepare()/start() adalah pintu masuk web desktop; aplikasi kiosk tidak
@@ -40,12 +51,10 @@ class ExamController extends BaseController
         // Jadi ujian ber-require_kiosk ditolak di sini tanpa perlu menunggu
         // heartbeat -- siswa dapat pesannya sebelum menjawab satu soal pun.
         if (\App\Libraries\KioskPresence::isRequired($test)) {
-            \App\Libraries\KioskPresence::audit((int) $id, (int) session('user_id'), 'web_entry', 'student/exam/prepare');
+            \App\Libraries\KioskPresence::audit((int) $id, $userId, 'web_entry', 'student/exam/prepare');
             return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
         }
 
-        // Check for active attempt
-        $activeAttempt = $this->attemptModel->getActiveAttemptCached($id, session('user_id'));
         if ($activeAttempt) {
             if ($test->exam_mode == 'static' && !empty($test->static_page_path)) {
                 return redirect()->to(base_url($test->static_page_path));
@@ -55,22 +64,13 @@ class ExamController extends BaseController
 
         // Check if student already finished and exam is not repeatable
         if (empty($test->is_repeatable)) {
-            $completed = $this->attemptModel->where('user_id', session('user_id'))
+            $completed = $this->attemptModel->where('user_id', $userId)
                                              ->where('test_id', $id)
                                              ->whereIn('status', [3, 4])
                                              ->first();
             if ($completed) {
                 return redirect()->to('/student/results/view/' . $id)->with('error', 'Anda telah menyelesaikan ujian ini.');
             }
-        }
-
-        // Check time boundaries
-        $now = date('Y-m-d H:i:s');
-        if ($test->begin_time && $now < $test->begin_time) {
-            return redirect()->to('/student/dashboard')->with('error', 'Ujian ini belum dimulai.');
-        }
-        if ($test->end_time && $now > $test->end_time) {
-            return redirect()->to('/student/dashboard')->with('error', 'Waktu ujian ini telah berakhir.');
         }
 
         return view('student/exam/prepare', [
@@ -85,16 +85,25 @@ class ExamController extends BaseController
     public function start($id)
     {
         $test = $this->testModel->findCached($id);
-        if (!$test || !$test->is_enabled) {
-            return redirect()->to('/student/dashboard')->with('error', 'Ujian tidak valid.');
+        $userId = (int) session('user_id');
+        $activeAttempt = $test ? $this->attemptModel->getActiveAttemptCached($id, $userId) : null;
+
+        $auth = (new \App\Libraries\ExamService())->authorizeTestAccess(
+            $test,
+            $userId,
+            $this->request->getIPAddress(),
+            $activeAttempt,
+            $activeAttempt !== null,
+            false
+        );
+        if (!$auth['ok']) {
+            return redirect()->to('/student/dashboard')->with('error', $auth['message']);
         }
 
         if (\App\Libraries\KioskPresence::isRequired($test)) {
-            \App\Libraries\KioskPresence::audit((int) $id, (int) session('user_id'), 'web_entry', 'student/exam/start');
+            \App\Libraries\KioskPresence::audit((int) $id, $userId, 'web_entry', 'student/exam/start');
             return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
         }
-
-        $userId = session('user_id');
 
         // Verify password if any
         $password = $this->request->getPost('password');
@@ -102,8 +111,6 @@ class ExamController extends BaseController
             return redirect()->back()->with('error', 'Password ujian salah.');
         }
 
-        // Check for active attempt again
-        $activeAttempt = $this->attemptModel->getActiveAttemptCached($id, $userId);
         if ($activeAttempt) {
             return redirect()->to('/student/exam/take/' . $id);
         }
@@ -150,6 +157,17 @@ class ExamController extends BaseController
         }
 
         $test = $this->testModel->findCached($id);
+        $auth = (new \App\Libraries\ExamService())->authorizeTestAccess(
+            $test,
+            (int) $userId,
+            $this->request->getIPAddress(),
+            $attempt,
+            true,
+            false
+        );
+        if (!$auth['ok']) {
+            return redirect()->to('/student/dashboard')->with('error', $auth['message']);
+        }
 
         $gate = \App\Libraries\KioskPresence::check($test, $attempt, (int) $userId);
         if (!$gate['ok']) {
@@ -313,14 +331,24 @@ class ExamController extends BaseController
             return $blocked;
         }
 
-        // Server-side time validation: reject saves after duration expires
         $test = $this->testModel->findCached($attempt->test_id);
-        if ($test && $test->duration_minutes > 0 && $attempt->started_at) {
-            $elapsedSeconds = time() - strtotime($attempt->started_at);
-            $allowedSeconds = ($test->duration_minutes * 60) + 60; // 60 seconds grace period
-            if ($elapsedSeconds > $allowedSeconds) {
-                return $this->response->setJSON(['status' => 'kicked', 'message' => 'Waktu ujian Anda telah habis.']);
+        $auth = (new \App\Libraries\ExamService())->authorizeTestAccess(
+            $test,
+            (int) session('user_id'),
+            $this->request->getIPAddress(),
+            $attempt,
+            true,
+            false
+        );
+        if (!$auth['ok']) {
+            if ($auth['reason'] === 'closed') {
+                return $this->response->setJSON(['status' => 'kicked', 'message' => $auth['message']]);
             }
+            return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+                'status'  => 'error',
+                'reason'  => $auth['reason'],
+                'message' => $auth['message'],
+            ]);
         }
 
         // Release session lock early to prevent Redis bottleneck and CSRF token loss on concurrent AJAX
@@ -349,8 +377,9 @@ class ExamController extends BaseController
             $redis = \App\Libraries\RedisClient::getInstance();
             if ($redis) {
                 $redis->hSet($redisKey, $logId, json_encode($payload));
-                // Set expiry of the entire hash to 24 hours just in case of orphaned attempts
-                $redis->expire($redisKey, 86400); 
+                // Jangan beri TTL pendek: kebijakan volatile-lru dapat meng-evict key ber-TTL.
+                // Key dibersihkan eksplisit saat flush/finish/reset/delete.
+                $redis->persist($redisKey);
             } else {
                 // FAIL-CLOSED: Redis unavailable — refuse to silently drop the answer.
                 log_message('critical', "[FAIL-CLOSED] saveAnswer: Redis unavailable for attempt #{$attemptId}, log #{$logId}. Answer NOT saved.");
@@ -392,11 +421,31 @@ class ExamController extends BaseController
             return redirect()->to('/student/dashboard')->with('error', 'Sesi ujian sedang dikunci dan tidak dapat dikumpulkan.');
         }
 
-        if ($attempt && !$this->passesKioskGate((int) $id, $attempt, (int) $userId, 'student/exam/finish')) {
-            return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
-        }
-
         if ($attempt) {
+            $test = $this->testModel->findCached($id);
+            $auth = (new \App\Libraries\ExamService())->authorizeTestAccess(
+                $test,
+                (int) $userId,
+                $this->request->getIPAddress(),
+                $attempt,
+                true,
+                true
+            );
+            if (!$auth['ok']) {
+                if ($this->request->isAJAX()) {
+                    return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+                        'status'  => 'error',
+                        'reason'  => $auth['reason'],
+                        'message' => $auth['message'],
+                    ]);
+                }
+                return redirect()->to('/student/dashboard')->with('error', $auth['message']);
+            }
+
+            if (!$this->passesKioskGate((int) $id, $attempt, (int) $userId, 'student/exam/finish')) {
+                return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
+            }
+
             $this->flushRedisAnswersToDb($attempt->id);
 
             $scorer = new \App\Libraries\ScoringEngine();
@@ -460,6 +509,7 @@ class ExamController extends BaseController
     {
         $attemptId = $this->request->getPost('attempt_id');
         $userId = session('user_id');
+        $clientIp = $this->request->getIPAddress();
 
         // Release session lock early
         session_write_close();
@@ -470,6 +520,26 @@ class ExamController extends BaseController
         }
         if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
             return $blocked;
+        }
+
+        $test = $this->testModel->findCached($attempt->test_id);
+        $auth = (new \App\Libraries\ExamService())->authorizeTestAccess(
+            $test,
+            (int) $userId,
+            $clientIp,
+            $attempt,
+            true,
+            false
+        );
+        if (!$auth['ok']) {
+            if ($auth['reason'] === 'closed') {
+                return $this->response->setJSON(['status' => 'kicked', 'message' => $auth['message']]);
+            }
+            return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+                'status'  => 'error',
+                'reason'  => $auth['reason'],
+                'message' => $auth['message'],
+            ]);
         }
 
         if (!$this->passesKioskGate((int) $attempt->test_id, $attempt, (int) $userId, 'student/exam/auto-sync')) {
@@ -493,6 +563,7 @@ class ExamController extends BaseController
     {
         $attemptId = $this->request->getPost('attempt_id');
         $userId = session('user_id');
+        $clientIp = $this->request->getIPAddress();
 
         // Release session lock early
         session_write_close();
@@ -504,6 +575,26 @@ class ExamController extends BaseController
         }
         if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
             return $blocked;
+        }
+
+        $test = $this->testModel->findCached($attempt->test_id);
+        $auth = (new \App\Libraries\ExamService())->authorizeTestAccess(
+            $test,
+            (int) $userId,
+            $clientIp,
+            $attempt,
+            true,
+            false
+        );
+        if (!$auth['ok']) {
+            if ($auth['reason'] === 'closed') {
+                return $this->response->setJSON(['status' => 'kicked', 'message' => $auth['message']]);
+            }
+            return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+                'status'  => 'error',
+                'reason'  => $auth['reason'],
+                'message' => $auth['message'],
+            ]);
         }
 
         // Flush redis cache first

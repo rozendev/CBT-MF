@@ -20,12 +20,18 @@ class NotificationController extends BaseController
         $since = $this->request->getGet('since') ?? date('Y-m-d H:i:s', strtotime('-30 seconds'));
 
         $db = \Config\Database::connect();
-        $reports = $db->table('activity_logs')
+        $builder = $db->table('activity_logs')
                       ->select('activity_logs.*, users.username as proctor_username, users.firstname as proctor_firstname')
                       ->join('users', 'users.id = activity_logs.user_id', 'left')
                       ->where('activity_logs.action', 'proctor_report')
-                      ->where('activity_logs.created_at >', $since)
-                      ->orderBy('activity_logs.created_at', 'ASC')
+                      ->where('activity_logs.created_at >', $since);
+
+        if ($this->isGuruRole()) {
+            $builder->join('tests', 'tests.id = activity_logs.entity_id AND tests.deleted_at IS NULL')
+                    ->where('tests.user_id', $this->actorUserId());
+        }
+
+        $reports = $builder->orderBy('activity_logs.created_at', 'ASC')
                       ->get()
                       ->getResultArray();
 

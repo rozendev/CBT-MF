@@ -13,6 +13,8 @@ class KioskController extends BaseController
 {
     protected const MAX_EXIT_FAILS = 5;
 
+    protected const MAX_EXIT_FAILS_IP = 15;
+
     protected const EXIT_LOCKOUT_SECONDS = 600;
 
     protected const MAX_OFFLINE_LOG_POSTS = 10;
@@ -81,8 +83,8 @@ class KioskController extends BaseController
         // menerima hash lambat dari kodenya, sehingga HP yang dibongkar tidak
         // membocorkan password pengawas — yang juga menjaga verify-exit.
         $offlineEnabled = (bool) $settingModel->getValue('kiosk_offline_exit_enabled', false);
-        if ($offlineEnabled) {
-            $exitPassword = (string) $settingModel->getValue('kiosk_exit_password', '123456');
+        $exitPassword   = $offlineEnabled ? trim((string) $settingModel->getValue('kiosk_exit_password', '')) : '';
+        if ($offlineEnabled && $exitPassword !== '') {
 
             // Membangun amplop = 7x PBKDF2 120rb-iterasi, diukur ~1.27 detik
             // waktu blocking worker PHP-FPM per request. Endpoint ini dipanggil
@@ -173,22 +175,27 @@ class KioskController extends BaseController
                 return $this->response->setStatusCode(400)->setJSON(['status' => 'error', 'allowed' => false]);
             }
 
-            // Brute-force lockout: max 5 wrong attempts per 10 minutes.
-            // Keyed per device (bila app mengirim device_id) agar siswa di NAT/WiFi
-            // yang sama tidak saling mengunci. Fallback per IP.
+            // Brute-force lockout dua lapis (A7):
+            // 1) Limit ketat per device (5x / 10 menit) bila device_id valid dikirim
+            //    (atau limit ketat per IP 5x / 10 menit bila device_id absen/invalid).
+            // 2) Limit sekunder per IP (15x / 10 menit) di semua kasus agar attacker
+            //    tidak bisa memutar device_id acak dari satu IP untuk bypass limit.
             $deviceId = (string) ($body['device_id'] ?? '');
             $deviceId = preg_replace('/[^a-zA-Z0-9_-]/', '', $deviceId);
-            if ($deviceId !== '' && strlen($deviceId) <= 64) {
-                $cacheKey = 'kiosk_exit_fail_dev_' . md5($deviceId);
-            } else {
-                $ip = $this->request->getIPAddress();
-                // NB: colon tidak boleh dipakai di cache key CI4 (reservedCharacters)
-                $cacheKey = 'kiosk_exit_fail_ip_' . md5((string) $ip);
-            }
-            $cache = service('cache');
-            $fails = (int) $cache->get($cacheKey);
+            $hasValidDevice = ($deviceId !== '' && strlen($deviceId) <= 64);
 
-            if ($fails >= self::MAX_EXIT_FAILS) {
+            $ip          = (string) $this->request->getIPAddress();
+            // NB: colon tidak boleh dipakai di cache key CI4 (reservedCharacters)
+            $primaryKey  = $hasValidDevice
+                ? ('kiosk_exit_fail_dev_' . md5($deviceId))
+                : ('kiosk_exit_fail_ip_' . md5($ip));
+            $ipGlobalKey = 'kiosk_exit_fail_ip_global_' . md5($ip);
+
+            $cache         = service('cache');
+            $primaryFails  = (int) $cache->get($primaryKey);
+            $ipGlobalFails = (int) $cache->get($ipGlobalKey);
+
+            if ($primaryFails >= self::MAX_EXIT_FAILS || $ipGlobalFails >= self::MAX_EXIT_FAILS_IP) {
                 return $this->response->setStatusCode(429)->setJSON([
                     'status'   => 'error',
                     'allowed'  => false,
@@ -198,19 +205,36 @@ class KioskController extends BaseController
             }
 
             $settingModel = new SettingModel();
-            $expected = (string) $settingModel->getValue('kiosk_exit_password', '123456');
+            $expected = (string) $settingModel->getValue('kiosk_exit_password', '');
 
-            if ($expected === '' || !hash_equals($expected, $password)) {
-                $cache->save($cacheKey, $fails + 1, self::EXIT_LOCKOUT_SECONDS);
+            if (trim($expected) === '') {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'  => 'error',
+                    'allowed' => false,
+                    'message' => 'Password keluar belum dikonfigurasi oleh admin.',
+                ]);
+            }
+
+            if (!hash_equals($expected, $password)) {
+                $nextPrimary  = $primaryFails + 1;
+                $nextIpGlobal = $ipGlobalFails + 1;
+                $cache->save($primaryKey, $nextPrimary, self::EXIT_LOCKOUT_SECONDS);
+                $cache->save($ipGlobalKey, $nextIpGlobal, self::EXIT_LOCKOUT_SECONDS);
+
+                $remaining = min(
+                    max(0, self::MAX_EXIT_FAILS - $nextPrimary),
+                    max(0, self::MAX_EXIT_FAILS_IP - $nextIpGlobal)
+                );
+
                 return $this->response->setStatusCode(403)->setJSON([
                     'status'             => 'error',
                     'allowed'            => false,
                     'message'            => 'Password salah.',
-                    'remaining_attempts' => max(0, self::MAX_EXIT_FAILS - ($fails + 1)),
+                    'remaining_attempts' => $remaining,
                 ]);
             }
 
-            $cache->delete($cacheKey);
+            $cache->delete($primaryKey);
 
             return $this->response->setJSON(['status' => 'ok', 'allowed' => true]);
         } catch (\Throwable $e) {

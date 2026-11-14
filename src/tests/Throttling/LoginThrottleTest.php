@@ -26,6 +26,8 @@ final class LoginThrottleTest extends CIUnitTestCase
         $r = $this->redis();
         $r->del(LoginThrottle::key(self::IP_A));
         $r->del(LoginThrottle::key(self::IP_B));
+        LoginThrottle::clearForPair(self::IP_A, 'alice');
+        LoginThrottle::clearForPair(self::IP_A, 'bob');
     }
 
     protected function tearDown(): void
@@ -34,6 +36,8 @@ final class LoginThrottleTest extends CIUnitTestCase
         if ($r) {
             $r->del(LoginThrottle::key(self::IP_A));
             $r->del(LoginThrottle::key(self::IP_B));
+            LoginThrottle::clearForPair(self::IP_A, 'alice');
+            LoginThrottle::clearForPair(self::IP_A, 'bob');
         }
         RedisClient::reset();
         parent::tearDown();
@@ -85,5 +89,19 @@ final class LoginThrottleTest extends CIUnitTestCase
         // maxAttempts tak boleh melempar — ia jatuh ke default.
         service('cache')->delete('setting_login_ip_max_attempts');
         $this->assertSame(LoginThrottle::DEFAULT_MAX_ATTEMPTS, LoginThrottle::maxAttempts());
+    }
+
+    public function testClearForPairRemovesOnlyPairCounterAndPreservesGlobalIpCounter(): void
+    {
+        $this->assertSame(1, LoginThrottle::hit(self::IP_A));
+        $this->assertSame(1, LoginThrottle::hitPair(self::IP_A, 'alice'));
+        $this->assertSame(1, LoginThrottle::hitPair(self::IP_A, 'bob'));
+        $this->assertSame(2, LoginThrottle::hitPair(self::IP_A, ' Alice '));
+
+        LoginThrottle::clearForPair(self::IP_A, 'alice');
+
+        $this->assertSame(0, (int) $this->redis()->exists(LoginThrottle::pairKey(self::IP_A, 'alice')));
+        $this->assertSame(1, (int) $this->redis()->exists(LoginThrottle::pairKey(self::IP_A, 'bob')));
+        $this->assertSame('1', $this->redis()->get(LoginThrottle::key(self::IP_A)));
     }
 }

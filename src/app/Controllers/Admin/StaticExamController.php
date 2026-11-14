@@ -25,6 +25,9 @@ class StaticExamController extends BaseController
         if (!$test) {
             return redirect()->back()->with('error', 'Ujian tidak ditemukan.');
         }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses ke ujian ini.');
+        }
 
         // Load settings for anti-cheat config
         $settingModel = new SettingModel();
@@ -41,120 +44,9 @@ class StaticExamController extends BaseController
         // Determine the base URL for API calls
         $baseUrl = rtrim(base_url(), '/');
 
-        // Fetch questions deterministically for static exam
-        $db = \Config\Database::connect();
-        $sets = $db->table('test_subject_sets')->where('test_id', $test->id)->get()->getResult();
-        $answerModel = new \App\Models\AnswerModel();
-
-        $questionsData = [];
-        $answersData = [];
-        $displayOrder = 1;
-
-        foreach ($sets as $set) {
-            $subjects = $db->table('test_subjects')->where('test_subject_set_id', $set->id)->get()->getResultArray();
-            $subjectIds = array_column($subjects, 'subject_id');
-            if (empty($subjectIds)) continue;
-
-            // Guard: set yang dibatasi topik hanya boleh menarik dari subject pemilik topik.
-            // Mencegah exclusion diam-diam soal dari subject lain yang tidak punya topic ini.
-            if (!empty($set->topic_id)) {
-                $topicOwner = $db->table('topics')
-                                 ->select('subject_id')
-                                 ->where('id', $set->topic_id)
-                                 ->where('deleted_at', null)
-                                 ->get()->getRow();
-                if ($topicOwner) {
-                    $subjectIds = [(int) $topicOwner->subject_id];
-                }
-            }
-
-            $qBuilder = $db->table('questions')
-                           ->select('id')
-                           ->whereIn('subject_id', $subjectIds)
-                           ->where('is_enabled', 1)
-                           ->orderBy('id', 'ASC');
-
-            // Jika set dibatasi ke topik/bab tertentu, ambil hanya dari topik itu
-            if (!empty($set->topic_id)) {
-                $qBuilder->where('topic_id', $set->topic_id);
-            }
-
-            if ($set->question_type != 0) $qBuilder->where('type', $set->question_type);
-            if ($set->difficulty != 0) $qBuilder->where('difficulty', $set->difficulty);
-
-            $questionRows = $qBuilder->get()->getResult();
-            $questionIds = array_column($questionRows, 'id');
-            if (empty($questionIds)) continue;
-
-            // Deterministic PHP shuffle using test->id + set->id to match ExamService
-            mt_srand($test->id * 100000 + $set->id);
-            shuffle($questionIds);
-            mt_srand(); // reset seed
-
-            // Slice to get the required quantity
-            $selectedIds = array_slice($questionIds, 0, $set->quantity);
-            if (empty($selectedIds)) continue;
-
-            // Fetch full rows for the selected IDs
-            $questions = $db->table('questions')
-                            ->whereIn('id', $selectedIds)
-                            ->get()
-                            ->getResult();
-
-            // To preserve the shuffled order, sort the fetched questions based on the position in $selectedIds
-            $idToIndex = array_flip($selectedIds);
-            usort($questions, function ($a, $b) use ($idToIndex) {
-                return $idToIndex[$a->id] <=> $idToIndex[$b->id];
-            });
-
-            foreach ($questions as $q) {
-                $questionsData[] = [
-                    'question_id' => (int)$q->id,
-                    'question_text' => $this->extractBase64Images($q->description),
-                    'question_type' => (int)$q->type,
-                    'display_order' => $displayOrder,
-                    'num_answers' => (int)$set->num_answers ?: 0,
-                    'answer_text' => '',
-                    'is_unsure' => 0,
-                ];
-
-                $answers = $answerModel->getAnswersByQuestion($q->id);
-                if ($test->random_answers && in_array($q->type, [1, 2])) {
-                    mt_srand($test->id + $q->id);
-                    shuffle($answers);
-                    mt_srand();
-                }
-
-                $ansOrder = 1;
-                $aData = [];
-                foreach ($answers as $ans) {
-                    $aData[] = [
-                        'answer_id' => (int)$ans->id,
-                        'answer_text' => $this->extractBase64Images($ans->description),
-                        'display_order' => $ansOrder,
-                        'is_selected' => 0,
-                    ];
-                    $ansOrder++;
-                }
-                $answersData[$q->id] = $aData;
-                $displayOrder++;
-            }
-        }
-
-        // We do NOT shuffle questions here because it would bake the random order into the static HTML
-        // for ALL students. Shuffling is handled per-attempt dynamically via the init API.
-        /*
-        if ($test->random_questions) {
-            mt_srand($test->id);
-            shuffle($questionsData);
-            mt_srand();
-            $newOrder = 1;
-            foreach ($questionsData as &$qd) {
-                $qd['display_order'] = $newOrder++;
-            }
-        }
-        */
-
+        // Keamanan (A2): Jangan sematkan soal/opsi jawaban ke file HTML statis publik.
+        // Soal dan opsi dimuat per-attempt secara dinamis via POST /api/exam/init
+        // setelah user terautentikasi dan lolos gerbang otorisasi ujian.
         $settingModel = new \App\Models\SettingModel();
 
         // Sector 2 assets (exam-app.js/css): versi = content hash, sehingga
@@ -165,13 +57,13 @@ class StaticExamController extends BaseController
             $assetVersion[$key] = file_exists($absPath) ? substr(hash_file('sha256', $absPath), 0, 12) : 'dev';
         }
 
-        // Render the static template
+        // Render shell template statis tanpa muatan soal/jawaban sensitif
         $html = view('admin/static/static_exam_template', [
             'test' => $test,
             'antiCheat' => $antiCheat,
             'apiBaseUrl' => $baseUrl,
-            'questionsData' => $questionsData,
-            'answersData' => $answersData,
+            'questionsData' => [],
+            'answersData' => [],
             'generatedAt' => time(),
             'wsUrl' => \App\Libraries\WebSocketUrl::resolve($settingModel),
             'assetVersion' => $assetVersion,
@@ -232,6 +124,9 @@ class StaticExamController extends BaseController
         $test = $this->testModel->find($testId);
         if (!$test) {
             return redirect()->back()->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses ke ujian ini.');
         }
 
         if ($test->static_page_path) {

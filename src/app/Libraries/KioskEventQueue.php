@@ -95,38 +95,85 @@ final class KioskEventQueue
             return 0;
         }
 
-        $rows = [];
-        try {
-            for ($i = 0; $i < $maxItems; $i++) {
-                $raw = $client->lPop(self::QUEUE_KEY);
-                if (!is_string($raw) || $raw === '') {
-                    break;
+        $lockKey   = 'kiosk_events_drain_lock';
+        $lockToken = bin2hex(random_bytes(8));
+        $hasLock   = false;
+        if (method_exists($client, 'set')) {
+            try {
+                if (!$client->set($lockKey, $lockToken, ['nx', 'ex' => 15])) {
+                    return 0;
                 }
+                $hasLock = true;
+            } catch (\Throwable $e) {
+                log_message('error', 'KioskEventQueue::drainToDatabase gagal memperoleh lock: ' . $e->getMessage());
+                return 0;
+            }
+        }
 
+        try {
+            $rawItems = [];
+            try {
+                $rawItems = $client->lRange(self::QUEUE_KEY, 0, $maxItems - 1);
+            } catch (\Throwable $e) {
+                log_message('error', 'KioskEventQueue::drainToDatabase gagal membaca antrean Redis: ' . $e->getMessage());
+                return 0;
+            }
+
+            if (!is_array($rawItems) || $rawItems === []) {
+                return 0;
+            }
+
+            $batchCount = count($rawItems);
+            $rows       = [];
+            foreach ($rawItems as $raw) {
+                if (!is_string($raw) || $raw === '') {
+                    continue;
+                }
                 $normalized = self::normalizeQueuedJson($raw);
                 if ($normalized !== null) {
                     $rows[] = $normalized;
                 }
             }
-        } catch (\Throwable $e) {
-            log_message('error', 'KioskEventQueue::drainToDatabase gagal membaca antrean Redis: ' . $e->getMessage());
-        }
 
-        if ($rows === []) {
-            return 0;
-        }
-
-        try {
-            if ($batchInserter !== null) {
-                $batchInserter($rows);
-            } else {
-                $db = \Config\Database::connect();
-                $db->table('exam_kiosk_events')->insertBatch($rows);
+            if ($rows !== []) {
+                try {
+                    if ($batchInserter !== null) {
+                        $batchInserter($rows);
+                    } else {
+                        $db = \Config\Database::connect();
+                        $db->table('exam_kiosk_events')->insertBatch($rows);
+                    }
+                } catch (\Throwable $e) {
+                    log_message('error', 'KioskEventQueue::drainToDatabase gagal insertBatch ke exam_kiosk_events: ' . $e->getMessage());
+                    return 0;
+                }
             }
+
+            // Hanya pangkas batch setelah insertBatch berhasil (atau seluruh batch korup)
+            // agar RPUSH baru di ekor antrean tidak ikut terhapus.
+            try {
+                $client->lTrim(self::QUEUE_KEY, $batchCount, -1);
+            } catch (\Throwable $e) {
+                log_message('error', 'KioskEventQueue::drainToDatabase gagal memangkas antrean Redis setelah insert: ' . $e->getMessage());
+            }
+
             return count($rows);
-        } catch (\Throwable $e) {
-            log_message('error', 'KioskEventQueue::drainToDatabase gagal insertBatch ke exam_kiosk_events: ' . $e->getMessage());
-            return 0;
+        } finally {
+            if ($hasLock) {
+                try {
+                    if (method_exists($client, 'eval')) {
+                        $client->eval(
+                            'if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) else return 0 end',
+                            [$lockKey, $lockToken],
+                            1
+                        );
+                    } elseif (method_exists($client, 'get') && method_exists($client, 'del') && $client->get($lockKey) === $lockToken) {
+                        $client->del($lockKey);
+                    }
+                } catch (\Throwable $e) {
+                    // Best-effort lock cleanup; TTL 15s menjadi batas atas.
+                }
+            }
         }
     }
 

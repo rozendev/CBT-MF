@@ -100,6 +100,15 @@ class SettingController extends BaseController
     {
         $settings = $this->request->getPost('settings');
 
+        if (is_array($settings) && array_key_exists('kiosk_exit_password', $settings)) {
+            $trimmedExitPassword = trim((string) $settings['kiosk_exit_password']);
+            $passwordError       = \App\Libraries\KioskOfflineCode::validateConfiguredPassword($trimmedExitPassword);
+            if ($passwordError !== null) {
+                return redirect()->back()->withInput()->with('error', $passwordError);
+            }
+            $settings['kiosk_exit_password'] = $trimmedExitPassword;
+        }
+
         if (is_array($settings)) {
             foreach ($settings as $key => $value) {
                 if ($key === 'installer_locked') {
@@ -190,8 +199,26 @@ class SettingController extends BaseController
         $activeSessions = 0;
         if ($redisConnected) {
             try {
-                $keys = $redis->keys('ci_session:*');
-                $activeSessions = is_array($keys) ? count($keys) : 0;
+                $iterator = null;
+                $seenKeys = [];
+                $maxIterations = 500;
+                $iterations = 0;
+                do {
+                    $batch = $redis->scan($iterator, 'ci_session:*', 100);
+                    if ($batch === false) {
+                        break;
+                    }
+                    if (is_array($batch)) {
+                        foreach ($batch as $key) {
+                            $seenKeys[$key] = true;
+                        }
+                    }
+                    $iterations++;
+                } while ($iterator > 0 && $iterations < $maxIterations);
+
+                $activeSessions = ($iterations >= $maxIterations && $iterator > 0)
+                    ? count($seenKeys) . '+'
+                    : count($seenKeys);
             } catch (\Exception $e) {
                 $activeSessions = '?';
             }
@@ -226,15 +253,6 @@ class SettingController extends BaseController
             service('cache')->clean();
         } catch (\Exception $e) {
             // ignore
-        }
-
-        try {
-            $redis = \App\Libraries\RedisClient::getInstance();
-            if ($redis) {
-                $redis->flushDB();
-            }
-        } catch (\Exception $e) {
-            // Redis not available, skip
         }
 
         return $this->response->setJSON([
@@ -278,7 +296,7 @@ class SettingController extends BaseController
             ['key' => 'show_correct_answers', 'value' => '0',              'type' => 'boolean', 'group' => 'exam'],
             ['key' => 'allow_review',        'value' => '1',               'type' => 'boolean', 'group' => 'exam'],
             ['key' => 'maintenance_mode',    'value' => '0',               'type' => 'boolean', 'group' => 'security'],
-            ['key' => 'kiosk_exit_password',        'value' => '123456',  'type' => 'string',  'group' => 'kiosk'],
+            ['key' => 'kiosk_exit_password',        'value' => '',        'type' => 'string',  'group' => 'kiosk'],
             ['key' => 'kiosk_siren_enabled',        'value' => '1',       'type' => 'boolean', 'group' => 'kiosk'],
             ['key' => 'kiosk_siren_max_volume',     'value' => '1',       'type' => 'boolean', 'group' => 'kiosk'],
             ['key' => 'kiosk_enforce_home_launcher', 'value' => '1',       'type' => 'boolean', 'group' => 'kiosk'],

@@ -42,6 +42,7 @@ import id.sch.cbt.kiosk.bridge.CommsBridge
 import id.sch.cbt.kiosk.bundle.UiBundleManager
 import id.sch.cbt.kiosk.kiosk.HeartbeatManager
 import id.sch.cbt.kiosk.kiosk.HomeLauncherGuard
+import id.sch.cbt.kiosk.security.ExitVerifyRequest
 import id.sch.cbt.kiosk.security.OfflineExitAudit
 import id.sch.cbt.kiosk.security.OfflineExitCode
 import id.sch.cbt.kiosk.kiosk.KioskGuardService
@@ -712,9 +713,8 @@ class MainActivity : AppCompatActivity() {
 
         kotlin.concurrent.thread(start = true, isDaemon = true, name = "KioskVerifyPassword") {
             try {
-                val escaped = password.replace("\\", "\\\\").replace("\"", "\\\"")
                 val deviceId = getOrCreateDeviceId()
-                val payload = "{\"password\": \"$escaped\", \"device_id\": \"$deviceId\"}"
+                val payload = ExitVerifyRequest.buildPayload(password, deviceId, BuildConfig.KIOSK_APP_SECRET)
                 val response = postJson("$baseUrl/api/kiosk/verify-exit", payload)
                 val allowed = try { response.first.optBoolean("allowed", false) } catch (e: Throwable) { false }
                 val message = try {

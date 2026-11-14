@@ -241,5 +241,6 @@ $routes->group('proctor', ['filter' => 'role:guru,admin'], static function ($rou
 });
 
 // ── Default Route ───────────────────────────────────
+$routes->get('static/(:any)', 'Student\StaticAssetController::serve/$1', ['filter' => 'auth']);
 $routes->get('/', 'Home::index');
 $routes->get('lang/(:segment)', 'LanguageController::switchLanguage/$1');

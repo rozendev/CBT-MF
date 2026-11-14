@@ -67,8 +67,11 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                         body: body.toString(),
                         signal: AbortSignal.timeout(20000)
                     });
-                    if (!res.ok) throw new Error('init HTTP ' + res.status);
-                    var data = await res.json();
+                    var data = null;
+                    try { data = await res.json(); } catch (parseErr) {}
+                    if (!res.ok && !(data && data.status)) {
+                        throw new Error('init HTTP ' + res.status);
+                    }
                     boot.state = 'ok';
                     boot.status = 'Data ujian diterima, menyiapkan tampilan…';
                     boot.data = data;
@@ -212,8 +215,8 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             antiCheat: <?= json_encode($antiCheat) ?>,
             apiBaseUrl: '<?= esc($apiBaseUrl) ?>',
             appBaseUrl: '<?= base_url() ?>',
-            questionsData: <?= json_encode($questionsData ?? []) ?>,
-            answersData: <?= json_encode($answersData ?? []) ?>,
+            questionsData: [],
+            answersData: {},
             randomQuestions: <?= $test->random_questions ? 'true' : 'false' ?>,
             randomAnswers: <?= $test->random_answers ? 'true' : 'false' ?>,
             generatedAt: <?= (int)$generatedAt ?>,
