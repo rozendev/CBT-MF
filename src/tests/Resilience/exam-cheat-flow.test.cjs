@@ -155,3 +155,224 @@ for (const file of files) {
         }
     });
 }
+
+function consentFixture(file, opts = {}) {
+    const isStatic = file.endsWith('.js');
+    let source = readFileSync(resolve(__dirname, '../..', file), 'utf8');
+    source = source.replace(/<\?php if \(!\$isAntiCheatEnabled[\s\S]*?<\?php endif; \?>/g, '')
+        .replace(/<\?=[\s\S]*?\?>/g, () => JSON.stringify({ enabled: true, max_strikes: 3, auto_submit_on_cheat: !!opts.autoSubmitOnly }))
+        .replace(/<\?php[\s\S]*?\?>/g, '');
+    const marker = isStatic ? '// ═══ ANTI-CHEAT ENGINE' : '//  3. ANTI-CHEAT ENGINE';
+    const begin = source.indexOf('(function() {', source.indexOf(marker));
+    const end = isStatic ? source.indexOf('// ═══ BOOT', begin) : source.indexOf('//  4. IMAGE LIGHTBOX', begin);
+
+    const handlers = { document: {}, window: {} }, calls = [], alerts = [], redirects = [];
+    const timers = new Map(); let serial = 0, now = 100000;
+    const mkEl = (display = 'block') => {
+        const listeners = {};
+        return {
+            style: { display }, textContent: '', innerText: '', disabled: false,
+            addEventListener: (ev, fn) => (listeners[ev] ??= []).push(fn),
+            click() { for (const fn of listeners.click || []) fn(); },
+        };
+    };
+    const elements = {
+        examContent: mkEl('block'),
+        suspendOverlay: mkEl('none'),
+        strikeCount: mkEl('inline'),
+        maxStrikes: mkEl('inline'),
+        suspendTimerDisplay: mkEl('inline'),
+        fullscreenConsentOverlay: mkEl('none'),
+        btnFsConsentEnter: mkEl('block'),
+        btnFsConsentWaive: mkEl('none'),
+        fsConsentAlert: mkEl('none'),
+    };
+    const docEl = {};
+    if (opts.fullscreenApi === 'standard') {
+        docEl.requestFullscreen = () => {
+            doc.fullscreenElement = docEl;
+            fire('document', 'fullscreenchange');
+            return Promise.resolve();
+        };
+    } else if (opts.fullscreenApi === 'webkit') {
+        docEl.webkitRequestFullscreen = () => {
+            doc.webkitFullscreenElement = docEl;
+            fire('document', 'webkitfullscreenchange');
+            return undefined; // Older WebKit does not return a Promise
+        };
+    } else if (opts.fullscreenApi === 'reject') {
+        docEl.requestFullscreen = () => Promise.reject(new Error('Permission denied'));
+    }
+
+    const doc = {
+        hidden: false, visibilityState: 'visible',
+        fullscreenElement: null, webkitFullscreenElement: null, msFullscreenElement: null,
+        documentElement: docEl,
+        hasFocus: () => true,
+        getElementById: id => elements[id] || null,
+        addEventListener: (name, callback) => (handlers.document[name] ??= []).push(callback),
+        exitFullscreen() { this.fullscreenElement = null; fire('document', 'fullscreenchange'); return Promise.resolve(); },
+        webkitExitFullscreen() { this.webkitFullscreenElement = null; fire('document', 'webkitfullscreenchange'); },
+    };
+
+    const c = {
+        examStarted: !isStatic, isSuspended: false, isLocked: false, isSubmitting: false,
+        __KIOSK_BUNDLE__: !!opts.kioskBundle,
+        CommsBridge: opts.commsBridge || undefined,
+        ATTEMPT_ID: 21, TEST_ID: 5, DEVICE_STATUS_URL: '/api/exam/device-status',
+        API: '', REPORT_CHEAT_URL: '/report', LOGIN_URL: '/login', DASHBOARD_URL: '/dashboard', FETCH_TIMEOUT_MS: 15000,
+        EXAM_CONFIG: { testId: 5, antiCheat: { enabled: opts.acEnabled ?? true, max_strikes: 3, auto_submit_on_cheat: !!opts.autoSubmitOnly } },
+        APP_CONFIG: {},
+        screen: { width: 1280, height: 720 }, innerWidth: 1280, innerHeight: 720,
+        document: doc,
+        addEventListener: (name, callback) => (handlers.window[name] ??= []).push(callback),
+        Date: class extends Date { static now() { return now; } }, AbortSignal, FormData, Headers,
+        requestAnimationFrame() {},
+        setTimeout(fn, delay) { const id = ++serial; timers.set(id, { fn, at: now + delay }); return id; },
+        clearTimeout(id) { timers.delete(id); },
+        setInterval(fn, delay) { const id = ++serial; timers.set(id, { fn, at: now + delay, interval: delay }); return id; },
+        clearInterval(id) { timers.delete(id); },
+        $: {
+            ajaxSetup() {},
+            ajax(ajaxOpts) {
+                calls.push({ url: ajaxOpts.url, opts: ajaxOpts });
+                if (ajaxOpts.url && ajaxOpts.url.includes('device-status') && ajaxOpts.success) {
+                    ajaxOpts.success({ status: 'success', csrf_token: 'next-csrf' });
+                }
+            },
+        },
+        fetch(url, fetchOpts) {
+            if (String(url).includes('device-status')) {
+                calls.push({ url, opts: fetchOpts });
+                return Promise.resolve({ ok: true, status: 200, headers: new Headers(), json: async () => ({ status: 'success', csrf_token: 'next-csrf' }) });
+            }
+            return new Promise(resolve => calls.push({ url, opts: fetchOpts, resolve }));
+        },
+        buildFormData: value => value, updateCsrf() {},
+        Swal: { fire(...args) { alerts.push(args); return Promise.resolve(); } },
+        logoutAndRedirect(url) { redirects.push(url); return Promise.resolve(); },
+        redirectReplace: url => redirects.push(url), location: { href: '', replace: url => redirects.push(url) },
+        console: { warn() {}, error() {}, log() {} },
+    };
+    c.window = c;
+    vm.createContext(c);
+    if (isStatic) {
+        const helpers = source.slice(source.indexOf('    const APP_CFG ='), source.indexOf('    async function logoutAndRedirect'));
+        vm.runInContext(helpers, c);
+    }
+    vm.runInContext(source.slice(begin, end).replace(/\/\/ ═+\s*$/, ''), c);
+    if (isStatic) {
+        c.examStarted = true;
+        c.__fullscreenConsent.maybePrompt();
+    }
+
+    function fire(target, name) { for (const fn of handlers[target][name] || []) fn(); }
+    async function flush() { for (let i = 0; i < 40; i++) await Promise.resolve(); }
+    async function respondReport(data, status = 200) {
+        await flush();
+        const call = calls.filter(item => !String(item.url || '').includes('device-status')).at(-1);
+        if (isStatic) call.resolve({ ok: status < 400, status, headers: new Headers(), json: async () => data });
+        else if (status < 400) call.opts.success(data);
+        else call.opts.error({ status, responseJSON: data });
+        await flush();
+    }
+    async function advance(ms) {
+        const until = now + ms;
+        for (let i = 0; i < 500; i++) {
+            await flush();
+            const next = [...timers].filter(([, t]) => t.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+            if (!next) break;
+            const [id, timer] = next; now = timer.at;
+            if (timer.interval) timer.at += timer.interval; else timers.delete(id);
+            timer.fn();
+        }
+        now = until; await flush();
+    }
+    return { c, calls, alerts, elements, doc, fire, flush, respondReport, advance };
+}
+
+for (const file of files) {
+    test(file + ': consent overlay suppresses tab_switch while open and activates via WebKit fullscreen', async () => {
+        const f = consentFixture(file, { fullscreenApi: 'webkit' });
+        assert.equal(f.elements.fullscreenConsentOverlay.style.display, 'flex');
+        assert.equal(f.c.__fullscreenConsent.isActive(), true);
+
+        // Focus loss & visibilitychange during consent dialog must NOT report cheat strikes
+        f.c.document.hidden = true;
+        f.fire('document', 'visibilitychange');
+        f.fire('window', 'blur');
+        f.c.document.hidden = false;
+        await f.flush();
+        assert.equal(f.calls.length, 0);
+
+        // Trigger WebKit fullscreen (does not return Promise) -> timer completes & records 'active'
+        await f.c.__fullscreenConsent.enterClick && (() => {})();
+        const enterPromise = f.c.__fullscreenConsent.enterClick();
+        await f.advance(200);
+        await enterPromise;
+
+        assert.equal(f.elements.fullscreenConsentOverlay.style.display, 'none');
+        assert.equal(f.c.__fullscreenConsent.isActive(), false);
+        assert.ok(f.calls.some(c => String(c.url).includes('device-status') && JSON.stringify(c.opts.body || c.opts.data).includes('active')));
+    });
+
+    test(file + ': unsupported fullscreen shows proctor-flagged option, waives fullscreen strikes, keeps tab_switch active', async () => {
+        const f = consentFixture(file, { fullscreenApi: 'none' });
+        assert.equal(f.elements.fullscreenConsentOverlay.style.display, 'flex');
+        assert.equal(f.elements.btnFsConsentEnter.style.display, 'none');
+        assert.equal(f.elements.btnFsConsentWaive.style.display, 'block');
+
+        await f.c.__fullscreenConsent.waiveClick();
+        assert.equal(f.elements.fullscreenConsentOverlay.style.display, 'none');
+        assert.equal(f.c.__fullscreenConsent.isWaived(), true);
+        assert.ok(f.calls.some(c => String(c.url).includes('device-status') && JSON.stringify(c.opts.body || c.opts.data).includes('unsupported')));
+
+        const beforeViolations = f.calls.length;
+        // Fullscreen events & dimension mismatch must NOT fire after waiving
+        f.c.innerWidth = 500;
+        f.fire('document', 'fullscreenchange');
+        f.fire('document', 'webkitfullscreenchange');
+        await f.advance(11000);
+        assert.equal(f.calls.length, beforeViolations);
+
+        // But tab_switch (blur / hidden) MUST still report!
+        f.fire('window', 'blur');
+        await f.flush();
+        const cheatCalls = f.calls.filter(c => !String(c.url).includes('device-status'));
+        assert.equal(cheatCalls.length, 1);
+    });
+
+    test(file + ': denied fullscreen reveals waive button, reports denied, and re-prompts after suspend when previously fullscreen', async () => {
+        const fDeny = consentFixture(file, { fullscreenApi: 'reject' });
+        assert.equal(fDeny.elements.btnFsConsentWaive.style.display, 'none');
+        await fDeny.c.__fullscreenConsent.enterClick();
+        assert.equal(fDeny.elements.btnFsConsentWaive.style.display, 'block');
+        assert.equal(fDeny.elements.fullscreenConsentOverlay.style.display, 'flex');
+
+        await fDeny.c.__fullscreenConsent.waiveClick();
+        assert.ok(fDeny.calls.some(c => String(c.url).includes('device-status') && JSON.stringify(c.opts.body || c.opts.data).includes('denied')));
+
+        // Standard fullscreen -> manual exit -> suspend -> ends -> consent re-opens without immediate second strike
+        const fStd = consentFixture(file, { fullscreenApi: 'standard' });
+        await fStd.c.__fullscreenConsent.enterClick();
+        assert.equal(fStd.elements.fullscreenConsentOverlay.style.display, 'none');
+
+        fStd.doc.fullscreenElement = null;
+        fStd.fire('document', 'fullscreenchange');
+        await fStd.respondReport({ status: 'success', action: 'suspend', current_strikes: 1, max_strikes: 3, timer: 5 });
+        assert.equal(fStd.elements.suspendOverlay.style.display, 'flex');
+        await fStd.advance(5000);
+
+        assert.equal(fStd.elements.suspendOverlay.style.display, 'none');
+        assert.equal(fStd.elements.fullscreenConsentOverlay.style.display, 'flex');
+    });
+
+    test(file + ': kiosk bundle / CommsBridge skips fullscreen consent overlay and device-status API', async () => {
+        for (const extra of [{ kioskBundle: true }, { commsBridge: { requestExit() {} } }]) {
+            const f = consentFixture(file, { fullscreenApi: 'none', ...extra });
+            assert.equal(f.elements.fullscreenConsentOverlay.style.display, 'none');
+            assert.equal(f.c.__fullscreenConsent.maybePrompt(), false);
+            assert.equal(f.calls.length, 0);
+        }
+    });
+}

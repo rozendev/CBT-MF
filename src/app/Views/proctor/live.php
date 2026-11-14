@@ -23,7 +23,7 @@
 
     <!-- Stats -->
     <div class="row mb-4 g-3">
-        <div class="col-md-4">
+        <div class="col-md-3 col-sm-6">
             <div class="card h-100 border-0" style="background: linear-gradient(135deg, var(--brand-color), #2b1299); color: white;">
                 <div class="card-body d-flex align-items-center p-4">
                     <div class="me-3 bg-white bg-opacity-25 rounded-3 d-flex align-items-center justify-content-center" style="width: 56px; height: 56px;">
@@ -36,7 +36,7 @@
                 </div>
             </div>
         </div>
-        <div class="col-md-4">
+        <div class="col-md-3 col-sm-6">
             <div class="card h-100 border-0" style="background: linear-gradient(135deg, #f59e0b, #d97706); color: white;">
                 <div class="card-body d-flex align-items-center p-4">
                     <div class="me-3 bg-white bg-opacity-25 rounded-3 d-flex align-items-center justify-content-center" style="width: 56px; height: 56px;">
@@ -49,7 +49,7 @@
                 </div>
             </div>
         </div>
-        <div class="col-md-4">
+        <div class="col-md-3 col-sm-6">
             <div class="card h-100 border-0" style="background: linear-gradient(135deg, #ef4444, #b91c1c); color: white;">
                 <div class="card-body d-flex align-items-center p-4">
                     <div class="me-3 bg-white bg-opacity-25 rounded-3 d-flex align-items-center justify-content-center" style="width: 56px; height: 56px;">
@@ -62,12 +62,43 @@
                 </div>
             </div>
         </div>
+        <div class="col-md-3 col-sm-6">
+            <div class="card h-100 border-0" role="button" @click="deviceFilter = (deviceFilter === 'flagged' ? 'all' : 'flagged')" style="background: linear-gradient(135deg, #be185d, #831843); color: white;" title="Klik untuk filter peserta ber-flag">
+                <div class="card-body d-flex align-items-center p-4">
+                    <div class="me-3 bg-white bg-opacity-25 rounded-3 d-flex align-items-center justify-content-center" style="width: 56px; height: 56px;">
+                        <i class="bi bi-phone-vibrate fs-4"></i>
+                    </div>
+                    <div>
+                        <h6 class="text-white-50 mb-1 fw-medium">Flag Perangkat/Layar</h6>
+                        <h2 class="mb-0 fw-bold" x-text="flaggedCount">0</h2>
+                        <div class="small text-white-50" style="font-size: 0.72rem;" x-text="'iPhone Non-Kiosk: ' + iphoneBypassCount + ' • Tanpa FS: ' + noFullscreenCount"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Student Grid -->
     <div class="card border-0 shadow-sm mb-4">
-        <div class="card-header bg-transparent py-3">
+        <div class="card-header bg-transparent py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
             <h5 class="mb-0 fw-bold"><i class="bi bi-people-fill text-primary me-2"></i>Daftar Peserta Ujian</h5>
+            <div class="btn-group btn-group-sm flex-wrap" role="group" aria-label="Filter perangkat">
+                <button type="button" class="btn" :class="deviceFilter === 'all' ? 'btn-primary' : 'btn-outline-secondary'" @click="deviceFilter = 'all'">
+                    Semua (<span x-text="students.length"></span>)
+                </button>
+                <button type="button" class="btn" :class="deviceFilter === 'flagged' ? 'btn-danger' : 'btn-outline-danger'" @click="deviceFilter = 'flagged'">
+                    Perlu Perhatian (<span x-text="flaggedCount"></span>)
+                </button>
+                <button type="button" class="btn" :class="deviceFilter === 'iphone_bypass' ? 'btn-warning text-dark' : 'btn-outline-warning text-dark'" @click="deviceFilter = 'iphone_bypass'">
+                    iPhone (Non-Kiosk) (<span x-text="iphoneBypassCount"></span>)
+                </button>
+                <button type="button" class="btn" :class="deviceFilter === 'no_fullscreen' ? 'btn-warning text-dark' : 'btn-outline-secondary'" @click="deviceFilter = 'no_fullscreen'">
+                    Tanpa Fullscreen (<span x-text="noFullscreenCount"></span>)
+                </button>
+                <button type="button" class="btn" :class="deviceFilter === 'kiosk' ? 'btn-info text-white' : 'btn-outline-secondary'" @click="deviceFilter = 'kiosk'">
+                    Kiosk (<span x-text="kioskCount"></span>)
+                </button>
+            </div>
         </div>
         <div class="card-body p-0">
             <div class="table-responsive">
@@ -76,13 +107,14 @@
                         <tr>
                             <th class="ps-4 border-0 text-secondary fw-medium py-3">Siswa</th>
                             <th class="border-0 text-secondary fw-medium py-3">Status</th>
+                            <th class="border-0 text-secondary fw-medium py-3">Perangkat &amp; Layar</th>
                             <th class="border-0 text-secondary fw-medium py-3">Peringatan (Strikes)</th>
                             <th class="text-end pe-4 border-0 text-secondary fw-medium py-3">Aksi</th>
                         </tr>
                     </thead>
                     <tbody class="border-top-0">
-                        <template x-for="student in students" :key="student.user_id">
-                            <tr :class="{ 'table-danger': student.flashing, 'table-warning': student.banned, 'table-success': student.status === ((window.APP_CONFIG||{}).status||{}).finished }">
+                        <template x-for="student in filteredStudents" :key="student.user_id">
+                            <tr :class="{ 'table-danger': student.flashing, 'table-warning': !student.flashing && (student.banned || isStudentFlagged(student)), 'table-success': student.status === ((window.APP_CONFIG||{}).status||{}).finished && !student.flashing }">
                                 <td class="ps-4">
                                     <div class="fw-bold" x-text="student.name"></div>
                                     <div class="text-muted small" x-text="student.username"></div>
@@ -100,6 +132,33 @@
                                     </span>
                                 </td>
                                 <td>
+                                    <div class="d-flex flex-wrap gap-1 align-items-center">
+                                        <template x-if="deviceBadgeLabel(student)">
+                                            <span class="badge"
+                                                  :class="{
+                                                    'bg-danger text-white': student.device_class === 'iphone' && student.kiosk_bypass,
+                                                    'bg-info text-dark': student.device_class === 'iphone' && !student.kiosk_bypass,
+                                                    'bg-primary': student.device_class === 'kiosk',
+                                                    'bg-secondary': student.device_class !== 'iphone' && student.device_class !== 'kiosk'
+                                                  }">
+                                                <i class="bi me-1" :class="student.device_class === 'iphone' ? 'bi-phone' : (student.device_class === 'kiosk' ? 'bi-shield-check' : 'bi-laptop')"></i>
+                                                <span x-text="deviceBadgeLabel(student)"></span>
+                                            </span>
+                                        </template>
+                                        <template x-if="fullscreenBadgeLabel(student)">
+                                            <span class="badge"
+                                                  :class="{
+                                                    'bg-success-subtle text-success border border-success-subtle': student.fullscreen_status === 'active',
+                                                    'bg-warning text-dark': ['denied', 'unsupported', 'exited'].includes(student.fullscreen_status)
+                                                  }">
+                                                <i class="bi me-1" :class="student.fullscreen_status === 'active' ? 'bi-fullscreen' : 'bi-fullscreen-exit'"></i>
+                                                <span x-text="fullscreenBadgeLabel(student)"></span>
+                                            </span>
+                                        </template>
+                                        <span class="text-muted small" x-show="!deviceBadgeLabel(student) && !fullscreenBadgeLabel(student)">-</span>
+                                    </div>
+                                </td>
+                                <td>
                                     <span class="badge rounded-pill bg-dark" x-text="student.strikes + ' / 2'"></span>
                                 </td>
                                 <td class="text-end pe-4 border-0 text-secondary fw-medium py-3">
@@ -115,8 +174,8 @@
                                 </td>
                             </tr>
                         </template>
-                        <tr x-show="students.length === 0">
-                            <td colspan="4" class="text-center py-4 text-muted">Belum ada peserta yang memulai ujian ini.</td>
+                        <tr x-show="filteredStudents.length === 0">
+                            <td colspan="5" class="text-center py-4 text-muted" x-text="students.length === 0 ? 'Belum ada peserta yang memulai ujian ini.' : 'Tidak ada peserta pada filter yang dipilih.'"></td>
                         </tr>
                     </tbody>
                 </table>
@@ -175,6 +234,7 @@ function proctorLiveDashboard() {
         consecutiveUnauthCloses: 0,
         reconnectTimer: null,
         students: [],
+        deviceFilter: 'all',
         audioEnabled: false,
         audioCtx: null,
         reportModalInstance: null,
@@ -196,6 +256,52 @@ function proctorLiveDashboard() {
         get cheatAlertCount() {
             return this.students.reduce((sum, s) => sum + s.strikes, 0);
         },
+        isStudentFlagged(s) {
+            return Boolean(s && (s.kiosk_bypass || ['denied', 'unsupported', 'exited'].includes(s.fullscreen_status)));
+        },
+        get flaggedCount() {
+            return this.students.filter(s => this.isStudentFlagged(s)).length;
+        },
+        get iphoneBypassCount() {
+            return this.students.filter(s => s.device_class === 'iphone' && Boolean(s.kiosk_bypass)).length;
+        },
+        get noFullscreenCount() {
+            return this.students.filter(s => ['denied', 'unsupported', 'exited'].includes(s.fullscreen_status)).length;
+        },
+        get kioskCount() {
+            return this.students.filter(s => s.device_class === 'kiosk').length;
+        },
+        get filteredStudents() {
+            if (this.deviceFilter === 'flagged') {
+                return this.students.filter(s => this.isStudentFlagged(s));
+            }
+            if (this.deviceFilter === 'iphone_bypass') {
+                return this.students.filter(s => s.device_class === 'iphone' && Boolean(s.kiosk_bypass));
+            }
+            if (this.deviceFilter === 'no_fullscreen') {
+                return this.students.filter(s => ['denied', 'unsupported', 'exited'].includes(s.fullscreen_status));
+            }
+            if (this.deviceFilter === 'kiosk') {
+                return this.students.filter(s => s.device_class === 'kiosk');
+            }
+            return this.students;
+        },
+        deviceBadgeLabel(s) {
+            if (!s || !s.device_class) return '';
+            if (s.device_class === 'iphone') {
+                return s.kiosk_bypass ? 'iPhone (Non-Kiosk)' : 'iPhone';
+            }
+            if (s.device_class === 'kiosk') return 'Kiosk';
+            if (s.device_class === 'android_browser') return 'Browser Android';
+            if (s.device_class === 'desktop') return 'Web Desktop';
+            return '';
+        },
+        fullscreenBadgeLabel(s) {
+            if (!s || !s.fullscreen_status) return '';
+            if (s.fullscreen_status === 'active') return 'Layar Penuh';
+            if (['denied', 'unsupported', 'exited'].includes(s.fullscreen_status)) return 'Tanpa Fullscreen';
+            return '';
+        },
 
         initDashboard() {
             // Load initial data from PHP
@@ -209,6 +315,10 @@ function proctorLiveDashboard() {
                 strikes: parseInt(a.cheat_strikes),
                 banned: parseInt(a.status) === ((window.APP_CONFIG||{}).status||{}).banned, // banned status
                 status: parseInt(a.status),
+                device_class: String(a.device_class || ''),
+                kiosk_bypass: Boolean(a.kiosk_bypass),
+                fullscreen_status: String(a.fullscreen_status || ''),
+                device_flag_updated_at: a.device_flag_updated_at || null,
                 flashing: false
             }));
 
@@ -314,10 +424,54 @@ function proctorLiveDashboard() {
                     this.triggerAutoSubmitAlert(targetUserId, innerData.reason ?? data.reason);
                 } else if (realEvent === 'proctor_report_alert') {
                     this.handleProctorReport(innerData);
+                } else if (realEvent === 'device_flag') {
+                    this.handleDeviceFlagAlert(innerData);
                 }
             } else if (event === 'proctor_report_alert') {
                 const reportData = (data && typeof data.data === 'object' && data.data !== null) ? data.data : data;
                 this.handleProctorReport(reportData);
+            } else if (event === 'device_flag') {
+                const flagData = (data && typeof data.data === 'object' && data.data !== null) ? data.data : data;
+                this.handleDeviceFlagAlert(flagData);
+            }
+        },
+
+        handleDeviceFlagAlert(payload) {
+            if (!payload || typeof payload !== 'object') return;
+            const targetId = Number(payload.user_id || 0);
+            const student = this.students.find(s => s.user_id === targetId);
+            if (!student) return;
+
+            const prevSig = `${student.device_class}|${student.kiosk_bypass ? 1 : 0}|${student.fullscreen_status}`;
+            const nextDeviceClass = payload.device_class !== undefined ? String(payload.device_class || '') : student.device_class;
+            const nextBypass = payload.kiosk_bypass !== undefined ? Boolean(payload.kiosk_bypass) : student.kiosk_bypass;
+            const nextFs = payload.fullscreen_status !== undefined ? String(payload.fullscreen_status || '') : student.fullscreen_status;
+            const nextSig = `${nextDeviceClass}|${nextBypass ? 1 : 0}|${nextFs}`;
+
+            student.device_class = nextDeviceClass;
+            student.kiosk_bypass = nextBypass;
+            student.fullscreen_status = nextFs;
+            if (payload.updated_at !== undefined) {
+                student.device_flag_updated_at = payload.updated_at;
+            }
+
+            if (prevSig !== nextSig && this.isStudentFlagged(student)) {
+                student.flashing = true;
+                this.playBeep(true);
+                const badges = [this.deviceBadgeLabel(student), this.fullscreenBadgeLabel(student)].filter(Boolean).join(' • ');
+                Swal.fire({
+                    toast: true,
+                    position: 'top-end',
+                    icon: 'warning',
+                    title: 'Flag Perangkat / Layar',
+                    html: `<strong>${this.escapeHtml(student.name)}</strong> (${this.escapeHtml(student.username)})<br><span class="text-danger fw-semibold">${this.escapeHtml(badges || 'Perlu verifikasi pengawas')}</span>`,
+                    showConfirmButton: false,
+                    timer: 6500,
+                    timerProgressBar: true
+                });
+                setTimeout(() => {
+                    student.flashing = false;
+                }, 4000);
             }
         },
 

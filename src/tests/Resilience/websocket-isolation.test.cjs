@@ -406,3 +406,112 @@ test('app/Views/proctor/live.php: kick event and repeated unauthenticated closes
     assert.ok(fRejected.sockets.length <= 6, 'Must stop infinite reconnect loop when token is rejected');
     assert.equal(fRejected.context.window.location.href, '/login');
 });
+
+test('app/Views/proctor/live.php: device_flag hydration, filters, badges, WebSocket updates, and XSS escaping', () => {
+    const rawHtml = readFileSync(resolve(__dirname, '../../app/Views/proctor/live.php'), 'utf8');
+    for (const label of ['iPhone (Non-Kiosk)', 'iPhone', 'Tanpa Fullscreen', 'Layar Penuh', 'Kiosk']) {
+        assert.ok(rawHtml.includes(label), `View should support badge label ${label}`);
+    }
+
+    const f = createProctorFixture({
+        role: 'admin',
+        attempts: [
+            {
+                attempt_id: 101,
+                user_id: 11,
+                firstname: '<b>Ani</b>',
+                lastname: 'Safari',
+                username: '<script>xss</script>',
+                is_online: true,
+                cheat_strikes: 0,
+                status: 1,
+                device_class: 'iphone',
+                kiosk_bypass: true,
+                fullscreen_status: 'unsupported',
+            },
+            {
+                attempt_id: 102,
+                user_id: 12,
+                firstname: 'Dina',
+                lastname: 'Kiosk',
+                username: 'dina02',
+                is_online: true,
+                cheat_strikes: 0,
+                status: 1,
+                device_class: 'kiosk',
+                kiosk_bypass: false,
+                fullscreen_status: '',
+            },
+            {
+                attempt_id: 103,
+                user_id: 13,
+                firstname: 'Rudi',
+                lastname: 'Web',
+                username: 'rudi03',
+                is_online: true,
+                cheat_strikes: 0,
+                status: 1,
+                device_class: 'desktop',
+                kiosk_bypass: false,
+                fullscreen_status: 'active',
+            },
+        ],
+    });
+    f.dashboard.initDashboard();
+    assert.equal(f.dashboard.flaggedCount, 1);
+    assert.equal(f.dashboard.iphoneBypassCount, 1);
+    assert.equal(f.dashboard.kioskCount, 1);
+    assert.equal(f.dashboard.noFullscreenCount, 1);
+    assert.equal(f.dashboard.deviceBadgeLabel(f.dashboard.students[0]), 'iPhone (Non-Kiosk)');
+    assert.equal(f.dashboard.fullscreenBadgeLabel(f.dashboard.students[0]), 'Tanpa Fullscreen');
+    assert.equal(f.dashboard.deviceBadgeLabel(f.dashboard.students[1]), 'Kiosk');
+    assert.equal(f.dashboard.fullscreenBadgeLabel(f.dashboard.students[2]), 'Layar Penuh');
+
+    f.dashboard.deviceFilter = 'iphone_bypass';
+    assert.deepEqual(Array.from(f.dashboard.filteredStudents, s => s.user_id), [11]);
+    f.dashboard.deviceFilter = 'kiosk';
+    assert.deepEqual(Array.from(f.dashboard.filteredStudents, s => s.user_id), [12]);
+    f.dashboard.deviceFilter = 'all';
+
+    // Simulasi event real-time device_flag masuk untuk Rudi -> menjadi denied (Tanpa Fullscreen)
+    f.sockets[0].open();
+    f.sockets[0].onmessage({ data: JSON.stringify({ event: 'connected', data: { message: 'ok' } }) });
+    f.sockets[0].onmessage({
+        data: JSON.stringify({
+            event: 'proctor_alert',
+            data: {
+                event: 'device_flag',
+                user_id: 13,
+                test_id: 5,
+                device_class: 'desktop',
+                kiosk_bypass: false,
+                fullscreen_status: 'denied',
+                updated_at: 1700000100,
+            },
+        }),
+    });
+
+    assert.equal(f.dashboard.students[2].fullscreen_status, 'denied');
+    assert.equal(f.dashboard.flaggedCount, 2);
+    assert.equal(f.dashboard.noFullscreenCount, 2);
+    assert.equal(f.swalCalls.length, 1);
+
+    // XSS payload di nama siswa harus ter-escape pada toast device_flag
+    f.sockets[0].onmessage({
+        data: JSON.stringify({
+            event: 'proctor_alert',
+            data: {
+                event: 'device_flag',
+                user_id: 11,
+                test_id: 5,
+                device_class: 'iphone',
+                kiosk_bypass: true,
+                fullscreen_status: 'denied',
+            },
+        }),
+    });
+    assert.equal(f.swalCalls.length, 2);
+    assert.ok(!f.swalCalls[1].html.includes('<script>'));
+    assert.ok(f.swalCalls[1].html.includes('&lt;script&gt;'));
+    assert.ok(f.swalCalls[1].html.includes('&lt;b&gt;Ani&lt;/b&gt;'));
+});

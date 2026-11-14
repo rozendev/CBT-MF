@@ -53,12 +53,27 @@ class LiveController extends BaseController
                 // Determine if user is online based on Redis session presence
                 $attempt['is_online'] = in_array((int)$attempt['user_id'], $activeUserIds, true);
             }
+            unset($attempt);
         } else {
             // Fallback if Redis is down
             foreach ($attempts as &$attempt) {
                 $attempt['is_online'] = false;
             }
+            unset($attempt);
         }
+
+        // Hydrate device & fullscreen flags from Redis (with fallback ke exam_kiosk_events)
+        $userIds     = array_map(static fn ($a): int => (int) ($a['user_id'] ?? 0), $attempts);
+        $deviceFlags = \App\Libraries\DeviceFlagService::hydrateForTest((int) $testId, $userIds, $redis, $db);
+        foreach ($attempts as &$attempt) {
+            $uid                               = (int) ($attempt['user_id'] ?? 0);
+            $flag                              = $deviceFlags[$uid] ?? null;
+            $attempt['device_class']           = $flag['device_class'] ?? '';
+            $attempt['kiosk_bypass']           = !empty($flag['kiosk_bypass']);
+            $attempt['fullscreen_status']      = $flag['fullscreen_status'] ?? '';
+            $attempt['device_flag_updated_at'] = $flag['updated_at'] ?? null;
+        }
+        unset($attempt);
 
         // Generate Secure WebSocket Token for Proctor
         $proctorToken = \App\Libraries\WebSocketToken::issueProctorToken(

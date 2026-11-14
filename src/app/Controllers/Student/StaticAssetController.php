@@ -3,6 +3,7 @@
 namespace App\Controllers\Student;
 
 use App\Controllers\BaseController;
+use App\Libraries\DeviceFlagService;
 use App\Libraries\ExamService;
 use App\Libraries\KioskPresence;
 use App\Models\TestAttemptModel;
@@ -65,7 +66,10 @@ class StaticAssetController extends BaseController
             }
 
             if ($role !== 'guru') {
-                if (KioskPresence::isRequired($test)) {
+                $isKioskReq      = KioskPresence::isRequired($test);
+                $isIphoneBrowser = DeviceFlagService::isIphoneBrowser($this->request);
+
+                if ($isKioskReq && !$isIphoneBrowser) {
                     KioskPresence::audit((int) $test->id, $userId, 'web_static_entry', 'static/' . $relSuffix);
                     return redirect()->to('/student/dashboard')->with('error', KioskPresence::message());
                 }
@@ -82,6 +86,25 @@ class StaticAssetController extends BaseController
                 );
                 if (!$auth['ok']) {
                     return redirect()->to('/student/dashboard')->with('error', $auth['message']);
+                }
+
+                if ($isKioskReq && $isIphoneBrowser) {
+                    DeviceFlagService::recordIphoneBypass(
+                        (int) $test->id,
+                        $userId,
+                        'static/' . $relSuffix,
+                        $attempt ? (int) $attempt->id : null,
+                        $this->request
+                    );
+                } elseif ($isIphoneBrowser) {
+                    DeviceFlagService::recordInitialDeviceHint(
+                        (int) $test->id,
+                        $userId,
+                        'static/' . $relSuffix,
+                        $attempt ? (int) $attempt->id : null,
+                        false,
+                        $this->request
+                    );
                 }
             }
         }
