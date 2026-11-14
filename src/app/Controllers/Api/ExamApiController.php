@@ -96,7 +96,7 @@ class ExamApiController extends BaseController
             ]);
         }
 
-        $gate = \App\Libraries\KioskPresence::check($test, $attempt, (int) $userId);
+        $gate = \App\Libraries\KioskPresence::check($test, $attempt, (int) $userId, $this->request);
         if (!$gate['ok']) {
             \App\Libraries\KioskPresence::audit((int) $test->id, (int) $userId, $gate['reason'], 'exam/init');
             return $this->response->setStatusCode(403)->setJSON([
@@ -104,6 +104,17 @@ class ExamApiController extends BaseController
                 'message' => \App\Libraries\KioskPresence::message(),
                 'reason'  => 'kiosk_required',
             ]);
+        }
+
+        if (empty($gate['kiosk_bypass'])) {
+            \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
+                (int) $test->id,
+                (int) $userId,
+                'exam/init',
+                (int) $attempt->id,
+                \App\Libraries\KioskPresence::isRequired($test),
+                $this->request
+            );
         }
 
         // Load questions and answers
@@ -354,6 +365,14 @@ class ExamApiController extends BaseController
         }
 
         if ($activeAttempt) {
+            \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
+                $testId,
+                $userId,
+                'exam/start',
+                (int) $activeAttempt->id,
+                \App\Libraries\KioskPresence::isRequired($test),
+                $this->request
+            );
             return $this->response->setJSON(['status' => 'success', 'attempt_id' => (int) $activeAttempt->id, 'resumed' => true]);
         }
 
@@ -372,6 +391,15 @@ class ExamApiController extends BaseController
         if (!$attempt) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Ujian ini hanya dapat dikerjakan satu kali atau terjadi kesalahan saat menyiapkan ujian.']);
         }
+
+        \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
+            $testId,
+            $userId,
+            'exam/start',
+            (int) $attempt->id,
+            \App\Libraries\KioskPresence::isRequired($test),
+            $this->request
+        );
 
         $this->activityLog->log('start_exam', $userId, 'test', $testId, 'Memulai ujian (kiosk bundle)');
 
@@ -750,6 +778,112 @@ class ExamApiController extends BaseController
         }
     }
 
+    /**
+     * Record web client fullscreen / device telemetry for live proctor visibility.
+     * POST /api/exam/device-status
+     */
+    public function deviceStatus()
+    {
+        $userId = (int) session('user_id');
+        if ($userId <= 0) {
+            return $this->response->setStatusCode(401)->setJSON([
+                'status'  => 'error',
+                'message' => 'Silakan login terlebih dahulu.',
+            ]);
+        }
+
+        $payload = $this->request->getPost();
+        if (!is_array($payload) || $payload === []) {
+            $rawBody = (string) $this->request->getBody();
+            if ($rawBody !== '') {
+                $decoded = json_decode($rawBody, true);
+                if (is_array($decoded)) {
+                    $payload = $decoded;
+                }
+            }
+        }
+
+        $attemptId = (int) ($payload['attempt_id'] ?? 0);
+        if ($attemptId <= 0) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'  => 'error',
+                'message' => 'attempt_id wajib disertakan.',
+            ]);
+        }
+
+        $fullscreenStatus = \App\Libraries\DeviceFlagService::normalizeFullscreenStatus(
+            isset($payload['fullscreen_status']) ? (string) $payload['fullscreen_status'] : null
+        );
+        if ($fullscreenStatus === null) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'status'  => 'error',
+                'message' => 'fullscreen_status tidak valid.',
+            ]);
+        }
+
+        $attempt = $this->attemptModel->find($attemptId);
+        if (!$attempt || (int) $attempt->user_id !== $userId) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Akses ditolak: attempt tidak valid.',
+            ]);
+        }
+
+        $attemptStatus = \App\Libraries\AttemptStatus::fromRaw($attempt->status);
+        if (!$attemptStatus || !$attemptStatus->canAcceptWork()) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'reason'  => 'attempt_inactive',
+                'message' => 'Sesi ujian tidak aktif atau telah dikunci.',
+            ]);
+        }
+
+        $testIdInput = (int) ($payload['test_id'] ?? 0);
+        $testId      = (int) $attempt->test_id;
+        if ($testIdInput > 0 && $testIdInput !== $testId) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'  => 'error',
+                'message' => 'test_id tidak sesuai dengan attempt.',
+            ]);
+        }
+
+        $test = $this->testModel->findCached($testId);
+        if (!$test) {
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'  => 'error',
+                'message' => 'Ujian tidak ditemukan.',
+            ]);
+        }
+
+        if (!$this->passesKioskGate($attemptId, $userId, 'exam/device-status', $test, $attempt)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'reason'  => 'kiosk_required',
+                'message' => \App\Libraries\KioskPresence::message(),
+            ]);
+        }
+
+        $deviceClass = \App\Libraries\DeviceFlagService::resolveDeviceClass($this->request);
+        $kioskBypass = \App\Libraries\KioskPresence::isRequired($test) && $deviceClass === 'iphone';
+
+        $record = \App\Libraries\DeviceFlagService::recordDeviceStatus(
+            $testId,
+            $userId,
+            $attemptId,
+            $deviceClass,
+            $kioskBypass,
+            $fullscreenStatus,
+            'api/exam/device-status'
+        );
+
+        return $this->response->setJSON([
+            'status'      => 'success',
+            'device_flag' => $record,
+            'csrf_name'   => csrf_token(),
+            'csrf_token'  => csrf_hash(),
+        ]);
+    }
+
 
 
 
@@ -762,6 +896,10 @@ class ExamApiController extends BaseController
      */
     private function verifyKioskStartContext(int $testId, int $userId): ?string
     {
+        if (\App\Libraries\DeviceFlagService::isIphoneBrowser($this->request)) {
+            return null;
+        }
+
         $kioskOrigin    = 'https://appassets.androidplatform.net';
         $origin         = trim($this->request->getHeaderLine('Origin'));
         $referer        = trim($this->request->getHeaderLine('Referer'));
@@ -834,7 +972,7 @@ class ExamApiController extends BaseController
         }
         $test = $resolvedTest ?? $this->testModel->findCached($attempt->test_id);
 
-        $gate = \App\Libraries\KioskPresence::check($test, $attempt, $userId);
+        $gate = \App\Libraries\KioskPresence::check($test, $attempt, $userId, $this->request);
         if (!$gate['ok']) {
             \App\Libraries\KioskPresence::audit((int) $attempt->test_id, $userId, $gate['reason'], $endpoint);
             return false;

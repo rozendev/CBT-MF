@@ -88,6 +88,18 @@
                             </div>
                         <?php endif; ?>
 
+                        <?php if (!empty($isAntiCheatEnabled) || !empty($test->auto_submit_on_cheat)): ?>
+                            <div class="alert alert-info border-info rounded-3 mb-4">
+                                <div class="d-flex align-items-start gap-2">
+                                    <i class="bi bi-arrows-fullscreen fs-4 text-info flex-shrink-0"></i>
+                                    <div>
+                                        <strong class="d-block text-dark mb-1">Konfirmasi Layar Penuh (Browser Web &amp; iPhone)</strong>
+                                        <span class="small text-dark">Saat memasuki halaman soal dari browser web, Anda akan diminta mengaktifkan mode layar penuh. Jika perangkat (seperti Safari iPhone) tidak mendukung atau menolak layar penuh, Anda tetap dapat melanjutkan melalui opsi konfirmasi dan statusnya akan dilaporkan ke pengawas.</span>
+                                    </div>
+                                </div>
+                            </div>
+                        <?php endif; ?>
+
                         <?php if (!empty($test->auto_submit_on_cheat)): ?>
                             <div class="alert alert-danger border-danger rounded-3 mb-4">
                                 <div class="d-flex align-items-start gap-2">
@@ -155,6 +167,17 @@
                                     <div>
                                         <h6 class="fw-bold text-dark mb-1">3. Pastikan Daya Baterai & Koneksi Stabil</h6>
                                         <p class="text-muted small mb-0">Pastikan baterai cukup dan Anda terhubung ke koneksi internet yang stabil selama ujian berlangsung.</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Checklist Item 4 -->
+                            <div class="p-3 bg-light rounded-3 border border-secondary-subtle">
+                                <div class="d-flex align-items-start gap-3">
+                                    <i class="bi bi-arrows-fullscreen fs-3 text-info flex-shrink-0"></i>
+                                    <div>
+                                        <h6 class="fw-bold text-dark mb-1">4. Izin Layar Penuh Browser Web / Perangkat iPhone</h6>
+                                        <p class="text-muted small mb-0">Setelah ujian terbuka, izinkan mode layar penuh saat diminta. Pengguna iPhone/iOS atau browser tanpa dukungan layar penuh dapat menekan tombol <strong>"Lanjutkan Tanpa Layar Penuh"</strong> dan pengawas akan menerima penanda perangkat secara otomatis.</p>
                                     </div>
                                 </div>
                             </div>

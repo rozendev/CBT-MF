@@ -145,3 +145,50 @@ Keputusan opsi trade-off (disetujui 2026-11-14):
 - **Pasca-merge (operasi server)**: jalankan migrasi bila ada, bersihkan/regenerasi `public/static/*.html` lama, jalankan `sudo bash scripts/cbt.sh bundle build`, restart container PHP/WS/Redis/Nginx bila konfigurasi `.env`/Nginx berubah, dan rebuild/distribusikan APK bila `KIOSK_APP_SECRET` diaktifkan.
 
 
+
+---
+
+# Consent Fullscreen Web & Flagging Perangkat iPhone — disetujui 2026-11-14
+
+Keputusan kebijakan user (2026-11-14):
+- Tidak membuat codebase aplikasi iOS native baru dan tidak memblokir siswa pengguna iPhone; terima ketidak-konsistenan state fullscreen client dengan tetap memakai consent fullscreen dan meng-offload verifikasi konsistensinya ke pengawas.
+- **Opsi disetujui via klarifikasi**:
+  1. **iPhone pada `require_kiosk = 1`**: izinkan browser iPhone/iOS sebagai pengecualian ber-flag mencolok (`iPhone (Non-Kiosk)`) di Live Proctor + audit log agar siswa iPhone tetap bisa ujian tanpa APK iOS; batasan UA-spoofing dimitigasi verifikasi fisik oleh pengawas.
+  2. **Fallback Consent Fullscreen**: izinkan siswa lanjut dengan flag ke pengawas (`Tanpa Fullscreen`) apabila Fullscreen API tidak didukung (seperti iPhone Safari) maupun bila ditolak/gagal di browser web, lalu nonaktifkan spam/strike fullscreen palsu selama `tab_switch` (`visibilitychange`/`blur`) tetap dipantau.
+  3. **Penyimpanan & Tampilan**: Redis live state + audit `exam_kiosk_events` + badge/ringkasan real-time via WebSocket di `/proctor/live` tanpa migrasi skema tabel DB baru.
+
+## 1. Spesifikasi Perubahan Teknis
+
+- **Pengecualian & Deteksi iPhone (`DeviceFlagService`, `KioskPresence`, `ExamController`, `StaticAssetController`, `ExamApiController`)**:
+  - Sediakan helper terpusat deteksi UA iPhone/iPod web (mengabaikan token palsu yang memuat `Android` maupun request APK Android Kiosk `kiosk-bundle` / `appassets.androidplatform.net`).
+  - Pada ujian `require_kiosk = 1`, `KioskPresence::check()`, `ExamApiController::verifyKioskStartContext()`, `ExamController::prepare()/start()`, dan `StaticAssetController::serve()` mengizinkan pengecualian khusus browser iPhone yang aktif, sambil tetap memblokir browser non-iPhone lain (Desktop/Android web tetap ditolak 403/redirect).
+  - Setiap sesi iPhone pada `require_kiosk = 1` otomatis ditandai `kiosk_bypass = true` (`device_class = 'iphone'`), dicatat ke `exam_kiosk_events`, disimpan ke Redis, dan disiarkan real-time ke ruang pengawas.
+- **Gerbang Consent Fullscreen Lintas Browser (`take.php`, `static_exam_template.php`, `exam-app.js`, + catatan di `prepare.php`)**:
+  - Dukung properti/event prefix WebKit (`fullscreenElement || webkitFullscreenElement || msFullscreenElement`, `fullscreenchange` + `webkitfullscreenchange`, `requestFullscreen || webkitRequestFullscreen`).
+  - Saat mode anti-cheat/auto-submit web aktif dan klien **bukan** APK Kiosk (`!window.__KIOSK_BUNDLE__ && !window.CommsBridge`), tampilkan overlay **Consent Fullscreen** sebelum soal berinteraksi (dan sesudah `suspend` berakhir bila sebelumnya memakai fullscreen):
+    - Dialog consent menahan laporan `tab_switch` (`blur`/`visibilitychange`) sementara prompt izin berjalan agar tidak memicu strike palsu.
+    - Jika Fullscreen berhasil → catat `fullscreen_status = 'active'` ke `/api/exam/device-status` dan mulai/lanjutkan pengerjaan.
+    - Jika API tidak tersedia (iPhone Safari) atau izin ditolak/gagal → tampilkan opsi **"Lanjutkan Tanpa Layar Penuh (Dilaporkan ke Pengawas)"** (dan tombol coba lagi bila API tersedia). Setelah diklik, laporkan `unsupported`/`denied` ke server, aktifkan mode tanpa fullscreen (menghentikan popup berulang & `fullscreen_exit_no_event` palsu, sementara `visibilitychange` + `blur` untuk pindah tab/aplikasi tetap aktif).
+  - Pertahankan penanda komentar blok IIFE Anti-Cheat agar harness Node `exam-cheat-flow.test.cjs` tetap berjalan identik.
+- **Telemetri Status Perangkat & Offload Konsistensi ke Pengawas (`Routes`, `ExamApiController::deviceStatus`, `Proctor\LiveController`, `proctor/live.php`)**:
+  - Tambahkan endpoint terautentikasi `POST /api/exam/device-status` (cakupan grup `api` berfilter `auth`, memvalidasi kepemilikan attempt & status aktif `AttemptStatus::isWorkable()` serta gerbang `passesKioskGate`). Server menentukan `device_class` dari HTTP UA & konteks non-kiosk (bukan mempercayai klaim client semata) serta memvalidasi enum status fullscreen (`active|denied|unsupported|exited`).
+  - Simpan status live per `(test_id, user_id)` pada Redis (`exam_device_flag:{testId}:{userId}` ber-TTL 24 jam — tidak memengaruhi `volatile-lru` pada `exam_answers:*`), tulis perubahan transisi ke `exam_kiosk_events`, dan publish `proctor_alert` (sub-event `device_flag`) ke channel Redis `exam_events` (diteruskan apa adanya oleh `WebSocketServerHandler`).
+  - Perbarui `Proctor\LiveController::monitor()` (hydrate awal dari Redis dengan fallback catatan `exam_kiosk_events` terbaru per siswa dan `kiosk_live`) serta `src/app/Views/proctor/live.php` untuk menampilkan badge mencolok (`iPhone (Non-Kiosk)`, `iPhone`, `Tanpa Fullscreen`, `Layar Penuh`, `Kiosk`), ringkasan jumlah peserta ber-flag, filter cepat, dan notifikasi toast saat ada `device_flag` masuk via WebSocket.
+
+## 2. Dampak Lintas Fitur, Batasan Keamanan, & Trade-off
+
+- **Pemanggil & State Bersama**:
+  - Memengaruhi gerbang `KioskPresence::check()` dan `verifyKioskStartContext()` yang dipanggil oleh `ExamController` (`prepare`, `start`, `take`, `saveAnswer`, `finish`, `autoSync`), `StaticAssetController::serve()`, serta `ExamApiController` (`init`, `start`, `autosave`, `autoSync`, `finish`, `deviceStatus`).
+  - `ProctorAction` dan `Admin\KioskLiveController` tetap mempertahankan alur kunci/kiosk tanpa perubahan kontrak; state tambahan terpisah di key Redis `exam_device_flag:{testId}:{userId}` dan kolom `event_type = 'device_flag'` pada `exam_kiosk_events`.
+  - Memengaruhi view ujian `take.php`, `static_exam_template.php` + `public/assets/exam-app.js` (perlu regenerasi `public/static/*.html` setelah perubahan; bila Android memakai bundle, jalankan `bundle build`, walau UI consent otomatis dilewati di APK), serta `/proctor/live` dan `exam_events` Redis WebSocket.
+- **Batasan Keamanan & Trade-off**:
+  - **Sistem tidak 100% kebal bypass (`User-Agent` Spoofing)**: HTTP `User-Agent` di browser tidak terverifikasi kriptografis. Perangkat Android atau PC yang memalsukan UA iPhone dapat melewati `require_kiosk = 1`; mitigasi bergantung pada badge mencolok `iPhone (Non-Kiosk)` di `/proctor/live` dan pencocokan fisik perangkat oleh pengawas ruangan.
+  - **Konsistensi client vs kelangsungan ujian**: Mode fullscreen berbasis DOM Web tidak pernah seketat Task Lock native APK; bila siswa menolak/keluar fullscreen lalu mengklik fallback, sistem mendahulukan kelangsungan akses ujian dan menandai anomali tersebut ke pengawas agar tidak terjadi strike massal palsu akibat perbedaan perilaku Safari/iOS.
+- **Hasil Verifikasi (2026-11-14)**:
+  - `phpunit.xml.dist` (termasuk `DeviceFlagServiceUnitTest`): 290/290 tes (1231 assertions) lulus.
+  - `phpunit.realtime.xml.dist`: 8/8 tes (94 assertions) lulus.
+  - `phpunit.throttling.xml.dist`: 25 tes, 99 assertions (1 skipped bawaan, 0 gagal).
+  - `phpunit.hardening.xml.dist` pada MariaDB + Redis terisolasi: `DeviceFlagAndIphoneTest` 4/4 (87 assertions) lulus, `AuthHardeningTest` 8/8 lulus, `GuruIsolationTest` 2/2 lulus; `DatabaseAndRedisHardeningTest` 3/4 lulus dengan 1 kegagalan pra-ada akibat deadlock InnoDB di `ExamService::generateAttempt()` (`testGenerateAttemptRecoversCleanlyFromConcurrentRace`).
+  - Skrip integrasi: `cheat-flow.integration.php` (80 checks, 0 gagal) dan `state-core.integration.php` (21 checks, 0 gagal) lulus.
+  - Seluruh 13 berkas `src/tests/Resilience/*.test.cjs`: 138/138 tes lulus (0 gagal), termasuk 26/26 pada `exam-cheat-flow.test.cjs` dan 7/7 pada `websocket-isolation.test.cjs`.
+  - Batas validasi: uji Node memakai VM mock DOM/WebSocket (bukan Safari/WebKit fisik pada iPhone), dan berkas statis generated `public/static/*.html` serta `public/ui-bundle/*` belum diregenerasi pada branch ini.

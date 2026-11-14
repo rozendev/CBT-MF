@@ -51,8 +51,18 @@ class ExamController extends BaseController
         // Jadi ujian ber-require_kiosk ditolak di sini tanpa perlu menunggu
         // heartbeat -- siswa dapat pesannya sebelum menjawab satu soal pun.
         if (\App\Libraries\KioskPresence::isRequired($test)) {
-            \App\Libraries\KioskPresence::audit((int) $id, $userId, 'web_entry', 'student/exam/prepare');
-            return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
+            if (\App\Libraries\DeviceFlagService::isIphoneBrowser($this->request)) {
+                \App\Libraries\DeviceFlagService::recordIphoneBypass(
+                    (int) $id,
+                    $userId,
+                    'student/exam/prepare',
+                    $activeAttempt ? (int) $activeAttempt->id : null,
+                    $this->request
+                );
+            } else {
+                \App\Libraries\KioskPresence::audit((int) $id, $userId, 'web_entry', 'student/exam/prepare');
+                return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
+            }
         }
 
         if ($activeAttempt) {
@@ -100,7 +110,10 @@ class ExamController extends BaseController
             return redirect()->to('/student/dashboard')->with('error', $auth['message']);
         }
 
-        if (\App\Libraries\KioskPresence::isRequired($test)) {
+        $isKioskRequired = \App\Libraries\KioskPresence::isRequired($test);
+        $isIphoneBrowser = \App\Libraries\DeviceFlagService::isIphoneBrowser($this->request);
+
+        if ($isKioskRequired && !$isIphoneBrowser) {
             \App\Libraries\KioskPresence::audit((int) $id, $userId, 'web_entry', 'student/exam/start');
             return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
         }
@@ -112,6 +125,16 @@ class ExamController extends BaseController
         }
 
         if ($activeAttempt) {
+            if ($isIphoneBrowser) {
+                \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
+                    (int) $id,
+                    $userId,
+                    'student/exam/start',
+                    (int) $activeAttempt->id,
+                    $isKioskRequired,
+                    $this->request
+                );
+            }
             return redirect()->to('/student/exam/take/' . $id);
         }
 
@@ -131,6 +154,17 @@ class ExamController extends BaseController
 
         if (!$attempt) {
             return redirect()->to('/student/results/view/' . $id)->with('error', 'Ujian ini hanya dapat dikerjakan satu kali atau terjadi kesalahan saat menyiapkan ujian.');
+        }
+
+        if ($isIphoneBrowser) {
+            \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
+                (int) $id,
+                $userId,
+                'student/exam/start',
+                (int) $attempt->id,
+                $isKioskRequired,
+                $this->request
+            );
         }
 
         if ($test->exam_mode === 'static' && !empty($test->static_page_path)) {
@@ -169,10 +203,21 @@ class ExamController extends BaseController
             return redirect()->to('/student/dashboard')->with('error', $auth['message']);
         }
 
-        $gate = \App\Libraries\KioskPresence::check($test, $attempt, (int) $userId);
+        $gate = \App\Libraries\KioskPresence::check($test, $attempt, (int) $userId, $this->request);
         if (!$gate['ok']) {
             \App\Libraries\KioskPresence::audit((int) $id, (int) $userId, $gate['reason'], 'student/exam/take');
             return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
+        }
+
+        if (empty($gate['kiosk_bypass']) && \App\Libraries\DeviceFlagService::isIphoneBrowser($this->request)) {
+            \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
+                (int) $id,
+                (int) $userId,
+                'student/exam/take',
+                (int) $attempt->id,
+                \App\Libraries\KioskPresence::isRequired($test),
+                $this->request
+            );
         }
 
         if ($test->exam_mode == 'static' && !empty($test->static_page_path)) {
@@ -494,7 +539,7 @@ class ExamController extends BaseController
     private function passesKioskGate(int $testId, $attempt, int $userId, string $endpoint): bool
     {
         $test = $this->testModel->findCached($testId);
-        $gate = \App\Libraries\KioskPresence::check($test, $attempt, $userId);
+        $gate = \App\Libraries\KioskPresence::check($test, $attempt, $userId, $this->request);
         if (!$gate['ok']) {
             \App\Libraries\KioskPresence::audit($testId, $userId, $gate['reason'], $endpoint);
             return false;
