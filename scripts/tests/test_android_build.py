@@ -375,11 +375,8 @@ class AndroidCliTest(unittest.TestCase):
             scripts.mkdir()
             cli = scripts / 'cbt.sh'
             script = (ROOT / 'scripts/cbt.sh').read_text()
-            # Only bypass the root boundary in this fixture; execute the actual menu and handlers.
-            guard = ('[ "$EUID" -eq 0 ] || die "Script ini harus dijalankan sebagai root (gunakan sudo).\n'
-                     'Contoh: sudo bash scripts/cbt.sh"')
-            self.assertIn(guard, script)
-            cli.write_text(script.replace(guard, ':', 1))
+            cli.write_text(script)
+            cli.chmod(0o755)
             (scripts / 'cbt-android.sh').write_text(
                 '#!/bin/bash\nprintf "ANDROID_ARGS"\nprintf " <%s>" "$@"\nprintf "\\n"\n')
             first = subprocess.run(['bash', str(cli)], input='00\n',

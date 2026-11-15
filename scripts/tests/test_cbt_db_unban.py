@@ -9,11 +9,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CBT_SH = ROOT / 'scripts' / 'cbt.sh'
 
-ROOT_GUARD = (
-    '[ "$EUID" -eq 0 ] || die "Script ini harus dijalankan sebagai root (gunakan sudo).\n'
-    'Contoh: sudo bash scripts/cbt.sh"'
-)
-
 
 class CbtDbUnbanCliTest(unittest.TestCase):
     def _make_workspace(self, env_content: str | None = None, running_containers: tuple[str, ...] = ('test_php', 'test_db')) -> tuple[tempfile.TemporaryDirectory, Path, Path, Path]:
@@ -25,9 +20,8 @@ class CbtDbUnbanCliTest(unittest.TestCase):
         bindir.mkdir()
 
         raw = CBT_SH.read_text()
-        self.assertIn(ROOT_GUARD, raw)
         cli = scripts / 'cbt.sh'
-        cli.write_text(raw.replace(ROOT_GUARD, ':', 1))
+        cli.write_text(raw)
         cli.chmod(0o755)
 
         if env_content is not None:
