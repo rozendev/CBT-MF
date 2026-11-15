@@ -188,11 +188,15 @@
                 }
             ?>
             
-            <?php if ($status == 3 || ($isExpired && $status != -1)): ?>
+            <?php
+                $attemptEnum = \App\Libraries\AttemptStatus::fromRaw($test->attempt_status ?? null);
+            ?>
+
+            <?php if ($attemptEnum === \App\Libraries\AttemptStatus::COMPLETED): ?>
                 <?php 
                     $canShowScore = !empty($test->can_show_score);
                     $canAllowReview = !empty($test->can_allow_review);
-                    $isRepeatable = !empty($test->is_repeatable) && !$isExpired;
+                    $isRepeatable = !empty($test->is_repeatable) && !$isExpired && $attemptEnum === \App\Libraries\AttemptStatus::COMPLETED;
                 ?>
                 <?php if ($canShowScore || $canAllowReview || $isRepeatable): ?>
                     <div class="d-flex flex-column gap-2">
@@ -216,6 +220,10 @@
                         <i class="bi bi-check-circle-fill fs-5"></i> <?= lang('App.finished') ?>
                     </button>
                 <?php endif; ?>
+            <?php elseif ($attemptEnum !== null && $attemptEnum->blocksResumption()): ?>
+                <button class="btn-exam-action disabled" disabled>
+                    <i class="bi bi-shield-lock-fill fs-5"></i> Dikunci Pengawas
+                </button>
             <?php elseif ($isExpired): ?>
                 <button class="btn-exam-action disabled" disabled>
                     <i class="bi bi-lock-fill fs-5"></i> <?= lang('App.locked_time_up') ?>
@@ -224,7 +232,7 @@
                 <button class="btn-exam-action disabled" disabled>
                     <i class="bi bi-clock-fill fs-5"></i> <?= lang('App.not_started_yet') ?>
                 </button>
-            <?php elseif ($status == 1 || $status == 2): ?>
+            <?php elseif ($attemptEnum !== null && $attemptEnum->canAcceptWork()): ?>
                 <a href="<?= base_url('/student/exam/take/' . $test->id) ?>" class="btn-exam-action warning text-decoration-none">
                     <i class="bi bi-play-fill fs-5"></i> <?= lang('App.continue_exam') ?>
                 </a>

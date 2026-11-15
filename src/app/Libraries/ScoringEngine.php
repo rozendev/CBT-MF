@@ -19,12 +19,12 @@ class ScoringEngine
         $testModel = new TestModel();
         $testLogModel = new TestLogModel();
 
-        // Optimistic locking check: only score if attempt is in active/paused state (status 0, 1, 2)
+        // Optimistic locking check: only score if attempt is in created/active/paused state (0, 1, 2)
         $db->table('test_attempts')
            ->where('id', $attemptId)
-           ->whereIn('status', [0, 1, 2])
+           ->whereIn('status', AttemptStatus::scoringCompletableRawValues())
            ->update([
-               'status' => 3,
+               'status' => AttemptStatus::COMPLETED->value,
                'finished_at' => date('Y-m-d H:i:s')
            ]);
 

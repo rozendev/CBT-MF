@@ -146,4 +146,13 @@ class KioskOfflineCodeTest extends TestCase
         $this->assertSame([], KioskOfflineCode::sanitizeEvents('bukan array'));
         $this->assertSame([], KioskOfflineCode::sanitizeEvents(null));
     }
+
+    public function testValidateConfiguredPasswordMenolakKosongDanDefault(): void
+    {
+        $this->assertNotNull(KioskOfflineCode::validateConfiguredPassword(''));
+        $this->assertNotNull(KioskOfflineCode::validateConfiguredPassword('   '));
+        $this->assertNotNull(KioskOfflineCode::validateConfiguredPassword('123456'));
+        $this->assertNotNull(KioskOfflineCode::validateConfiguredPassword(' 123456 '));
+        $this->assertNull(KioskOfflineCode::validateConfiguredPassword('Sandi-Kiosk-Sekolah-2026'));
+    }
 }

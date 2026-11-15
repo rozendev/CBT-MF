@@ -8,7 +8,9 @@ use App\Libraries\MultiLoginPolicy;
 use App\Libraries\SessionInvalidation;
 use App\Libraries\SessionTakeover;
 use App\Libraries\StudentAccessRequestService;
+use App\Libraries\StudentIdleSession;
 use App\Libraries\UserAuthState;
+use App\Libraries\WebSocketToken;
 use App\Models\UserModel;
 use App\Models\ActivityLogModel;
 
@@ -82,52 +84,15 @@ class AuthController extends BaseController
         // Find user
         $user = $this->userModel->getByUsername($username);
 
-        if (!$user) {
+        // Seragamkan pesan error agar tidak membocorkan eksistensi akun,
+        // status aktif/nonaktif, atau sisa waktu kunci kepada pihak tak tepercaya.
+        if (!$user || !$user->is_active || $this->userModel->isLocked($user)) {
             return $fail('Username atau password salah.');
-        }
-
-        // Check if account is active
-        if (!$user->is_active) {
-            $extra = [];
-            if (($user->role ?? '') === 'siswa') {
-                session()->set('pending_access_request_user', [
-                    'id'       => (int) $user->id,
-                    'username' => (string) $user->username,
-                    'type'     => StudentAccessRequestService::TYPE_UNBAN,
-                    'exp'      => time() + 900,
-                ]);
-                $extra = [
-                    'can_request_access'      => true,
-                    'access_request_type'     => StudentAccessRequestService::TYPE_UNBAN,
-                    'access_request_username' => (string) $user->username,
-                ];
-            }
-            return $fail('Akun Anda telah dinonaktifkan. Hubungi administrator.', $extra);
-        }
-
-        // Check if account is locked
-        if ($this->userModel->isLocked($user)) {
-            $lockedUntil = date('H:i', strtotime($user->locked_until));
-            $extra = [];
-            if (($user->role ?? '') === 'siswa') {
-                session()->set('pending_access_request_user', [
-                    'id'       => (int) $user->id,
-                    'username' => (string) $user->username,
-                    'type'     => StudentAccessRequestService::TYPE_UNBAN,
-                    'exp'      => time() + 900,
-                ]);
-                $extra = [
-                    'can_request_access'      => true,
-                    'access_request_type'     => StudentAccessRequestService::TYPE_UNBAN,
-                    'access_request_username' => (string) $user->username,
-                ];
-            }
-            return $fail("Akun dikunci karena terlalu banyak percobaan login. Coba lagi setelah {$lockedUntil} atau ajukan Request Unban.", $extra);
         }
 
         // Verify password
         if (!$this->userModel->verifyPassword($password, $user->password)) {
-            $this->userModel->incrementLoginAttempts($user->id);
+            $attempts = $this->userModel->recordFailedLoginAttempt($user);
 
             // Record last failed login IP in Redis to allow admin to reset the IP rate limit when unlocking
             try {
@@ -141,16 +106,12 @@ class AuthController extends BaseController
 
             // Check if we should lock the account
             $maxAttempts = $this->getSettingValue('max_login_attempts', 5);
-            $updatedUser = $this->userModel->find($user->id);
-
-            if ($updatedUser->login_attempts >= $maxAttempts) {
+            if ($attempts >= $maxAttempts) {
                 $lockoutDuration = $this->getSettingValue('lockout_duration', 15);
                 $this->userModel->lockAccount($user->id, $lockoutDuration);
 
                 $this->activityLog->log('login_locked', $user->id, 'user', $user->id,
                     "Akun dikunci setelah {$maxAttempts} percobaan gagal");
-
-                return $fail("Akun dikunci selama {$lockoutDuration} menit karena terlalu banyak percobaan login.");
             }
 
             return $fail('Username atau password salah.');
@@ -166,6 +127,10 @@ class AuthController extends BaseController
         $loginToken = bin2hex(random_bytes(16));
         $tokenKey = "user_login_token:{$user->id}";
         $deviceKey = SessionTakeover::deviceKey($user->id);
+        $nowTs = time();
+        $sessionTtl = $user->role === 'siswa'
+            ? StudentIdleSession::IDLE_TTL_SECONDS
+            : SessionTakeover::TTL_SECONDS;
 
         // Hanya diterima dari aplikasi kiosk, yang mengambilnya dari
         // DeviceIdentityStore — sumber yang sama dengan heartbeat dan
@@ -205,7 +170,7 @@ class AuthController extends BaseController
                 if ($decision === SessionTakeover::FRESH) {
                     // Tetap 'nx': dua perangkat yang login bersamaan saat tidak
                     // ada token tidak boleh sama-sama menang.
-                    $set = $redis->set($tokenKey, $loginToken, ['nx', 'ex' => SessionTakeover::TTL_SECONDS]);
+                    $set = $redis->set($tokenKey, $loginToken, ['nx', 'ex' => $sessionTtl]);
                     if (!$set) {
                         session()->set('pending_access_request_user', [
                             'id'       => (int) $user->id,
@@ -230,7 +195,7 @@ class AuthController extends BaseController
                     // lalu sesi yang kalah dimatikan MultiLoginFilter pada
                     // permintaan berikutnya. Tulisan terakhir menang — dan untuk
                     // pemilik perangkat yang sama, itu memang hasil yang benar.
-                    $stored = $redis->setex($tokenKey, SessionTakeover::TTL_SECONDS, $loginToken);
+                    $stored = $redis->setex($tokenKey, $sessionTtl, $loginToken);
                     if (!$stored) {
                         // Bukan perebutan, melainkan penyimpanan yang gagal,
                         // jadi pesannya pun harus mengatakan itu. phpredis
@@ -258,7 +223,7 @@ class AuthController extends BaseController
                 // berjalan dengan login_token yang tidak pernah tersimpan
                 // membuat filter membaca token yang hilang sebagai
                 // "lanjutkan". Gagal tertutup.
-                $stored = $redis->setex($tokenKey, SessionTakeover::TTL_SECONDS, $loginToken);
+                $stored = $redis->setex($tokenKey, $sessionTtl, $loginToken);
                 if (!$stored) {
                     return $fail('Layanan sedang tidak tersedia. Coba lagi.');
                 }
@@ -271,7 +236,15 @@ class AuthController extends BaseController
         // Samakan penanda perangkat dengan pemegang sesi yang baru: ditulis
         // kalau login ini membawa device_id, dihapus kalau tidak. Dijalankan di
         // kedua jalur di atas.
-        $this->syncSessionDevice($redis, $user->id, $incomingDevice);
+        $this->syncSessionDevice($redis, $user->id, $incomingDevice, $sessionTtl);
+
+        if ($user->role === 'siswa') {
+            try {
+                StudentIdleSession::initialize($redis, (int) $user->id, $loginToken, $nowTs);
+            } catch (\Exception $e) {
+                log_message('warning', 'Gagal menulis state idle siswa: ' . $e->getMessage());
+            }
+        }
 
         // Regenerate session ID to prevent fixation
         session()->regenerate(true);
@@ -302,11 +275,10 @@ class AuthController extends BaseController
             // Login successful — set session
             $this->userModel->recordLogin($user->id, $this->request->getIPAddress());
 
-            // Reset-on-success: selama ada yang berhasil login di balik satu
-            // CGNAT, counter per-IP dibersihkan sehingga tak menumpuk ke blokir
-            // massal. IP-nya sama persis dengan yang di-INCR filter (keduanya
-            // getIPAddress()), jadi penghapusannya tepat sasaran.
-            \App\Libraries\LoginThrottle::clearForIp($this->request->getIPAddress());
+            // Reset-on-success hanya untuk pasangan (IP, username) yang berhasil login;
+            // penghitung global per-IP tetap berjalan agar satu akun valid di balik NAT/proxy
+            // tidak dapat dipakai mereset proteksi credential stuffing lintas akun.
+            \App\Libraries\LoginThrottle::clearForPair($this->request->getIPAddress(), (string) $username);
 
             $authState = UserAuthState::fromUserRow($user);
             UserAuthState::writeCache((int) $user->id, $authState);
@@ -321,9 +293,10 @@ class AuthController extends BaseController
                 'is_active'    => $user->is_active,
                 'auth_version' => SessionInvalidation::normalizeVersion($authState['auth_version']),
                 'cred_version' => SessionInvalidation::normalizeVersion($authState['cred_version']),
-                'logged_in'    => !$isQueued,
-                'is_queued'    => $isQueued,
-                'login_token'  => $loginToken,
+                'logged_in'      => !$isQueued,
+                'is_queued'      => $isQueued,
+                'login_token'    => $loginToken,
+                'last_active_at' => $nowTs,
             ]);
         } catch (\Exception $e) {
             log_message('error', 'Login database/session record failed: ' . $e->getMessage());
@@ -331,6 +304,7 @@ class AuthController extends BaseController
             try {
                 $redis->del($tokenKey);
                 $redis->del(SessionTakeover::deviceKey($user->id));
+                $redis->del(StudentIdleSession::idleKey($user->id));
                 $redis->zRem('active_sessions', $user->id);
                 $redis->zRem('login_queue', $user->id);
             } catch (\Exception $re) {
@@ -389,20 +363,37 @@ class AuthController extends BaseController
      */
     public function logout()
     {
-        $userId = session()->get('user_id');
+        $userId     = session()->get('user_id');
+        $loginToken = session()->get('login_token');
 
         if ($userId) {
             // Remove Redis session tracking and active status
             try {
                 $redis = \App\Libraries\RedisClient::getInstance();
                 if ($redis) {
-                    // Penanda perangkat selalu mati bersama tokennya: penanda yang
-                    // tersisa memberi hak ambil-alih ke perangkat yang sudah tidak
-                    // memegang sesi.
-                    $redis->del("user_login_token:{$userId}");
-                    $redis->del(SessionTakeover::deviceKey($userId));
-                    $redis->zRem('active_sessions', $userId);
-                    $redis->zRem('login_queue', $userId);
+                    $hasToken = is_string($loginToken) && $loginToken !== '';
+                    $owned    = $hasToken
+                        ? StudentIdleSession::clearIfOwned($redis, (int) $userId, $loginToken, time())
+                        : true;
+
+                    if (!$hasToken) {
+                        // Penanda perangkat selalu mati bersama tokennya: penanda yang
+                        // tersisa memberi hak ambil-alih ke perangkat yang sudah tidak
+                        // memegang sesi.
+                        $redis->del("user_login_token:{$userId}");
+                        $redis->del(SessionTakeover::deviceKey($userId));
+                    }
+
+                    if ($owned) {
+                        $redis->zRem('active_sessions', $userId);
+                        $redis->zRem('login_queue', $userId);
+                        WebSocketToken::revokeAllForUser((int) $userId, $redis, false);
+                        $redis->publish('exam_events', (string) json_encode([
+                            'event'       => 'session_expired',
+                            'user_id'     => (int) $userId,
+                            'login_token' => $hasToken ? $loginToken : '',
+                        ], JSON_UNESCAPED_UNICODE));
+                    }
                 }
             } catch (\Exception $e) {
                 log_message('error', 'Redis session cleanup error: ' . $e->getMessage());
@@ -460,13 +451,13 @@ class AuthController extends BaseController
      * menolong. Karena itu tetap tidak menggagalkan login — tapi dicatat di sini
      * sebagai sisa risiko, bukan sebagai nol.
      */
-    private function syncSessionDevice(\Redis $redis, int|string $userId, string $deviceId): void
+    private function syncSessionDevice(\Redis $redis, int|string $userId, string $deviceId, int $ttlSeconds = SessionTakeover::TTL_SECONDS): void
     {
         $deviceKey = SessionTakeover::deviceKey($userId);
 
         try {
             if ($deviceId !== '') {
-                $redis->setex($deviceKey, SessionTakeover::TTL_SECONDS, $deviceId);
+                $redis->setex($deviceKey, $ttlSeconds, $deviceId);
             } else {
                 $redis->del($deviceKey);
             }

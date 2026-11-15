@@ -34,6 +34,11 @@ final class WebSocketToken
         return "attempt_ws_token:{$attemptId}";
     }
 
+    public static function userAttemptsKey(int|string $userId): string
+    {
+        return "user_ws_attempts:{$userId}";
+    }
+
     /**
      * Terbitkan token WebSocket siswa baru sambil mencabut token lama milik
      * attempt yang sama bila ada.
@@ -44,7 +49,8 @@ final class WebSocketToken
         int $testId,
         int $authVersion = 1,
         ?object $redis = null,
-        bool $resolveRedis = true
+        bool $resolveRedis = true,
+        ?string $loginToken = null
     ): string {
         $token  = bin2hex(random_bytes(16));
         $client = $redis ?? ($resolveRedis ? RedisClient::getInstance() : null);
@@ -60,15 +66,27 @@ final class WebSocketToken
                 $client->del(self::studentTokenKey($previous));
             }
 
-            $payload = json_encode([
+            $payloadArr = [
                 'user_id'      => $userId,
                 'attempt_id'   => $attemptId,
                 'test_id'      => $testId,
                 'auth_version' => SessionInvalidation::normalizeVersion($authVersion),
-            ], JSON_UNESCAPED_UNICODE);
+            ];
+            if (is_string($loginToken) && $loginToken !== '') {
+                $payloadArr['login_token'] = $loginToken;
+            }
+            $payload = json_encode($payloadArr, JSON_UNESCAPED_UNICODE);
 
             $client->setex(self::studentTokenKey($token), self::TTL_SECONDS, (string) $payload);
             $client->setex($attemptKey, self::TTL_SECONDS, $token);
+            if ($userId > 0 && $attemptId > 0 && method_exists($client, 'sAdd')) {
+                $attemptsKey = self::userAttemptsKey($userId);
+                $client->sAdd($attemptsKey, (string) $attemptId);
+                if (method_exists($client, 'expire')) {
+                    $client->expire($attemptsKey, self::TTL_SECONDS);
+                }
+            }
+            self::ensureAuthStateInRedis($client, $userId);
         } catch (\Throwable $e) {
             log_message('error', 'WebSocketToken::issueStudentToken gagal menulis ke Redis: ' . $e->getMessage());
         }
@@ -102,6 +120,7 @@ final class WebSocketToken
             ], JSON_UNESCAPED_UNICODE);
 
             $client->setex(self::proctorTokenKey($token), self::TTL_SECONDS, (string) $payload);
+            self::ensureAuthStateInRedis($client, $userId);
         } catch (\Throwable $e) {
             log_message('error', 'WebSocketToken::issueProctorToken gagal menulis ke Redis: ' . $e->getMessage());
         }
@@ -175,6 +194,41 @@ final class WebSocketToken
     }
 
     /**
+     * Cabut seluruh token WebSocket siswa milik user tanpa query SQL melalui
+     * indeks set `user_ws_attempts:{userId}` di Redis.
+     */
+    public static function revokeAllForUser(
+        int $userId,
+        ?object $redis = null,
+        bool $resolveRedis = true
+    ): int {
+        if ($userId <= 0) {
+            return 0;
+        }
+
+        $client = $redis ?? ($resolveRedis ? RedisClient::getInstance() : null);
+        if ($client === null) {
+            return 0;
+        }
+
+        $count = 0;
+        try {
+            $attemptsKey = self::userAttemptsKey($userId);
+            if (method_exists($client, 'sMembers')) {
+                $attemptIds = $client->sMembers($attemptsKey);
+                if (is_array($attemptIds) && $attemptIds !== []) {
+                    $count = self::revokeUserAttemptTokens($userId, $attemptIds, $client, false);
+                }
+            }
+            $client->del($attemptsKey);
+        } catch (\Throwable $e) {
+            log_message('warning', "WebSocketToken::revokeAllForUser gagal untuk user #{$userId}: " . $e->getMessage());
+        }
+
+        return $count;
+    }
+
+    /**
      * Urai JSON snapshot `user_auth_state:{userId}` dari Redis menjadi array
      * tervalidasi, atau `null` bila key belum ada / korup.
      *
@@ -202,9 +256,9 @@ final class WebSocketToken
      * Evaluasi murni tanpa I/O apakah payload token WS masih diizinkan oleh
      * state autentikasi pengguna di Redis.
      *
-     * Jika `$authState === null` (cache belum terisi di Redis), mengembalikan
-     * `true` agar proses event loop WebSocket tidak pernah melakukan kueri
-     * sinkronus ke MariaDB.
+     * Bersifat fail-closed: bila `$authState === null` (miss / ter-evict /
+     * kedaluwarsa di Redis), koneksi ditolak sehingga token lama tidak pernah
+     * lolos akibat absennya snapshot state.
      *
      * @param array<string, mixed>      $tokenData
      * @param array<string, mixed>|null $authState
@@ -212,7 +266,7 @@ final class WebSocketToken
     public static function isTokenAllowedByAuthState(array $tokenData, ?array $authState): bool
     {
         if ($authState === null) {
-            return true;
+            return false;
         }
 
         if (((int) ($authState['is_active'] ?? 0)) !== 1) {
@@ -223,5 +277,60 @@ final class WebSocketToken
         $stateAuth = SessionInvalidation::normalizeVersion($authState['auth_version'] ?? 1);
 
         return $tokenAuth >= $stateAuth;
+    }
+
+    /**
+     * Pastikan `user_auth_state:{userId}` ada dan TTL-nya diperpanjang ke
+     * `SessionInvalidation::STATE_TTL_SECONDS` saat token WS baru diterbitkan.
+     * Saat cache miss di Redis dan konteks CI4/DB aktif tersedia, baca baris
+     * user dari MariaDB (bukan mengarang state aktif).
+     */
+    private static function ensureAuthStateInRedis(object $client, int $userId): void
+    {
+        if ($userId <= 0) {
+            return;
+        }
+
+        $stateKey = SessionInvalidation::stateKey($userId);
+        $existing = $client->get($stateKey);
+        if (self::parseAuthStateJson($existing) !== null) {
+            if (method_exists($client, 'expire')) {
+                $client->expire($stateKey, SessionInvalidation::STATE_TTL_SECONDS);
+            }
+            return;
+        }
+
+        if (!class_exists(\Config\Database::class, false)) {
+            return;
+        }
+
+        try {
+            $db  = \Config\Database::connect();
+            $row = $db->table('users')
+                ->select('*')
+                ->where('id', $userId)
+                ->get()
+                ->getRow();
+
+            if (!$row || !empty($row->deleted_at)) {
+                $state = [
+                    'auth_version'        => PHP_INT_MAX,
+                    'cred_version'        => PHP_INT_MAX,
+                    'cred_grace_until_ts' => null,
+                    'is_active'           => 0,
+                    'role'                => '',
+                ];
+            } else {
+                $state = UserAuthState::fromUserRow($row);
+            }
+
+            $client->setex(
+                $stateKey,
+                SessionInvalidation::STATE_TTL_SECONDS,
+                (string) json_encode($state, JSON_UNESCAPED_UNICODE)
+            );
+        } catch (\Throwable $e) {
+            log_message('warning', "WebSocketToken::ensureAuthStateInRedis gagal menyegarkan DB untuk user #{$userId}: " . $e->getMessage());
+        }
     }
 }

@@ -78,11 +78,15 @@
             value.appendChild(el('span', 'k-score__max', 'dari ' + summary.max_score));
             wrap.appendChild(value);
             var stats = el('div', 'k-score__stats');
-            [
+            var statItems = [
                 ['Benar', summary.correct, 'var(--kiosk-ok)'],
                 ['Salah', summary.wrong, 'var(--kiosk-danger)'],
                 ['Kosong', summary.unanswered, 'var(--kiosk-muted)']
-            ].forEach(function (s) {
+            ];
+            if ((summary.pending || 0) > 0) {
+                statItems.push(['Menunggu', summary.pending, 'var(--kiosk-accent, #0284c7)']);
+            }
+            statItems.forEach(function (s) {
                 var cell = el('div', 'k-score__stat');
                 var n = el('div', 'k-score__count', String(s[1]));
                 n.style.color = s[2];

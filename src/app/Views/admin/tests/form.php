@@ -247,33 +247,31 @@ document.addEventListener('DOMContentLoaded', function() {
     const elIsEnabled = document.getElementById('isEnabledToggle');
     const elOptionsGroup = document.getElementById('executionOptionsGroup');
 
-    function syncMutualExclusion() {
+    function syncMutualExclusion(e) {
         if (!elAutoSubmit || !elRepeatable) return;
-        
-        if (elAutoSubmit.checked) {
+
+        if (e && e.target === elAutoSubmit && elAutoSubmit.checked) {
             elRepeatable.checked = false;
-            elRepeatable.disabled = true;
-        } else {
-            elRepeatable.disabled = false;
+        } else if (e && e.target === elRepeatable && elRepeatable.checked) {
+            elAutoSubmit.checked = false;
+        } else if (elAutoSubmit.checked && elRepeatable.checked) {
+            elRepeatable.checked = false;
         }
 
-        if (elRepeatable.checked) {
-            elAutoSubmit.checked = false;
-            elAutoSubmit.disabled = true;
-        } else {
-            elAutoSubmit.disabled = false;
-        }
+        // Visual lock only — never set `.disabled = true` on controls,
+        // otherwise browsers strip values/selects from POST on save.
+        elRepeatable.setAttribute('aria-disabled', elAutoSubmit.checked ? 'true' : 'false');
+        elAutoSubmit.setAttribute('aria-disabled', elRepeatable.checked ? 'true' : 'false');
     }
 
     function syncIsEnabled() {
         if (!elIsEnabled || !elOptionsGroup) return;
         const isEnabled = elIsEnabled.checked;
-        const inputs = elOptionsGroup.querySelectorAll('input, select');
-        inputs.forEach(input => {
-            input.disabled = !isEnabled;
-        });
+        elOptionsGroup.inert = !isEnabled;
+        elOptionsGroup.style.opacity = isEnabled ? '' : '0.55';
+        elOptionsGroup.setAttribute('aria-disabled', isEnabled ? 'false' : 'true');
         if (isEnabled) {
-            syncMutualExclusion();
+            syncMutualExclusion(null);
         }
     }
 

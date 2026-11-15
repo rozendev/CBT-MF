@@ -70,6 +70,12 @@ final class StudentImporter
         if ($groupId && !$groups->find($groupId)) throw new ImportFailure('Grup tujuan sudah tidak tersedia.');
         $existing = $users->withDeleted()->where('username', $data['username'])->first();
         if ($existing && empty($existing->deleted_at)) return 'duplicate';
+        if (isset($data['email']) && is_string($data['email']) && $data['email'] !== '') {
+            $emailOwner = $users->where('email', $data['email'])->first();
+            if ($emailOwner && (!$existing || (int) $emailOwner->id !== (int) $existing->id)) {
+                return 'duplicate';
+            }
+        }
         // Expensive hashing happens outside the DB transaction, using the unchanged core algorithm.
         $data['password'] = $users->hashPasswordManually($data['password']);
         $db->resetTransStatus()->transException(true);

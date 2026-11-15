@@ -30,7 +30,7 @@ class ExamApiController extends BaseController
      */
     public function init()
     {
-        $userId = session('user_id');
+        $userId = (int) session('user_id');
         if (!$userId) {
             return $this->response->setStatusCode(401)->setJSON(['status' => 'error', 'message' => 'Silakan login terlebih dahulu.']);
         }
@@ -40,17 +40,13 @@ class ExamApiController extends BaseController
             return $this->response->setJSON(['status' => 'error', 'message' => 'test_id diperlukan.']);
         }
 
-        $test = $this->testModel->findCached($testId);
-        if (!$test || !$test->is_enabled) {
-            return $this->response->setJSON(['status' => 'error', 'message' => 'Ujian tidak tersedia.']);
-        }
-
+        $test = $this->testModel->findCached((int) $testId);
         // Check for active attempt
-        $attempt = $this->attemptModel->getActiveAttemptCached($testId, $userId);
+        $attempt = $test ? $this->attemptModel->getActiveAttemptCached($testId, $userId) : null;
 
-        // Attempt terkunci: jangan kirim soal. Bundle memakai reason ini untuk
+        // Attempt terkunci/paused: jangan kirim soal. Bundle memakai reason ini untuk
         // menampilkan layar "dikeluarkan" alih-alih halaman ujian.
-        if ($attempt && (int) $attempt->status === 2) {
+        if ($attempt && \App\Libraries\AttemptStatus::fromRaw($attempt->status)?->blocksResumption()) {
             return $this->response->setJSON([
                 'status'  => 'error',
                 'reason'  => 'ejected',
@@ -58,19 +54,20 @@ class ExamApiController extends BaseController
             ]);
         }
 
-        // Jendela waktu hanya membatasi MEMULAI ujian. Sebelumnya dicek lebih
-        // dulu, sehingga siswa yang sedang mengerjakan ikut terkunci begitu
-        // end_time lewat -- attempt-nya masih berjalan tapi soalnya tidak bisa
-        // dimuat lagi, dan tidak ada jalan keluar dari layar itu. Jalur web
-        // (Student\ExamController::take) memang tidak pernah memblokir resume.
-        if (!$attempt) {
-            $now = date('Y-m-d H:i:s');
-            if ($test->begin_time && $now < $test->begin_time) {
-                return $this->response->setJSON(['status' => 'error', 'reason' => 'not_yet', 'message' => 'Ujian belum dimulai.']);
-            }
-            if ($test->end_time && $now > $test->end_time) {
-                return $this->response->setJSON(['status' => 'error', 'reason' => 'closed', 'message' => 'Waktu ujian telah berakhir.']);
-            }
+        $auth = (new \App\Libraries\ExamService())->authorizeTestAccess(
+            $test,
+            $userId,
+            $this->request->getIPAddress(),
+            $attempt,
+            $attempt !== null,
+            false
+        );
+        if (!$auth['ok']) {
+            return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+                'status'  => 'error',
+                'reason'  => $auth['reason'],
+                'message' => $auth['message'],
+            ]);
         }
 
         if (!$attempt) {
@@ -99,7 +96,7 @@ class ExamApiController extends BaseController
             ]);
         }
 
-        $gate = \App\Libraries\KioskPresence::check($test, $attempt, (int) $userId);
+        $gate = \App\Libraries\KioskPresence::check($test, $attempt, (int) $userId, $this->request);
         if (!$gate['ok']) {
             \App\Libraries\KioskPresence::audit((int) $test->id, (int) $userId, $gate['reason'], 'exam/init');
             return $this->response->setStatusCode(403)->setJSON([
@@ -107,6 +104,17 @@ class ExamApiController extends BaseController
                 'message' => \App\Libraries\KioskPresence::message(),
                 'reason'  => 'kiosk_required',
             ]);
+        }
+
+        if (empty($gate['kiosk_bypass'])) {
+            \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
+                (int) $test->id,
+                (int) $userId,
+                'exam/init',
+                (int) $attempt->id,
+                \App\Libraries\KioskPresence::isRequired($test),
+                $this->request
+            );
         }
 
         // Load questions and answers
@@ -203,9 +211,11 @@ class ExamApiController extends BaseController
                     'question_id' => (int)$q->question_id,
                     'question_type' => (int)$q->question_type,
                     'display_order' => (int)$q->display_order,
+                    'num_answers' => (int)$q->num_answers,
                     'answer_text' => $q->answer_text,
-                    // question_text wajib: bundle kiosk merender soal dari
-                    // respon ini (halaman static web tidak menggunakannya).
+                    'is_unsure' => (int)($q->is_unsure ?? 0),
+                    // question_text wajib: web mode statis & bundle kiosk merender
+                    // soal secara dinamis dari respon terautentikasi ini.
                     'question_text' => $q->question_text,
                 ];
             } else {
@@ -243,7 +253,10 @@ class ExamApiController extends BaseController
             (int) $userId,
             (int) $attempt->id,
             (int) $test->id,
-            \App\Libraries\SessionInvalidation::normalizeVersion($user->auth_version ?? session('auth_version') ?? 1)
+            \App\Libraries\SessionInvalidation::normalizeVersion($user->auth_version ?? session('auth_version') ?? 1),
+            null,
+            true,
+            session('role') === 'siswa' ? (is_string(session('login_token')) ? session('login_token') : null) : null
         );
 
         return $this->response->setJSON([
@@ -304,7 +317,7 @@ class ExamApiController extends BaseController
      */
     public function start()
     {
-        $userId = session('user_id');
+        $userId = (int) session('user_id');
         if (!$userId) {
             return $this->response->setStatusCode(401)->setJSON(['status' => 'error', 'message' => 'Silakan login terlebih dahulu.']);
         }
@@ -315,8 +328,35 @@ class ExamApiController extends BaseController
         }
 
         $test = $this->testModel->findCached($testId);
-        if (!$test || !$test->is_enabled) {
-            return $this->response->setJSON(['status' => 'error', 'message' => 'Ujian tidak valid.']);
+        $activeAttempt = $test ? $this->attemptModel->getActiveAttemptCached($testId, $userId) : null;
+
+        $examService = new \App\Libraries\ExamService();
+        $auth = $examService->authorizeTestAccess(
+            $test,
+            $userId,
+            $this->request->getIPAddress(),
+            $activeAttempt,
+            $activeAttempt !== null,
+            false
+        );
+        if (!$auth['ok']) {
+            return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+                'status'  => 'error',
+                'reason'  => $auth['reason'],
+                'message' => $auth['message'],
+            ]);
+        }
+
+        if (\App\Libraries\KioskPresence::isRequired($test)) {
+            $kioskDenial = $this->verifyKioskStartContext($testId, $userId);
+            if ($kioskDenial !== null) {
+                \App\Libraries\KioskPresence::audit($testId, $userId, $kioskDenial, 'exam/start');
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'  => 'error',
+                    'reason'  => 'kiosk_required',
+                    'message' => \App\Libraries\KioskPresence::message(),
+                ]);
+            }
         }
 
         $password = (string) ($this->request->getPost('password') ?? '');
@@ -324,8 +364,15 @@ class ExamApiController extends BaseController
             return $this->response->setJSON(['status' => 'error', 'message' => 'Password ujian salah.']);
         }
 
-        $activeAttempt = $this->attemptModel->getActiveAttemptCached($testId, $userId);
         if ($activeAttempt) {
+            \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
+                $testId,
+                $userId,
+                'exam/start',
+                (int) $activeAttempt->id,
+                \App\Libraries\KioskPresence::isRequired($test),
+                $this->request
+            );
             return $this->response->setJSON(['status' => 'success', 'attempt_id' => (int) $activeAttempt->id, 'resumed' => true]);
         }
 
@@ -339,12 +386,20 @@ class ExamApiController extends BaseController
             }
         }
 
-        $examService = new \App\Libraries\ExamService();
-        $attempt = $examService->generateAttempt($testId, (int) $userId, $this->request->getIPAddress());
+        $attempt = $examService->generateAttempt($testId, $userId, $this->request->getIPAddress());
 
         if (!$attempt) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Ujian ini hanya dapat dikerjakan satu kali atau terjadi kesalahan saat menyiapkan ujian.']);
         }
+
+        \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
+            $testId,
+            $userId,
+            'exam/start',
+            (int) $attempt->id,
+            \App\Libraries\KioskPresence::isRequired($test),
+            $this->request
+        );
 
         $this->activityLog->log('start_exam', $userId, 'test', $testId, 'Memulai ujian (kiosk bundle)');
 
@@ -366,14 +421,6 @@ class ExamApiController extends BaseController
         $questionId = $this->request->getPost('question_id');
         $attemptIdParam = $this->request->getPost('attempt_id');
         $questionType = $this->request->getPost('question_type');
-
-        if (!$this->passesKioskGate((int) $attemptIdParam, (int) $userId, 'exam/autosave')) {
-            return $this->response->setStatusCode(403)->setJSON([
-                'status'  => 'error',
-                'message' => \App\Libraries\KioskPresence::message(),
-                'reason'  => 'kiosk_required',
-            ]);
-        }
 
         $testLogModel = new TestLogModel();
         
@@ -410,32 +457,36 @@ class ExamApiController extends BaseController
             return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized']);
         }
 
-        // Status 2 = attempt dikunci (pelanggaran atau tindakan pengawas).
-        // Sebelumnya hanya 3 dan 4 yang ditolak, sehingga siswa yang sudah
-        // dikunci -- termasuk lewat ban -- tetap bisa menyimpan jawaban.
-        if ((int) $attempt->status === 2) {
-            return $this->response->setJSON([
-                'status'  => 'kicked',
-                'reason'  => 'locked',
-                'message' => 'Ujian Anda dihentikan oleh pengawas.',
+        $test = $this->testModel->findCached($attempt->test_id);
+        if (!$this->passesKioskGate((int) $attempt->id, (int) $userId, 'exam/autosave', $test, $attempt)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => \App\Libraries\KioskPresence::message(),
+                'reason'  => 'kiosk_required',
             ]);
         }
 
-        if ($attempt->status == 3) {
-            return $this->response->setJSON(['status' => 'kicked', 'message' => 'Ujian telah diselesaikan.']);
-        }
-        if ($attempt->status == 4) {
-            return $this->response->setJSON(['status' => 'kicked', 'message' => 'Ujian telah dikunci.']);
+        if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
+            return $blocked;
         }
 
-        // Server-side time validation: reject saves after duration expires
-        $test = $this->testModel->findCached($attempt->test_id);
-        if ($test && $test->duration_minutes > 0 && $attempt->started_at) {
-            $elapsedSeconds = time() - strtotime($attempt->started_at);
-            $allowedSeconds = ($test->duration_minutes * 60) + 60; // 60 seconds grace period
-            if ($elapsedSeconds > $allowedSeconds) {
-                return $this->response->setJSON(['status' => 'kicked', 'message' => 'Waktu ujian telah habis.']);
+        $auth = (new \App\Libraries\ExamService())->authorizeTestAccess(
+            $test,
+            (int) $userId,
+            $this->request->getIPAddress(),
+            $attempt,
+            true,
+            false
+        );
+        if (!$auth['ok']) {
+            if ($auth['reason'] === 'closed') {
+                return $this->response->setJSON(['status' => 'kicked', 'message' => $auth['message']]);
             }
+            return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+                'status'  => 'error',
+                'reason'  => $auth['reason'],
+                'message' => $auth['message'],
+            ]);
         }
 
         // Validate generated_at timestamp for static exams (offline mode protection).
@@ -450,21 +501,6 @@ class ExamApiController extends BaseController
                     return $this->response->setJSON([
                         'status' => 'error',
                         'message' => 'Halaman ujian statis sudah kadaluarsa. Hubungi pengawas.'
-                    ]);
-                }
-
-                // Validate within exam time window
-                $now = date('Y-m-d H:i:s');
-                if ($test->begin_time && $now < $test->begin_time) {
-                    return $this->response->setJSON([
-                        'status' => 'error',
-                        'message' => 'Ujian belum dimulai.'
-                    ]);
-                }
-                if ($test->end_time && $now > $test->end_time) {
-                    return $this->response->setJSON([
-                        'status' => 'error',
-                        'message' => 'Waktu ujian telah berakhir.'
                     ]);
                 }
             }
@@ -500,7 +536,8 @@ class ExamApiController extends BaseController
                 ]);
             }
             $redis->hSet($redisKey, $logId, json_encode($payload));
-            $redis->expire($redisKey, 86400);
+            // Jangan beri TTL pada jawaban aktif agar tidak menjadi kandidat eviksi volatile-lru.
+            $redis->persist($redisKey);
         } catch (\Exception $e) {
             log_message('critical', "[FAIL-CLOSED] autosave: Redis exception for attempt #{$attemptId}, log #{$logId}: " . $e->getMessage());
             return $this->response->setStatusCode(503)->setJSON([
@@ -538,18 +575,31 @@ class ExamApiController extends BaseController
             return $this->response->setJSON(['status' => 'error', 'message' => 'Invalid attempt.']);
         }
 
-        // Status 2 = attempt dikunci (pelanggaran atau tindakan pengawas).
-        // Sebelumnya hanya 3 dan 4 yang ditolak, sehingga siswa yang sudah
-        // dikunci -- termasuk lewat ban -- tetap bisa menyimpan jawaban.
-        if ((int) $attempt->status === 2) {
-            return $this->response->setJSON([
-                'status'  => 'kicked',
-                'reason'  => 'locked',
-                'message' => 'Ujian Anda dihentikan oleh pengawas.',
+        if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
+            return $blocked;
+        }
+
+        $test = $this->testModel->findCached($attempt->test_id);
+        $auth = (new \App\Libraries\ExamService())->authorizeTestAccess(
+            $test,
+            (int) $userId,
+            $this->request->getIPAddress(),
+            $attempt,
+            true,
+            false
+        );
+        if (!$auth['ok']) {
+            if ($auth['reason'] === 'closed') {
+                return $this->response->setJSON(['status' => 'kicked', 'message' => $auth['message']]);
+            }
+            return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+                'status'  => 'error',
+                'reason'  => $auth['reason'],
+                'message' => $auth['message'],
             ]);
         }
 
-        if (!$this->passesKioskGate((int) $attemptId, (int) $userId, 'exam/auto-sync')) {
+        if (!$this->passesKioskGate((int) $attemptId, (int) $userId, 'exam/auto-sync', $test, $attempt)) {
             return $this->response->setStatusCode(403)->setJSON([
                 'status'  => 'error',
                 'message' => \App\Libraries\KioskPresence::message(),
@@ -558,9 +608,6 @@ class ExamApiController extends BaseController
         }
 
         $this->flushRedisAnswersToDb($attemptId);
-        
-        $testModel = new \App\Models\TestModel();
-        $test = $testModel->findCached($attempt->test_id);
 
         return $this->response->setJSON([
             'status' => 'success',
@@ -583,27 +630,40 @@ class ExamApiController extends BaseController
         $testId = $this->request->getPost('test_id');
         $attempt = $this->attemptModel->getActiveAttemptCached($testId, $userId);
 
-        if ($attempt && !$this->passesKioskGate((int) $attempt->id, (int) $userId, 'exam/finish')) {
-            return $this->response->setStatusCode(403)->setJSON([
-                'status'  => 'error',
-                'message' => \App\Libraries\KioskPresence::message(),
-                'reason'  => 'kiosk_required',
-            ]);
-        }
-
-        if ($attempt && (int) $attempt->status === 2) {
-            return $this->response->setJSON([
-                'status'  => 'kicked',
-                'reason'  => 'locked',
-                'message' => 'Ujian Anda dihentikan oleh pengawas.',
-            ]);
-        }
-
         if ($attempt) {
+            $test = $this->testModel->findCached($attempt->test_id);
+            $auth = (new \App\Libraries\ExamService())->authorizeTestAccess(
+                $test,
+                (int) $userId,
+                $this->request->getIPAddress(),
+                $attempt,
+                true,
+                true
+            );
+            if (!$auth['ok']) {
+                return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+                    'status'  => 'error',
+                    'reason'  => $auth['reason'],
+                    'message' => $auth['message'],
+                ]);
+            }
+
+            if (!$this->passesKioskGate((int) $attempt->id, (int) $userId, 'exam/finish', $test, $attempt)) {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'  => 'error',
+                    'message' => \App\Libraries\KioskPresence::message(),
+                    'reason'  => 'kiosk_required',
+                ]);
+            }
+
+            if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
+                return $blocked;
+            }
             $this->flushRedisAnswersToDb($attempt->id);
             $scorer = new \App\Libraries\ScoringEngine();
             $scorer->calculateAndSaveScore($attempt->id);
             $this->activityLog->log('finish_test', $userId, 'test', $testId, 'Menyelesaikan ujian (static)');
+            $this->attemptModel->clearCacheForAttempt((int) $attempt->id, (int) $attempt->test_id, (int) $userId);
         }
 
         return $this->response->setJSON([
@@ -631,14 +691,24 @@ class ExamApiController extends BaseController
             return $this->response->setJSON(['status' => 'error', 'message' => 'Invalid attempt.']);
         }
 
-        // Status 2 = attempt dikunci (pelanggaran atau tindakan pengawas).
-        // Sebelumnya hanya 3 dan 4 yang ditolak, sehingga siswa yang sudah
-        // dikunci -- termasuk lewat ban -- tetap bisa menyimpan jawaban.
-        if ((int) $attempt->status === 2) {
-            return $this->response->setJSON([
-                'status'  => 'kicked',
-                'reason'  => 'locked',
-                'message' => 'Ujian Anda dihentikan oleh pengawas.',
+        if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
+            return $blocked;
+        }
+
+        $test = $this->testModel->findCached($attempt->test_id);
+        $auth = (new \App\Libraries\ExamService())->authorizeTestAccess(
+            $test,
+            (int) $userId,
+            $this->request->getIPAddress(),
+            $attempt,
+            true,
+            false
+        );
+        if (!$auth['ok']) {
+            return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+                'status'  => 'error',
+                'reason'  => $auth['reason'],
+                'message' => $auth['message'],
             ]);
         }
 
@@ -647,6 +717,34 @@ class ExamApiController extends BaseController
         $score = $scorer->calculateScorePreview($attemptId);
 
         return $this->response->setJSON(['status' => 'success', 'score' => $score]);
+    }
+
+    private function nonWorkableAttemptResponse(object $attempt): ?\CodeIgniter\HTTP\ResponseInterface
+    {
+        $status = \App\Libraries\AttemptStatus::fromRaw($attempt->status);
+        if ($status !== null && $status->canAcceptWork()) {
+            return null;
+        }
+
+        if ($status === \App\Libraries\AttemptStatus::PAUSED) {
+            return $this->response->setJSON([
+                'status'  => 'kicked',
+                'reason'  => 'locked',
+                'message' => 'Ujian Anda dihentikan oleh pengawas.',
+            ]);
+        }
+
+        if ($status === \App\Libraries\AttemptStatus::COMPLETED) {
+            return $this->response->setJSON([
+                'status'  => 'kicked',
+                'message' => 'Ujian telah diselesaikan.',
+            ]);
+        }
+
+        return $this->response->setJSON([
+            'status'  => 'kicked',
+            'message' => 'Ujian telah dikunci.',
+        ]);
     }
 
     /**
@@ -680,26 +778,201 @@ class ExamApiController extends BaseController
         }
     }
 
+    /**
+     * Record web client fullscreen / device telemetry for live proctor visibility.
+     * POST /api/exam/device-status
+     */
+    public function deviceStatus()
+    {
+        $userId = (int) session('user_id');
+        if ($userId <= 0) {
+            return $this->response->setStatusCode(401)->setJSON([
+                'status'  => 'error',
+                'message' => 'Silakan login terlebih dahulu.',
+            ]);
+        }
+
+        $payload = $this->request->getPost();
+        if (!is_array($payload) || $payload === []) {
+            $rawBody = (string) $this->request->getBody();
+            if ($rawBody !== '') {
+                $decoded = json_decode($rawBody, true);
+                if (is_array($decoded)) {
+                    $payload = $decoded;
+                }
+            }
+        }
+
+        $attemptId = (int) ($payload['attempt_id'] ?? 0);
+        if ($attemptId <= 0) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'  => 'error',
+                'message' => 'attempt_id wajib disertakan.',
+            ]);
+        }
+
+        $fullscreenStatus = \App\Libraries\DeviceFlagService::normalizeFullscreenStatus(
+            isset($payload['fullscreen_status']) ? (string) $payload['fullscreen_status'] : null
+        );
+        if ($fullscreenStatus === null) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'status'  => 'error',
+                'message' => 'fullscreen_status tidak valid.',
+            ]);
+        }
+
+        $attempt = $this->attemptModel->find($attemptId);
+        if (!$attempt || (int) $attempt->user_id !== $userId) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Akses ditolak: attempt tidak valid.',
+            ]);
+        }
+
+        $attemptStatus = \App\Libraries\AttemptStatus::fromRaw($attempt->status);
+        if (!$attemptStatus || !$attemptStatus->canAcceptWork()) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'reason'  => 'attempt_inactive',
+                'message' => 'Sesi ujian tidak aktif atau telah dikunci.',
+            ]);
+        }
+
+        $testIdInput = (int) ($payload['test_id'] ?? 0);
+        $testId      = (int) $attempt->test_id;
+        if ($testIdInput > 0 && $testIdInput !== $testId) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'  => 'error',
+                'message' => 'test_id tidak sesuai dengan attempt.',
+            ]);
+        }
+
+        $test = $this->testModel->findCached($testId);
+        if (!$test) {
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'  => 'error',
+                'message' => 'Ujian tidak ditemukan.',
+            ]);
+        }
+
+        if (!$this->passesKioskGate($attemptId, $userId, 'exam/device-status', $test, $attempt)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'reason'  => 'kiosk_required',
+                'message' => \App\Libraries\KioskPresence::message(),
+            ]);
+        }
+
+        $deviceClass = \App\Libraries\DeviceFlagService::resolveDeviceClass($this->request);
+        $kioskBypass = \App\Libraries\KioskPresence::isRequired($test) && $deviceClass === 'iphone';
+
+        $record = \App\Libraries\DeviceFlagService::recordDeviceStatus(
+            $testId,
+            $userId,
+            $attemptId,
+            $deviceClass,
+            $kioskBypass,
+            $fullscreenStatus,
+            'api/exam/device-status'
+        );
+
+        return $this->response->setJSON([
+            'status'      => 'success',
+            'device_flag' => $record,
+            'csrf_name'   => csrf_token(),
+            'csrf_token'  => csrf_hash(),
+        ]);
+    }
+
 
 
 
 
     /**
-     * Gerbang kiosk untuk endpoint yang hanya memegang attempt_id.
+     * Verify that an exam start request for a kiosk-only test genuinely comes from
+     * an authenticated kiosk app context rather than a regular browser.
+     *
+     * Returns null when allowed, or an audit reason string when rejected.
+     */
+    private function verifyKioskStartContext(int $testId, int $userId): ?string
+    {
+        if (\App\Libraries\DeviceFlagService::isIphoneBrowser($this->request)) {
+            return null;
+        }
+
+        $kioskOrigin    = 'https://appassets.androidplatform.net';
+        $origin         = trim($this->request->getHeaderLine('Origin'));
+        $referer        = trim($this->request->getHeaderLine('Referer'));
+        $xRequestedWith = trim($this->request->getHeaderLine('X-Requested-With'));
+
+        if ($origin !== '' && $origin !== $kioskOrigin) {
+            return 'web_origin';
+        }
+        if ($origin === '' && $referer !== '' && !str_starts_with($referer, $kioskOrigin . '/')) {
+            return 'web_referer';
+        }
+        if ($origin !== $kioskOrigin && $xRequestedWith !== 'kiosk-bundle') {
+            return 'non_kiosk_client';
+        }
+
+        $rawDevice      = $this->request->getPost('device_id');
+        $incomingDevice = is_string($rawDevice) ? trim($rawDevice) : '';
+        if ($incomingDevice !== '' && !\App\Libraries\DeviceBan::isValidDeviceId($incomingDevice)) {
+            return 'invalid_device_id';
+        }
+
+        try {
+            $redis = \App\Libraries\RedisClient::getInstance();
+            if ($redis) {
+                $hbTs = $redis->hGet("kiosk_live:{$testId}:{$userId}", 'ts');
+                $hasFreshHeartbeat = $hbTs !== false && $hbTs !== null && $hbTs !== ''
+                    && (time() - (int) $hbTs) <= \App\Libraries\KioskPresence::STALE_SECONDS;
+
+                $boundRaw            = $redis->get(\App\Libraries\SessionTakeover::deviceKey($userId));
+                $boundDevice         = is_string($boundRaw) ? trim($boundRaw) : '';
+                $hasValidBoundDevice = $boundDevice !== '' && \App\Libraries\DeviceBan::isValidDeviceId($boundDevice);
+
+                if ($hasValidBoundDevice && \App\Libraries\DeviceBan::isBanned($redis, $boundDevice)) {
+                    return 'device_banned';
+                }
+                if ($incomingDevice !== '' && \App\Libraries\DeviceBan::isBanned($redis, $incomingDevice)) {
+                    return 'device_banned';
+                }
+                if ($incomingDevice !== '' && $hasValidBoundDevice && !hash_equals($boundDevice, $incomingDevice)) {
+                    return 'device_mismatch';
+                }
+                if (!$hasFreshHeartbeat && !$hasValidBoundDevice) {
+                    return 'no_kiosk_session';
+                }
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', 'ExamApiController::verifyKioskStartContext Redis warning: ' . $e->getMessage());
+        }
+
+        return null;
+    }
+
+    /**
+     * Gerbang kiosk untuk endpoint yang memegang attempt_id.
      * Mengembalikan true bila ujian boleh ditulis dari klien ini.
      */
-    private function passesKioskGate(int $attemptId, int $userId, string $endpoint): bool
-    {
+    private function passesKioskGate(
+        int $attemptId,
+        int $userId,
+        string $endpoint,
+        ?object $resolvedTest = null,
+        ?object $resolvedAttempt = null
+    ): bool {
         if ($attemptId <= 0) {
             return true;
         }
-        $attempt = $this->attemptModel->find($attemptId);
+        $attempt = $resolvedAttempt ?? $this->attemptModel->find($attemptId);
         if (!$attempt || (string) $attempt->user_id !== (string) $userId) {
             return true; // bukan urusan gerbang ini; endpoint punya cek sendiri
         }
-        $test = $this->testModel->findCached($attempt->test_id);
+        $test = $resolvedTest ?? $this->testModel->findCached($attempt->test_id);
 
-        $gate = \App\Libraries\KioskPresence::check($test, $attempt, $userId);
+        $gate = \App\Libraries\KioskPresence::check($test, $attempt, $userId, $this->request);
         if (!$gate['ok']) {
             \App\Libraries\KioskPresence::audit((int) $attempt->test_id, $userId, $gate['reason'], $endpoint);
             return false;

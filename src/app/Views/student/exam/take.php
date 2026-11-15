@@ -497,6 +497,29 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
     </div>
     <!-- /suspendOverlay -->
 
+    <!-- ▼ FULLSCREEN CONSENT OVERLAY (Web / iPhone) ▼ -->
+    <div id="fullscreenConsentOverlay" style="display:none; position:fixed; inset:0; z-index:99990; background:rgba(15, 23, 42, 0.88); backdrop-filter:blur(6px); align-items:center; justify-content:center; padding:1rem;">
+        <div class="bg-white rounded-4 shadow-lg p-4 p-md-5 text-center" style="max-width:480px; width:100%;">
+            <div class="mb-3">
+                <span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-primary bg-opacity-10 text-primary" style="width:64px; height:64px;">
+                    <i class="bi bi-arrows-fullscreen fs-2"></i>
+                </span>
+            </div>
+            <h4 class="fw-bold text-dark mb-2" id="fsConsentTitle">Aktifkan Mode Layar Penuh</h4>
+            <p class="text-muted small mb-3" id="fsConsentMessage">Untuk menjaga ketertiban ujian, aktifkan mode layar penuh sebelum memulai atau melanjutkan soal.</p>
+            <div class="alert alert-warning text-start small mb-3" id="fsConsentAlert" style="display:none;"></div>
+            <div class="d-grid gap-2">
+                <button type="button" class="btn btn-primary btn-lg rounded-pill fw-bold" id="btnFsConsentEnter">
+                    <i class="bi bi-fullscreen me-2"></i>Aktifkan Layar Penuh &amp; Lanjutkan
+                </button>
+                <button type="button" class="btn btn-outline-danger rounded-pill fw-semibold" id="btnFsConsentWaive" style="display:none;">
+                    Lanjutkan Tanpa Layar Penuh (Dilaporkan ke Pengawas)
+                </button>
+            </div>
+        </div>
+    </div>
+    <!-- /fullscreenConsentOverlay -->
+
     <!-- ▼ EXAM CONTENT ▼ -->
     <div id="examContent" style="display:block;" x-data="examApp()">
         <!-- Offline Overlay -->
@@ -831,6 +854,8 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         const RAW_ANSWERS = <?= json_encode(!empty($answers) ? $answers : (object)[]) ?>;
         const SAVE_URL = '<?= base_url('/student/exam/save-answer') ?>';
         const REPORT_CHEAT_URL = '<?= base_url('/student/exam/report-cheat') ?>';
+        const DEVICE_STATUS_URL = '<?= base_url('/api/exam/device-status') ?>';
+        const TEST_ID = <?= (int) $test->id ?>;
         const DASHBOARD_URL = "<?= base_url('/student/dashboard') ?>";
         const FINISH_URL = '<?= base_url('/student/exam/finish/' . $test->id) ?>';
         const ATTEMPT_ID = <?= (int) $attempt->id ?>;
@@ -1034,29 +1059,16 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         let isLocked = false;
         
         <?php if ($isAntiCheatEnabled || !empty($test->auto_submit_on_cheat)): ?>
-        let fullscreenNoticeShown = false;
         ['click', 'touchstart', 'keydown'].forEach(evt => {
             document.addEventListener(evt, function() {
-                if (!document.fullscreenElement && !isLocked && !isSuspended && !window.__antiCheat?.isBusy()) {
+                if (window.__KIOSK_BUNDLE__ || window.CommsBridge) return;
+                if (window.__fullscreenConsent?.isWaived?.() || window.__fullscreenConsent?.isActive?.()) return;
+                const fsEl = window.__fullscreenConsent?.getElement?.() ?? (document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null);
+                if (!fsEl && !isLocked && !isSuspended && !window.__antiCheat?.isBusy()) {
                     const el = document.documentElement;
-                    const rfs = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+                    const rfs = el && (el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen);
                     if (rfs) {
-                        rfs.call(el).catch(err => {
-                            if (!fullscreenNoticeShown) {
-                                fullscreenNoticeShown = true;
-                                console.warn('Fullscreen request denied/failed:', err);
-                                Swal.fire({
-                                    title: 'Layar Penuh Diperlukan',
-                                    text: 'Gagal mengaktifkan mode Layar Penuh. Mohon aktifkan izin Layar Penuh di browser Anda.',
-                                    icon: 'warning',
-                                    toast: true,
-                                    position: 'top-end',
-                                    showConfirmButton: false,
-                                    timer: 4000
-                                });
-                                setTimeout(() => { fullscreenNoticeShown = false; }, 10000);
-                            }
-                        });
+                        window.__fullscreenConsent?.request?.(el);
                     }
                 }
             });
@@ -1704,6 +1716,19 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                              .always((res) => {
                                  if (!res || res.status !== 'success') {
                                      const status = typeof res?.status === 'number' ? res.status : 400;
+                                     if (status === 401 || status === 403 || res?.action === 'logout') {
+                                         this.syncRetryStopped = true;
+                                         this.stopRealtime?.();
+                                         window.__antiCheat?.stop();
+                                         window.__fullscreenConsent?.exit?.();
+                                         const msg = res?.responseJSON?.message || res?.message || 'Sesi Anda telah berakhir atau dihentikan.';
+                                         Swal.fire('Sesi Berakhir', msg, 'error').then(() => {
+                                             if (typeof logoutAndRedirect === 'function') logoutAndRedirect('<?= base_url('/login') ?>');
+                                             else window.location.href = '<?= base_url('/login') ?>';
+                                         });
+                                         resolve();
+                                         return;
+                                     }
                                      const retry = params.retryAttempt || 0;
                                      if (isRetryableStatus(status) && retry < MAX_RETRIES) {
                                          const delay = retryDelay('sync', retry + 1, res);
@@ -1767,7 +1792,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                                  this.isSaving = false;
                                  if (res && res.status === 'kicked') {
                                      window.__antiCheat?.stop();
-                                     if (document.fullscreenElement) document.exitFullscreen().catch(function(){});
+                                     window.__fullscreenConsent?.exit?.();
                                      Swal.fire('Informasi', res.message, 'info').then(() => {
                                          redirectReplace(LOGIN_URL);
                                      });
@@ -1791,7 +1816,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                                  if (err.status === 401 || err.status === 403) {
                                      window.__antiCheat?.stop();
                                      this.isSaving = false;
-                                     if (document.fullscreenElement) document.exitFullscreen().catch(function(){});
+                                     window.__fullscreenConsent?.exit?.();
                                      Swal.fire('Sesi Berakhir', 'Sesi Anda telah habis atau dihentikan.', 'error').then(() => {
                                          redirectReplace(LOGIN_URL);
                                      });
@@ -1927,7 +1952,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
 
                 async submitFinish() {
                     window.isSubmitting = true;
-                    if (document.fullscreenElement) document.exitFullscreen().catch(function(){});
+                    window.__fullscreenConsent?.exit?.();
 
                     if (this.activeQueue) {
                         try { await this.activeQueue; } catch(e) {}
@@ -2063,18 +2088,230 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     'max_strikes' => (int) $settingModel->getValue('max_cheat_strikes', 2),
                     'suspend_timer' => (int) $settingModel->getValue('suspend_timer_seconds', 30)]) ?>; };
             const enabled = () => getAC().enabled !== false || !!getAC().auto_submit_on_cheat;
-            const busy = () => reportInFlight || isSuspended || isLocked || !!window.isSubmitting;
+            const isKioskApp = () => !!(window.__KIOSK_BUNDLE__ || window.CommsBridge);
+            const getFullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
+            const getRequestFullscreenMethod = (el) => el ? (el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen || null) : null;
+
+            function exitFullscreenCross() {
+                const efs = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+                if (!efs || !getFullscreenElement()) return Promise.resolve();
+                try {
+                    const res = efs.call(document);
+                    return (res && typeof res.catch === 'function') ? res.catch(() => {}) : Promise.resolve(res);
+                } catch (e) {
+                    return Promise.resolve();
+                }
+            }
+
+            function requestFullscreenCross(el) {
+                const target = el || document.documentElement;
+                const rfs = getRequestFullscreenMethod(target);
+                if (!rfs) return Promise.resolve(false);
+                try {
+                    const res = rfs.call(target);
+                    if (res && typeof res.then === 'function') {
+                        return res.then(() => {
+                            if (getFullscreenElement()) return true;
+                            return new Promise((resolve) => setTimeout(() => resolve(!!getFullscreenElement()), 80));
+                        }).catch(() => false);
+                    }
+                    return new Promise((resolve) => setTimeout(() => resolve(!!getFullscreenElement()), 150));
+                } catch (e) {
+                    return Promise.resolve(false);
+                }
+            }
+
+            let consentOverlayOpen = false;
+            let consentFlowPending = false;
+            let fullscreenWaived = false;
+            let fullscreenActivatedOnce = !!getFullscreenElement();
+            let consentFallbackReason = 'denied';
+            const isConsentBusy = () => consentOverlayOpen || consentFlowPending;
+            const busy = () => reportInFlight || isSuspended || isLocked || !!window.isSubmitting || isConsentBusy();
+
+            async function sendDeviceStatus(fullscreenStatus) {
+                if (!ATTEMPT_ID || isKioskApp() || !fullscreenStatus) return null;
+                const endpoint = typeof DEVICE_STATUS_URL !== 'undefined'
+                    ? DEVICE_STATUS_URL
+                    : ((typeof API === 'string' ? API : '') + '/api/exam/device-status');
+                const testIdVal = typeof TEST_ID !== 'undefined'
+                    ? TEST_ID
+                    : ((typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.testId) || 0);
+                try {
+                    if (typeof $ !== 'undefined' && typeof $.ajax === 'function') {
+                        return await new Promise((resolve) => {
+                            $.ajax({
+                                url: endpoint,
+                                type: 'POST',
+                                data: { attempt_id: ATTEMPT_ID, test_id: testIdVal, fullscreen_status: fullscreenStatus },
+                                dataType: 'json',
+                                timeout: 3000,
+                                success: (data) => {
+                                    if (typeof updateCsrf === 'function') updateCsrf(data);
+                                    if (data && data.csrf_token && typeof $.ajaxSetup === 'function') {
+                                        $.ajaxSetup({ headers: { 'X-CSRF-TOKEN': data.csrf_token } });
+                                    }
+                                    resolve(data || null);
+                                },
+                                error: () => resolve(null)
+                            });
+                        });
+                    }
+                } catch (err) {
+                    console.warn('Device status update failed:', err);
+                }
+                return null;
+            }
+
+            function showConsentOverlay(opts = {}) {
+                if (isKioskApp() || !enabled() || isLocked || window.isSubmitting || isSuspended || fullscreenWaived) return false;
+                if (getFullscreenElement()) {
+                    fullscreenActivatedOnce = true;
+                    consentOverlayOpen = false;
+                    return false;
+                }
+                const overlay = document.getElementById('fullscreenConsentOverlay');
+                if (!overlay) return false;
+
+                consentOverlayOpen = true;
+                const supported = !!getRequestFullscreenMethod(document.documentElement);
+                const enterBtn = document.getElementById('btnFsConsentEnter');
+                const waiveBtn = document.getElementById('btnFsConsentWaive');
+                const alertBox = document.getElementById('fsConsentAlert');
+
+                if (!supported) {
+                    consentFallbackReason = 'unsupported';
+                    if (enterBtn) enterBtn.style.display = 'none';
+                    if (waiveBtn) waiveBtn.style.display = 'block';
+                    if (alertBox) {
+                        alertBox.textContent = 'Perangkat/browser Anda (mis. Safari iPhone) tidak mendukung Layar Penuh penuh. Anda dapat melanjutkan tanpa layar penuh dan status perangkat akan dilaporkan ke pengawas.';
+                        alertBox.style.display = 'block';
+                    }
+                } else if (opts.denied) {
+                    consentFallbackReason = 'denied';
+                    if (enterBtn) {
+                        enterBtn.style.display = 'block';
+                        enterBtn.textContent = 'Coba Layar Penuh Lagi';
+                    }
+                    if (waiveBtn) waiveBtn.style.display = 'block';
+                    if (alertBox) {
+                        alertBox.textContent = 'Permintaan layar penuh ditolak atau gagal. Anda dapat mencoba lagi atau melanjutkan tanpa layar penuh (dilaporkan ke pengawas).';
+                        alertBox.style.display = 'block';
+                    }
+                } else {
+                    consentFallbackReason = 'denied';
+                    if (enterBtn) {
+                        enterBtn.style.display = 'block';
+                        enterBtn.textContent = 'Aktifkan Layar Penuh & Lanjutkan';
+                    }
+                    if (waiveBtn) waiveBtn.style.display = 'none';
+                    if (alertBox) alertBox.style.display = 'none';
+                }
+
+                overlay.style.display = 'flex';
+                return true;
+            }
+
+            async function handleEnterFullscreenClick() {
+                if (!consentOverlayOpen || consentFlowPending) return;
+                const overlay = document.getElementById('fullscreenConsentOverlay');
+                const enterBtn = document.getElementById('btnFsConsentEnter');
+                consentFlowPending = true;
+                if (enterBtn) enterBtn.disabled = true;
+                try {
+                    const entered = await requestFullscreenCross(document.documentElement);
+                    if (entered || getFullscreenElement()) {
+                        fullscreenActivatedOnce = true;
+                        fullscreenWaived = false;
+                        consentOverlayOpen = false;
+                        if (overlay) overlay.style.display = 'none';
+                        await sendDeviceStatus('active');
+                    } else {
+                        showConsentOverlay({ denied: true });
+                    }
+                } finally {
+                    if (enterBtn) enterBtn.disabled = false;
+                    consentFlowPending = false;
+                }
+            }
+
+            async function handleWaiveFullscreenClick() {
+                if (consentFlowPending) return;
+                const overlay = document.getElementById('fullscreenConsentOverlay');
+                const waiveBtn = document.getElementById('btnFsConsentWaive');
+                consentFlowPending = true;
+                if (waiveBtn) waiveBtn.disabled = true;
+                try {
+                    const statusToReport = consentFallbackReason === 'unsupported' ? 'unsupported' : 'denied';
+                    fullscreenWaived = true;
+                    fullscreenActivatedOnce = false;
+                    consentOverlayOpen = false;
+                    if (overlay) overlay.style.display = 'none';
+                    await sendDeviceStatus(statusToReport);
+                } finally {
+                    if (waiveBtn) waiveBtn.disabled = false;
+                    consentFlowPending = false;
+                }
+            }
+
+            function bindConsentButtons() {
+                const enterBtn = document.getElementById('btnFsConsentEnter');
+                const waiveBtn = document.getElementById('btnFsConsentWaive');
+                if (enterBtn && enterBtn.addEventListener && !enterBtn.__boundFsConsent) {
+                    enterBtn.__boundFsConsent = true;
+                    enterBtn.addEventListener('click', handleEnterFullscreenClick);
+                }
+                if (waiveBtn && waiveBtn.addEventListener && !waiveBtn.__boundFsConsent) {
+                    waiveBtn.__boundFsConsent = true;
+                    waiveBtn.addEventListener('click', handleWaiveFullscreenClick);
+                }
+            }
+
+            function maybePromptConsent() {
+                bindConsentButtons();
+                if (!examStarted) return false;
+                return showConsentOverlay();
+            }
+
+            function onSuspendEnded() {
+                if (isKioskApp() || fullscreenWaived || !enabled() || isLocked || window.isSubmitting) return false;
+                if (fullscreenActivatedOnce && !getFullscreenElement()) {
+                    bindConsentButtons();
+                    return showConsentOverlay();
+                }
+                return false;
+            }
+
+            window.__fullscreenConsent = {
+                getElement: getFullscreenElement,
+                canRequest: () => !!getRequestFullscreenMethod(document.documentElement),
+                request: requestFullscreenCross,
+                exit: exitFullscreenCross,
+                maybePrompt: maybePromptConsent,
+                onSuspendEnd: onSuspendEnded,
+                enterClick: handleEnterFullscreenClick,
+                waiveClick: handleWaiveFullscreenClick,
+                isActive: () => isConsentBusy(),
+                isWaived: () => fullscreenWaived,
+            };
 
             function stop() {
                 isLocked = true;
                 isSuspended = false;
+                consentOverlayOpen = false;
+                consentFlowPending = false;
                 clearInterval(suspendInterval);
                 document.getElementById('suspendOverlay').style.display = 'none';
+                const consentEl = document.getElementById('fullscreenConsentOverlay');
+                if (consentEl) consentEl.style.display = 'none';
                 document.getElementById('examContent').style.display = 'none';
             }
 
             function suspend(data) {
                 isSuspended = true;
+                consentOverlayOpen = false;
+                const consentEl = document.getElementById('fullscreenConsentOverlay');
+                if (consentEl) consentEl.style.display = 'none';
                 document.getElementById('examContent').style.display = 'none';
                 document.getElementById('suspendOverlay').style.display = 'flex';
                 document.getElementById('strikeCount').innerText = data.current_strikes ?? data.strike ?? 0;
@@ -2090,6 +2327,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         isSuspended = false;
                         document.getElementById('suspendOverlay').style.display = 'none';
                         document.getElementById('examContent').style.display = 'block';
+                        onSuspendEnded();
                     }
                 }, 1000);
             }
@@ -2112,13 +2350,16 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 // Reserve the incident BEFORE exitFullscreen dispatches more events.
                 lastReportAt = now;
                 reportInFlight = true;
-                if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+                exitFullscreenCross();
                 try {
                     const data = await sendReport(type, detail);
                     if (isLocked || window.isSubmitting) return;
                     if (typeof updateCsrf === 'function') updateCsrf(data);
                     if (!data || data.status !== 'success') {
                         throw new Error(data?.message || 'Laporan pelanggaran belum dapat disimpan. Hubungi pengawas.');
+                    }
+                    if (type === 'fullscreen_exit' && document.getElementById('fullscreenConsentOverlay') && !isKioskApp() && !fullscreenWaived && (data.action === 'suspend' || data.action === 'none')) {
+                        sendDeviceStatus('exited');
                     }
                     if (data.action === 'none') return;
                     if (data.action === 'suspend') {
@@ -2158,21 +2399,33 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 if (document.hidden) reportCheat('tab_switch');
             });
             window.addEventListener('blur', function() { reportCheat('tab_switch'); });
-            document.addEventListener('fullscreenchange', function() {
-                if (!document.fullscreenElement) reportCheat('fullscreen_exit');
-            });
 
             // BROWSER INTEGRITY: stale event timestamps do not prove suppression.
             // Heuristics share the incident guard and the server's normal counter.
             let integrityReported = false;
             let expectedScreenW = 0, expectedScreenH = 0;
             let lastFrame = 0, frameDeltas = [], slowChecks = 0;
-            document.addEventListener('fullscreenchange', function() {
-                if (document.fullscreenElement) {
+
+            function onFullscreenChange() {
+                const fsEl = getFullscreenElement();
+                if (fsEl) {
                     expectedScreenW = screen.width;
                     expectedScreenH = screen.height;
+                    fullscreenActivatedOnce = true;
+                    if (consentOverlayOpen && !isKioskApp()) {
+                        consentOverlayOpen = false;
+                        const ov = document.getElementById('fullscreenConsentOverlay');
+                        if (ov) ov.style.display = 'none';
+                        sendDeviceStatus('active');
+                    }
+                    return;
                 }
-            });
+                if (isKioskApp() || fullscreenWaived || isConsentBusy()) return;
+                reportCheat('fullscreen_exit');
+            }
+            document.addEventListener('fullscreenchange', onFullscreenChange);
+            document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+
             function frame(timestamp) {
                 if (busy() || document.hidden || !document.hasFocus() || !enabled()) {
                     lastFrame = 0;
@@ -2189,7 +2442,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             setInterval(function() {
                 if (integrityReported || !examStarted || busy() || !enabled() || document.hidden || !document.hasFocus()) return;
                 let detail = '';
-                if (document.fullscreenElement && expectedScreenW > 0
+                if (!fullscreenWaived && getFullscreenElement() && expectedScreenW > 0
                     && (Math.abs(window.innerWidth - expectedScreenW) > 100 || Math.abs(window.innerHeight - expectedScreenH) > 100)) {
                     detail = 'dimension_mismatch';
                 }
@@ -2203,6 +2456,10 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     reportCheat('modified_browser', detail);
                 }
             }, 10000);
+
+            if (examStarted && document.getElementById('fullscreenConsentOverlay')) {
+                maybePromptConsent();
+            }
         })();
 
         // ═══════════════════════════════════════════════════════

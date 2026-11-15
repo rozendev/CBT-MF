@@ -230,6 +230,14 @@
                     <div class="stat-label">Kosong</div>
                 </div>
             </div>
+            <?php if (!empty($pendingCount)): ?>
+            <div class="col-12">
+                <div class="alert alert-info border-0 shadow-sm mb-0 d-flex align-items-center gap-2" style="border-radius: 12px;">
+                    <i class="bi bi-hourglass-split fs-5"></i>
+                    <div><strong><?= (int) $pendingCount ?> soal</strong> masih menunggu koreksi manual oleh guru/pengawas dan belum dihitung sebagai salah.</div>
+                </div>
+            </div>
+            <?php endif; ?>
         </div>
         <?php else: ?>
         <!-- ── No Score Hero ── -->

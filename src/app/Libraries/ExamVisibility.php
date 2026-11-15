@@ -53,4 +53,19 @@ final class ExamVisibility
             'allow_review' => (bool) $settings->getValue('allow_review', self::DEFAULT_ALLOW_REVIEW),
         ];
     }
+
+    /**
+     * Evaluates tri-state per-test visibility uniformly across dashboard, results, and API.
+     *
+     * @param array{show_score: bool, show_correct: bool, allow_review: bool} $globals
+     * @return array{show_score: bool, show_correct: bool, allow_review: bool}
+     */
+    public static function resolveTest(object $test, array $globals): array
+    {
+        return [
+            'show_score'   => self::resolve($test->show_score_after_exam ?? null, (bool) ($globals['show_score'] ?? self::DEFAULT_SHOW_SCORE)),
+            'show_correct' => self::resolve($test->show_correct_answers ?? null, (bool) ($globals['show_correct'] ?? self::DEFAULT_SHOW_CORRECT)),
+            'allow_review' => self::resolve($test->allow_review ?? null, (bool) ($globals['allow_review'] ?? self::DEFAULT_ALLOW_REVIEW)),
+        ];
+    }
 }

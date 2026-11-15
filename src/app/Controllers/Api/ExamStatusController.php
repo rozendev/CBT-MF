@@ -33,10 +33,10 @@ final class ExamStatusController extends BaseController
         if (!(int) $row->is_active) {
             return $this->response->setJSON(['status' => 'ban', 'message' => 'Akun Anda telah dinonaktifkan. Hubungi pengawas.']);
         }
-        if (in_array((int) $row->status, [2, 4], true)) {
+        if (in_array((int) $row->status, \App\Libraries\AttemptStatus::pausedOrLockedRawValues(), true)) {
             return $this->response->setJSON(['status' => 'ejected', 'message' => \App\Libraries\ProctorAction::STUDENT_MESSAGE]);
         }
-        if ((int) $row->status === 3) {
+        if (\App\Libraries\AttemptStatus::fromRaw($row->status) === \App\Libraries\AttemptStatus::COMPLETED) {
             return $this->response->setJSON(['status' => 'finished', 'message' => 'Ujian Anda telah diselesaikan.']);
         }
         $started = $row->started_at ? strtotime($row->started_at) : false;

@@ -42,10 +42,172 @@ case "${1:-}" in
     build-app) shift; exec bash "$SCRIPT_DIR/cbt-android.sh" build "$@" ;;
 esac
 
-[ "$EUID" -eq 0 ] || die "Script ini harus dijalankan sebagai root (gunakan sudo).
-Contoh: sudo bash scripts/cbt.sh"
+# Deteksi runtime container (Docker rootful/rootless atau Podman rootful/rootless)
+# dan provider compose secara malas agar perintah offline (help/android) tetap instan.
+CONTAINER_CLI=""
+declare -a COMPOSE_ARR=()
 
-COMPOSE="docker compose"
+detect_container_runtime() {
+    [ -n "$CONTAINER_CLI" ] && return 0
+    if [ -n "${CBT_CONTAINER_CLI:-}" ]; then
+        CONTAINER_CLI="$CBT_CONTAINER_CLI"
+    elif command -v docker >/dev/null 2>&1; then
+        if ! command -v podman >/dev/null 2>&1 || docker info >/dev/null 2>&1; then
+            CONTAINER_CLI="docker"
+        elif podman info >/dev/null 2>&1; then
+            CONTAINER_CLI="podman"
+        else
+            CONTAINER_CLI="docker"
+        fi
+    elif command -v podman >/dev/null 2>&1; then
+        CONTAINER_CLI="podman"
+    else
+        CONTAINER_CLI="docker"
+    fi
+}
+
+detect_compose_cmd() {
+    [ "${#COMPOSE_ARR[@]}" -gt 0 ] && return 0
+    if [ -n "${CBT_COMPOSE_CMD:-}" ]; then
+        read -r -a COMPOSE_ARR <<< "$CBT_COMPOSE_CMD"
+        return 0
+    fi
+    detect_container_runtime
+    if [ "$CONTAINER_CLI" = "podman" ]; then
+        if podman compose version >/dev/null 2>&1; then
+            COMPOSE_ARR=(podman compose)
+        elif command -v podman-compose >/dev/null 2>&1; then
+            COMPOSE_ARR=(podman-compose)
+        else
+            return 1
+        fi
+    else
+        if docker compose version >/dev/null 2>&1; then
+            COMPOSE_ARR=(docker compose)
+        elif command -v docker-compose >/dev/null 2>&1; then
+            COMPOSE_ARR=(docker-compose)
+        else
+            return 1
+        fi
+    fi
+}
+
+require_compose_provider() {
+    detect_container_runtime
+    command -v "$CONTAINER_CLI" >/dev/null 2>&1 \
+        || die "Runtime container ('$CONTAINER_CLI') tidak ditemukan. Pasang Docker atau Podman terlebih dahulu."
+    if ! detect_compose_cmd || ! command -v "${COMPOSE_ARR[0]}" >/dev/null 2>&1; then
+        if [ "$CONTAINER_CLI" = "podman" ]; then
+            die "Provider Compose untuk Podman belum terpasang ('podman-compose' maupun plugin 'docker-compose' tidak ditemukan).
+Pasang di Ubuntu/Debian dengan:
+  sudo apt-get update && sudo apt-get install -y podman-compose
+Lalu jalankan ulang perintah ini."
+        else
+            die "Docker Compose belum terpasang ('docker compose' v2 maupun 'docker-compose' tidak ditemukan).
+Pasang 'docker-compose-plugin' / 'docker-compose-v2', lalu jalankan ulang perintah ini."
+        fi
+    fi
+}
+
+require_container_and_compose() {
+    require_compose_provider
+    if [ "$CONTAINER_CLI" = "podman" ]; then
+        podman info >/dev/null 2>&1 \
+            || die "Podman terpasang, tetapi gagal dijalankan untuk user saat ini (cek 'podman info' dan /etc/subuid)."
+    else
+        docker info >/dev/null 2>&1 \
+            || die "Daemon Docker tidak terjangkau untuk user saat ini (cek service docker, grup 'docker', rootless socket, atau gunakan Podman)."
+    fi
+}
+
+cbt_ctl() {
+    detect_container_runtime
+    command -v "$CONTAINER_CLI" >/dev/null 2>&1 \
+        || die "Runtime container '$CONTAINER_CLI' tidak ditemukan. Pasang Docker atau Podman terlebih dahulu."
+    "$CONTAINER_CLI" "$@"
+}
+
+cbt_compose() {
+    require_compose_provider
+    "${COMPOSE_ARR[@]}" "$@"
+}
+
+ensure_host_mountpoints() {
+    mkdir -p \
+        "$PROJECT_DIR/src/vendor" \
+        "$PROJECT_DIR/src/public/static" \
+        "$PROJECT_DIR/src/public/ui-bundle" \
+        "$PROJECT_DIR/.runtime/nginx/html" \
+        "$PROJECT_DIR/docker/mariadb/init"
+}
+
+cbt_sync_app_env() {
+    local c
+    c=$(php_container 2>/dev/null || true)
+    container_is_running "$c" || return 1
+    if [ -f "$PROJECT_DIR/src/.env" ]; then
+        cbt_ctl exec -i "$c" sh -c 'umask 077 && cat > /var/www/cbt-config/.env.tmp && chown 0:33 /var/www/cbt-config/.env.tmp && chmod 640 /var/www/cbt-config/.env.tmp && mv -f /var/www/cbt-config/.env.tmp /var/www/cbt-config/.env' < "$PROJECT_DIR/src/.env"
+    else
+        cbt_ctl exec "$c" rm -f /var/www/cbt-config/.env
+    fi
+}
+
+cbt_stream_dir_to_volume() {
+    local c="$1" src="$2" dst="$3" extra_flags="${4:-}"
+    [ -d "$src" ] || return 0
+    tar -C "$src" -cf - . \
+        | cbt_ctl exec -i "$c" sh -c "tar -C '$dst' ${extra_flags} -xf - && find '$dst' \\( ! -user 33 -o ! -group 33 \\) -exec chown 33:33 {} +"
+}
+
+cbt_migrate_legacy_bindmounts() {
+    local c dir has_legacy=0
+    c=$(php_container 2>/dev/null || true)
+    container_is_running "$c" || return 0
+
+    if [ -f "$PROJECT_DIR/src/vendor/autoload.php" ] \
+        && ! cbt_ctl exec "$c" test -f /var/www/html/vendor/autoload.php 2>/dev/null; then
+        info "Memigrasi dependensi host (src/vendor) ke volume vendor_data..."
+        cbt_stream_dir_to_volume "$c" "$PROJECT_DIR/src/vendor" "/var/www/html/vendor" \
+            || warn "Migrasi src/vendor gagal; jalankan 'composer install' bila perlu."
+    fi
+
+    if [ -f "$PROJECT_DIR/src/public/ui-bundle/manifest.json" ] \
+        && ! cbt_ctl exec "$c" test -f /var/www/html/public/ui-bundle/manifest.json 2>/dev/null; then
+        info "Memigrasi UI bundle host (src/public/ui-bundle) ke volume ui_bundle_data..."
+        cbt_stream_dir_to_volume "$c" "$PROJECT_DIR/src/public/ui-bundle" "/var/www/html/public/ui-bundle" \
+            || warn "Migrasi src/public/ui-bundle gagal; jalankan './scripts/cbt.sh bundle build' bila perlu."
+    fi
+
+    if [ -d "$PROJECT_DIR/src/public/static" ] \
+        && [ -n "$(find "$PROJECT_DIR/src/public/static" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ] \
+        && ! cbt_ctl exec "$c" sh -c 'ls -A /var/www/html/public/static | grep -q .' 2>/dev/null; then
+        info "Memigrasi halaman statis host (src/public/static) ke volume static_data..."
+        cbt_stream_dir_to_volume "$c" "$PROJECT_DIR/src/public/static" "/var/www/html/public/static" \
+            || warn "Migrasi src/public/static gagal."
+    fi
+
+    if ! cbt_ctl exec "$c" test -f /var/www/html/writable/.cbt-host-migrated 2>/dev/null; then
+        for dir in "$PROJECT_DIR/src/public/uploads/questions" "$PROJECT_DIR/src/public/uploads/kiosk" "$PROJECT_DIR/src/writable/logs" "$PROJECT_DIR/src/writable/imports/jobs"; do
+            if [ -d "$dir" ] && [ -n "$(find "$dir" -mindepth 1 ! -name '.gitkeep' ! -name 'index.html' -print -quit 2>/dev/null)" ]; then
+                has_legacy=1
+                break
+            fi
+        done
+        if [ "$has_legacy" = "1" ]; then
+            info "Memigrasi data unggahan & writable host lama ke named volumes..."
+            if [ -d "$PROJECT_DIR/src/public/uploads" ]; then
+                cbt_stream_dir_to_volume "$c" "$PROJECT_DIR/src/public/uploads" "/var/www/html/public/uploads" "--skip-old-files" \
+                    || warn "Sebagian src/public/uploads gagal dimigrasi; lihat Troubleshooting.md untuk salin manual."
+            fi
+            if [ -d "$PROJECT_DIR/src/writable" ]; then
+                cbt_stream_dir_to_volume "$c" "$PROJECT_DIR/src/writable" "/var/www/html/writable" "--skip-old-files" \
+                    || warn "Sebagian src/writable gagal dimigrasi (mis. izin 0700 dari instalasi sudo lama); lihat Troubleshooting.md."
+                cbt_ctl exec "$c" chmod 700 /var/www/html/writable/imports /var/www/html/writable/imports/jobs /var/www/html/writable/imports/uploads 2>/dev/null || true
+            fi
+        fi
+        cbt_ctl exec --user 33:33 "$c" touch /var/www/html/writable/.cbt-host-migrated 2>/dev/null || true
+    fi
+}
 
 # Pembaca .env yang tidak mengeksekusi isinya. 'source' akan menjalankan
 # backtick di dalam .env sebagai perintah; ini hanya membaca pasangan
@@ -113,7 +275,7 @@ fi
 need_env() {
     local name="$1" value="${!1:-}"
     [ -n "$value" ] || die "$name belum ada di .env.
-Jalankan installer dulu:  sudo ./scripts/cbt.sh install"
+Jalankan installer dulu:  ./scripts/cbt.sh install"
     printf '%s' "$value"
 }
 
@@ -121,11 +283,23 @@ php_container()   { need_env CONTAINER_PHP; }
 db_container()    { need_env CONTAINER_DB; }
 redis_container() { need_env CONTAINER_REDIS; }
 
+container_is_running() {
+    local name="$1" names
+    [ -n "$name" ] || return 1
+    detect_container_runtime
+    command -v "$CONTAINER_CLI" >/dev/null 2>&1 || return 1
+    names=$("$CONTAINER_CLI" ps --format '{{.Names}}' 2>/dev/null) || return 1
+    printf '%s\n' "$names" | grep -Fqx -- "$name"
+}
+
 require_container() {
     local name="$1"
-    docker ps --format '{{.Names}}' | grep -qx "$name" \
+    detect_container_runtime
+    command -v "$CONTAINER_CLI" >/dev/null 2>&1 \
+        || die "Runtime container '$CONTAINER_CLI' tidak ditemukan. Pasang Docker atau Podman terlebih dahulu."
+    container_is_running "$name" \
         || die "Container '$name' tidak berjalan.
-Nyalakan dulu:  sudo ./scripts/cbt.sh docker up"
+Nyalakan dulu:  ./scripts/cbt.sh docker up"
 }
 
 # --- Helper Functions ---
@@ -211,6 +385,8 @@ reg config  show        do_config_show       0 "Ringkasan konfigurasi aktif"
 reg config  cloudflare  do_config_cloudflare 0 "Atur atau nonaktifkan Cloudflare Tunnel"
 reg config  base-url    do_config_base_url   0 "Ubah URL publik aplikasi"
 reg config  cors        do_config_cors       0 "Atur origin tambahan yang diizinkan"
+reg config  kiosk-secret do_config_kiosk_secret 0 "Atur atau matikan KIOSK_APP_SECRET (rollout APK)"
+reg config  sync        do_config_sync       0 "Sinkronkan src/.env ke volume container"
 
 reg app     shell       do_app_shell        0 "Buka bash di container PHP"
 reg app     php         do_app_php          0 "Jalankan perintah php di container"
@@ -221,6 +397,7 @@ reg db      root        do_db_root          0 "Buka MariaDB sebagai root"
 reg db      export      do_db_export        0 "Ekspor database ke berkas .sql"
 reg db      import      do_db_import        1 "Impor berkas .sql (menimpa data)"
 reg db      reset-password do_db_reset_pw   0 "Setel ulang password admin"
+reg db      unban-admin do_db_unban_admin   0 "Buka ban atau kunci akun admin"
 
 reg redis   shell       do_redis_shell      0 "Buka redis-cli"
 reg redis   flush       do_redis_flush      1 "Hapus seluruh isi Redis"
@@ -293,7 +470,14 @@ run_entry() {
 
 do_android_doctor() { bash "$SCRIPT_DIR/cbt-android.sh" doctor "$@"; }
 do_android_setup() { bash "$SCRIPT_DIR/cbt-android.sh" setup "$@"; }
-do_android_build() { bash "$SCRIPT_DIR/cbt-android.sh" build "$@"; }
+do_android_build() {
+    if [ -z "${KIOSK_APP_SECRET:-}" ] && [ -r "$PROJECT_DIR/src/.env" ]; then
+        local env_secret
+        env_secret=$(env_get "$PROJECT_DIR/src/.env" KIOSK_APP_SECRET 2>/dev/null || true)
+        [ -z "$env_secret" ] || export KIOSK_APP_SECRET="$env_secret"
+    fi
+    bash "$SCRIPT_DIR/cbt-android.sh" build "$@"
+}
 
 # 1. Docker
 # Compose tetap mendefinisikan cloudflared agar instalasi lama kompatibel.
@@ -305,8 +489,8 @@ ensure_cloudflare_state() {
     [ -z "$token" ] || return 0
     container="${CONTAINER_CLOUDFLARED:-}"
     [ -n "$container" ] || return 0
-    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$container"; then
-        if ! (cd "$PROJECT_DIR" && $COMPOSE stop cloudflared >/dev/null); then
+    if container_is_running "$container"; then
+        if ! (cd "$PROJECT_DIR" && cbt_compose stop cloudflared >/dev/null); then
             warn "Cloudflare Tunnel tidak memiliki token, tetapi gagal dihentikan."
             return 1
         fi
@@ -316,25 +500,31 @@ ensure_cloudflare_state() {
 
 do_docker_up() {
     local base
-    cd "$PROJECT_DIR" && $COMPOSE up -d --build
+    ensure_host_mountpoints
+    cd "$PROJECT_DIR" && cbt_compose up -d --build
+    cbt_sync_app_env 2>/dev/null || true
+    cbt_migrate_legacy_bindmounts
     ensure_cloudflare_state
     base=$(app_base_url || true)
     ok "Layanan siap: ${base:-http://localhost:8080}"
 }
-do_docker_down()    { cd "$PROJECT_DIR" && $COMPOSE down; }
+do_docker_down()    { cd "$PROJECT_DIR" && cbt_compose down; }
 do_docker_restart() {
     # 'compose restart' hanya menyalakan ulang container yang sudah ada. Server hasil
     # upgrade belum punya import-worker, padahal tanpanya impor selalu antre selamanya.
-    cd "$PROJECT_DIR" && $COMPOSE restart && $COMPOSE up -d --no-recreate import-worker
+    ensure_host_mountpoints
+    cd "$PROJECT_DIR" && cbt_compose restart && cbt_compose up -d --no-recreate import-worker
+    cbt_sync_app_env 2>/dev/null || true
+    cbt_migrate_legacy_bindmounts
     ensure_cloudflare_state
 }
-do_docker_logs()    { cd "$PROJECT_DIR" && $COMPOSE logs -f; }
-do_docker_status()  { cd "$PROJECT_DIR" && $COMPOSE ps; }
+do_docker_logs()    { cd "$PROJECT_DIR" && cbt_compose logs -f; }
+do_docker_status()  { cd "$PROJECT_DIR" && cbt_compose ps; }
 
 # 2. App Services (PHP/Composer)
-do_app_shell()    { local c; c=$(php_container); require_container "$c"; docker exec -it "$c" bash; }
-do_app_php()      { local c; c=$(php_container); require_container "$c"; docker exec -it "$c" php "$@"; }
-do_app_composer() { local c; c=$(php_container); require_container "$c"; docker exec -it "$c" composer "$@"; }
+do_app_shell()    { local c; c=$(php_container); require_container "$c"; cbt_ctl exec -it "$c" bash; }
+do_app_php()      { local c; c=$(php_container); require_container "$c"; cbt_ctl exec --user 33:33 -it "$c" php "$@"; }
+do_app_composer() { local c; c=$(php_container); require_container "$c"; cbt_ctl exec --user 33:33 -e COMPOSER_HOME=/tmp/.composer -it "$c" composer "$@"; }
 
 # 3. Database Operations
 # Password TIDAK PERNAH lewat argumen: -p"$pass" terbaca siapa pun di
@@ -344,31 +534,31 @@ do_app_composer() { local c; c=$(php_container); require_container "$c"; docker 
 # shellcheck disable=SC2119,SC2120
 db_exec() {
     local c; c=$(db_container); require_container "$c"
-    docker exec -i -e MYSQL_PWD="${DB_PASSWORD:-}" "$c" \
+    cbt_ctl exec -i -e MYSQL_PWD="${DB_PASSWORD:-}" "$c" \
         mariadb -u"${DB_USERNAME:-}" "${DB_DATABASE:-}" "$@"
 }
 
 db_exec_root() {
     local c; c=$(db_container); require_container "$c"
-    docker exec -i -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-}" "$c" mariadb -uroot "$@"
+    cbt_ctl exec -i -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-}" "$c" mariadb -uroot "$@"
 }
 
 do_db_shell() {
     local c; c=$(db_container); require_container "$c"
-    docker exec -it -e MYSQL_PWD="${DB_PASSWORD:-}" "$c" \
+    cbt_ctl exec -it -e MYSQL_PWD="${DB_PASSWORD:-}" "$c" \
         mariadb -u"${DB_USERNAME:-}" "${DB_DATABASE:-}"
 }
 
 do_db_root() {
     local c; c=$(db_container); require_container "$c"
-    docker exec -it -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-}" "$c" mariadb -uroot
+    cbt_ctl exec -it -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-}" "$c" mariadb -uroot
 }
 
 do_db_export() {
     local c file
     c=$(db_container); require_container "$c"
     file="${1:-backup_$(date +%Y%m%d_%H%M%S).sql}"
-    docker exec -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-}" "$c" \
+    cbt_ctl exec -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-}" "$c" \
         mariadb-dump -uroot --single-transaction "${DB_DATABASE:-}" > "$PROJECT_DIR/$file"
     ok "Diekspor ke $PROJECT_DIR/$file"
 }
@@ -378,7 +568,7 @@ do_db_import() {
     [ -n "$file" ] || die "Berkas SQL belum disebut. Contoh: ./scripts/cbt.sh db import dump.sql"
     [ -f "$PROJECT_DIR/$file" ] || die "Berkas tidak ditemukan: $PROJECT_DIR/$file"
     c=$(db_container); require_container "$c"
-    docker exec -i -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-}" "$c" \
+    cbt_ctl exec -i -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-}" "$c" \
         mariadb -uroot "${DB_DATABASE:-}" < "$PROJECT_DIR/$file"
     ok "Impor $file selesai."
 }
@@ -402,8 +592,10 @@ env_set() {
     tmp=$(mktemp "$PROJECT_DIR/.env.tmp.XXXXXX") \
         || die "Gagal membuat temporary file konfigurasi."
     if [ -f "$file" ]; then
-        chown --reference="$file" "$tmp" \
-            || { rm -f "$tmp"; die "Gagal mempertahankan owner $file."; }
+        if [ "$EUID" -eq 0 ]; then
+            chown --reference="$file" "$tmp" \
+                || { rm -f "$tmp"; die "Gagal mempertahankan owner $file."; }
+        fi
         while IFS= read -r line || [ -n "$line" ]; do
             lhs=${line%%=*}
             lhs=$(printf '%s' "$lhs" | tr -d '[:space:]')
@@ -440,13 +632,13 @@ Jalankan installer lebih dulu."
 
     tmp=$(mktemp "${file}.tmp.XXXXXX") \
         || die "Gagal membuat temporary file konfigurasi."
-    chown --reference="$file" "$tmp" \
-        || { rm -f "$tmp"; die "Gagal mempertahankan owner $file."; }
+    if [ "$EUID" -eq 0 ]; then
+        chown --reference="$file" "$tmp" \
+            || { rm -f "$tmp"; die "Gagal mempertahankan owner $file."; }
+    fi
     if [ "$file" = "$PROJECT_DIR/src/.env" ]; then
-        chgrp 33 "$tmp" \
-            || { rm -f "$tmp"; die "Gagal memberi akses $file ke grup container (GID 33)."; }
-        chmod 640 "$tmp" \
-            || { rm -f "$tmp"; die "Gagal mengamankan izin $file ke mode 0640."; }
+        chmod 600 "$tmp" \
+            || { rm -f "$tmp"; die "Gagal mengamankan izin $file ke mode 0600."; }
     else
         chmod --reference="$file" "$tmp" \
             || { rm -f "$tmp"; die "Gagal mempertahankan izin $file."; }
@@ -469,7 +661,7 @@ Jalankan installer lebih dulu."
 
 config_require_installed() {
     [ -f "$PROJECT_DIR/.env" ] && [ -f "$PROJECT_DIR/src/.env" ] \
-        || die "Konfigurasi belum tersedia. Jalankan: sudo ./scripts/cbt.sh install"
+        || die "Konfigurasi belum tersedia. Jalankan: ./scripts/cbt.sh install"
 }
 
 ask_yes_no() {
@@ -497,7 +689,7 @@ do_config_show() {
     if [ -z "$token" ]; then
         tunnel_state="Nonaktif — token belum diisi"
         tunnel_color="$DIM"
-    elif [ -n "$container" ] && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$container"; then
+    elif [ -n "$container" ] && container_is_running "$container"; then
         tunnel_state="Aktif — container berjalan"
         tunnel_color="$GREEN"
     else
@@ -587,20 +779,21 @@ Pilihan yang didukung: --apply, --no-apply" ;;
         return 0
     fi
 
-    if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
-        warn "Konfigurasi tersimpan, tetapi Docker tidak tersedia untuk menerapkannya."
+    detect_container_runtime
+    if ! command -v "$CONTAINER_CLI" >/dev/null 2>&1 || ! cbt_ctl info >/dev/null 2>&1; then
+        warn "Konfigurasi tersimpan, tetapi runtime container ($CONTAINER_CLI) tidak tersedia untuk menerapkannya."
         return 0
     fi
 
     cd "$PROJECT_DIR"
     if [ -n "$value" ]; then
-        $COMPOSE up -d --no-deps --force-recreate cloudflared
+        cbt_compose up -d --no-deps --force-recreate cloudflared
         ok "Cloudflare Tunnel dijalankan ulang dengan token baru."
     else
-        if ! $COMPOSE stop cloudflared >/dev/null 2>&1; then
+        if ! cbt_compose stop cloudflared >/dev/null 2>&1; then
             die "Konfigurasi tersimpan, tetapi container tunnel gagal dihentikan."
         fi
-        if ! $COMPOSE rm -sf cloudflared >/dev/null 2>&1; then
+        if ! cbt_compose rm -sf cloudflared >/dev/null 2>&1; then
             die "Tunnel sudah dihentikan, tetapi containernya gagal dihapus."
         fi
         ok "Container Cloudflare Tunnel telah dihentikan dan dihapus."
@@ -654,7 +847,11 @@ do_config_base_url() {
     value="${value%/}/"
     env_file_set "$PROJECT_DIR/src/.env" app.baseURL "$value" quoted
     ok "Base URL diubah menjadi $value"
-    info "Perubahan berlaku pada request aplikasi berikutnya; restart tidak diperlukan."
+    if cbt_sync_app_env 2>/dev/null; then
+        info "Perubahan disinkronkan ke volume container; berlaku pada request aplikasi berikutnya."
+    else
+        info "Container tidak berjalan; perubahan akan disinkronkan saat layanan dinyalakan."
+    fi
 }
 
 normalize_cors_origins() {
@@ -690,11 +887,63 @@ do_config_cors() {
             || die "Setiap origin harus berbentuk http(s)://host[:port], tanpa path, query, atau wildcard." ;;
     esac
     env_file_set "$PROJECT_DIR/src/.env" CORS_ALLOWED_ORIGINS "$normalized" plain
+    cbt_sync_app_env 2>/dev/null || true
     if [ -n "$normalized" ]; then
         ok "Origin CORS tambahan diperbarui: $normalized"
     else
         ok "Origin CORS tambahan dikosongkan. Base URL dan WebView tetap diizinkan."
     fi
+}
+
+do_config_kiosk_secret() {
+    config_require_installed
+    local value="${1:-}" current normalized=""
+    [ $# -le 1 ] || die "Pemakaian: ./scripts/cbt.sh config kiosk-secret [generate|off|<secret>]"
+    current=$(env_get "$PROJECT_DIR/src/.env" KIOSK_APP_SECRET)
+    if [ -z "$value" ]; then
+        printf 'Status KIOSK_APP_SECRET saat ini: %s\n' "$([ -n "$current" ] && printf 'terpasang' || printf 'kosong (nonaktif — kompatibel APK lama)')"
+        warn "Peringatan rollout A7: aktifkan secret server HANYA setelah APK baru di-build ulang dengan secret sama dan terpasang di semua perangkat; APK lama akan ditolak HTTP 403 di /api/kiosk/verify-exit."
+        read -r -p "Masukkan 'generate', 'off' (kosongkan), atau nilai secret: " value
+        [ -n "$value" ] || { info "Tidak ada perubahan."; return 0; }
+    fi
+
+    case "${value,,}" in
+        off|none|disable|disabled)
+            normalized=""
+            ;;
+        generate|auto|random)
+            if command -v openssl >/dev/null 2>&1; then
+                normalized=$(openssl rand -hex 32)
+            else
+                normalized=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+            fi
+            ;;
+        *)
+            case "$value" in
+                *\'*) die "KIOSK_APP_SECRET tidak boleh mengandung kutip tunggal." ;;
+                *$'\n'*|*$'\r'*) die "KIOSK_APP_SECRET tidak boleh mengandung baris baru." ;;
+            esac
+            [ ${#value} -ge 16 ] || die "KIOSK_APP_SECRET manual minimal 16 karakter (atau gunakan 'generate')."
+            normalized="$value"
+            ;;
+    esac
+
+    env_file_set "$PROJECT_DIR/src/.env" KIOSK_APP_SECRET "$normalized" plain
+    cbt_sync_app_env 2>/dev/null || true
+    if [ -n "$normalized" ]; then
+        ok "KIOSK_APP_SECRET diperbarui di src/.env (nilai tidak ditampilkan; baca src/.env jika perlu salin)."
+        warn "Langkah wajib berikutnya: jalankan './scripts/cbt.sh android build' dan distribusikan APK baru sebelum mengaktifkan penolakan pada perangkat lama."
+    else
+        ok "KIOSK_APP_SECRET dikosongkan di src/.env (pengecekan app_secret dinonaktifkan sementara)."
+    fi
+}
+
+do_config_sync() {
+    config_require_installed
+    local c
+    c=$(php_container); require_container "$c"
+    cbt_sync_app_env || die "Gagal menyinkronkan src/.env ke volume container '$c'."
+    ok "src/.env disinkronkan ke volume container (/var/www/cbt-config/.env)."
 }
 
 do_db_reset_pw() {
@@ -705,7 +954,7 @@ do_db_reset_pw() {
     [ -n "$pass" ] || die "Password tidak boleh kosong."
 
     c=$(php_container); require_container "$c"
-    hash=$(printf '%s' "$pass" | docker exec -i "$c" \
+    hash=$(printf '%s' "$pass" | cbt_ctl exec -i "$c" \
         php -r 'echo password_hash(stream_get_contents(STDIN), PASSWORD_BCRYPT);')
     [ -n "$hash" ] || die "Gagal membuat hash password."
 
@@ -716,13 +965,71 @@ do_db_reset_pw() {
         "$(sql_quote "$user")" "$(sql_quote "$hash")" | db_exec
 }
 
+do_db_unban_admin() {
+    local c db target=""
+    case "${1:-}" in
+        -h|--help)
+            printf 'Pemakaian: ./scripts/cbt.sh db unban-admin [username | --user <username> | --all | --list]\n'
+            return 0
+            ;;
+    esac
+
+    c=$(php_container); db=$(db_container)
+    require_container "$c"
+    require_container "$db"
+
+    if [ $# -gt 0 ]; then
+        case "$1" in
+            --list|--all)
+                [ $# -eq 1 ] || die "Pemakaian: ./scripts/cbt.sh db unban-admin $1"
+                cbt_ctl exec --user 33:33 "$c" php spark auth:unban-admin "$1"
+                return
+                ;;
+            --user)
+                target="${2:-}"
+                [ $# -eq 2 ] && [ -n "$target" ] || die "Pemakaian: ./scripts/cbt.sh db unban-admin --user <username>"
+                case "$target" in -*) die "Username tidak boleh diawali '-'." ;; esac
+                cbt_ctl exec --user 33:33 "$c" php spark auth:unban-admin --user "$target"
+                return
+                ;;
+            -*)
+                die "Opsi tidak dikenal: $1
+Pilihan yang didukung: --user <username>, --all, --list"
+                ;;
+            *)
+                [ $# -eq 1 ] || die "Pemakaian: ./scripts/cbt.sh db unban-admin [username | --user <username> | --all | --list]"
+                cbt_ctl exec --user 33:33 "$c" php spark auth:unban-admin --user "$1"
+                return
+                ;;
+        esac
+    fi
+
+    cbt_ctl exec --user 33:33 "$c" php spark auth:unban-admin --list
+    printf '\n'
+    if ! read -r -p "Username admin [admin] (ketik --all untuk semua, q untuk batal): " target; then
+        [ -n "$target" ] || { printf '\n'; info "Dibatalkan."; return 0; }
+    fi
+    target=$(printf '%s' "$target" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    if [ "$target" = "q" ] || [ "$target" = "Q" ]; then
+        info "Dibatalkan."
+        return 0
+    fi
+    target=${target:-admin}
+    if [ "$target" = "--all" ]; then
+        cbt_ctl exec --user 33:33 "$c" php spark auth:unban-admin --all
+    else
+        case "$target" in -*) die "Username tidak boleh diawali '-'." ;; esac
+        cbt_ctl exec --user 33:33 "$c" php spark auth:unban-admin --user "$target"
+    fi
+}
+
 # 4. Redis Operations
 do_redis_shell() {
     local c; c=$(redis_container); require_container "$c"
     if [ -n "${REDIS_PASSWORD:-}" ]; then
-        docker exec -it "$c" redis-cli -a "$REDIS_PASSWORD" --no-auth-warning
+        cbt_ctl exec -it -e "REDISCLI_AUTH=$REDIS_PASSWORD" "$c" redis-cli
     else
-        docker exec -it "$c" redis-cli
+        cbt_ctl exec -it "$c" redis-cli
     fi
 }
 
@@ -732,9 +1039,9 @@ do_redis_shell() {
 redis_flushall() {
     local c="$1"
     if [ -n "${REDIS_PASSWORD:-}" ]; then
-        docker exec -i "$c" redis-cli -a "$REDIS_PASSWORD" --no-auth-warning FLUSHALL 2>&1
+        cbt_ctl exec -i -e "REDISCLI_AUTH=$REDIS_PASSWORD" "$c" redis-cli FLUSHALL 2>&1
     else
-        docker exec -i "$c" redis-cli FLUSHALL 2>&1
+        cbt_ctl exec -i "$c" redis-cli FLUSHALL 2>&1
     fi
 }
 
@@ -766,12 +1073,12 @@ do_bundle_build() {
     c=$(php_container); require_container "$c"
 
     if [ -z "$logo" ]; then
-        docker exec "$c" php spark cbt:build-ui-bundle
+        cbt_ctl exec --user 33:33 "$c" php spark cbt:build-ui-bundle
         return
     fi
 
-    # Path yang diketik ada di host; spark jalan di container. Berkasnya
-    # harus masuk repo dulu supaya terlihat dari dalam.
+    # Path yang diketik ada di host; spark jalan di container dan menulis ke
+    # named volume uploads_data (/var/www/html/public/uploads).
     [ -f "$logo" ] || die "Berkas logo tidak ditemukan: $logo"
     local mime ext hash dest bytes
     mime=$(file -b --mime-type "$logo")
@@ -787,19 +1094,20 @@ do_bundle_build() {
 
     hash=$(sha256sum "$logo" | cut -c1-32)
     dest="uploads/kiosk/logo_${hash}.${ext}"
-    mkdir -p "$PROJECT_DIR/src/public/uploads/kiosk"
-    cp "$logo" "$PROJECT_DIR/src/public/$dest"
-    chmod 644 "$PROJECT_DIR/src/public/$dest"
-    ok "Logo disalin ke src/public/$dest"
+    cbt_ctl exec --user 33:33 "$c" mkdir -p /var/www/html/public/uploads/kiosk \
+        || die "Gagal menyiapkan direktori logo di container."
+    cbt_ctl exec -i --user 33:33 "$c" sh -c 'cat > "$1" && chmod 644 "$1"' _ "/var/www/html/public/$dest" < "$logo" \
+        || die "Gagal menyalin logo ke volume uploads di container."
+    ok "Logo disalin ke volume container ($dest)"
 
-    docker exec "$c" php spark cbt:build-ui-bundle --logo "$dest"
+    cbt_ctl exec --user 33:33 "$c" php spark cbt:build-ui-bundle --logo "$dest"
 }
 
 do_bundle_status() {
     local c base localVer serverVer zipVer zipUrl tmp
     c=$(php_container); require_container "$c"
 
-    localVer=$(docker exec "$c" php -r \
+    localVer=$(cbt_ctl exec --user 33:33 "$c" php -r \
         '$m = @json_decode(@file_get_contents("public/ui-bundle/manifest.json"), true); echo $m["version"] ?? "";')
     printf 'Bundle lokal di server : %s\n' "${localVer:-(tidak ada)}"
 
@@ -845,11 +1153,11 @@ do_data_images() {
     local c; c=$(php_container); require_container "$c"
     if [ "${1:-}" = "--commit" ]; then
         confirm_typed "data images --commit" || { warn "Dibatalkan."; return 0; }
-        docker exec "$c" php spark cbt:extract-inline-images --commit
-        docker exec "$c" php spark cache:clear
+        cbt_ctl exec --user 33:33 "$c" php spark cbt:extract-inline-images --commit
+        cbt_ctl exec --user 33:33 "$c" php spark cache:clear
         warn "Jalankan 'data optimize' untuk mengembalikan ruang disk."
     else
-        docker exec "$c" php spark cbt:extract-inline-images
+        cbt_ctl exec --user 33:33 "$c" php spark cbt:extract-inline-images
         info "Ini modus laporan. Tambahkan --commit untuk menerapkan."
     fi
 }
@@ -862,23 +1170,23 @@ do_data_optimize() {
 
 do_data_cache_clear() {
     local c; c=$(php_container); require_container "$c"
-    docker exec "$c" php spark cache:clear
+    cbt_ctl exec --user 33:33 "$c" php spark cache:clear
 }
 
 do_data_finalize() {
     local c; c=$(php_container); require_container "$c"
-    docker exec "$c" php spark finalize:expired
+    cbt_ctl exec --user 33:33 "$c" php spark finalize:expired
 }
 
 do_data_prune_kiosk() {
     local c; c=$(php_container); require_container "$c"
-    docker exec "$c" php spark kiosk:prune
+    cbt_ctl exec --user 33:33 "$c" php spark kiosk:prune
 }
 
 # 4d. Migrate
-do_migrate_up()       { local c; c=$(php_container); require_container "$c"; docker exec "$c" php spark migrate; }
-do_migrate_status()   { local c; c=$(php_container); require_container "$c"; docker exec "$c" php spark migrate:status; }
-do_migrate_rollback() { local c; c=$(php_container); require_container "$c"; docker exec "$c" php spark migrate:rollback; }
+do_migrate_up()       { local c; c=$(php_container); require_container "$c"; cbt_ctl exec --user 33:33 "$c" php spark migrate; }
+do_migrate_status()   { local c; c=$(php_container); require_container "$c"; cbt_ctl exec --user 33:33 "$c" php spark migrate:status; }
+do_migrate_rollback() { local c; c=$(php_container); require_container "$c"; cbt_ctl exec --user 33:33 "$c" php spark migrate:rollback; }
 
 # 4e. Tune
 do_tune_show() {
@@ -888,12 +1196,12 @@ do_tune_show() {
 
     printf '%b\n' "${BOLD}Nilai yang benar-benar berlaku${NC}"
     printf 'Core CPU             : %s\n' "$(nproc)"
-    docker exec "$p" sh -c 'php-fpm -tt 2>&1 | grep -E "pm\.(max_children|start_servers)" | sed "s/^.*NOTICE:[[:space:]]*/php-fpm : /"'
+    cbt_ctl exec "$p" sh -c 'php-fpm -tt 2>&1 | grep -E "pm\.(max_children|start_servers)" | sed "s/^.*NOTICE:[[:space:]]*/php-fpm : /"'
     db_exec_root -N -B -e "SELECT CONCAT('buffer pool         : ', @@innodb_buffer_pool_size/1024/1024, ' MB')"
     # Tanpa 'sh -c': lapisan escaping ganda (bash lalu sh) meluruhkan '\$'
     # jadi '$' polos, dan grep -P membaca '$' sebagai jangkar akhir-baris
     # sehingga polanya tidak pernah cocok. Panggil grep langsung saja.
-    printf 'Handler cache        : %s\n' "$(docker exec "$p" grep -oP 'public string \$handler = .\K[a-z]+' app/Config/Cache.php)"
+    printf 'Handler cache        : %s\n' "$(cbt_ctl exec "$p" grep -oP 'public string \$handler = .\K[a-z]+' app/Config/Cache.php)"
 
     printf '\n%b\n' "${BOLD}Nilai di .env${NC}"
     printf 'PHP_FPM_MAX_CHILDREN : %s\n' "${PHP_FPM_MAX_CHILDREN:-(kosong, otomatis 4x core)}"
@@ -924,11 +1232,17 @@ Contoh: ./scripts/cbt.sh tune set DB_BUFFER_POOL 1G" ;;
 
     # Sengaja tidak diterapkan sendiri: menyalakan ulang layanan di tengah
     # ujian harus keputusan sadar.
+    local compose_hint
+    if detect_compose_cmd; then
+        compose_hint="${COMPOSE_ARR[*]}"
+    else
+        compose_hint="$CONTAINER_CLI compose"
+    fi
     case "$key" in
         PHP_FPM_MAX_CHILDREN)
-            info "Terapkan dengan:  cd $PROJECT_DIR && docker compose build php && docker compose up -d php" ;;
+            info "Terapkan dengan:  cd $PROJECT_DIR && $compose_hint build php && $compose_hint up -d php" ;;
         DB_BUFFER_POOL)
-            info "Terapkan dengan:  cd $PROJECT_DIR && docker compose up -d mariadb" ;;
+            info "Terapkan dengan:  cd $PROJECT_DIR && $compose_hint up -d mariadb" ;;
     esac
 }
 
@@ -942,7 +1256,7 @@ run_backup() {
     mkdir -p "$BACKUP_DIR"
     echo -e "${YELLOW}[$(date '+%Y-%m-%d %H:%M:%S')] Starting automated backup...${NC}"
 
-    if docker exec -e MYSQL_PWD="$DB_PASSWORD" "$CONTAINER_DB" \
+    if cbt_ctl exec -e MYSQL_PWD="$DB_PASSWORD" "$CONTAINER_DB" \
         mariadb-dump -u"$DB_USERNAME" --single-transaction --routines --triggers --databases "$DB_DATABASE" \
         | gzip > "$DB_BACKUP" && [ -s "$DB_BACKUP" ]; then
         size=$(du -h "$DB_BACKUP" | cut -f1)
@@ -953,12 +1267,32 @@ run_backup() {
     fi
 
     REDIS_BACKUP="$BACKUP_DIR/redis_${TIMESTAMP}.rdb"
-    docker exec "$CONTAINER_REDIS" redis-cli -a "$REDIS_PASSWORD" BGSAVE 2>/dev/null || true
-    sleep 2
-    if docker cp "$CONTAINER_REDIS:/data/dump.rdb" "$REDIS_BACKUP" 2>/dev/null; then
+    detect_container_runtime
+    local -a rcli_cmd=("$CONTAINER_CLI" exec)
+    if [ -n "${REDIS_PASSWORD:-}" ]; then
+        rcli_cmd+=(-e "REDISCLI_AUTH=$REDIS_PASSWORD")
+    fi
+    rcli_cmd+=("$CONTAINER_REDIS" redis-cli)
+
+    local last_before="" last_after="" elapsed=0 bgsave_ok=0
+    last_before=$("${rcli_cmd[@]}" LASTSAVE 2>/dev/null | tr -dc '0-9')
+    if "${rcli_cmd[@]}" BGSAVE >/dev/null 2>&1; then
+        while [ "$elapsed" -lt 60 ]; do
+            sleep 1
+            elapsed=$((elapsed + 1))
+            last_after=$("${rcli_cmd[@]}" LASTSAVE 2>/dev/null | tr -dc '0-9')
+            if [ -n "$last_before" ] && [ -n "$last_after" ] && [ "$last_after" != "$last_before" ]; then
+                bgsave_ok=1
+                break
+            fi
+        done
+    fi
+
+    if [ "$bgsave_ok" -eq 1 ] && cbt_ctl cp "$CONTAINER_REDIS:/data/dump.rdb" "$REDIS_BACKUP" 2>/dev/null; then
         echo -e "${GREEN}[$(date '+%Y-%m-%d %H:%M:%S')] Redis backup complete: $REDIS_BACKUP${NC}"
     else
-        echo -e "${YELLOW}[$(date '+%Y-%m-%d %H:%M:%S')] Redis backup skipped (no dump.rdb found/accessible)${NC}"
+        rm -f "$REDIS_BACKUP"
+        echo -e "${YELLOW}[$(date '+%Y-%m-%d %H:%M:%S')] Redis backup skipped (BGSAVE/LASTSAVE timed out or dump.rdb inaccessible)${NC}"
     fi
 
     deleted=$(find "$BACKUP_DIR" -name "db_*.sql.gz" -mtime +$KEEP_DAYS -print -delete 2>/dev/null | wc -l)
@@ -970,38 +1304,44 @@ run_backup() {
 }
 
 run_log_rotate() {
-    LOG_DIR="$PROJECT_DIR/src/writable/logs"
-    ARC_DIR="$LOG_DIR/archive"
-    MAX_DAYS=30
-    MAX_SIZE_MB=50
+    local c
+    c=$(php_container); require_container "$c"
+    cbt_ctl exec --user 33:33 "$c" sh -eu -c '
+        LOG_DIR="/var/www/html/writable/logs"
+        ARC_DIR="$LOG_DIR/archive"
+        MAX_DAYS=30
+        MAX_SIZE_MB=50
 
-    mkdir -p "$ARC_DIR"
-    rotated=0
-    skipped=0
+        mkdir -p "$ARC_DIR"
+        rotated=0
+        skipped=0
 
-    echo -e "${YELLOW}[$(date '+%Y-%m-%d %H:%M:%S')] Starting log rotation...${NC}"
+        printf "[%s] Starting log rotation...\n" "$(date "+%Y-%m-%d %H:%M:%S")"
 
-    for logfile in "$LOG_DIR"/*.log; do
-        [ -f "$logfile" ] || continue
-        size_mb=$(du -m "$logfile" 2>/dev/null | cut -f1)
+        for logfile in "$LOG_DIR"/*.log; do
+            [ -f "$logfile" ] || continue
+            size_mb=$(du -m "$logfile" 2>/dev/null | cut -f1)
+            size_mb=${size_mb:-0}
 
-        if [ "$size_mb" -lt "$MAX_SIZE_MB" ]; then
-            skipped=$((skipped + 1))
-            continue
-        fi
+            if [ "$size_mb" -lt "$MAX_SIZE_MB" ]; then
+                skipped=$((skipped + 1))
+                continue
+            fi
 
-        basename=$(basename "$logfile" .log)
-        timestamp=$(date +%Y%m%d_%H%M%S)
-        archive_name="${basename}_${timestamp}.log.gz"
+            base=$(basename "$logfile" .log)
+            ts=$(date +%Y%m%d_%H%M%S)
+            archive_name="${base}_${ts}.log.gz"
 
-        cp "$logfile" "$ARC_DIR/$archive_name.tmp"
-        : > "$logfile"
-        gzip "$ARC_DIR/$archive_name.tmp"
-        rotated=$((rotated + 1))
-    done
+            cp "$logfile" "$ARC_DIR/$archive_name.tmp"
+            : > "$logfile"
+            gzip -c "$ARC_DIR/$archive_name.tmp" > "$ARC_DIR/$archive_name"
+            rm -f "$ARC_DIR/$archive_name.tmp"
+            rotated=$((rotated + 1))
+        done
 
-    find "$ARC_DIR" -name "*.log.gz" -mtime +$MAX_DAYS -delete 2>/dev/null || true
-    echo -e "${GREEN}[$(date '+%Y-%m-%d %H:%M:%S')] Rotated: $rotated, Skipped: $skipped, Cleaned archives > ${MAX_DAYS}d${NC}"
+        find "$ARC_DIR" -name "*.log.gz" -mtime +$MAX_DAYS -delete 2>/dev/null || true
+        printf "[%s] Rotated: %s, Skipped: %s, Cleaned archives > %sd\n" "$(date "+%Y-%m-%d %H:%M:%S")" "$rotated" "$skipped" "$MAX_DAYS"
+    '
 }
 
 run_reset() {
@@ -1023,6 +1363,12 @@ run_reset() {
         rm -f "$PROJECT_DIR/src/.env"
     fi
 
+    local p
+    p=$(php_container 2>/dev/null || true)
+    if [ -n "$p" ] && container_is_running "$p"; then
+        cbt_ctl exec "$p" rm -f /var/www/cbt-config/.env
+    fi
+
     echo "Menghapus dan membuat ulang database..."
     db_exec_root -e "DROP DATABASE IF EXISTS \`$db\`; CREATE DATABASE \`$db\`;"
 
@@ -1031,6 +1377,9 @@ run_reset() {
     [ "$out" = "OK" ] || die "Redis gagal dikosongkan: $out"
 
     echo "Membersihkan unggahan dan cache..."
+    if [ -n "$p" ] && container_is_running "$p"; then
+        cbt_ctl exec --user 33:33 "$p" sh -c 'rm -rf /var/www/html/public/uploads/questions/* /var/www/html/writable/session/* /var/www/html/writable/cache/*' 2>/dev/null || true
+    fi
     rm -rf "$PROJECT_DIR/src/public/uploads/questions/"* 2>/dev/null || true
     rm -rf "$PROJECT_DIR/src/writable/session/"* 2>/dev/null || true
     rm -rf "$PROJECT_DIR/src/writable/cache/"* 2>/dev/null || true
@@ -1049,6 +1398,8 @@ run_install() {
     # keluar harus dilacak sendiri, kalau tidak instalasi yang gagal separuh
     # tetap terbaca "berhasil" oleh pemanggilnya.
     local install_failed=0
+
+    require_container_and_compose
 
     print_header
     echo -e "${CYAN}=== 🛠️ CBT-MF Interactive Installer ===${NC}"
@@ -1075,7 +1426,7 @@ run_install() {
     input_admin_user=${input_admin_user:-admin}
     
     echo "---"
-    read -sp "Masukkan password Redis (Kosongkan jika tidak butuh password): " input_redispass
+    read -sp "Masukkan password Redis (Kosongkan untuk generate otomatis): " input_redispass
     echo ""
     
     # Looping until password is provided and matches verification
@@ -1146,10 +1497,32 @@ run_install() {
     # Nilai yang tidak ditanyakan installer dibawa maju dari berkas yang ada,
     # supaya menjalankan ulang installer tidak menghapus setelan kapasitas
     # ('tune set') atau rahasia yang sudah dipasang sendiri oleh operator.
-    local buffer_pool max_conn fpm_children kiosk_secret cors_origins intruder_token
+    local buffer_pool max_conn fpm_children kiosk_secret cors_origins intruder_token mysql_root_pass
     buffer_pool=$(env_get "$PROJECT_DIR/.env" DB_BUFFER_POOL)
     max_conn=$(env_get "$PROJECT_DIR/.env" DB_MAX_CONNECTIONS)
     fpm_children=$(env_get "$PROJECT_DIR/.env" PHP_FPM_MAX_CHILDREN)
+    if [ -z "$input_redispass" ]; then
+        input_redispass=$(env_get "$PROJECT_DIR/.env" REDIS_PASSWORD)
+        if [ -z "$input_redispass" ]; then
+            if command -v openssl >/dev/null 2>&1; then
+                input_redispass=$(openssl rand -hex 24)
+            else
+                input_redispass=$(tr -dc a-f0-9 </dev/urandom | head -c 48)
+            fi
+        fi
+    fi
+
+    mysql_root_pass=$(env_get "$PROJECT_DIR/.env" MYSQL_ROOT_PASSWORD)
+    if [ -z "$mysql_root_pass" ]; then
+        if command -v openssl >/dev/null 2>&1; then
+            mysql_root_pass=$(openssl rand -hex 24)
+        else
+            mysql_root_pass=$(tr -dc a-f0-9 </dev/urandom | head -c 48)
+        fi
+        while [ "$mysql_root_pass" = "$input_dbpass" ]; do
+            mysql_root_pass="${mysql_root_pass}r"
+        done
+    fi
     if [ -n "$buffer_pool" ] && [[ ! "$buffer_pool" =~ ^[1-9][0-9]*[KkMmGg]?$ ]]; then
         die "DB_BUFFER_POOL lama tidak valid: gunakan ukuran seperti 512M atau 2G."
     fi
@@ -1164,7 +1537,7 @@ run_install() {
     cors_origins=${cors_origins:-https://appassets.androidplatform.net}
 
     for nilai in "$buffer_pool" "$max_conn" "$fpm_children" \
-                 "$kiosk_secret" "$cors_origins"; do
+                 "$kiosk_secret" "$cors_origins" "$mysql_root_pass" "$input_redispass"; do
         case "$nilai" in
             *\'*) die "Konfigurasi lama memuat kutip tunggal dan tidak dapat diserialisasi aman. Perbaiki berkas env lalu ulangi." ;;
             *$'\n'*|*$'\r'*) die "Konfigurasi lama memuat baris baru dan tidak dapat dipertahankan." ;;
@@ -1222,7 +1595,7 @@ DB_PORT=3306
 DB_DATABASE='$input_dbname'
 DB_USERNAME='$input_dbuser'
 DB_PASSWORD='$input_dbpass'
-MYSQL_ROOT_PASSWORD='$input_dbpass'
+MYSQL_ROOT_PASSWORD='$mysql_root_pass'
 
 # Kosong = 512M buffer pool dan 500 koneksi.
 DB_BUFFER_POOL='$buffer_pool'
@@ -1250,7 +1623,7 @@ CONTAINER_CLOUDFLARED='${input_prefix}_cloudflared'
 CONTAINER_DB='${input_prefix}_mariadb'
 CONTAINER_REDIS='${input_prefix}_redis'
 EOF
-    if [ -f "$PROJECT_DIR/.env" ]; then
+    if [ -f "$PROJECT_DIR/.env" ] && [ "$EUID" -eq 0 ]; then
         chown --reference="$PROJECT_DIR/.env" "$root_env_tmp" \
             || { rm -f "$root_env_tmp"; die "Gagal mempertahankan owner .env akar."; }
     fi
@@ -1298,17 +1671,15 @@ KIOSK_APP_SECRET='$kiosk_secret'
 
 INSTALLER_LOCKED=true
 EOF
-    if [ -f "$PROJECT_DIR/src/.env" ]; then
+    if [ -f "$PROJECT_DIR/src/.env" ] && [ "$EUID" -eq 0 ]; then
         chown --reference="$PROJECT_DIR/src/.env" "$app_env_tmp" \
             || { rm -f "$app_env_tmp"; die "Gagal mempertahankan owner src/.env."; }
     fi
-    chgrp 33 "$app_env_tmp" \
-        || { rm -f "$app_env_tmp"; die "Gagal memberi akses src/.env ke grup container (GID 33)."; }
-    chmod 640 "$app_env_tmp" \
-        || { rm -f "$app_env_tmp"; die "Gagal mengamankan izin src/.env ke mode 0640."; }
+    chmod 600 "$app_env_tmp" \
+        || { rm -f "$app_env_tmp"; die "Gagal mengamankan izin src/.env ke mode 0600."; }
     mv -f "$app_env_tmp" "$PROJECT_DIR/src/.env" \
         || { rm -f "$app_env_tmp"; die "Gagal memasang src/.env."; }
-    ok "✓ src/.env ditulis dengan izin 0640."
+    ok "✓ src/.env ditulis di host dengan izin 0600."
 
     # Template yang dilacak Git tidak boleh memuat state deployment. Buat salinan
     # runtime terabaikan lalu sulih token hanya di sana; docker-compose memasang
@@ -1345,10 +1716,11 @@ EOF
     
     echo -e "${GREEN}✓ Konfigurasi database berhasil disimpan.${NC}"
     
-    echo -e "\n${YELLOW}Memulai Docker Containers (membangun ulang jika perlu)...${NC}"
+    echo -e "\n${YELLOW}Memulai Container Layanan (membangun ulang jika perlu)...${NC}"
+    ensure_host_mountpoints
     cd "$PROJECT_DIR"
-    if ! $COMPOSE up -d --build --remove-orphans; then
-        echo -e "${RED}Error: Docker Compose gagal berjalan! Cek log di atas untuk detailnya.${NC}"
+    if ! cbt_compose up -d --build --remove-orphans; then
+        echo -e "${RED}Error: Compose gagal berjalan! Cek log di atas untuk detailnya.${NC}"
         install_failed=1
         exit 1
     fi
@@ -1362,15 +1734,15 @@ EOF
     
     echo -e "\n${YELLOW}Memulai Migrasi Database...${NC}"
     # Dicocokkan utuh terhadap daftar nama, bukan substring terhadap seluruh
-    # baris 'docker ps'. Container cron bernama "${CONTAINER_PHP}_cron", jadi
+    # baris 'ps'. Container cron bernama "${CONTAINER_PHP}_cron", jadi
     # pencocokan substring tetap lolos meski container php justru gagal naik.
-    if ! docker ps --format '{{.Names}}' | grep -qx "$PHP_CONTAINER"; then
-        echo -e "${RED}Error fatal: Container $PHP_CONTAINER gagal berjalan! Cek docker logs.${NC}"
+    if ! container_is_running "$PHP_CONTAINER"; then
+        echo -e "${RED}Error fatal: Container $PHP_CONTAINER gagal berjalan! Cek log container.${NC}"
         install_failed=1
     else
-        echo -e "\n${CYAN}🔒 Memastikan folder sistem ada dan mengamankan permissions (tanpa 777)...${NC}"
-        if ! (mkdir -p "$PROJECT_DIR/src/writable/cache" "$PROJECT_DIR/src/writable/session" "$PROJECT_DIR/src/writable/debugbar" "$PROJECT_DIR/src/writable/uploads" "$PROJECT_DIR/src/writable/logs" "$PROJECT_DIR/src/public/uploads" "$PROJECT_DIR/src/public/static" && chown -R :33 "$PROJECT_DIR/src/writable" "$PROJECT_DIR/src/public/uploads" "$PROJECT_DIR/src/public/static" && find "$PROJECT_DIR/src/writable" "$PROJECT_DIR/src/public/uploads" "$PROJECT_DIR/src/public/static" -type d -exec chmod 775 {} + && find "$PROJECT_DIR/src/writable" "$PROJECT_DIR/src/public/uploads" "$PROJECT_DIR/src/public/static" -type f -exec chmod 664 {} +); then
-            echo -e "${RED}Error: Gagal mengatur permission folder pada host!${NC}"
+        echo -e "\n${CYAN}🔒 Menyinkronkan .env ke volume container (mode 0640)...${NC}"
+        if ! cbt_sync_app_env; then
+            echo -e "${RED}Error: Gagal menyinkronkan src/.env ke /var/www/cbt-config/.env di container $PHP_CONTAINER!${NC}"
             install_failed=1
             exit 1
         fi
@@ -1378,26 +1750,26 @@ EOF
         echo -e "${CYAN}Menginstall dependensi Composer dari lockfile...${NC}"
         # Installer harus reproducible: update dependency dilakukan terpisah,
         # direview, diuji, lalu lockfile-nya dikomit. Di deployment hanya install.
-        # Tanpa '-i': perintah ini tidak membaca stdin, dan 'docker exec -i'
+        # Tanpa '-i': perintah ini tidak membaca stdin, dan 'exec -i'
         # ikut melahap masukan yang tersisa di terminal.
-        if ! docker exec "$PHP_CONTAINER" composer install --no-dev --optimize-autoloader --no-interaction; then
+        if ! cbt_ctl exec --user 33:33 -e COMPOSER_HOME=/tmp/.composer "$PHP_CONTAINER" composer install --no-dev --optimize-autoloader --no-interaction; then
             echo -e "${RED}Error: composer install gagal!${NC}"
             install_failed=1
         fi
 
         echo -e "${CYAN}Menjalankan 'php spark migrate'...${NC}"
-        if ! docker exec -e CI_ENVIRONMENT=development --user 33:33 "$PHP_CONTAINER" php spark migrate; then
+        if ! cbt_ctl exec -e CI_ENVIRONMENT=development --user 33:33 "$PHP_CONTAINER" php spark migrate; then
             echo -e "${RED}Error: Migrasi database gagal!${NC}"
             install_failed=1
         else
             echo -e "${CYAN}Membuat akun Admin awal...${NC}"
-            HASHED_ADMIN_PASS=$(echo -n "$input_admin_pass" | docker exec -i $PHP_CONTAINER php -r "echo password_hash(file_get_contents('php://stdin'), PASSWORD_BCRYPT);")
+            HASHED_ADMIN_PASS=$(echo -n "$input_admin_pass" | cbt_ctl exec -i "$PHP_CONTAINER" php -r "echo password_hash(file_get_contents('php://stdin'), PASSWORD_BCRYPT);")
             
             if [ -z "$HASHED_ADMIN_PASS" ]; then
                 echo -e "${RED}Error: Gagal melakukan hash password Admin!${NC}"
                 install_failed=1
             else
-                SAFE_ADMIN_USER=$(echo -n "$input_admin_user" | docker exec -i $PHP_CONTAINER php -r "echo addslashes(file_get_contents('php://stdin'));")
+                SAFE_ADMIN_USER=$(echo -n "$input_admin_user" | cbt_ctl exec -i "$PHP_CONTAINER" php -r "echo addslashes(file_get_contents('php://stdin'));")
                 
                 # Sandi lewat MYSQL_PWD, bukan -p"$pass": argumen proses
                 # terbaca siapa pun lewat 'ps'. Pola ini sudah dipakai
@@ -1409,7 +1781,7 @@ EOF
                 # berhasil. Sandi yang baru diketik operator memang harus
                 # berlaku; kalau tidak, mereka mengetik sandi yang diam-diam
                 # tidak berpengaruh lalu gagal login.
-                if docker exec -e MYSQL_PWD="$input_dbpass" "$DB_CONTAINER" \
+                if cbt_ctl exec -e MYSQL_PWD="$input_dbpass" "$DB_CONTAINER" \
                     mariadb -u "$input_dbuser" "$input_dbname" -e "
                     INSERT INTO users (username, password, role, firstname)
                     VALUES ('$SAFE_ADMIN_USER', '$HASHED_ADMIN_PASS', 'admin', 'Administrator')
@@ -1444,8 +1816,8 @@ do_test_k6() {
     if command -v k6 >/dev/null 2>&1; then
         BASE_URL="$turl" TEST_ID="$tid" k6 run --vus "$vus" --duration 2m scripts/k6_exam_simulation.js
     else
-        docker run --rm -i --net=host -e BASE_URL="$turl" -e TEST_ID="$tid" \
-            -v "$PROJECT_DIR/scripts:/scripts" grafana/k6 run --vus "$vus" --duration 2m /scripts/k6_exam_simulation.js
+        cbt_ctl run --rm -i --net=host -e BASE_URL="$turl" -e TEST_ID="$tid" \
+            -v "$PROJECT_DIR/scripts:/scripts" docker.io/grafana/k6 run --vus "$vus" --duration 2m /scripts/k6_exam_simulation.js
     fi
 }
 
@@ -1541,7 +1913,7 @@ main_menu() {
 # --- Argument Parser ---
 do_help() {
     printf '%b\n' "${CYAN}${BOLD}CBT-MF CLI Helper${NC}"
-    echo "Pemakaian: sudo ./scripts/cbt.sh [grup] <perintah> [argumen]"
+    echo "Pemakaian: ./scripts/cbt.sh [grup] <perintah> [argumen]"
     echo "Tanpa argumen, menu interaktif akan terbuka."
     echo ""
     local entry g n fn danger desc last=""

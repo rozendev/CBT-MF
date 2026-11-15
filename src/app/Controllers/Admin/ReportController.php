@@ -38,18 +38,68 @@ class ReportController extends BaseController
 
     public function index()
     {
-        $students = $this->userModel->where('role', 'siswa')->orderBy('firstname', 'ASC')->findAll();
-        $groups   = $this->groupModel->orderBy('name', 'ASC')->findAll();
-
         $db = \Config\Database::connect();
-        $tests = $db->query("
-            SELECT t.id, t.name, COUNT(ta.id) as attempt_count
-            FROM tests t
-            LEFT JOIN test_attempts ta ON ta.test_id = t.id AND ta.status = 3
-            WHERE t.deleted_at IS NULL
-            GROUP BY t.id
-            ORDER BY t.created_at DESC
-        ")->getResult();
+
+        if ($this->isGuruRole()) {
+            $actorId = $this->actorUserId();
+
+            $tests = $db->query("
+                SELECT t.id, t.name, COUNT(ta.id) as attempt_count
+                FROM tests t
+                LEFT JOIN test_attempts ta ON ta.test_id = t.id AND ta.status = 3
+                WHERE t.deleted_at IS NULL AND t.user_id = ?
+                GROUP BY t.id
+                ORDER BY t.created_at DESC
+            ", [$actorId])->getResult();
+
+            $groups = $db->query("
+                SELECT g.*
+                FROM groups g
+                WHERE EXISTS (
+                    SELECT 1 FROM test_groups tg
+                    JOIN tests t ON t.id = tg.test_id
+                    WHERE tg.group_id = g.id AND t.user_id = ? AND t.deleted_at IS NULL
+                ) OR EXISTS (
+                    SELECT 1 FROM user_groups gu
+                    JOIN test_attempts ta ON ta.user_id = gu.user_id AND ta.status = 3
+                    JOIN tests t ON t.id = ta.test_id
+                    WHERE gu.group_id = g.id AND t.user_id = ? AND t.deleted_at IS NULL
+                )
+                ORDER BY g.name ASC
+            ", [$actorId, $actorId])->getResult();
+
+            $students = $db->query("
+                SELECT u.*
+                FROM users u
+                WHERE u.role = 'siswa' AND u.deleted_at IS NULL
+                  AND (
+                      EXISTS (
+                          SELECT 1 FROM user_groups gu
+                          JOIN test_groups tg ON tg.group_id = gu.group_id
+                          JOIN tests t ON t.id = tg.test_id
+                          WHERE gu.user_id = u.id AND t.user_id = ? AND t.deleted_at IS NULL
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM test_attempts ta
+                          JOIN tests t ON t.id = ta.test_id
+                          WHERE ta.user_id = u.id AND ta.status = 3 AND t.user_id = ? AND t.deleted_at IS NULL
+                      )
+                  )
+                ORDER BY u.firstname ASC
+            ", [$actorId, $actorId])->getResult();
+        } else {
+            $students = $this->userModel->where('role', 'siswa')->orderBy('firstname', 'ASC')->findAll();
+            $groups   = $this->groupModel->orderBy('name', 'ASC')->findAll();
+
+            $tests = $db->query("
+                SELECT t.id, t.name, COUNT(ta.id) as attempt_count
+                FROM tests t
+                LEFT JOIN test_attempts ta ON ta.test_id = t.id AND ta.status = 3
+                WHERE t.deleted_at IS NULL
+                GROUP BY t.id
+                ORDER BY t.created_at DESC
+            ")->getResult();
+        }
 
         return view('admin/reports/index', [
             'students' => $students,
@@ -659,6 +709,66 @@ class ReportController extends BaseController
     // 1. LAPORAN PER SISWA
     // ═══════════════════════════════════════════════════════════════════════
 
+    private function guruCanAccessStudent(int $studentId): bool
+    {
+        if (!$this->isGuruRole()) {
+            return true;
+        }
+        $actorId = $this->actorUserId();
+        $db      = \Config\Database::connect();
+        $row     = $db->query("
+            SELECT 1 AS allowed
+            FROM users u
+            WHERE u.id = ? AND u.deleted_at IS NULL
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM user_groups gu
+                      JOIN test_groups tg ON tg.group_id = gu.group_id
+                      JOIN tests t ON t.id = tg.test_id
+                      WHERE gu.user_id = u.id AND t.user_id = ? AND t.deleted_at IS NULL
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM test_attempts ta
+                      JOIN tests t ON t.id = ta.test_id
+                      WHERE ta.user_id = u.id AND ta.status = 3 AND t.user_id = ? AND t.deleted_at IS NULL
+                  )
+              )
+            LIMIT 1
+        ", [$studentId, $actorId, $actorId])->getRow();
+
+        return $row !== null;
+    }
+
+    private function guruCanAccessGroup(int $groupId): bool
+    {
+        if (!$this->isGuruRole()) {
+            return true;
+        }
+        $actorId = $this->actorUserId();
+        $db      = \Config\Database::connect();
+        $row     = $db->query("
+            SELECT 1 AS allowed
+            FROM groups g
+            WHERE g.id = ?
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM test_groups tg
+                      JOIN tests t ON t.id = tg.test_id
+                      WHERE tg.group_id = g.id AND t.user_id = ? AND t.deleted_at IS NULL
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM user_groups gu
+                      JOIN test_attempts ta ON ta.user_id = gu.user_id AND ta.status = 3
+                      JOIN tests t ON t.id = ta.test_id
+                      WHERE gu.group_id = g.id AND t.user_id = ? AND t.deleted_at IS NULL
+                  )
+              )
+            LIMIT 1
+        ", [$groupId, $actorId, $actorId])->getRow();
+
+        return $row !== null;
+    }
+
     private function exportStudentReport()
     {
         $userId  = $this->request->getPost('user_id');
@@ -666,6 +776,9 @@ class ReportController extends BaseController
 
         if (!$student) {
             return redirect()->back()->with('error', 'Siswa tidak ditemukan.');
+        }
+        if (!$this->guruCanAccessStudent((int) $userId)) {
+            return $this->denyOwnershipRedirect('/admin/reports', 'Anda tidak memiliki akses ke laporan peserta didik ini.');
         }
 
         $db = \Config\Database::connect();
@@ -676,6 +789,13 @@ class ReportController extends BaseController
             ->where('gu.user_id', $userId)
             ->get()->getRow();
         $groupName = $groupRow ? $groupRow->name : '-';
+
+        $ownerWhere = '';
+        $params     = [$userId];
+        if ($this->isGuruRole()) {
+            $ownerWhere = 'AND t.user_id = ? AND t.deleted_at IS NULL';
+            $params[]   = $this->actorUserId();
+        }
 
         $attempts = $db->query("
             SELECT
@@ -696,10 +816,10 @@ class ReportController extends BaseController
             FROM test_attempts ta
             JOIN tests t ON t.id = ta.test_id
             LEFT JOIN test_logs tl ON tl.test_attempt_id = ta.id
-            WHERE ta.user_id = ? AND ta.status = 3
+            WHERE ta.user_id = ? AND ta.status = 3 {$ownerWhere}
             GROUP BY ta.id
             ORDER BY ta.finished_at DESC
-        ", [$userId])->getResult();
+        ", $params)->getResult();
 
         $spreadsheet = new Spreadsheet();
         $spreadsheet->getProperties()
@@ -918,6 +1038,9 @@ class ReportController extends BaseController
         if (!$group) {
             return redirect()->back()->with('error', 'Kelas tidak ditemukan.');
         }
+        if (!$this->guruCanAccessGroup((int) $groupId)) {
+            return $this->denyOwnershipRedirect('/admin/reports', 'Anda tidak memiliki akses ke laporan kelas ini.');
+        }
 
         $students = $this->userModel->getUsersInGroup($groupId);
         if (empty($students)) {
@@ -927,24 +1050,35 @@ class ReportController extends BaseController
         $studentIds = array_column($students, 'id');
         $db         = \Config\Database::connect();
 
+        $ownerWhere   = '';
+        $testParams   = [$studentIds];
+        $attemptParams = [$studentIds];
+        if ($this->isGuruRole()) {
+            $actorId         = $this->actorUserId();
+            $ownerWhere      = 'AND t.user_id = ?';
+            $testParams[]    = $actorId;
+            $attemptParams[] = $actorId;
+        }
+
         $tests = $db->query("
             SELECT DISTINCT t.id, t.name, t.max_score, t.passing_score, t.created_at
             FROM tests t
             JOIN test_attempts ta ON ta.test_id = t.id
-            WHERE ta.user_id IN ? AND ta.status = 3 AND t.deleted_at IS NULL
+            WHERE ta.user_id IN ? AND ta.status = 3 AND t.deleted_at IS NULL {$ownerWhere}
             ORDER BY t.created_at ASC
-        ", [$studentIds])->getResult();
+        ", $testParams)->getResult();
 
         if (empty($tests)) {
             return redirect()->back()->with('error', 'Peserta didik di kelas ini belum menyelesaikan ujian apa pun.');
         }
 
         $attempts = $db->query("
-            SELECT user_id, test_id, MAX(score) as best_score
-            FROM test_attempts
-            WHERE user_id IN ? AND status = 3
-            GROUP BY user_id, test_id
-        ", [$studentIds])->getResult();
+            SELECT ta.user_id, ta.test_id, MAX(ta.score) as best_score
+            FROM test_attempts ta
+            JOIN tests t ON t.id = ta.test_id
+            WHERE ta.user_id IN ? AND ta.status = 3 AND t.deleted_at IS NULL {$ownerWhere}
+            GROUP BY ta.user_id, ta.test_id
+        ", $attemptParams)->getResult();
 
         $scoreMap = [];
         foreach ($attempts as $att) {
@@ -1188,6 +1322,9 @@ class ReportController extends BaseController
         $test = $this->testModel->find($testId);
         if (!$test) {
             return redirect()->back()->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/reports', 'Anda tidak memiliki akses ke laporan ujian ini.');
         }
 
         $db = \Config\Database::connect();
@@ -1493,6 +1630,9 @@ class ReportController extends BaseController
         $test = $this->testModel->find($testId);
         if (!$test) {
             return redirect()->back()->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/reports', 'Anda tidak memiliki akses ke laporan ujian ini.');
         }
 
         $db = \Config\Database::connect();

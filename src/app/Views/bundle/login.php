@@ -50,6 +50,22 @@
             <button class="k-btn" id="btn" type="submit">Masuk</button>
         </form>
         <div class="k-server-info"><span>Server sekolah</span><strong id="serverInfo">&nbsp;</strong></div>
+        <p style="margin:12px 0 0;font-size:12.5px;color:#475569;text-align:center">
+            Terkendala masuk / akun terkunci? <a href="#" id="helpLink" style="color:#1D4ED8;font-weight:600">Minta Bantuan Pengawas</a>
+        </p>
+        <div id="helpHint" style="display:none;margin-top:10px;padding:12px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;font-size:12.5px;color:#475569">
+            <div style="margin-bottom:8px;color:#334155;font-weight:500">
+                Masukkan Username (&amp; Password untuk Reset Sesi) di atas, lalu pilih bantuan:
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="k-btn btn-kiosk-access-req" data-request-type="unban" style="flex:1;min-width:130px;background:#B91C1C;border-color:#B91C1C;font-size:12.5px;padding:9px 10px">
+                    Request Unban
+                </button>
+                <button type="button" class="k-btn btn-kiosk-access-req" data-request-type="reset_session" style="flex:1;min-width:130px;background:#1D4ED8;border-color:#1D4ED8;font-size:12.5px;padding:9px 10px">
+                    Request Reset Sesi
+                </button>
+            </div>
+        </div>
         <p class="k-form-help">Jaga kerahasiaan akun Anda selama ujian.</p>
     </section>
 </main>
@@ -122,7 +138,13 @@
             reqStatus.textContent = text;
         }
 
-        function startPolling(reqId) {
+        function resetReqBtn(triggerBtn, origText) {
+            if (!triggerBtn) return;
+            triggerBtn.disabled = false;
+            if (origText) triggerBtn.textContent = origText;
+        }
+
+        function startPolling(reqId, triggerBtn, origText) {
             if (pollTimer) clearInterval(pollTimer);
             pollTimer = setInterval(function () {
                 fetch(base + '/auth/access-request-status?request_id=' + encodeURIComponent(reqId), {
@@ -137,10 +159,12 @@
                         pollTimer = null;
                         err.style.display = 'none';
                         if (reqWrap) reqWrap.style.display = 'none';
+                        resetReqBtn(triggerBtn, origText);
                         setReqStatus('approved', '✅ ' + (d.message || 'Permintaan disetujui! Silakan langsung klik Masuk.'));
                     } else if (d.request_status === 'rejected') {
                         clearInterval(pollTimer);
                         pollTimer = null;
+                        resetReqBtn(triggerBtn, origText);
                         setReqStatus('error', '❌ ' + (d.message || 'Permintaan ditolak oleh Pengawas/Admin.'));
                     }
                 })
@@ -148,53 +172,79 @@
             }, 4000);
         }
 
-        if (btnReq) {
-            btnReq.addEventListener('click', function () {
-                var u = document.getElementById('username').value.trim();
-                var p = document.getElementById('password').value;
-                if (!u) {
-                    setReqStatus('error', 'Masukkan nama pengguna Anda terlebih dahulu.');
+        function submitAccessRequest(reqType, triggerBtn) {
+            var u = document.getElementById('username').value.trim();
+            var p = document.getElementById('password').value;
+            if (!u) {
+                setReqStatus('error', 'Masukkan nama pengguna Anda terlebih dahulu.');
+                return;
+            }
+            var origText = triggerBtn.textContent;
+            triggerBtn.disabled = true;
+            triggerBtn.textContent = 'Mengirim permintaan…';
+
+            fetch(base + '/auth/access-request', {
+                method: 'POST',
+                credentials: 'include',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'kiosk-bundle'
+                },
+                body: 'username=' + encodeURIComponent(u)
+                    + '&password=' + encodeURIComponent(p)
+                    + '&request_type=' + encodeURIComponent(reqType)
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (res && res.status === 'already_resolved') {
+                    setReqStatus('approved', '✅ ' + res.message);
+                    if (reqWrap) reqWrap.style.display = 'none';
+                    triggerBtn.disabled = false;
+                    triggerBtn.textContent = origText;
                     return;
                 }
-                btnReq.disabled = true;
-                btnReq.textContent = 'Mengirim permintaan…';
-
-                fetch(base + '/auth/access-request', {
-                    method: 'POST',
-                    credentials: 'include',
-                    headers: {
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                        'X-Requested-With': 'kiosk-bundle'
-                    },
-                    body: 'username=' + encodeURIComponent(u)
-                        + '&password=' + encodeURIComponent(p)
-                        + '&request_type=' + encodeURIComponent(activeReqType)
-                })
-                .then(function (r) { return r.json(); })
-                .then(function (res) {
-                    if (res && res.status === 'already_resolved') {
-                        setReqStatus('approved', '✅ ' + res.message);
-                        reqWrap.style.display = 'none';
-                        return;
+                if (res && res.status === 'success') {
+                    setReqStatus('pending', '⏳ ' + res.message);
+                    triggerBtn.textContent = 'Menunggu Persetujuan Pengawas…';
+                    if (res.request && res.request.id) {
+                        startPolling(res.request.id, triggerBtn, origText);
                     }
-                    if (res && res.status === 'success') {
-                        setReqStatus('pending', '⏳ ' + res.message);
-                        btnReq.textContent = 'Menunggu Persetujuan Pengawas…';
-                        if (res.request && res.request.id) {
-                            startPolling(res.request.id);
-                        }
-                    } else {
-                        setReqStatus('error', (res && res.message) || 'Gagal mengirim permintaan.');
-                        btnReq.disabled = false;
-                        btnReq.textContent = 'Coba Kirim Ulang';
-                    }
-                })
-                .catch(function () {
-                    setReqStatus('error', 'Tidak dapat terhubung ke server.');
-                    btnReq.disabled = false;
-                });
+                } else {
+                    setReqStatus('error', (res && res.message) || 'Gagal mengirim permintaan.');
+                    triggerBtn.disabled = false;
+                    triggerBtn.textContent = origText;
+                }
+            })
+            .catch(function () {
+                setReqStatus('error', 'Tidak dapat terhubung ke server.');
+                triggerBtn.disabled = false;
+                triggerBtn.textContent = origText;
             });
+        }
+
+        if (btnReq) {
+            btnReq.addEventListener('click', function () {
+                submitAccessRequest(activeReqType, btnReq);
+            });
+        }
+
+        var helpLink = document.getElementById('helpLink');
+        var helpHint = document.getElementById('helpHint');
+        if (helpLink && helpHint) {
+            helpLink.addEventListener('click', function (e) {
+                e.preventDefault();
+                helpHint.style.display = helpHint.style.display === 'none' ? 'block' : 'none';
+            });
+        }
+
+        var helpButtons = document.querySelectorAll('.btn-kiosk-access-req');
+        for (var i = 0; i < helpButtons.length; i++) {
+            (function (b) {
+                b.addEventListener('click', function () {
+                    submitAccessRequest(b.getAttribute('data-request-type') || 'unban', b);
+                });
+            })(helpButtons[i]);
         }
 
         /* Diambil dari jembatan native. Di luar aplikasi kiosk jembatannya

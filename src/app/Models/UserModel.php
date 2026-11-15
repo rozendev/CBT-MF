@@ -26,20 +26,34 @@ class UserModel extends Model
     ];
 
     protected $validationRules = [
-        'username' => 'required|min_length[3]|max_length[100]|is_unique[users.active_username,id,{id}]',
-        'password' => 'required|min_length[8]',
-        'role'     => 'required|in_list[admin,guru,siswa,proctor]',
+        'id'                  => 'permit_empty|is_natural_no_zero',
+        'username'            => 'required|min_length[3]|max_length[100]|is_unique[users.active_username,id,{id}]',
+        'password'            => 'required|min_length[6]',
+        'role'                => 'required|in_list[admin,guru,siswa,proctor]',
+        'email'               => 'permit_empty|valid_email|max_length[255]|is_unique[users.active_email,id,{id}]',
+        'registration_number' => 'permit_empty|max_length[100]|is_unique[users.active_registration_number,id,{id}]',
+        'ssn'                 => 'permit_empty|max_length[100]|is_unique[users.active_ssn,id,{id}]',
     ];
 
     protected $validationMessages = [
         'username' => [
-            'required'  => 'Username wajib diisi.',
+            'required'   => 'Username wajib diisi.',
             'min_length' => 'Username minimal 3 karakter.',
-            'is_unique' => 'Username sudah digunakan.',
+            'is_unique'  => 'Username sudah digunakan.',
         ],
         'password' => [
             'required'   => 'Password wajib diisi.',
-            'min_length' => 'Password minimal 8 karakter.',
+            'min_length' => 'Password minimal 6 karakter.',
+        ],
+        'email' => [
+            'valid_email' => 'Format email tidak valid.',
+            'is_unique'   => 'Email sudah digunakan.',
+        ],
+        'registration_number' => [
+            'is_unique' => 'Nomor registrasi / NISN / NIP sudah digunakan.',
+        ],
+        'ssn' => [
+            'is_unique' => 'Nomor identitas (NIK) sudah digunakan.',
         ],
     ];
 
@@ -71,6 +85,9 @@ class UserModel extends Model
      */
     public function reuseDeletedUser(int $id, array $data): bool
     {
+        $data = array_intersect_key($data, array_flip($this->allowedFields));
+        unset($data['auth_version'], $data['cred_version'], $data['cred_grace_until']);
+
         if (isset($data['password'])) {
             $data['password'] = $this->hashPasswordManually($data['password']);
         }
@@ -172,13 +189,33 @@ class UserModel extends Model
     }
 
     /**
-     * Increment failed login attempts
+     * Increment failed login attempts (capped at TINYINT UNSIGNED max 255).
      */
     public function incrementLoginAttempts(int $userId): void
     {
-        $this->set('login_attempts', 'login_attempts + 1', false)
+        $this->set('login_attempts', 'LEAST(255, COALESCE(login_attempts, 0) + 1)', false)
              ->where('id', $userId)
              ->update();
+    }
+
+    /**
+     * Record a failed password attempt, resetting the counter to 1 if a previous
+     * lockout window has already expired so waiting out a lockout grants a fresh quota.
+     */
+    public function recordFailedLoginAttempt(object $user): int
+    {
+        $userId = (int) $user->id;
+        if (!empty($user->locked_until) && !$this->isLocked($user)) {
+            $this->update($userId, [
+                'login_attempts' => 1,
+                'locked_until'   => null,
+            ]);
+            return 1;
+        }
+
+        $this->incrementLoginAttempts($userId);
+        $fresh = $this->select('login_attempts')->find($userId);
+        return (int) ($fresh->login_attempts ?? min(255, (int) ($user->login_attempts ?? 0) + 1));
     }
 
     /**

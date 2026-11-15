@@ -20,13 +20,33 @@ class SubjectController extends BaseController
         $this->activityLog  = new ActivityLogModel();
     }
 
+    private function getOwnedModulesQuery()
+    {
+        $query = $this->moduleModel->where('is_enabled', 1);
+        if ($this->isGuruRole()) {
+            $query->where('user_id', $this->actorUserId());
+        }
+
+        return $query->orderBy('name', 'ASC');
+    }
+
     public function index()
     {
         $moduleId = $this->request->getGet('module_id');
-        
-        $subjects = $this->subjectModel->getSubjectsWithDetails($moduleId)->paginate(15);
+        if ($this->isGuruRole() && $moduleId !== null && $moduleId !== '') {
+            $filterModule = $this->moduleModel->find((int) $moduleId);
+            if ($filterModule && !$this->canAccessOwnedResource($filterModule->user_id)) {
+                return $this->denyOwnershipRedirect('/admin/subjects', 'Anda tidak memiliki akses ke modul ini.');
+            }
+        }
+
+        $query = $this->subjectModel->getSubjectsWithDetails($moduleId ? (int) $moduleId : null);
+        if ($this->isGuruRole()) {
+            $query->where('subjects.user_id', $this->actorUserId());
+        }
+        $subjects = $query->paginate(15);
         $pager    = $this->subjectModel->pager;
-        $modules  = $this->moduleModel->where('is_enabled', 1)->orderBy('name', 'ASC')->findAll();
+        $modules  = $this->getOwnedModulesQuery()->findAll();
 
         return view('admin/subjects/index', [
             'subjects' => $subjects,
@@ -40,7 +60,7 @@ class SubjectController extends BaseController
     {
         return view('admin/subjects/form', [
             'subject' => null,
-            'modules' => $this->moduleModel->where('is_enabled', 1)->orderBy('name', 'ASC')->findAll()
+            'modules' => $this->getOwnedModulesQuery()->findAll(),
         ]);
     }
 
@@ -50,17 +70,28 @@ class SubjectController extends BaseController
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
-        // Check unique constraint (module_id + name)
-        $moduleId = $this->request->getPost('module_id');
-        $name     = $this->request->getPost('name');
+        // Check unique constraint (module_id + name) and verify target module ownership
+        $moduleId = (int) $this->request->getPost('module_id');
+        $targetModule = $this->moduleModel->find($moduleId);
+        if (!$targetModule) {
+            return redirect()->back()->withInput()->with('error', 'Modul tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($targetModule->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/subjects', 'Anda tidak memiliki akses ke modul tujuan tersebut.');
+        }
+
+        $name   = $this->request->getPost('name');
         $exists = $this->subjectModel->withDeleted()->where('module_id', $moduleId)->where('name', $name)->first();
         if ($exists) {
             if ($exists->deleted_at !== null) {
+                if (!$this->canAccessOwnedResource($exists->user_id)) {
+                    return redirect()->back()->withInput()->with('error', 'Subjek dengan nama yang sama sudah pernah dibuat oleh pengguna lain.');
+                }
                 // Restore the soft-deleted subject
                 $data = [
                     'description' => $this->request->getPost('description'),
                     'is_enabled'  => $this->request->getPost('is_enabled') ? 1 : 0,
-                    'user_id'     => session('user_id'),
+                    'user_id'     => $this->actorUserId(),
                 ];
                 if ($this->subjectModel->reuseDeletedSubject($exists->id, $data)) {
                     $this->activityLog->log('update', session('user_id'), 'subject', $exists->id, "Me-restore subjek: {$name}");
@@ -94,10 +125,13 @@ class SubjectController extends BaseController
         if (!$subject) {
             return redirect()->to('/admin/subjects')->with('error', 'Subjek tidak ditemukan.');
         }
+        if (!$this->canAccessOwnedResource($subject->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/subjects', 'Anda tidak memiliki akses ke subjek ini.');
+        }
 
         return view('admin/subjects/form', [
             'subject' => $subject,
-            'modules' => $this->moduleModel->where('is_enabled', 1)->orderBy('name', 'ASC')->findAll()
+            'modules' => $this->getOwnedModulesQuery()->findAll(),
         ]);
     }
 
@@ -107,12 +141,22 @@ class SubjectController extends BaseController
         if (!$subject) {
             return redirect()->to('/admin/subjects')->with('error', 'Subjek tidak ditemukan.');
         }
+        if (!$this->canAccessOwnedResource($subject->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/subjects', 'Anda tidak memiliki akses ke subjek ini.');
+        }
 
         if (!$this->validate($this->subjectModel->getValidationRules())) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
-        $moduleId = $this->request->getPost('module_id');
+        $moduleId = (int) $this->request->getPost('module_id');
+        $targetModule = $this->moduleModel->find($moduleId);
+        if (!$targetModule) {
+            return redirect()->back()->withInput()->with('error', 'Modul tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($targetModule->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/subjects', 'Anda tidak memiliki akses ke modul tujuan tersebut.');
+        }
         $name     = $this->request->getPost('name');
         
         $exists = $this->subjectModel->withDeleted()
@@ -147,6 +191,9 @@ class SubjectController extends BaseController
         $subject = $this->subjectModel->find($id);
         if (!$subject) {
             return redirect()->back()->with('error', 'Subjek tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($subject->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/subjects', 'Anda tidak memiliki akses untuk menghapus subjek ini.');
         }
 
         if ($this->subjectModel->delete($id)) {

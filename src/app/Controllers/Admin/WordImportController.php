@@ -10,21 +10,47 @@ class WordImportController extends BaseController
 {
     public function index()
     {
+        $moduleModel = new ModuleModel();
+        if ($this->isGuruRole()) {
+            $moduleModel->where('user_id', $this->actorUserId());
+        }
+
         return view('admin/questions/word_import', [
-            'title' => 'Import Soal dari Word',
-            'modules' => (new ModuleModel())->findAll(),
+            'title'   => 'Import Soal dari Word',
+            'modules' => $moduleModel->findAll(),
         ]);
     }
 
     public function process()
     {
+        $moduleId      = trim((string) $this->request->getPost('module_id'));
+        $newModuleName = trim((string) $this->request->getPost('new_module_name'));
+
+        if ($this->isGuruRole()) {
+            $moduleModel = new ModuleModel();
+            if ($moduleId === 'new') {
+                if ($newModuleName !== '') {
+                    $existingModule = $moduleModel->withDeleted()->where('name', $newModuleName)->first();
+                    if ($existingModule && !$this->canAccessOwnedResource($existingModule->user_id)) {
+                        return $this->denyOwnershipJson("Modul '{$newModuleName}' sudah dimiliki pengguna lain.");
+                    }
+                }
+            } elseif ($moduleId !== '' && ctype_digit($moduleId)) {
+                $targetModule = $moduleModel->find((int) $moduleId);
+                if ($targetModule && !$this->canAccessOwnedResource($targetModule->user_id)) {
+                    return $this->denyOwnershipJson('Anda tidak memiliki akses untuk mengimpor soal ke modul tersebut.');
+                }
+            }
+        }
+
         try {
             $job = ImportUpload::enqueue(
                 'word', (int) session('user_id'), $this->request->getFile('word_file'), [
-                    'module_id' => (string) $this->request->getPost('module_id'),
-                    'new_module_name' => trim((string) $this->request->getPost('new_module_name')),
-                    'subject_name' => trim((string) $this->request->getPost('subject_name')),
-                    'font_size' => (string) $this->request->getPost('font_size'),
+                    'module_id'       => $moduleId,
+                    'new_module_name' => $newModuleName,
+                    'subject_name'    => trim((string) $this->request->getPost('subject_name')),
+                    'font_size'       => (string) $this->request->getPost('font_size'),
+                    'owner_role'      => (string) session('role'),
                 ], (string) $this->request->getPost('import_request_id')
             );
             return $this->response->setStatusCode(202)->setHeader('Cache-Control', 'no-store')->setJSON($job);

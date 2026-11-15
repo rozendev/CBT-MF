@@ -67,8 +67,11 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                         body: body.toString(),
                         signal: AbortSignal.timeout(20000)
                     });
-                    if (!res.ok) throw new Error('init HTTP ' + res.status);
-                    var data = await res.json();
+                    var data = null;
+                    try { data = await res.json(); } catch (parseErr) {}
+                    if (!res.ok && !(data && data.status)) {
+                        throw new Error('init HTTP ' + res.status);
+                    }
                     boot.state = 'ok';
                     boot.status = 'Data ujian diterima, menyiapkan tampilan…';
                     boot.data = data;
@@ -212,8 +215,8 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             antiCheat: <?= json_encode($antiCheat) ?>,
             apiBaseUrl: '<?= esc($apiBaseUrl) ?>',
             appBaseUrl: '<?= base_url() ?>',
-            questionsData: <?= json_encode($questionsData ?? []) ?>,
-            answersData: <?= json_encode($answersData ?? []) ?>,
+            questionsData: [],
+            answersData: {},
             randomQuestions: <?= $test->random_questions ? 'true' : 'false' ?>,
             randomAnswers: <?= $test->random_answers ? 'true' : 'false' ?>,
             generatedAt: <?= (int)$generatedAt ?>,
@@ -256,6 +259,28 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
         </div>
         
         <p class="mb-2 text-warning">Pelanggaran: <span id="strikeCount" class="fw-bold fs-5">1</span> / <span id="maxStrikes" class="fw-bold fs-5"><?= $antiCheat['max_strikes'] ?></span></p>
+    </div>
+
+    <!-- Fullscreen Consent Overlay (Web / iPhone) -->
+    <div id="fullscreenConsentOverlay" style="display:none; position:fixed; inset:0; z-index:99990; background:rgba(15, 23, 42, 0.88); backdrop-filter:blur(6px); align-items:center; justify-content:center; padding:1rem;">
+        <div class="bg-white rounded-4 shadow-lg p-4 p-md-5 text-center" style="max-width:480px; width:100%;">
+            <div class="mb-3">
+                <span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-primary bg-opacity-10 text-primary" style="width:64px; height:64px;">
+                    <i class="bi bi-arrows-fullscreen fs-2"></i>
+                </span>
+            </div>
+            <h4 class="fw-bold text-dark mb-2" id="fsConsentTitle">Aktifkan Mode Layar Penuh</h4>
+            <p class="text-muted small mb-3" id="fsConsentMessage">Untuk menjaga ketertiban ujian, aktifkan mode layar penuh sebelum memulai atau melanjutkan soal.</p>
+            <div class="alert alert-warning text-start small mb-3" id="fsConsentAlert" style="display:none;"></div>
+            <div class="d-grid gap-2">
+                <button type="button" class="btn btn-primary btn-lg rounded-pill fw-bold" id="btnFsConsentEnter">
+                    <i class="bi bi-fullscreen me-2"></i>Aktifkan Layar Penuh &amp; Lanjutkan
+                </button>
+                <button type="button" class="btn btn-outline-danger rounded-pill fw-semibold" id="btnFsConsentWaive" style="display:none;">
+                    Lanjutkan Tanpa Layar Penuh (Dilaporkan ke Pengawas)
+                </button>
+            </div>
+        </div>
     </div>
 
     <!-- EXAM CONTENT -->
@@ -693,8 +718,9 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             var data = {};
             try { data = await res.json(); } catch (e) {}
             updateCsrf(data);
-            if (res.status === 401 || res.status === 403) {
-                window.location.href = API_BASE + '/login';
+            if (res.status === 401 || res.status === 403 || data.action === 'logout') {
+                finishing = true;
+                window.location.href = window.__KIOSK_BUNDLE__ ? 'login.html' : (API_BASE + '/login');
                 throw new Error('session-expired');
             }
             if (!res.ok || data.status === 'error') {

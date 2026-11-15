@@ -6,7 +6,7 @@ dijalankan PHP CLI terpisah. Browser membaca progres dengan GET sekitar 3 detik
 saat berjalan, 2 detik untuk 5 poll pertama saat antre/retry lalu 10 detik, dan 3–3,5 menit saat tab tersembunyi.
 Worker menulis `writable/imports/worker.alive` tiap siklus dan checkpoint. Bila
 berkas itu lebih tua dari 90 detik, status job antre menyertakan `worker_alive: false`
-dan pesan agar menjalankan `sudo bash scripts/cbt.sh docker up`; job tetap antre.
+dan pesan agar menjalankan `bash scripts/cbt.sh docker up`; job tetap antre.
 Polling berhenti ketika halaman ditutup. Lihat [kebijakan polling](activity-polling.md).
 Endpoint `users/import-batch` lama hanya membaca status, tidak mengeksekusi batch.
 
@@ -26,7 +26,7 @@ Worker memiliki batas default 0,5 core CPU, RAM 256 MiB, tanpa swap tambahan,
 32 PID/thread, dan PHP memory_limit 224 MiB. Ubah `IMPORT_WORKER_CPUS` dan
 `IMPORT_WORKER_MEMORY` pada environment Compose bila pengujian membutuhkan
 budget berbeda. Worker berjalan sebagai UID/GID 33:33; semua instance harus
-berbagi filesystem `src/writable/` yang sama. `flock` memastikan hanya satu job
+berbagi named volume `writable_data` (`/var/www/html/writable`) yang sama. `flock` memastikan hanya satu job
 diproses secara global, meski beberapa worker atau tab admin dijalankan.
 Supervisor menjalankan satu proses PHP baru per job. Koneksi database dan
 alokasi parser dari job sebelumnya tidak terbawa ke job berikutnya. Perintah

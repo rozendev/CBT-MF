@@ -45,45 +45,60 @@ class KioskPresence
      * @param object|null $test    Baris tests (butuh require_kiosk).
      * @param object|null $attempt Baris test_attempts (butuh started_at/created_at).
      *
-     * @return array{ok: bool, reason: string} reason kosong bila lolos.
+     * @return array{ok: bool, reason: string, kiosk_bypass?: bool} reason kosong bila lolos.
      */
-    public static function check($test, $attempt, int $userId): array
+    public static function check($test, $attempt, int $userId, ?object $request = null, ?object $redisOverride = null): array
     {
         if (!self::isRequired($test)) {
-            return ['ok' => true, 'reason' => ''];
+            return ['ok' => true, 'reason' => '', 'kiosk_bypass' => false];
+        }
+
+        // Pengecualian ber-flag untuk browser iPhone/iPod web asli (APK Kiosk
+        // Android dan UA palsu yang menyelipkan token Android tidak termasuk).
+        if (DeviceFlagService::isIphoneBrowser($request)) {
+            $attemptId = isset($attempt->id) ? (int) $attempt->id : null;
+            DeviceFlagService::recordIphoneBypass(
+                (int) $test->id,
+                $userId,
+                'kiosk_presence',
+                $attemptId,
+                $request,
+                $redisOverride
+            );
+            return ['ok' => true, 'reason' => 'iphone_bypass', 'kiosk_bypass' => true];
         }
 
         $startedAt = $attempt->started_at ?? $attempt->created_at ?? null;
         if ($startedAt !== null) {
             $startedTs = strtotime((string) $startedAt);
             if ($startedTs !== false && (time() - $startedTs) < self::GRACE_SECONDS) {
-                return ['ok' => true, 'reason' => ''];
+                return ['ok' => true, 'reason' => '', 'kiosk_bypass' => false];
             }
         }
 
-        $redis = RedisClient::getInstance();
+        $redis = $redisOverride ?? RedisClient::getInstance();
         if (!$redis) {
             // Redis tumbang bukan salah siswa. Gagal-terbuka, tapi catat:
             // selama Redis mati, gerbang ini memang tidak menjaga apa pun.
             log_message('warning', 'KioskPresence: Redis tidak tersedia, gerbang kiosk dilewati.');
-            return ['ok' => true, 'reason' => ''];
+            return ['ok' => true, 'reason' => '', 'kiosk_bypass' => false];
         }
 
         try {
             $ts = $redis->hGet("kiosk_live:" . (int) $test->id . ":" . $userId, 'ts');
         } catch (\Throwable $e) {
             log_message('warning', 'KioskPresence: gagal baca heartbeat: ' . $e->getMessage());
-            return ['ok' => true, 'reason' => ''];
+            return ['ok' => true, 'reason' => '', 'kiosk_bypass' => false];
         }
 
         if ($ts === false || $ts === null || $ts === '') {
-            return ['ok' => false, 'reason' => 'no_heartbeat'];
+            return ['ok' => false, 'reason' => 'no_heartbeat', 'kiosk_bypass' => false];
         }
         if ((time() - (int) $ts) > self::STALE_SECONDS) {
-            return ['ok' => false, 'reason' => 'stale_heartbeat'];
+            return ['ok' => false, 'reason' => 'stale_heartbeat', 'kiosk_bypass' => false];
         }
 
-        return ['ok' => true, 'reason' => ''];
+        return ['ok' => true, 'reason' => '', 'kiosk_bypass' => false];
     }
 
     public static function message(): string

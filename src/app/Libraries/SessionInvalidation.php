@@ -33,8 +33,8 @@ final class SessionInvalidation
     /** Masa tenggang sesi siswa saat username/password diganti (10 menit). */
     public const STUDENT_GRACE_SECONDS = 600;
 
-    /** Umur cache state autentikasi di Redis, sejajar dengan Config\Session::$expiration. */
-    public const STATE_TTL_SECONDS = 7200;
+    /** Umur cache state autentikasi di Redis, sejajar dengan WebSocketToken::TTL_SECONDS (4 jam). */
+    public const STATE_TTL_SECONDS = 14400;
 
     public const STUDENT_WARNING_MESSAGE = 'Informasi akun (username/password) Anda telah diperbarui oleh Administrator. Sesi ini akan berakhir dalam 10 menit.';
 

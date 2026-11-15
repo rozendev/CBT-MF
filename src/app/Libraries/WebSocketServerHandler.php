@@ -5,6 +5,8 @@ namespace App\Libraries;
 use Ratchet\ConnectionInterface;
 use Ratchet\MessageComponentInterface;
 
+use function React\Promise\resolve;
+
 class WebSocketServerHandler implements MessageComponentInterface
 {
     /** @var \SplObjectStorage */
@@ -54,7 +56,7 @@ class WebSocketServerHandler implements MessageComponentInterface
                 return;
             }
 
-            $this->asyncRedis->get(WebSocketToken::proctorTokenKey($token))->then(function ($tokenData) use ($conn) {
+            $this->asyncRedis->get(WebSocketToken::proctorTokenKey($token))->then(function ($tokenData) use ($conn, $token) {
                 if (!$this->isOpenConnection($conn)) {
                     return;
                 }
@@ -63,27 +65,29 @@ class WebSocketServerHandler implements MessageComponentInterface
                 $testId  = is_array($decoded) ? (int) ($decoded['test_id'] ?? 0) : 0;
                 $userId  = is_array($decoded) ? (int) ($decoded['user_id'] ?? 0) : 0;
 
-                if (!is_array($decoded) || $testId <= 0) {
+                if (!is_array($decoded) || $testId <= 0 || $userId <= 0) {
                     $this->closeAndDetach($conn);
                     return;
                 }
 
-                $registerProctor = function () use ($conn, $testId, $userId): void {
+                $authVersion = SessionInvalidation::normalizeVersion($decoded['auth_version'] ?? 1);
+
+                $registerProctor = function () use ($conn, $testId, $userId, $token, $authVersion): void {
                     if (!$this->isOpenConnection($conn)) {
                         return;
                     }
 
-                    $conn->role   = 'proctor';
-                    $conn->testId = $testId;
-                    $conn->userId = $userId;
+                    $conn->role         = 'proctor';
+                    $conn->testId       = $testId;
+                    $conn->userId       = $userId;
+                    $conn->proctorToken = $token;
+                    $conn->authVersion  = $authVersion;
 
                     $this->proctorRooms[$testId] ??= [];
                     $this->proctorRooms[$testId][] = $conn;
 
-                    if ($userId > 0) {
-                        $this->proctorUserConnections[$userId] ??= [];
-                        $this->proctorUserConnections[$userId][] = $conn;
-                    }
+                    $this->proctorUserConnections[$userId] ??= [];
+                    $this->proctorUserConnections[$userId][] = $conn;
 
                     $conn->send(json_encode([
                         'event' => 'connected',
@@ -91,23 +95,19 @@ class WebSocketServerHandler implements MessageComponentInterface
                     ]));
                 };
 
-                if ($userId > 0) {
-                    return $this->asyncRedis->get(SessionInvalidation::stateKey($userId))->then(
-                        function ($rawState) use ($conn, $decoded, $registerProctor): void {
-                            if (!$this->isOpenConnection($conn)) {
-                                return;
-                            }
-                            $authState = WebSocketToken::parseAuthStateJson($rawState);
-                            if (!WebSocketToken::isTokenAllowedByAuthState($decoded, $authState)) {
-                                $this->closeAndDetach($conn);
-                                return;
-                            }
-                            $registerProctor();
+                return $this->asyncRedis->get(SessionInvalidation::stateKey($userId))->then(
+                    function ($rawState) use ($conn, $decoded, $registerProctor): void {
+                        if (!$this->isOpenConnection($conn)) {
+                            return;
                         }
-                    );
-                }
-
-                $registerProctor();
+                        $authState = WebSocketToken::parseAuthStateJson($rawState);
+                        if (!WebSocketToken::isTokenAllowedByAuthState($decoded, $authState)) {
+                            $this->closeAndDetach($conn);
+                            return;
+                        }
+                        $registerProctor();
+                    }
+                );
             })->catch(function (\Throwable $e) use ($conn): void {
                 log_message('error', 'Async Redis error on proctor handshake (' . get_class($e) . ')');
                 $this->closeAndDetach($conn);
@@ -123,7 +123,7 @@ class WebSocketServerHandler implements MessageComponentInterface
                 return;
             }
 
-            $this->asyncRedis->get(WebSocketToken::studentTokenKey($token))->then(function ($tokenData) use ($conn) {
+            $this->asyncRedis->get(WebSocketToken::studentTokenKey($token))->then(function ($tokenData) use ($conn, $token) {
                 if (!$this->isOpenConnection($conn)) {
                     return;
                 }
@@ -139,7 +139,7 @@ class WebSocketServerHandler implements MessageComponentInterface
                 }
 
                 return $this->asyncRedis->get(SessionInvalidation::stateKey($userId))->then(
-                    function ($rawState) use ($conn, $decoded, $userId, $attemptId, $testId): void {
+                    function ($rawState) use ($conn, $decoded, $userId, $attemptId, $testId, $token) {
                         if (!$this->isOpenConnection($conn)) {
                             return;
                         }
@@ -150,31 +150,68 @@ class WebSocketServerHandler implements MessageComponentInterface
                             return;
                         }
 
-                        $conn->role      = 'student';
-                        $conn->userId    = $userId;
-                        $conn->attemptId = $attemptId;
-                        $conn->testId    = $testId;
+                        $tokenLoginToken = isset($decoded['login_token']) && is_string($decoded['login_token']) && $decoded['login_token'] !== ''
+                            ? $decoded['login_token']
+                            : null;
 
-                        $this->userConnections[$userId] ??= [];
-                        $this->userConnections[$userId][] = $conn;
+                        return $this->asyncRedis->get(StudentIdleSession::idleKey($userId))->then(
+                            function ($rawIdle) use ($conn, $userId, $attemptId, $testId, $token, $tokenLoginToken) {
+                                if (!$this->isOpenConnection($conn)) {
+                                    return;
+                                }
 
-                        $this->testConnections[$testId] ??= [];
-                        $this->testConnections[$testId][] = $conn;
+                                $idleState      = StudentIdleSession::parseIdleStateJson($rawIdle);
+                                $storedPromise  = $tokenLoginToken !== null
+                                    ? $this->asyncRedis->get("user_login_token:{$userId}")
+                                    : resolve(null);
 
-                        $conn->send(json_encode([
-                            'event' => 'connected',
-                            'data'  => [
-                                'message'    => 'WebSocket connected',
-                                'attempt_id' => $attemptId,
-                            ],
-                        ]));
+                                return $storedPromise->then(
+                                    function ($rawStoredLoginToken) use ($conn, $userId, $attemptId, $testId, $token, $tokenLoginToken, $idleState): void {
+                                        if (!$this->isOpenConnection($conn)) {
+                                            return;
+                                        }
 
-                        $this->broadcastToProctors([
-                            'event'      => 'student_connected',
-                            'user_id'    => $userId,
-                            'attempt_id' => $attemptId,
-                            'test_id'    => $testId,
-                        ], $testId);
+                                        $storedLoginToken = is_string($rawStoredLoginToken) && $rawStoredLoginToken !== ''
+                                            ? $rawStoredLoginToken
+                                            : null;
+
+                                        if (!StudentIdleSession::isWsConnectionAllowed($idleState, $tokenLoginToken, $storedLoginToken, $this->now())) {
+                                            $this->closeAndDetach($conn);
+                                            return;
+                                        }
+
+                                        $conn->role        = 'student';
+                                        $conn->userId      = $userId;
+                                        $conn->attemptId   = $attemptId;
+                                        $conn->testId      = $testId;
+                                        $conn->wsToken     = $token;
+                                        $conn->loginToken  = $tokenLoginToken ?? '';
+                                        $conn->authVersion = SessionInvalidation::normalizeVersion($decoded['auth_version'] ?? 1);
+
+                                        $this->userConnections[$userId] ??= [];
+                                        $this->userConnections[$userId][] = $conn;
+
+                                        $this->testConnections[$testId] ??= [];
+                                        $this->testConnections[$testId][] = $conn;
+
+                                        $conn->send(json_encode([
+                                            'event' => 'connected',
+                                            'data'  => [
+                                                'message'    => 'WebSocket connected',
+                                                'attempt_id' => $attemptId,
+                                            ],
+                                        ]));
+
+                                        $this->broadcastToProctors([
+                                            'event'      => 'student_connected',
+                                            'user_id'    => $userId,
+                                            'attempt_id' => $attemptId,
+                                            'test_id'    => $testId,
+                                        ], $testId);
+                                    }
+                                );
+                            }
+                        );
                     }
                 );
             })->catch(function (\Throwable $e) use ($conn): void {
@@ -282,6 +319,26 @@ class WebSocketServerHandler implements MessageComponentInterface
     public function broadcastEvent(array $eventData)
     {
         $event = isset($eventData['event']) && is_string($eventData['event']) ? $eventData['event'] : 'unknown';
+
+        if ($event === 'session_expired') {
+            $targetUserId     = isset($eventData['user_id']) ? (int) $eventData['user_id'] : 0;
+            $targetLoginToken = isset($eventData['login_token']) && is_string($eventData['login_token'])
+                ? $eventData['login_token']
+                : '';
+
+            if ($targetUserId <= 0) {
+                return;
+            }
+
+            foreach (array_values($this->userConnections[$targetUserId] ?? []) as $conn) {
+                $connLoginToken = (string) ($conn->loginToken ?? '');
+                if ($targetLoginToken !== '' && $connLoginToken !== '' && !hash_equals($connLoginToken, $targetLoginToken)) {
+                    continue;
+                }
+                $this->closeAndDetach($conn);
+            }
+            return;
+        }
 
         // 1) Event internal khusus pengawas: tidak boleh bocor ke soket siswa
         //    dan tidak boleh dibungkus ganda.
@@ -429,6 +486,154 @@ class WebSocketServerHandler implements MessageComponentInterface
 
         foreach ($stale as $conn) {
             $this->closeAndDetach($conn);
+        }
+
+        $this->validateStudentSessionsAsync($now);
+        $this->validateProctorSessionsAsync();
+    }
+
+    private function validateStudentSessionsAsync(int $now): void
+    {
+        if (!$this->asyncRedis) {
+            return;
+        }
+
+        $students = [];
+        foreach ($this->clients as $conn) {
+            if (($conn->role ?? '') !== 'student' || empty($conn->userId) || !empty($conn->sessionValidateInFlight)) {
+                continue;
+            }
+            $students[] = $conn;
+        }
+
+        foreach ($students as $conn) {
+            $userId      = (int) $conn->userId;
+            $wsToken     = is_string($conn->wsToken ?? null) ? $conn->wsToken : '';
+            $loginToken  = is_string($conn->loginToken ?? null) && $conn->loginToken !== '' ? $conn->loginToken : null;
+            $authVersion = SessionInvalidation::normalizeVersion($conn->authVersion ?? 1);
+
+            $conn->sessionValidateInFlight = true;
+
+            $this->asyncRedis->get(SessionInvalidation::stateKey($userId))->then(
+                function ($rawAuthState) use ($conn, $userId, $wsToken, $loginToken, $authVersion, $now) {
+                    if (!$this->isOpenConnection($conn)) {
+                        return;
+                    }
+
+                    $authState = WebSocketToken::parseAuthStateJson($rawAuthState);
+                    if (!WebSocketToken::isTokenAllowedByAuthState(['user_id' => $userId, 'auth_version' => $authVersion], $authState)) {
+                        $this->closeAndDetach($conn);
+                        return;
+                    }
+
+                    return $this->asyncRedis->get(StudentIdleSession::idleKey($userId))->then(
+                        function ($rawIdle) use ($conn, $userId, $wsToken, $loginToken, $now) {
+                            if (!$this->isOpenConnection($conn)) {
+                                return;
+                            }
+
+                            $idleState = StudentIdleSession::parseIdleStateJson($rawIdle);
+                            if ($idleState !== null && !StudentIdleSession::isWsConnectionAllowed($idleState, $loginToken, $loginToken, $now)) {
+                                $this->closeAndDetach($conn);
+                                return;
+                            }
+
+                            $storedLoginPromise = $loginToken !== null
+                                ? $this->asyncRedis->get("user_login_token:{$userId}")
+                                : resolve(null);
+
+                            return $storedLoginPromise->then(
+                                function ($rawStoredLoginToken) use ($conn, $wsToken, $loginToken, $idleState, $now) {
+                                    if (!$this->isOpenConnection($conn)) {
+                                        return;
+                                    }
+
+                                    $storedLoginToken = is_string($rawStoredLoginToken) && $rawStoredLoginToken !== ''
+                                        ? $rawStoredLoginToken
+                                        : null;
+
+                                    if (!StudentIdleSession::isWsConnectionAllowed($idleState, $loginToken, $storedLoginToken, $now)) {
+                                        $this->closeAndDetach($conn);
+                                        return;
+                                    }
+
+                                    if ($wsToken !== '') {
+                                        return $this->asyncRedis->get(WebSocketToken::studentTokenKey($wsToken))->then(
+                                            function ($rawWsToken) use ($conn): void {
+                                                if ($this->isOpenConnection($conn) && (!is_string($rawWsToken) || $rawWsToken === '')) {
+                                                    $this->closeAndDetach($conn);
+                                                }
+                                            }
+                                        );
+                                    }
+                                }
+                            );
+                        }
+                    );
+                }
+            )->catch(function (\Throwable $e): void {
+                log_message('warning', 'Async Redis error on student WS prune (' . get_class($e) . ')');
+            })->finally(function () use ($conn): void {
+                $conn->sessionValidateInFlight = false;
+            });
+        }
+    }
+
+    private function validateProctorSessionsAsync(): void
+    {
+        if (!$this->asyncRedis) {
+            return;
+        }
+
+        $proctors = [];
+        foreach ($this->clients as $conn) {
+            if (($conn->role ?? '') !== 'proctor' || !empty($conn->proctorValidateInFlight)) {
+                continue;
+            }
+            $proctors[] = $conn;
+        }
+
+        foreach ($proctors as $conn) {
+            $userId       = (int) ($conn->userId ?? 0);
+            $proctorToken = is_string($conn->proctorToken ?? null) ? $conn->proctorToken : '';
+            $authVersion  = SessionInvalidation::normalizeVersion($conn->authVersion ?? 1);
+
+            if ($userId <= 0 || $proctorToken === '') {
+                $this->closeAndDetach($conn);
+                continue;
+            }
+
+            $conn->proctorValidateInFlight = true;
+
+            $this->asyncRedis->get(WebSocketToken::proctorTokenKey($proctorToken))->then(
+                function ($rawToken) use ($conn, $userId, $authVersion) {
+                    if (!$this->isOpenConnection($conn)) {
+                        return;
+                    }
+
+                    if (!is_string($rawToken) || $rawToken === '') {
+                        $this->closeAndDetach($conn);
+                        return;
+                    }
+
+                    return $this->asyncRedis->get(SessionInvalidation::stateKey($userId))->then(
+                        function ($rawAuthState) use ($conn, $userId, $authVersion): void {
+                            if (!$this->isOpenConnection($conn)) {
+                                return;
+                            }
+
+                            $authState = WebSocketToken::parseAuthStateJson($rawAuthState);
+                            if (!WebSocketToken::isTokenAllowedByAuthState(['user_id' => $userId, 'auth_version' => $authVersion], $authState)) {
+                                $this->closeAndDetach($conn);
+                            }
+                        }
+                    );
+                }
+            )->catch(function (\Throwable $e): void {
+                log_message('warning', 'Async Redis error on proctor WS prune (' . get_class($e) . ')');
+            })->finally(function () use ($conn): void {
+                $conn->proctorValidateInFlight = false;
+            });
         }
     }
 

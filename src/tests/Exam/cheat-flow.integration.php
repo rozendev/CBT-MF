@@ -23,7 +23,7 @@ namespace {
     $testSession = new class {
         public bool $destroyed = false;
         public array $data = [];
-        public function get($key) { return $key === 'user_id' ? 900001 : ($this->data[$key] ?? null); }
+        public function get($key) { return array_key_exists($key, $this->data) ? $this->data[$key] : ($key === 'user_id' ? 900001 : null); }
         public function set($key, $val = null): void {
             if (is_array($key)) { foreach ($key as $k => $v) $this->data[$k] = $v; }
             else { $this->data[$key] = $val; }
@@ -46,7 +46,35 @@ namespace {
     (new ReflectionProperty($db, 'DBDebug'))->setValue($db, false);
     // Connection-local TEMPORARY tables shadow real tables. No real rows touched.
     foreach (['users','tests','test_attempts','test_logs','test_log_answers','activity_logs','exam_kiosk_events','student_access_requests','settings'] as $table) {
-        $schema = $db->query("SHOW CREATE TABLE `$table`")->getRowArray()['Create Table'];
+        $showRes = $db->query("SHOW CREATE TABLE `$table`");
+        $showRow = $showRes ? $showRes->getRowArray() : null;
+        if (!$showRow && $table === 'student_access_requests') {
+            $schema = "CREATE TEMPORARY TABLE `student_access_requests` (
+                `id` INT(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+                `user_id` INT(11) UNSIGNED NOT NULL,
+                `attempt_id` INT(11) UNSIGNED NULL,
+                `test_id` INT(11) UNSIGNED NULL,
+                `request_type` VARCHAR(32) NOT NULL DEFAULT 'unban',
+                `strike_count` INT(11) UNSIGNED NOT NULL DEFAULT 0,
+                `max_strikes` INT(11) UNSIGNED NOT NULL DEFAULT 2,
+                `last_violation` VARCHAR(255) NULL,
+                `student_note` VARCHAR(255) NULL,
+                `status` VARCHAR(24) NOT NULL DEFAULT 'pending',
+                `resolved_action` VARCHAR(48) NULL,
+                `resolved_by` INT(11) UNSIGNED NULL,
+                `resolved_by_name` VARCHAR(120) NULL,
+                `created_at` DATETIME NOT NULL,
+                `resolved_at` DATETIME NULL,
+                PRIMARY KEY (`id`),
+                KEY `idx_student_request_user_status` (`user_id`, `status`),
+                KEY `idx_student_request_status_created` (`status`, `created_at`),
+                KEY `idx_student_request_resolved_at` (`resolved_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+            if ($db->query($schema) === false) throw new RuntimeException('Cannot isolate '.$table.': '.json_encode($db->error()));
+            continue;
+        }
+        $schema = $showRow['Create Table'] ?? '';
+        if ($schema === '') throw new RuntimeException('Cannot isolate '.$table.': missing schema');
         $schema = preg_replace('/^CREATE TABLE/', 'CREATE TEMPORARY TABLE', $schema);
         $schema = preg_replace('/^  CONSTRAINT .*FOREIGN KEY.*\R/m', '', $schema);
         $schema = preg_replace('/,\R\)/', "\n)", $schema);
@@ -113,7 +141,7 @@ namespace {
         $auth->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'fixture-only-not-a-real-password']),new CodeIgniter\HTTP\Response(new Config\App()),service('logger'));
         $login = $auth->attemptLogin();
         $expect($login->getStatusCode(),401,'login denied after committed ban');
-        $expect(json_decode($login->getBody(),true)['message']??null,'Akun Anda telah dinonaktifkan. Hubungi administrator.','inactive guard denies valid credentials');
+        $expect(json_decode($login->getBody(),true)['message']??null,'Username atau password salah.','inactive guard denies valid credentials with uniform error');
     };
     $run('threshold commits ban','tab_switch',60,2,$ban);
     $db->table('settings')->where('key','anti_cheat_force_logout')->update(['value'=>'1']);
@@ -172,6 +200,47 @@ namespace {
         } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
     }
     $db->resetTransStatus();
+    require_once $source.'/app/Libraries/ProctorAction.php';
+    $redis->kv = []; $redis->events = [];
+    $db->table('users')->where('id',$uid)->update(['is_active'=>1]);
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>1,'cheat_strikes'=>0]);
+    $proctor = new App\Libraries\ProctorAction();
+    $failedLock = $proctor->lockAccount($uid, 1);
+    $afterFailedLock = array_map('intval', $db->query('SELECT u.is_active,ta.status FROM users u JOIN test_attempts ta ON ta.user_id=u.id WHERE ta.id=?',[$aid])->getRowArray());
+    try {
+        $expect($failedLock['ok']??null,false,'ProctorAction::lockAccount reports false on SQL failure');
+        $expect($afterFailedLock,['is_active'=>1,'status'=>1],'ProctorAction::lockAccount rollback keeps account & attempt active');
+        $expect($redis->events,[],'ProctorAction::lockAccount rollback emits no ghost ban');
+        $expect($redis->kv['user_login_token:'.$uid]??null,null,'ProctorAction::lockAccount rollback writes no BANNED sentinel');
+        echo "PASS ProctorAction::lockAccount SQL failure publishes no ghost ban\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    $db->query('ALTER TABLE users ADD COLUMN auth_version INT NOT NULL DEFAULT 1, ADD COLUMN cred_version INT NOT NULL DEFAULT 1, ADD COLUMN cred_grace_until DATETIME NULL');
+    $db->resetTransStatus(); $redis->kv = []; $redis->events = [];
+    $committedLock = $proctor->lockAccount($uid, 1);
+    $afterCommittedLock = array_map('intval', $db->query('SELECT u.is_active,ta.status FROM users u JOIN test_attempts ta ON ta.user_id=u.id WHERE ta.id=?',[$aid])->getRowArray());
+    try {
+        $expect($committedLock['ok']??null,true,'ProctorAction::lockAccount succeeds when transaction commits');
+        $expect($afterCommittedLock,['is_active'=>0,'status'=>2],'ProctorAction::lockAccount persists inactive account and status=2');
+        $expect($redis->events[0]['event']??null,'ban','ProctorAction::lockAccount publishes ban after commit');
+        $expect($redis->kv['ban_signal:'.$uid]??null,'1','ProctorAction::lockAccount writes ban_signal after commit');
+        echo "PASS ProctorAction::lockAccount commits ban and realtime notifications\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // auto_submit_on_cheat must never finalize an already-locked status=2 attempt (2 -> 3)
+    $db->table('users')->where('id',$uid)->update(['is_active'=>1]);
+    $db->table('tests')->where('id',$tid)->update(['auto_submit_on_cheat'=>1]);
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'score'=>null,'cheat_strikes'=>1]);
+    $redis->kv = []; $redis->events = [];
+    $lockedAutoSubmit = (new App\Libraries\ExamService())->handleCheat($aid, $uid, 'tab_switch');
+    $afterLockedAutoSubmit = $db->query('SELECT status FROM test_attempts WHERE id=?',[$aid])->getRowArray();
+    try {
+        $expect($lockedAutoSubmit['action']??null,'kick','auto_submit_on_cheat rejects locked status=2 attempt');
+        $expect((int)($afterLockedAutoSubmit['status']??0),2,'locked status=2 attempt remains status=2');
+        echo "PASS auto_submit_on_cheat rejects already-locked status=2 attempt\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+    $db->table('tests')->where('id',$tid)->update(['auto_submit_on_cheat'=>0]);
+
     $db->table('users')->where('id',$uid)->update(['is_active'=>0]);
     $auth = new App\Controllers\Auth\AuthController();
     $auth->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'fixture-only-not-a-real-password']),new CodeIgniter\HTTP\Response(new Config\App()),service('logger'));
@@ -210,15 +279,19 @@ namespace {
         echo "PASS SuspendController::resetAttemptStrikes clears attempt strikes via AJAX\n";
     } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
 
-    // Verify FinalizeExams auto-submits expired status=2 attempt
+    // Verify FinalizeExams auto-submits expired status=2 attempt and skips soft-deleted tests
     require_once $source.'/app/Commands/FinalizeExams.php';
     $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'score'=>null,'started_at'=>date('Y-m-d H:i:s',time()-7200)]);
+    $db->table('tests')->insert(['id'=>900002,'name'=>'Deleted Test','user_id'=>$uid,'duration_minutes'=>60,'begin_time'=>date('Y-m-d H:i:s'),'is_enabled'=>1,'deleted_at'=>date('Y-m-d H:i:s')]);
+    $db->table('test_attempts')->insert(['id'=>900002,'test_id'=>900002,'user_id'=>$uid,'status'=>1,'cheat_strikes'=>0,'started_at'=>date('Y-m-d H:i:s',time()-7200)]);
     $finalizeCmd = new App\Commands\FinalizeExams(service('logger'), service('commands'));
     $finalizeCmd->run(['grace-seconds'=>120]);
     $afterFinalize = $db->query('SELECT status FROM test_attempts WHERE id=?',[$aid])->getRowArray();
+    $afterDeletedTestFinalize = $db->query('SELECT status FROM test_attempts WHERE id=?',[900002])->getRowArray();
     try {
         $expect((int)($afterFinalize['status']??0),3,'FinalizeExams finalizes expired status=2 attempt');
-        echo "PASS FinalizeExams finalizes expired status=2 attempt\n";
+        $expect((int)($afterDeletedTestFinalize['status']??0),1,'FinalizeExams skips attempts for soft-deleted tests');
+        echo "PASS FinalizeExams finalizes expired status=2 and skips soft-deleted tests\n";
     } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
 
     // Verify TestController::resetAttempts purges test_log_answers, test_logs, and test_attempts while keeping the test
@@ -306,7 +379,7 @@ namespace {
     } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
 
     // Manual release in SuspendController supersedes pending student request and invalidates late popup clicks
-    $db->table('users')->where('id',$uid)->update(['is_active'=>0]);
+    $db->table('users')->where('id',$uid)->update(['is_active'=>0,'login_attempts'=>5,'locked_until'=>date('Y-m-d H:i:s',time()+1800)]);
     $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'cheat_strikes'=>1]);
     $authReqCtrl3 = new App\Controllers\Auth\AuthController();
     $authReqCtrl3->initController($requestFor(['username'=>'diagnosis_fixture','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
@@ -314,16 +387,63 @@ namespace {
     $reqId3 = (int) ($subRes3['request']['id'] ?? 0);
 
     $suspendCtrl->release($uid);
+    $afterManualReleaseUser = $db->query('SELECT is_active, login_attempts, locked_until FROM users WHERE id=?',[$uid])->getRowArray();
 
     $notifCtrl3 = new App\Controllers\Admin\NotificationController();
     $notifCtrl3->initController($requestFor(['request_id'=>$reqId3,'decision'=>'approve_unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
     $resolveRes3 = $notifCtrl3->resolveRequest();
     $resolveBody3 = json_decode($resolveRes3->getBody(), true);
     try {
+        $expect((int)($afterManualReleaseUser['is_active'] ?? 0), 1, 'release reactivates user');
+        $expect((int)($afterManualReleaseUser['login_attempts'] ?? -1), 0, 'release resets login_attempts');
+        $expect(array_key_exists('locked_until', $afterManualReleaseUser) ? $afterManualReleaseUser['locked_until'] : 'missing', null, 'release clears locked_until');
         $expect($resolveRes3->getStatusCode(), 409, 'late click after manual release returns HTTP 409');
         $expect($resolveBody3['status'] ?? null, 'invalidated', 'late click after manual release marked invalidated');
         $expect($resolveBody3['resolved_status'] ?? null, 'superseded', 'manual release marks request superseded');
-        echo "PASS Manual SuspendController::release supersedes pending request and invalidates late responders\n";
+        echo "PASS Manual SuspendController::release resets lockout, supersedes pending request, and invalidates late responders\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // resetAttemptStrikes must supersede pending requests for the attempt's student
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'cheat_strikes'=>2]);
+    $authReqCtrl4 = new App\Controllers\Auth\AuthController();
+    $authReqCtrl4->initController($requestFor(['attempt_id'=>$aid,'request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $subRes4 = json_decode($authReqCtrl4->submitAccessRequest()->getBody(), true);
+    $reqId4 = (int) ($subRes4['request']['id'] ?? 0);
+    $suspendCtrl->resetAttemptStrikes($aid);
+    $req4Row = $db->table('student_access_requests')->where('id',$reqId4)->get()->getRowArray();
+    try {
+        $expect($req4Row['status'] ?? null, 'superseded', 'resetAttemptStrikes supersedes pending request');
+        echo "PASS SuspendController::resetAttemptStrikes supersedes pending access request\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // Guru role isolation in NotificationController: foreign test request invisible in polling and returns 403 without claiming
+    $db->table('users')->insert(['id'=>900099,'username'=>'guru_other','password'=>'x','firstname'=>'Guru','role'=>'guru','is_active'=>1]);
+    $db->table('tests')->where('id',$tid)->update(['user_id'=>900098]);
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'cheat_strikes'=>2]);
+    $authReqCtrl5 = new App\Controllers\Auth\AuthController();
+    $authReqCtrl5->initController($requestFor(['attempt_id'=>$aid,'request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $subRes5 = json_decode($authReqCtrl5->submitAccessRequest()->getBody(), true);
+    $reqId5 = (int) ($subRes5['request']['id'] ?? 0);
+
+    $testSession->set(['role'=>'guru','user_id'=>900099]);
+    $guruPollReq = new CodeIgniter\HTTP\IncomingRequest(new Config\App(), new CodeIgniter\HTTP\SiteURI(new Config\App(), 'admin/notifications/proctor-reports'), null, new CodeIgniter\HTTP\UserAgent());
+    $guruPollReq->setMethod('GET');
+    $guruPollReq->setHeader('X-Requested-With', 'XMLHttpRequest');
+    Config\Services::injectMock('request', $guruPollReq);
+    $guruPollCtrl = new App\Controllers\Admin\NotificationController();
+    $guruPollCtrl->initController($guruPollReq, new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $guruPollBody = json_decode($guruPollCtrl->proctorReports()->getBody(), true);
+
+    $guruResolveCtrl = new App\Controllers\Admin\NotificationController();
+    $guruResolveCtrl->initController($requestFor(['request_id'=>$reqId5,'decision'=>'approve_unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $guruResolveRes = $guruResolveCtrl->resolveRequest();
+    $req5AfterGuru = $db->table('student_access_requests')->where('id',$reqId5)->get()->getRowArray();
+    $testSession->set(['role'=>'admin','user_id'=>900001]);
+    try {
+        $expect($guruPollBody['access_requests'] ?? null, [], 'guru poll excludes foreign-test pending request');
+        $expect($guruResolveRes->getStatusCode(), 403, 'guru resolving foreign-test request returns HTTP 403');
+        $expect($req5AfterGuru['status'] ?? null, 'pending', 'rejected foreign guru did not mutate request status');
+        echo "PASS NotificationController enforces guru ownership isolation without mutating foreign requests\n";
     } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
 
     echo "Checks: $checks; failed scenarios: $failures\n";

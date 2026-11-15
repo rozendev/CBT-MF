@@ -127,7 +127,7 @@ class DeviceBan
         try {
             $redis = RedisClient::getInstance();
             if ($redis !== null) {
-                $redis->del(self::cacheKey($deviceId));
+                $redis->del(self::cacheKey($deviceId), 'kiosk_device_ban_reason:' . $deviceId);
             }
         } catch (\Throwable $e) {
             log_message('warning', 'DeviceBan: gagal buang cache: ' . $e->getMessage());

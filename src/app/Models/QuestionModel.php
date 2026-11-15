@@ -66,12 +66,13 @@ class QuestionModel extends Model
 
         // Bersihkan juga snapshot di test_log_answers & test_logs untuk soal ini
         // agar penghapusan soal ikut membebaskan ruang tabel log ujian.
-        $logIds = $db->table('test_logs')
+        $logRows = $db->table('test_logs')
             ->where('question_id', $id)
-            ->select('id')
+            ->select('id, test_attempt_id')
             ->get()
             ->getResultArray();
-        $logIds = array_column($logIds, 'id');
+        $logIds     = array_column($logRows, 'id');
+        $attemptIds = array_values(array_unique(array_filter(array_map('intval', array_column($logRows, 'test_attempt_id')))));
         if (!empty($logIds)) {
             $db->table('test_log_answers')->whereIn('test_log_id', $logIds)->delete();
             $db->table('test_logs')->where('question_id', $id)->delete();
@@ -81,7 +82,19 @@ class QuestionModel extends Model
         $this->delete($id, true);
 
         $db->transComplete();
-        return $db->transStatus();
+        $ok = $db->transStatus();
+        if ($ok && !empty($attemptIds)) {
+            (new TestAttemptModel())->clearCacheWhereIn('id', $attemptIds);
+            try {
+                $cache = service('cache');
+                foreach ($attemptIds as $attemptId) {
+                    $cache->delete("attempt_questions_{$attemptId}");
+                    $cache->delete("attempt_answers_{$attemptId}");
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+        return $ok;
     }
 
     protected $afterUpdate = ['clearRelatedAttemptCache'];

@@ -26,12 +26,18 @@ class NotificationController extends BaseController
         $since = $this->request->getGet('since') ?? date('Y-m-d H:i:s', strtotime('-30 seconds'));
 
         $db = \Config\Database::connect();
-        $reports = $db->table('activity_logs')
+        $builder = $db->table('activity_logs')
                       ->select('activity_logs.*, users.username as proctor_username, users.firstname as proctor_firstname')
                       ->join('users', 'users.id = activity_logs.user_id', 'left')
                       ->where('activity_logs.action', 'proctor_report')
-                      ->where('activity_logs.created_at >', $since)
-                      ->orderBy('activity_logs.created_at', 'ASC')
+                      ->where('activity_logs.created_at >', $since);
+
+        if ($this->isGuruRole()) {
+            $builder->join('tests', 'tests.id = activity_logs.entity_id AND tests.deleted_at IS NULL')
+                    ->where('tests.user_id', $this->actorUserId());
+        }
+
+        $reports = $builder->orderBy('activity_logs.created_at', 'ASC')
                       ->get()
                       ->getResultArray();
 
@@ -55,12 +61,19 @@ class NotificationController extends BaseController
         $resolvedRequests = [];
 
         try {
-            $pendingRows = $db->table('student_access_requests sar')
+            $pendingQuery = $db->table('student_access_requests sar')
                 ->select('sar.*, u.username as student_username, u.firstname, u.lastname, t.name as test_name')
                 ->join('users u', 'u.id = sar.user_id', 'inner')
                 ->join('tests t', 't.id = sar.test_id', 'left')
                 ->where('sar.status', StudentAccessRequestService::STATUS_PENDING)
-                ->where('sar.created_at >=', date('Y-m-d H:i:s', strtotime('-2 hours')))
+                ->where('sar.created_at >=', date('Y-m-d H:i:s', strtotime('-2 hours')));
+
+            if ($this->isGuruRole()) {
+                $pendingQuery->where('t.deleted_at IS NULL', null, false)
+                    ->where('t.user_id', $this->actorUserId());
+            }
+
+            $pendingRows = $pendingQuery
                 ->orderBy('sar.created_at', 'ASC')
                 ->get()
                 ->getResultArray();
@@ -84,11 +97,18 @@ class NotificationController extends BaseController
                 ];
             }
 
-            $recentResolved = $db->table('student_access_requests')
-                ->select('id, user_id, status, resolved_action, resolved_by_name, resolved_at')
-                ->where('status !=', StudentAccessRequestService::STATUS_PENDING)
-                ->where('resolved_at >=', date('Y-m-d H:i:s', strtotime('-10 minutes')))
-                ->orderBy('resolved_at', 'DESC')
+            $resolvedQuery = $db->table('student_access_requests sar')
+                ->select('sar.id, sar.user_id, sar.status, sar.resolved_action, sar.resolved_by_name, sar.resolved_at')
+                ->where('sar.status !=', StudentAccessRequestService::STATUS_PENDING)
+                ->where('sar.resolved_at >=', date('Y-m-d H:i:s', strtotime('-10 minutes')));
+
+            if ($this->isGuruRole()) {
+                $resolvedQuery->join('tests t', 't.id = sar.test_id AND t.deleted_at IS NULL', 'inner')
+                    ->where('t.user_id', $this->actorUserId());
+            }
+
+            $recentResolved = $resolvedQuery
+                ->orderBy('sar.resolved_at', 'DESC')
                 ->get()
                 ->getResultArray();
 
@@ -143,6 +163,31 @@ class NotificationController extends BaseController
             ]);
         }
 
+        if ($this->isGuruRole()) {
+            $ownedCheck = \Config\Database::connect()->table('student_access_requests sar')
+                ->select('sar.id, t.user_id as owner_id')
+                ->join('tests t', 't.id = sar.test_id AND t.deleted_at IS NULL', 'left')
+                ->where('sar.id', $requestId)
+                ->get()
+                ->getRowArray();
+
+            if (!$ownedCheck) {
+                return $this->response->setStatusCode(404)->setJSON([
+                    'status'    => 'error',
+                    'message'   => 'Permintaan tidak ditemukan.',
+                    'csrf_hash' => $this->safeCsrfHash(),
+                ]);
+            }
+
+            if (!$this->canAccessOwnedResource($ownedCheck['owner_id'] ?? null)) {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'    => 'error',
+                    'message'   => 'Anda tidak berwenang memproses permintaan siswa di luar ujian milik Anda.',
+                    'csrf_hash' => $this->safeCsrfHash(),
+                ]);
+            }
+        }
+
         $actorId   = (int) session('user_id');
         $actorName = trim((string) (session('fullname') ?: session('username') ?: 'Admin/Guru'));
 
@@ -174,7 +219,13 @@ class NotificationController extends BaseController
 
         $suspendCtrl = new SuspendController();
         if ($decision === 'approve_unban') {
-            $suspendCtrl->executeReleaseForUser($studentId, false);
+            if (!$suspendCtrl->executeReleaseForUser($studentId, false)) {
+                return $this->response->setStatusCode(500)->setJSON([
+                    'status'    => 'error',
+                    'message'   => 'Gagal me-release akun & sesi siswa.',
+                    'csrf_hash' => $this->safeCsrfHash(),
+                ]);
+            }
         } elseif ($decision === 'approve_reset_session') {
             $suspendCtrl->executeResetLoginForUser($studentId, false);
         }

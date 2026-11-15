@@ -8,7 +8,21 @@ use Config\Paths;
  * CHECK INSTALLER
  *---------------------------------------------------------------
  */
+$cbtEnvDir = getenv('CBT_ENV_DIR');
+$envCandidates = [];
+if (is_string($cbtEnvDir) && $cbtEnvDir !== '') {
+    $envCandidates[] = rtrim($cbtEnvDir, '/\\') . '/.env';
+}
+$envCandidates[] = '/var/www/cbt-config/.env';
+$envCandidates[] = __DIR__ . '/../.env';
+
 $envPath = __DIR__ . '/../.env';
+foreach ($envCandidates as $candidateEnvPath) {
+    if (is_file($candidateEnvPath)) {
+        $envPath = $candidateEnvPath;
+        break;
+    }
+}
 $needsInstall = true;
 if (file_exists($envPath)) {
     $envContent = file_get_contents($envPath);

@@ -59,11 +59,17 @@ if (!function_exists('kioskSettingChecked')) {
                             <label class="form-label fw-bold text-dark" for="kioskExitPassword">
                                 Password Keluar EXAMBRO <span class="text-danger">*</span>
                             </label>
+                            <?php $currentExitPassword = kioskSettingVal($kioskSettings, 'kiosk_exit_password', ''); ?>
                             <input type="text" class="form-control form-control-lg" id="kioskExitPassword" 
                                    name="settings[kiosk_exit_password]" 
-                                   value="<?= esc(kioskSettingVal($kioskSettings, 'kiosk_exit_password', '123456')) ?>" 
-                                   maxlength="32" required placeholder="Contoh: 123456">
-                            <div class="form-text mt-2">Password rahasia bagi pengawas/proctor untuk melepaskan Integrasi EXAMBRO pada HP siswa.</div>
+                                   value="<?= esc($currentExitPassword) ?>" 
+                                   maxlength="32" required placeholder="Buat sandi keluar unik (min. 12 karakter, non-default)">
+                            <?php if (trim((string) $currentExitPassword) === ''): ?>
+                                <div class="text-danger small fw-semibold mt-2">
+                                    <i class="bi bi-exclamation-triangle me-1"></i>Belum dikonfigurasi — verifikasi keluar online &amp; kode offline dinonaktifkan hingga sandi unik disimpan.
+                                </div>
+                            <?php endif; ?>
+                            <div class="form-text mt-2">Password rahasia bagi pengawas/proctor untuk melepaskan Integrasi EXAMBRO pada HP siswa (wajib unik, tidak boleh 123456).</div>
                         </div>
 
                         <div class="col-md-6">

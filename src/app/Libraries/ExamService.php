@@ -33,17 +33,308 @@ class ExamService
     }
 
     /**
+     * Unified authorization gate for accessing, starting, or interacting with an exam.
+     *
+     * Validates: test existence/is_enabled, schedule begin_time/end_time (honouring
+     * active attempt duration + submission grace when resuming/saving/finishing),
+     * group membership (test_groups + user_groups unless admin or owning guru),
+     * and ip_range (exact IP, CIDR, dash range, wildcard, or '*').
+     *
+     * @return array{ok: bool, reason?: string, message?: string, http_status?: int}
+     */
+    public function authorizeTestAccess(
+        ?object $test,
+        int $userId,
+        string $clientIp,
+        ?object $existingAttempt = null,
+        bool $isActiveInteraction = false,
+        bool $isFinish = false
+    ): array {
+        if (!$test || !empty($test->deleted_at)) {
+            return [
+                'ok'          => false,
+                'reason'      => 'not_found',
+                'message'     => 'Ujian tidak tersedia.',
+                'http_status' => 404,
+            ];
+        }
+
+        if (!(int) ($test->is_enabled ?? 0)) {
+            return [
+                'ok'          => false,
+                'reason'      => 'disabled',
+                'message'     => 'Ujian tidak tersedia atau sedang dinonaktifkan.',
+                'http_status' => 403,
+            ];
+        }
+
+        if ($userId <= 0) {
+            return [
+                'ok'          => false,
+                'reason'      => 'unauthorized',
+                'message'     => 'Silakan login terlebih dahulu.',
+                'http_status' => 401,
+            ];
+        }
+
+        $db      = Database::connect();
+        $userRow = $db->table('users')
+            ->select('id, role, is_active')
+            ->where('id', $userId)
+            ->where('deleted_at', null)
+            ->get()
+            ->getRow();
+
+        if (!$userRow || !(int) $userRow->is_active) {
+            return [
+                'ok'          => false,
+                'reason'      => 'inactive_user',
+                'message'     => 'Akun Anda tidak aktif. Silakan hubungi pengawas.',
+                'http_status' => 403,
+            ];
+        }
+
+        $isPrivilegedPreview = $userRow->role === 'admin'
+            || ($userRow->role === 'guru' && (int) ($test->user_id ?? 0) === $userId);
+
+        if (!$isPrivilegedPreview) {
+            $hasGroupAccess = (bool) $db->table('test_groups tg')
+                ->select('tg.group_id')
+                ->join('user_groups ug', 'ug.group_id = tg.group_id')
+                ->where('tg.test_id', (int) $test->id)
+                ->where('ug.user_id', $userId)
+                ->limit(1)
+                ->get()
+                ->getRow();
+
+            if (!$hasGroupAccess) {
+                return [
+                    'ok'          => false,
+                    'reason'      => 'group_denied',
+                    'message'     => 'Anda tidak terdaftar pada kelompok peserta ujian ini.',
+                    'http_status' => 403,
+                ];
+            }
+        }
+
+        if (!self::matchesIpRange($clientIp, $test->ip_range ?? '*')) {
+            return [
+                'ok'          => false,
+                'reason'      => 'ip_denied',
+                'message'     => 'Akses ujian tidak diizinkan dari alamat IP Anda.',
+                'http_status' => 403,
+            ];
+        }
+
+        $nowTs = time();
+        if (!empty($test->begin_time)) {
+            $beginTs = strtotime((string) $test->begin_time);
+            if ($beginTs !== false && $nowTs < $beginTs) {
+                return [
+                    'ok'          => false,
+                    'reason'      => 'not_yet',
+                    'message'     => 'Ujian belum dimulai.',
+                    'http_status' => 403,
+                ];
+            }
+        }
+
+        if (!$existingAttempt || !$isActiveInteraction) {
+            if (!empty($test->end_time)) {
+                $endTs = strtotime((string) $test->end_time);
+                if ($endTs !== false && $nowTs > $endTs) {
+                    return [
+                        'ok'          => false,
+                        'reason'      => 'closed',
+                        'message'     => 'Waktu ujian telah berakhir.',
+                        'http_status' => 403,
+                    ];
+                }
+            }
+            return ['ok' => true];
+        }
+
+        $graceSeconds = $isFinish ? 300 : 60;
+        $durationMins = (int) ($test->duration_minutes ?? 0);
+        if ($durationMins > 0 && !empty($existingAttempt->started_at)) {
+            $startedTs = strtotime((string) $existingAttempt->started_at);
+            if ($startedTs !== false && $nowTs > ($startedTs + ($durationMins * 60) + $graceSeconds)) {
+                return [
+                    'ok'          => false,
+                    'reason'      => 'closed',
+                    'message'     => 'Waktu ujian Anda telah habis.',
+                    'http_status' => 403,
+                ];
+            }
+            return ['ok' => true];
+        }
+
+        if (!empty($test->end_time)) {
+            $endTs = strtotime((string) $test->end_time);
+            if ($endTs !== false && $nowTs > ($endTs + $graceSeconds)) {
+                return [
+                    'ok'          => false,
+                    'reason'      => 'closed',
+                    'message'     => 'Waktu ujian telah berakhir.',
+                    'http_status' => 403,
+                ];
+            }
+        }
+
+        return ['ok' => true];
+    }
+
+    /**
+     * Evaluate whether a client IP satisfies a test's ip_range rule.
+     * Supports '*', comma/whitespace/semicolon lists, exact IPv4/IPv6, CIDR, IPv4 wildcards, and '-' ranges.
+     */
+    public static function matchesIpRange(string $clientIp, ?string $ipRange): bool
+    {
+        $rawRange = trim((string) $ipRange);
+        if ($rawRange === '' || $rawRange === '*') {
+            return true;
+        }
+
+        $clientIp = trim($clientIp);
+        if ($clientIp === '' || filter_var($clientIp, FILTER_VALIDATE_IP) === false) {
+            return false;
+        }
+
+        $rules = preg_split('/[\s,;]+/', $rawRange, -1, PREG_SPLIT_NO_EMPTY);
+        if (!$rules) {
+            return true;
+        }
+
+        $clientBin = @inet_pton($clientIp);
+        if ($clientBin === false) {
+            return false;
+        }
+
+        foreach ($rules as $rule) {
+            if ($rule === '*') {
+                return true;
+            }
+
+            // 1. CIDR (IPv4 or IPv6)
+            if (str_contains($rule, '/')) {
+                [$net, $maskStr] = explode('/', $rule, 2);
+                if (!ctype_digit($maskStr)) {
+                    continue;
+                }
+                $netBin = @inet_pton(trim($net));
+                if ($netBin === false || strlen($netBin) !== strlen($clientBin)) {
+                    continue;
+                }
+                $maxBits = strlen($clientBin) * 8;
+                $mask    = (int) $maskStr;
+                if ($mask < 0 || $mask > $maxBits) {
+                    continue;
+                }
+                if (self::binMatchesCidr($clientBin, $netBin, $mask)) {
+                    return true;
+                }
+                continue;
+            }
+
+            // 2. IPv4 wildcard (e.g. 192.168.1.*, 10.20.*)
+            if (str_contains($rule, '*') && filter_var($clientIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                if (self::ipv4MatchesWildcard($clientIp, $rule)) {
+                    return true;
+                }
+                continue;
+            }
+
+            // 3. Dash range (e.g. 192.168.1.10-192.168.1.50)
+            if (str_contains($rule, '-')) {
+                [$startIp, $endIp] = explode('-', $rule, 2);
+                $startBin = @inet_pton(trim($startIp));
+                $endBin   = @inet_pton(trim($endIp));
+                if (
+                    $startBin !== false
+                    && $endBin !== false
+                    && strlen($startBin) === strlen($clientBin)
+                    && strlen($endBin) === strlen($clientBin)
+                    && strcmp($clientBin, $startBin) >= 0
+                    && strcmp($clientBin, $endBin) <= 0
+                ) {
+                    return true;
+                }
+                continue;
+            }
+
+            // 4. Exact IP match (normalized via inet_pton for IPv6 canonical equivalence)
+            $ruleBin = @inet_pton($rule);
+            if ($ruleBin !== false && $ruleBin === $clientBin) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function binMatchesCidr(string $ipBin, string $netBin, int $maskBits): bool
+    {
+        $fullBytes     = intdiv($maskBits, 8);
+        $remainingBits = $maskBits % 8;
+
+        if ($fullBytes > 0 && substr($ipBin, 0, $fullBytes) !== substr($netBin, 0, $fullBytes)) {
+            return false;
+        }
+        if ($remainingBits > 0) {
+            $maskByte = (0xFF << (8 - $remainingBits)) & 0xFF;
+            if ((ord($ipBin[$fullBytes]) & $maskByte) !== (ord($netBin[$fullBytes]) & $maskByte)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function ipv4MatchesWildcard(string $ip, string $pattern): bool
+    {
+        $ipParts      = explode('.', $ip);
+        $patternParts = explode('.', $pattern);
+
+        if (count($ipParts) !== 4 || count($patternParts) > 4 || count($patternParts) === 0) {
+            return false;
+        }
+
+        if (end($patternParts) === '*' && count($patternParts) < 4) {
+            while (count($patternParts) < 4) {
+                $patternParts[] = '*';
+            }
+        }
+
+        if (count($patternParts) !== 4) {
+            return false;
+        }
+
+        foreach ($patternParts as $idx => $part) {
+            if ($part === '*') {
+                continue;
+            }
+            $regex = '/^' . str_replace('\*', '[0-9]*', preg_quote($part, '/')) . '$/';
+            if (preg_match($regex, $ipParts[$idx]) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Generate Exam Attempt for a user.
      * Pessimistic locks prevent race conditions, and questions are shuffled in PHP.
      */
-    public function generateAttempt(int $testId, int $userId, string $ipAddress): ?object
+    public function generateAttempt(int $testId, int $userId, string $ipAddress, int $retryDepth = 0): ?object
     {
         $db = Database::connect();
         $db->transStart();
 
-        // 1. Fetch test details
+        // 1. Fetch test details & enforce unified exam authorization gate (enable, time window, group, ip_range)
         $test = $this->testModel->find($testId);
-        if (!$test) {
+        $auth = $this->authorizeTestAccess($test, $userId, $ipAddress, null, false, false);
+        if (!$auth['ok']) {
             $db->transRollback();
             return null;
         }
@@ -112,8 +403,60 @@ class ExamService
                 'status'         => 1, // active
                 'started_at'     => date('Y-m-d H:i:s'),
             ];
-            $this->attemptModel->insert($attemptData);
-            $attemptId = $this->attemptModel->getInsertID();
+
+            $inserted = false;
+            $insertErr = null;
+            try {
+                $inserted = (bool) $this->attemptModel->insert($attemptData);
+            } catch (\Throwable $e) {
+                $insertErr = $e;
+            }
+
+            if (!$inserted) {
+                $dbErr     = $db->error();
+                $errCode   = (int) ($insertErr ? $insertErr->getCode() : ($dbErr['code'] ?? 0));
+                $errMsg    = $insertErr ? $insertErr->getMessage() : (string) ($dbErr['message'] ?? '');
+                $isDupRace = in_array($errCode, [1062, 1213, 1205], true)
+                    || str_contains($errMsg, '1062')
+                    || str_contains($errMsg, '1213')
+                    || str_contains($errMsg, '1205')
+                    || str_contains($errMsg, 'Deadlock')
+                    || str_contains($errMsg, 'Lock wait timeout')
+                    || str_contains($errMsg, 'user_test_attempt_unique');
+
+                if ($isDupRace) {
+                    $db->transRollback();
+                    $db->resetTransStatus();
+
+                    $concurrentActive = $this->attemptModel
+                        ->where('user_id', $userId)
+                        ->where('test_id', $testId)
+                        ->whereIn('status', AttemptStatus::activeQueryValues())
+                        ->orderBy('id', 'DESC')
+                        ->first();
+                    if ($concurrentActive) {
+                        return $concurrentActive;
+                    }
+
+                    if ($retryDepth < 2) {
+                        usleep(10000);
+                        return $this->generateAttempt($testId, $userId, $ipAddress, $retryDepth + 1);
+                    }
+                    return null;
+                }
+
+                if ($insertErr !== null) {
+                    $db->transRollback();
+                    $db->resetTransStatus();
+                    throw $insertErr;
+                }
+            }
+
+            $attemptId = (int) $this->attemptModel->getInsertID();
+            if ($attemptId <= 0) {
+                $db->transRollback();
+                return null;
+            }
         }
 
         // 2. Generate Questions from Subject Sets
@@ -513,10 +856,12 @@ LUA;
                 throw new \RuntimeException('Cannot begin auto-submit transaction');
             }
             $fresh = $db->query('SELECT * FROM test_attempts WHERE id = ? AND user_id = ? FOR UPDATE', [$attemptId, $userId])->getRow();
-            if (!$fresh || !in_array((int) $fresh->status, [0, 1, 2, 3], true)) {
-                throw new \RuntimeException('Invalid auto-submit attempt');
+            $freshStatus = $fresh ? AttemptStatus::fromRaw($fresh->status) : null;
+            if (!$freshStatus || (!$freshStatus->canAutoSubmitOnCheat() && $freshStatus !== AttemptStatus::COMPLETED)) {
+                $db->transRollback();
+                return ['status' => 'error', 'action' => 'kick', 'message' => 'Sesi ujian tidak dapat dikumpulkan.'];
             }
-            if ((int) $fresh->status !== 3) {
+            if ($freshStatus !== AttemptStatus::COMPLETED) {
                 if (!(new \App\Libraries\ScoringEngine())->calculateAndSaveScore($attemptId)
                     || !$db->table('test_attempts')->where('id', $attemptId)->update([
                         'cheat_strikes' => min(255, max(0, (int) $fresh->cheat_strikes) + 1),
@@ -554,7 +899,7 @@ LUA;
         try {
             $redis = \App\Libraries\RedisClient::getInstance();
             if ($redis) {
-                \App\Libraries\WebSocketToken::revokeAttemptToken((int) $attemptId, $redis, false);
+                \App\Libraries\WebSocketToken::revokeAllForUser((int) $userId, $redis, false);
                 $redis->setex("user_login_token:{$userId}", 7200, 'BANNED');
                 $redis->setex("ban_signal:{$userId}", 120, '1');
 

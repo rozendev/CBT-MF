@@ -424,6 +424,31 @@ def verify_packaged_apk(metadata, members, name, icon=None):
                 raise BuildError('Icon terkemas tidak cocok dengan berkas icon pilihan user.')
 
 
+def resolve_kiosk_app_secret(explicit_secret=None):
+    if explicit_secret:
+        return explicit_secret
+    env_secret = os.environ.get('KIOSK_APP_SECRET', '')
+    if env_secret:
+        return env_secret
+    app_env = ROOT / 'src/.env'
+    try:
+        if app_env.is_file() and os.access(app_env, os.R_OK):
+            for raw_line in app_env.read_text(encoding='utf-8', errors='replace').splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith('#'):
+                    continue
+                match = re.match(r'^KIOSK_APP_SECRET\s*=\s*(.*)$', line)
+                if not match:
+                    continue
+                value = match.group(1).strip()
+                if len(value) >= 2 and ((value[0] == "'" and value[-1] == "'") or (value[0] == '"' and value[-1] == '"')):
+                    value = value[1:-1]
+                return value
+    except OSError:
+        return ''
+    return ''
+
+
 def build(source, state, config, args, env, sdk, gradle):
     saved_file = state / 'branding.json'
     saved = json.loads(saved_file.read_text()) if saved_file.is_file() else {}
@@ -442,10 +467,22 @@ def build(source, state, config, args, env, sdk, gradle):
     workspace = state / 'project'
     copy_project(source, workspace, sdk)
     key, secret = signing_key(state / 'signing', env)
+    kiosk_secret = resolve_kiosk_app_secret(getattr(args, 'app_secret', None))
+    gradle_env = dict(env)
+    if kiosk_secret:
+        # Kirim via environment process (bukan -P di argumen CLI) agar secret
+        # tidak tampil di daftar proses `ps`.
+        gradle_env['KIOSK_APP_SECRET'] = kiosk_secret
+        gradle_env['ORG_GRADLE_PROJECT_CBT_KIOSK_APP_SECRET'] = kiosk_secret
+        print('Secret kiosk APK: terpasang (dari environment / src/.env)')
+    else:
+        gradle_env.pop('KIOSK_APP_SECRET', None)
+        gradle_env.pop('ORG_GRADLE_PROJECT_CBT_KIOSK_APP_SECRET', None)
+        print('Secret kiosk APK: tidak disetel (opsional, mode kompatibel APK lama)')
     unsigned = workspace / 'app/build/outputs/apk/release/app-release-unsigned.apk'
     unsigned.unlink(missing_ok=True)
     run([gradle, '--no-daemon', '--console=plain', '--max-workers=2', '-p', workspace,
-         '-PCBT_CLI_UNSIGNED=true', '-PCBT_BRANDING_RES_DIR=' + str(resources), ':app:assembleRelease'], env=env)
+         '-PCBT_CLI_UNSIGNED=true', '-PCBT_BRANDING_RES_DIR=' + str(resources), ':app:assembleRelease'], env=gradle_env)
     if not unsigned.is_file() or unsigned.stat().st_size == 0:
         raise BuildError('Gradle tidak menghasilkan APK rilis baru.')
     tools = sdk / 'build-tools' / config['build_tools']
@@ -476,6 +513,7 @@ def main():
     parser.add_argument('--name', help='Nama aplikasi')
     parser.add_argument('--icon', help='Icon PNG/JPEG/WebP, atau default')
     parser.add_argument('--output', help='Berkas APK final')
+    parser.add_argument('--app-secret', help='Shared secret KIOSK_APP_SECRET untuk BuildConfig APK (opsional)')
     args = parser.parse_args()
     if sys.version_info < (3, 9):
         raise BuildError('Python 3.9 atau lebih baru diperlukan.')

@@ -62,7 +62,7 @@ final class ProctorAction
             ->select('id')
             ->where('test_id', $testId)
             ->where('user_id', $userId)
-            ->whereIn('status', [0, 1])
+            ->whereIn('status', AttemptStatus::workableRawValues())
             ->orderBy('id', 'DESC')
             ->get()->getRow();
 
@@ -78,7 +78,18 @@ final class ProctorAction
         $attemptId = (int) $attempt->id;
 
         // 1) Penegakan inti — tidak bergantung Redis.
-        $db->table('test_attempts')->where('id', $attemptId)->update(['status' => 2]);
+        $updated = $db->table('test_attempts')
+            ->where('id', $attemptId)
+            ->whereIn('status', AttemptStatus::workableRawValues())
+            ->update(['status' => AttemptStatus::PAUSED->value]);
+        if (!$updated) {
+            return [
+                'ok'         => false,
+                'message'    => 'Gagal mengunci sesi ujian di database.',
+                'realtime'   => false,
+                'attempt_id' => $attemptId,
+            ];
+        }
         (new TestAttemptModel())->clearCacheForAttempt($attemptId, $testId, $userId);
 
         // 2) Audit — best effort, kegagalannya tidak boleh membatalkan tindakan.
@@ -141,7 +152,7 @@ final class ProctorAction
         $attemptRows = $db->table('test_attempts')
             ->select('id, test_id, user_id')
             ->where('user_id', $userId)
-            ->whereIn('status', [0, 1, 2])
+            ->whereIn('status', AttemptStatus::activeQueryValues())
             ->get()
             ->getResultArray();
         $attemptIds = array_map(static fn (array $r): int => (int) ($r['id'] ?? 0), $attemptRows);
@@ -158,10 +169,19 @@ final class ProctorAction
 
         $db->table('test_attempts')
             ->where('user_id', $userId)
-            ->whereIn('status', [1, 2])
-            ->update(['status' => 2]);
+            ->whereIn('status', AttemptStatus::activeQueryValues())
+            ->update(['status' => AttemptStatus::PAUSED->value]);
 
         $db->transComplete();
+
+        if ($db->transStatus() === false) {
+            log_message('error', "ProctorAction lockAccount transaksi DB gagal untuk user #{$userId}");
+            return [
+                'ok'       => false,
+                'message'  => 'Gagal menyimpan penguncian akun ke database.',
+                'realtime' => false,
+            ];
+        }
 
         UserAuthState::invalidateCache($userId);
         $attemptModel = new TestAttemptModel();

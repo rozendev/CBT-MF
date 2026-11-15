@@ -2,6 +2,7 @@
 
 namespace Tests\Realtime;
 
+use App\Libraries\SessionInvalidation;
 use App\Libraries\WebSocketToken;
 use PHPUnit\Framework\TestCase;
 
@@ -12,6 +13,9 @@ final class InMemoryRedisStub
 
     /** @var array<string, int> */
     public array $ttls = [];
+
+    /** @var array<string, list<string>> */
+    public array $sets = [];
 
     public function get(string $key): string|false
     {
@@ -25,12 +29,43 @@ final class InMemoryRedisStub
         return true;
     }
 
+    public function sAdd(string $key, string ...$members): int
+    {
+        $this->sets[$key] ??= [];
+        $added = 0;
+        foreach ($members as $member) {
+            if (!in_array($member, $this->sets[$key], true)) {
+                $this->sets[$key][] = $member;
+                $added++;
+            }
+        }
+        return $added;
+    }
+
+    /** @return list<string> */
+    public function sMembers(string $key): array
+    {
+        return $this->sets[$key] ?? [];
+    }
+
+    public function expire(string $key, int $ttl): bool
+    {
+        if (array_key_exists($key, $this->kv) || array_key_exists($key, $this->sets)) {
+            $this->ttls[$key] = $ttl;
+            return true;
+        }
+        return false;
+    }
+
     public function del(string ...$keys): int
     {
         $deleted = 0;
         foreach ($keys as $key) {
             if (array_key_exists($key, $this->kv)) {
                 unset($this->kv[$key], $this->ttls[$key]);
+                $deleted++;
+            } elseif (array_key_exists($key, $this->sets)) {
+                unset($this->sets[$key], $this->ttls[$key]);
                 $deleted++;
             }
         }
@@ -102,8 +137,8 @@ class WebSocketTokenTest extends TestCase
 
     public function testIsTokenAllowedByAuthStateEnforcesActiveFlagAndAuthVersion(): void
     {
-        // Cache miss in Redis -> allowed (do not touch synchronous DB in WS loop)
-        $this->assertTrue(WebSocketToken::isTokenAllowedByAuthState(
+        // Cache miss in Redis -> rejected fail-closed
+        $this->assertFalse(WebSocketToken::isTokenAllowedByAuthState(
             ['user_id' => 10, 'auth_version' => 1],
             null
         ));
@@ -143,5 +178,56 @@ class WebSocketTokenTest extends TestCase
         $this->assertIsArray($parsed);
         $this->assertSame(3, $parsed['auth_version']);
         $this->assertSame(1, $parsed['is_active']);
+    }
+
+    public function testStudentTokenBindsOptionalLoginTokenAndRevokeAllForUserCleansActiveAttempts(): void
+    {
+        $redis = new InMemoryRedisStub();
+
+        $t1 = WebSocketToken::issueStudentToken(15, 301, 5, 1, $redis, false, 'login_tok_a');
+        $t2 = WebSocketToken::issueStudentToken(15, 302, 6, 1, $redis, false, 'login_tok_a');
+        $other = WebSocketToken::issueStudentToken(99, 401, 5, 1, $redis, false, 'login_tok_other');
+
+        $decoded = json_decode((string) $redis->get('ws_student_token:' . $t1), true);
+        $this->assertSame('login_tok_a', $decoded['login_token'] ?? null);
+
+        $revoked = WebSocketToken::revokeAllForUser(15, $redis, false);
+        $this->assertSame(2, $revoked);
+        $this->assertFalse($redis->get('ws_student_token:' . $t1));
+        $this->assertFalse($redis->get('ws_student_token:' . $t2));
+        $this->assertFalse($redis->get('attempt_ws_token:301'));
+        $this->assertFalse($redis->get('attempt_ws_token:302'));
+        $this->assertEmpty($redis->sets[WebSocketToken::userAttemptsKey(15)] ?? []);
+
+        // Unrelated student remains intact
+        $this->assertNotFalse($redis->get('ws_student_token:' . $other));
+    }
+
+    public function testStateTtlCoversWsTokenTtlAndIssuanceExtendsExistingAuthStateTtl(): void
+    {
+        $this->assertGreaterThanOrEqual(WebSocketToken::TTL_SECONDS, SessionInvalidation::STATE_TTL_SECONDS);
+
+        $redis = new InMemoryRedisStub();
+        $stuStateKey  = SessionInvalidation::stateKey(21);
+        $procStateKey = SessionInvalidation::stateKey(22);
+
+        $redis->setex($stuStateKey, 60, (string) json_encode([
+            'auth_version' => 1,
+            'cred_version' => 1,
+            'is_active'    => 1,
+            'role'         => 'siswa',
+        ]));
+        $redis->setex($procStateKey, 60, (string) json_encode([
+            'auth_version' => 2,
+            'cred_version' => 1,
+            'is_active'    => 1,
+            'role'         => 'guru',
+        ]));
+
+        WebSocketToken::issueStudentToken(21, 501, 9, 1, $redis, false);
+        WebSocketToken::issueProctorToken(22, 9, 2, $redis, false);
+
+        $this->assertSame(SessionInvalidation::STATE_TTL_SECONDS, $redis->ttls[$stuStateKey]);
+        $this->assertSame(SessionInvalidation::STATE_TTL_SECONDS, $redis->ttls[$procStateKey]);
     }
 }

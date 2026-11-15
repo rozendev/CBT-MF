@@ -131,6 +131,24 @@ final class KioskOfflineCode
     }
 
     /**
+     * Validasi penyimpanan sandi keluar pengawas di panel admin (A7).
+     * Mengembalikan pesan error bila sandi kosong atau memakai default '123456',
+     * atau null jika memenuhi syarat non-default eksplisit.
+     */
+    public static function validateConfiguredPassword(string $password): ?string
+    {
+        $trimmed = trim($password);
+        if ($trimmed === '') {
+            return 'Password keluar EXAMBRO wajib diisi dan tidak boleh kosong.';
+        }
+        if ($trimmed === '123456') {
+            return 'Password keluar EXAMBRO tidak boleh memakai nilai bawaan 123456.';
+        }
+
+        return null;
+    }
+
+    /**
      * Membersihkan daftar event audit dari perangkat. Rute pelapornya tidak
      * terautentikasi, jadi apa pun yang masuk diperlakukan sebagai data asing.
      */
