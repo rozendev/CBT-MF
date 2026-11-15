@@ -476,26 +476,33 @@ function proctorLiveDashboard() {
         },
 
         handleProctorReport(reportData) {
-            <?php if(session('role') === 'admin'): ?>
-            this.playBeep(true);
-            const proctorName = this.escapeHtml(reportData.proctor_name || 'N/A');
-            const suggestedAction = this.escapeHtml(String(reportData.suggested_action || 'N/A').toUpperCase());
-            const studentUsername = this.escapeHtml(reportData.student_username || 'N/A');
-            const reason = this.escapeHtml(reportData.reason || 'N/A');
-            Swal.fire({
-                title: 'Laporan Pengawas!',
-                html: `Pengawas <strong>${proctorName}</strong> menyarankan tindakan <strong>${suggestedAction}</strong> untuk siswa <strong>${studentUsername}</strong>.<br><br>Alasan: <br><span class="text-danger">"${reason}"</span>`,
-                icon: 'warning',
-                showConfirmButton: true,
-                confirmButtonText: '<i class="bi bi-shield-lock"></i> Buka Suspend Menu',
-                showCancelButton: true,
-                cancelButtonText: 'Tutup'
-            }).then((result) => {
-                if(result.isConfirmed) {
-                    window.location.href = '<?= base_url('admin/suspend') ?>?search=' + encodeURIComponent(reportData.student_username || '');
+            if (!reportData) return;
+            if (reportData.report_kind === 'student_access_request') {
+                if (window.CbtAccessRequestNotifier && typeof window.CbtAccessRequestNotifier.enqueueRequest === 'function') {
+                    window.CbtAccessRequestNotifier.enqueueRequest(reportData);
                 }
-            });
-            <?php endif; ?>
+                return;
+            }
+            if (reportData.report_kind === 'student_request_resolved') {
+                if (window.CbtAccessRequestNotifier && typeof window.CbtAccessRequestNotifier.markResolved === 'function') {
+                    window.CbtAccessRequestNotifier.markResolved(reportData);
+                }
+                if (reportData.status === 'approved' || reportData.status === 'superseded') {
+                    const targetStudent = this.students.find(s => Number(s.user_id) === Number(reportData.student_id));
+                    if (targetStudent) {
+                        targetStudent.banned = false;
+                        targetStudent.strikes = 0;
+                        if (Number(targetStudent.status) === 2) {
+                            targetStudent.status = 1;
+                        }
+                    }
+                }
+                return;
+            }
+            if (window.CbtAccessRequestNotifier && typeof window.CbtAccessRequestNotifier.handleProctorSupervisorReport === 'function') {
+                window.CbtAccessRequestNotifier.handleProctorSupervisorReport(reportData);
+                return;
+            }
         },
 
         updateStudentStatus(userId, isOnline) {

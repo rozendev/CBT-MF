@@ -79,9 +79,16 @@
     <div style="font-size:64px;line-height:1;margin-bottom:16px">&#9940;</div>
     <h2 style="font-weight:800;color:var(--kiosk-danger,#b91c1c);margin:0 0 12px">DIKELUARKAN</h2>
     <p id="ejectedMessage" style="font-size:18px;max-width:560px;margin:0 0 20px"></p>
-    <p style="font-size:15px;color:var(--kiosk-muted,#475569);max-width:560px;margin:0">
-        Perangkat ini masih terkunci. Serahkan kepada pengawas untuk membukanya.
+    <p style="font-size:15px;color:var(--kiosk-muted,#475569);max-width:560px;margin:0 0 20px">
+        Perangkat ini masih terkunci. Serahkan kepada pengawas untuk membukanya atau ajukan permohonan buka blokir di bawah.
     </p>
+    <div style="max-width:420px;width:100%">
+        <button type="button" id="btnEjectedReqUnban" onclick="window.submitEjectedUnbanRequest && window.submitEjectedUnbanRequest()"
+                style="padding:12px 20px;border-radius:10px;border:none;background:#b91c1c;color:#fff;font-weight:700;font-size:15px;cursor:pointer;width:100%">
+            🔓 Ajukan Request Unban ke Pengawas
+        </button>
+        <div id="ejectedReqStatus" style="display:none;margin-top:14px;padding:12px 14px;border-radius:10px;font-size:14px;font-weight:600"></div>
+    </div>
 </div>
 
 <script>
@@ -111,6 +118,84 @@
             var msg = document.getElementById('ejectedMessage');
             if (msg) msg.textContent = message || 'Ujian Anda dihentikan oleh pengawas.';
             if (el) el.style.display = 'flex';
+        };
+
+        var ejectedPollTimer = null;
+        window.submitEjectedUnbanRequest = function () {
+            var btn = document.getElementById('btnEjectedReqUnban');
+            var st = document.getElementById('ejectedReqStatus');
+            if (!btn || !st) return;
+            btn.disabled = true;
+            btn.textContent = 'Mengirim permintaan…';
+            var attId = (window.EXAM_CONFIG && window.EXAM_CONFIG.attemptId) ? window.EXAM_CONFIG.attemptId : 0;
+
+            fetch(base + '/auth/access-request', {
+                method: 'POST',
+                credentials: 'include',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'kiosk-bundle'
+                },
+                body: 'request_type=unban&attempt_id=' + encodeURIComponent(attId)
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                st.style.display = 'block';
+                if (res && res.status === 'already_resolved') {
+                    st.style.background = '#dcfce7';
+                    st.style.color = '#15803d';
+                    st.textContent = '✅ ' + res.message;
+                    setTimeout(function () { window.location.reload(); }, 1200);
+                    return;
+                }
+                if (res && res.status === 'success') {
+                    st.style.background = '#eff6ff';
+                    st.style.color = '#1e40af';
+                    st.textContent = '⏳ ' + res.message;
+                    btn.textContent = 'Menunggu Persetujuan Pengawas…';
+                    if (res.request && res.request.id) {
+                        if (ejectedPollTimer) clearInterval(ejectedPollTimer);
+                        ejectedPollTimer = setInterval(function () {
+                            fetch(base + '/auth/access-request-status?request_id=' + encodeURIComponent(res.request.id), {
+                                credentials: 'include',
+                                headers: { 'Accept': 'application/json', 'X-Requested-With': 'kiosk-bundle' }
+                            })
+                            .then(function (r2) { return r2.json(); })
+                            .then(function (d) {
+                                if (!d || d.status !== 'success') return;
+                                if (d.request_status === 'approved' || d.request_status === 'superseded') {
+                                    clearInterval(ejectedPollTimer);
+                                    st.style.background = '#dcfce7';
+                                    st.style.color = '#15803d';
+                                    st.textContent = '✅ ' + (d.message || 'Disetujui! Memuat ulang ruang ujian…');
+                                    setTimeout(function () { window.location.reload(); }, 1200);
+                                } else if (d.request_status === 'rejected') {
+                                    clearInterval(ejectedPollTimer);
+                                    st.style.background = '#fee2e2';
+                                    st.style.color = '#b91c1c';
+                                    st.textContent = '❌ ' + (d.message || 'Permintaan ditolak oleh Pengawas.');
+                                }
+                            })
+                            .catch(function () {});
+                        }, 4000);
+                    }
+                } else {
+                    st.style.background = '#fee2e2';
+                    st.style.color = '#b91c1c';
+                    st.textContent = (res && res.message) || 'Gagal mengirim permintaan.';
+                    btn.disabled = false;
+                    btn.textContent = '🔓 Ajukan Request Unban ke Pengawas';
+                }
+            })
+            .catch(function () {
+                st.style.display = 'block';
+                st.style.background = '#fee2e2';
+                st.style.color = '#b91c1c';
+                st.textContent = 'Gagal terhubung ke server.';
+                btn.disabled = false;
+                btn.textContent = '🔓 Ajukan Request Unban ke Pengawas';
+            });
         };
 
         var ready = function (j) {

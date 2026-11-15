@@ -4,6 +4,7 @@ namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
 use App\Libraries\SessionTakeover;
+use App\Libraries\StudentAccessRequestService;
 use App\Models\TestAttemptModel;
 use App\Models\UserModel;
 
@@ -11,11 +12,18 @@ class SuspendController extends BaseController
 {
     protected UserModel $userModel;
     protected TestAttemptModel $attemptModel;
+    protected StudentAccessRequestService $accessRequestService;
 
     public function __construct()
     {
         $this->userModel = new UserModel();
         $this->attemptModel = new TestAttemptModel();
+        $this->accessRequestService = new StudentAccessRequestService();
+    }
+
+    private function currentActorName(): string
+    {
+        return trim((string) (session('fullname') ?: session('username') ?: 'Admin/Guru'));
     }
 
     public function index()
@@ -104,13 +112,34 @@ class SuspendController extends BaseController
         return redirect()->to('/admin/suspend')->with('success', "User {$user->username} telah di-BAN.");
     }
 
-    private function _doRelease($userId): bool
+    public function executeReleaseForUser(int $userId, bool $supersedeRequests = false): bool
     {
-        return \App\Libraries\AttemptTransition::releaseSuspendedUser(
+        return $this->_doRelease($userId, $supersedeRequests);
+    }
+
+    public function executeResetLoginForUser(int $userId, bool $supersedeRequests = false): void
+    {
+        $this->_doResetLogin($userId, $supersedeRequests);
+    }
+
+    private function _doRelease($userId, bool $supersedeRequests = true): bool
+    {
+        $ok = \App\Libraries\AttemptTransition::releaseSuspendedUser(
             \Config\Database::connect(),
             $this->attemptModel,
             (int) $userId
         );
+
+        if ($ok && $supersedeRequests) {
+            $this->accessRequestService->supersedePendingForUsers(
+                [(int) $userId],
+                (int) session('user_id'),
+                $this->currentActorName(),
+                'manual_release'
+            );
+        }
+
+        return $ok;
     }
 
     public function release($userId)
@@ -127,14 +156,25 @@ class SuspendController extends BaseController
         return redirect()->to('/admin/suspend')->with('success', "User {$user->username} telah di-RELEASE.");
     }
 
-    private function _doResetStrikes($userId): bool
+    private function _doResetStrikes($userId, bool $supersedeRequests = true): bool
     {
-        return \App\Libraries\AttemptTransition::resetStrikesForUser(
+        $ok = \App\Libraries\AttemptTransition::resetStrikesForUser(
             \Config\Database::connect(),
             $this->attemptModel,
             (int) $userId,
             (int) session('user_id')
         );
+
+        if ($ok && $supersedeRequests) {
+            $this->accessRequestService->supersedePendingForUsers(
+                [(int) $userId],
+                (int) session('user_id'),
+                $this->currentActorName(),
+                'manual_reset_strikes'
+            );
+        }
+
+        return $ok;
     }
 
     public function resetStrikes($userId)
@@ -149,7 +189,7 @@ class SuspendController extends BaseController
         return redirect()->to('/admin/suspend')->with('success', "Strike pelanggaran {$user->username} berhasil di-reset.");
     }
 
-    private function _doResetLogin($userId)
+    private function _doResetLogin($userId, bool $supersedeRequests = true)
     {
         try {
             $redis = \App\Libraries\RedisClient::getInstance();
@@ -167,6 +207,15 @@ class SuspendController extends BaseController
             }
         } catch (\Exception $e) {
             log_message('error', 'Redis error on reset login: ' . $e->getMessage());
+        }
+
+        if ($supersedeRequests) {
+            $this->accessRequestService->supersedePendingForUsers(
+                [(int) $userId],
+                (int) session('user_id'),
+                $this->currentActorName(),
+                'manual_reset_login'
+            );
         }
     }
 
@@ -270,6 +319,13 @@ class SuspendController extends BaseController
             $this->attemptModel->clearCacheForAttempt($attempt->id, $attempt->test_id, $attempt->user_id);
         }
 
+        $this->accessRequestService->supersedePendingForUsers(
+            [(int) $userId],
+            (int) session('user_id'),
+            $this->currentActorName(),
+            'manual_reset_attempts'
+        );
+
         return redirect()->to('/admin/suspend')->with('success', "Seluruh sesi ujian {$user->username} telah direset.");
     }
 
@@ -342,6 +398,13 @@ class SuspendController extends BaseController
 
         $this->attemptModel->clearCacheForAttempt($attempt->id, $attempt->test_id, $attempt->user_id);
 
+        $this->accessRequestService->supersedePendingForUsers(
+            [(int) $attempt->user_id],
+            (int) session('user_id'),
+            $this->currentActorName(),
+            'manual_reset_attempt'
+        );
+
         return $this->response->setJSON(['status' => 'success', 'message' => 'Progress ujian berhasil dihapus.']);
     }
 
@@ -356,6 +419,15 @@ class SuspendController extends BaseController
             (int) $attemptId,
             (int) session('user_id')
         );
+
+        if (!empty($result['ok']) && !empty($result['user_id'])) {
+            $this->accessRequestService->supersedePendingForUsers(
+                [(int) $result['user_id']],
+                (int) session('user_id'),
+                $this->currentActorName(),
+                'manual_reset_attempt_strikes'
+            );
+        }
 
         return $this->response->setJSON([
             'status'  => $result['ok'] ? 'success' : 'error',

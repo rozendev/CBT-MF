@@ -1,0 +1,402 @@
+<?php
+/**
+ * Notifier & Handler Permintaan Unban / Reset Sesi Siswa.
+ * Default repo: hanya role 'admin'. Pada instance sekolah ini: 'admin' dan 'guru'.
+ */
+$notifierRoles = $notifierRoles ?? ['admin'];
+if (!in_array((string) session('role'), $notifierRoles, true)) {
+    return;
+}
+?>
+<script>
+(function () {
+    if (window.CbtAccessRequestNotifier) return;
+
+    const RESOLVE_URL = '<?= base_url('admin/notifications/resolve-request') ?>';
+    const POLL_URL    = '<?= base_url('admin/notifications/proctor-reports') ?>';
+    const SUSPEND_URL = '<?= base_url('admin/suspend') ?>';
+
+    let csrfTokenName  = '<?= csrf_token() ?>';
+    let csrfTokenValue = '<?= csrf_hash() ?>';
+
+    let lastCheckTime = sessionStorage.getItem('lastCheckTime') || '';
+    let seenReportIds;
+    let seenAccessRequestIds;
+    let resolvedRequestMap = {};
+
+    try {
+        seenReportIds = new Set(JSON.parse(sessionStorage.getItem('seenReportIds') || '[]'));
+    } catch (e) {
+        seenReportIds = new Set();
+    }
+
+    try {
+        seenAccessRequestIds = new Set(JSON.parse(sessionStorage.getItem('seenAccessRequestIds') || '[]'));
+    } catch (e) {
+        seenAccessRequestIds = new Set();
+    }
+
+    try {
+        resolvedRequestMap = JSON.parse(sessionStorage.getItem('resolvedAccessRequests') || '{}') || {};
+    } catch (e) {
+        resolvedRequestMap = {};
+    }
+
+    let requestQueue = [];
+    let activePopupRequestId = null;
+
+    function persistSeen() {
+        try {
+            sessionStorage.setItem('seenReportIds', JSON.stringify(Array.from(seenReportIds).slice(-200)));
+            sessionStorage.setItem('seenAccessRequestIds', JSON.stringify(Array.from(seenAccessRequestIds).slice(-200)));
+            sessionStorage.setItem('resolvedAccessRequests', JSON.stringify(resolvedRequestMap));
+        } catch (e) {}
+    }
+
+    function escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    function playAlertSound() {
+        try {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            [0, 0.16].forEach(delay => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.frequency.value = 880;
+                gain.gain.value = 0.28;
+                osc.start(ctx.currentTime + delay);
+                osc.stop(ctx.currentTime + delay + 0.11);
+            });
+        } catch (e) {}
+    }
+
+    function renderInvalidatedPopup(reqId, byName, customMessage) {
+        if (typeof Swal === 'undefined') return;
+        const actor = escapeHtml(byName || 'Admin/Guru lain');
+        const msg = customMessage
+            ? escapeHtml(customMessage)
+            : `Permintaan ini sudah tidak valid karena telah ditangani oleh <strong>${actor}</strong>.`;
+
+        activePopupRequestId = null;
+        Swal.fire({
+            title: '❌ Permintaan Tidak Valid',
+            html: `<div style="padding:12px 14px;border-radius:12px;background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;font-size:14px;line-height:1.5;">` +
+                  `<strong>SUDAH DITANGANI</strong><br>${msg}` +
+                  `</div>`,
+            icon: 'info',
+            confirmButtonText: 'Tutup',
+            customClass: { popup: 'rounded-4' }
+        }).then(() => {
+            showNextInQueue();
+        });
+    }
+
+    function markResolved(resolvedObj) {
+        if (!resolvedObj) return;
+        const reqId = Number(resolvedObj.request_id || resolvedObj.id || 0);
+        if (!reqId) return;
+
+        resolvedRequestMap[reqId] = {
+            status: resolvedObj.status || 'resolved',
+            resolved_action: resolvedObj.resolved_action || '',
+            resolved_by_name: resolvedObj.resolved_by_name || 'Admin/Guru lain',
+            resolved_at: resolvedObj.resolved_at || ''
+        };
+        seenAccessRequestIds.add(reqId);
+        persistSeen();
+
+        requestQueue = requestQueue.filter(item => Number(item.request_id) !== reqId);
+
+        if (activePopupRequestId === reqId) {
+            renderInvalidatedPopup(
+                reqId,
+                resolvedObj.resolved_by_name || 'Admin/Guru lain',
+                `Permintaan ini tidak lagi valid karena baru saja ditangani oleh ${resolvedObj.resolved_by_name || 'Admin/Guru lain'}.`
+            );
+        }
+    }
+
+    function submitResolution(req, decision) {
+        const reqId = Number(req.request_id);
+        if (resolvedRequestMap[reqId]) {
+            const info = resolvedRequestMap[reqId];
+            renderInvalidatedPopup(reqId, info.resolved_by_name);
+            return;
+        }
+
+        const metaToken = document.querySelector('meta[name="csrf-token"]');
+        if (metaToken && metaToken.getAttribute('content')) {
+            csrfTokenValue = metaToken.getAttribute('content');
+        }
+
+        const body = new URLSearchParams();
+        body.append('request_id', String(reqId));
+        body.append('decision', decision);
+        body.append(csrfTokenName, csrfTokenValue);
+
+        fetch(RESOLVE_URL, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'X-Requested-With': 'XMLHttpRequest',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': csrfTokenValue
+            },
+            body: body.toString()
+        })
+        .then(r => r.json().then(j => ({ statusHttp: r.status, body: j })))
+        .then(({ statusHttp, body: res }) => {
+            if (res && res.csrf_hash) {
+                csrfTokenValue = res.csrf_hash;
+                if (metaToken) metaToken.setAttribute('content', res.csrf_hash);
+            }
+
+            if (statusHttp === 409 || (res && res.status === 'invalidated')) {
+                markResolved({
+                    request_id: reqId,
+                    status: res.resolved_status || 'resolved',
+                    resolved_action: res.resolved_action || '',
+                    resolved_by_name: res.resolved_by_name || 'Admin/Guru lain',
+                    resolved_at: res.resolved_at || ''
+                });
+                renderInvalidatedPopup(reqId, res.resolved_by_name, res.message);
+                return;
+            }
+
+            if (res && res.status === 'success') {
+                markResolved({
+                    request_id: reqId,
+                    status: decision === 'reject' ? 'rejected' : 'approved',
+                    resolved_action: decision,
+                    resolved_by_name: res.resolved_by_name || 'Anda'
+                });
+                activePopupRequestId = null;
+
+                if (typeof window.onStudentAccessRequestResolved === 'function') {
+                    try { window.onStudentAccessRequestResolved(req, decision, res); } catch (e) {}
+                }
+
+                Swal.fire({
+                    title: decision === 'reject' ? 'Permintaan Ditolak' : 'Berhasil Diproses',
+                    text: res.message || 'Permintaan siswa telah diproses.',
+                    icon: decision === 'reject' ? 'info' : 'success',
+                    timer: 3000,
+                    showConfirmButton: false,
+                    toast: true,
+                    position: 'top-end'
+                });
+
+                showNextInQueue();
+            } else {
+                activePopupRequestId = null;
+                Swal.fire({
+                    title: 'Gagal Memproses',
+                    text: (res && res.message) || 'Terjadi kesalahan saat memproses permintaan.',
+                    icon: 'error'
+                }).then(() => showNextInQueue());
+            }
+        })
+        .catch(() => {
+            activePopupRequestId = null;
+            Swal.fire({
+                title: 'Koneksi Gagal',
+                text: 'Tidak dapat menghubungi server.',
+                icon: 'error'
+            }).then(() => showNextInQueue());
+        });
+    }
+
+    function openRequestPopup(req) {
+        if (typeof Swal === 'undefined') return;
+        const reqId = Number(req.request_id);
+        if (resolvedRequestMap[reqId]) {
+            showNextInQueue();
+            return;
+        }
+
+        activePopupRequestId = reqId;
+        playAlertSound();
+
+        const isResetSession = req.request_type === 'reset_session';
+        const badgeHtml = isResetSession
+            ? `<span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#DBEAFE;color:#1D4ED8;font-weight:700;font-size:12px;">🔄 PERMINTAAN RESET SESI LOGIN</span>`
+            : `<span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#FEE2E2;color:#B91C1C;font-weight:700;font-size:12px;">🔓 PERMINTAAN UNBAN / BUKA BLOKIR</span>`;
+
+        const studentLabel = `${escapeHtml(req.student_name || req.student_username)} <span class="text-muted">(${escapeHtml(req.student_username)})</span>`;
+        const testLabel    = escapeHtml(req.test_name || '-');
+        const strikeCount  = Number(req.strike_count || 0);
+        const maxStrikes   = Number(req.max_strikes || 2);
+        const violation    = escapeHtml(req.last_violation || '-');
+
+        const htmlContent = `
+            <div style="text-align:left;font-size:14px;line-height:1.55;">
+                <div style="margin-bottom:10px;text-align:center;">${badgeHtml}</div>
+                <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:12px 14px;margin-bottom:12px;">
+                    <div style="margin-bottom:6px;"><strong>Siswa:</strong> ${studentLabel}</div>
+                    <div style="margin-bottom:6px;"><strong>Ujian:</strong> ${testLabel}</div>
+                    <div style="margin-bottom:6px;">
+                        <strong>Jumlah Strike:</strong>
+                        <span style="display:inline-block;padding:2px 8px;border-radius:6px;background:${strikeCount > 0 ? '#FEF2F2' : '#F1F5F9'};color:${strikeCount > 0 ? '#DC2626' : '#475569'};font-weight:700;">
+                            ${strikeCount} / ${maxStrikes} Strike
+                        </span>
+                    </div>
+                    <div>
+                        <strong>Pelanggaran Terakhir:</strong><br>
+                        <span style="color:#B91C1C;font-weight:600;">${violation}</span>
+                    </div>
+                </div>
+                <div style="font-size:12.5px;color:#64748B;text-align:center;">
+                    Tindakan yang Anda pilih akan langsung membebaskan/menolak siswa dan menandai permintaan ini selesai bagi pengawas/admin lainnya.
+                </div>
+            </div>
+        `;
+
+        const approveDecision = isResetSession ? 'approve_reset_session' : 'approve_unban';
+        const approveLabel    = isResetSession
+            ? '<i class="bi bi-arrow-Repeat"></i> Setujui Reset Sesi'
+            : '<i class="bi bi-unlock-fill"></i> Setujui (Release & Reset Strike)';
+
+        Swal.fire({
+            title: isResetSession ? 'Permintaan Reset Sesi Siswa' : 'Permintaan Unban Siswa',
+            html: htmlContent,
+            icon: 'warning',
+            showConfirmButton: true,
+            confirmButtonText: approveLabel,
+            confirmButtonColor: '#16A34A',
+            showDenyButton: true,
+            denyButtonText: '<i class="bi bi-x-circle"></i> Tolak',
+            denyButtonColor: '#DC2626',
+            showCancelButton: true,
+            cancelButtonText: 'Tutup',
+            customClass: { popup: 'rounded-4' }
+        }).then((result) => {
+            if (activePopupRequestId !== reqId) {
+                return;
+            }
+            if (result.isConfirmed) {
+                submitResolution(req, approveDecision);
+            } else if (result.isDenied) {
+                submitResolution(req, 'reject');
+            } else {
+                activePopupRequestId = null;
+                showNextInQueue();
+            }
+        });
+    }
+
+    function showNextInQueue() {
+        if (activePopupRequestId !== null) return;
+        while (requestQueue.length > 0) {
+            const next = requestQueue.shift();
+            const rId = Number(next.request_id);
+            if (!resolvedRequestMap[rId]) {
+                openRequestPopup(next);
+                return;
+            }
+        }
+    }
+
+    function enqueueRequest(req) {
+        if (!req) return;
+        const reqId = Number(req.request_id || 0);
+        if (!reqId) return;
+
+        if (resolvedRequestMap[reqId] || seenAccessRequestIds.has(reqId)) {
+            return;
+        }
+
+        seenAccessRequestIds.add(reqId);
+        persistSeen();
+
+        requestQueue.push(req);
+        if (activePopupRequestId === null) {
+            showNextInQueue();
+        }
+    }
+
+    function handleProctorSupervisorReport(report) {
+        if (!report || !report.id) return;
+        if (seenReportIds.has(report.id)) return;
+        seenReportIds.add(report.id);
+        persistSeen();
+
+        playAlertSound();
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                title: '<i class="bi bi-flag-fill" style="color: var(--warn, #f59e0b);"></i> Laporan Pengawas!',
+                html: `Pengawas <strong>${escapeHtml(report.proctor_name)}</strong> menyarankan tindakan <strong>${escapeHtml(String(report.suggested_action || 'ban').toUpperCase())}</strong>.<br><br>Alasan:<br><span class="text-danger fw-bold">"${escapeHtml(report.reason)}"</span>`,
+                icon: 'warning',
+                showConfirmButton: true,
+                confirmButtonText: '<i class="bi bi-shield-lock"></i> Buka Suspend Menu',
+                showCancelButton: true,
+                cancelButtonText: 'Tutup',
+                customClass: { popup: 'rounded-4' }
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    window.location.href = SUSPEND_URL + '?search=' + encodeURIComponent(report.student_username || '');
+                }
+            });
+        }
+    }
+
+    function pollNotifications(signal) {
+        const url = POLL_URL + (lastCheckTime ? '?since=' + encodeURIComponent(lastCheckTime) : '');
+        const reqFn = (window.CbtPolling && typeof window.CbtPolling.request === 'function')
+            ? (u, opts) => window.CbtPolling.request(u, opts)
+            : (u, opts) => fetch(u, opts);
+
+        return reqFn(url, { signal, credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
+            .then(r => r.json())
+            .then(res => {
+                if (!res || res.status !== 'success') return;
+                if (res.server_time) {
+                    lastCheckTime = res.server_time;
+                    sessionStorage.setItem('lastCheckTime', lastCheckTime);
+                }
+
+                if (Array.isArray(res.resolved_requests)) {
+                    res.resolved_requests.forEach(rObj => markResolved(rObj));
+                }
+
+                if (Array.isArray(res.access_requests)) {
+                    res.access_requests.forEach(req => enqueueRequest(req));
+                }
+
+                if (Array.isArray(res.reports)) {
+                    res.reports.forEach(rep => handleProctorSupervisorReport(rep));
+                }
+            })
+            .catch(() => {});
+    }
+
+    window.CbtAccessRequestNotifier = {
+        enqueueRequest,
+        markResolved,
+        handleProctorSupervisorReport,
+        pollNotifications
+    };
+
+    const dashboardPath = /(?:^|\/)(?:admin|proctor)(?:\/dashboard)?\/?$/.test(window.location.pathname);
+    if (window.CbtPolling && typeof window.CbtPolling.create === 'function') {
+        window.CbtPolling.create({
+            key: 'reports',
+            task: 'reports',
+            interval: dashboardPath ? 8000 : 15000,
+            immediate: true,
+            run: pollNotifications
+        }).start();
+    } else {
+        setTimeout(() => pollNotifications(), 800);
+        setInterval(() => pollNotifications(), 10000);
+    }
+})();
+</script>

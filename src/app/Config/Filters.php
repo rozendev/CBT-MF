@@ -105,16 +105,19 @@ class Filters extends BaseFilters
                 // di CorsApiFilter); origin lain tetap diverifikasi di sana.
                 'api/exam/*',
                 'api/student/*',
+                'auth/access-request',
             ]],
             'sessionguard' => ['except' => [
                 'login',
                 'logout',
                 'maintenance',
                 'health',
+                'auth/access-request',
+                'auth/access-request-status',
                 'api/kiosk/*',
                 'api/intruder/report',
             ]],
-            'multilogin' => ['except' => ['login', 'logout', 'maintenance', 'health', 'student/exam/stream/*', 'api/exam/stream/*']],
+            'multilogin' => ['except' => ['login', 'logout', 'auth/access-request', 'auth/access-request-status', 'maintenance', 'health', 'student/exam/stream/*', 'api/exam/stream/*']],
         ],
         'after' => [
             'secureheaders',
@@ -147,9 +150,12 @@ class Filters extends BaseFilters
      * @var array<string, array<string, list<string>>>
      */
     public array $filters = [
-        'corsapi'        => ['before' => ['api/exam/*', 'api/student/*', 'login', 'logout'], 'after' => ['api/exam/*', 'api/student/*', 'login', 'logout']],
+        'corsapi'        => [
+            'before' => ['api/exam/*', 'api/student/*', 'login', 'logout', 'auth/access-request', 'auth/access-request-status'],
+            'after'  => ['api/exam/*', 'api/student/*', 'login', 'logout', 'auth/access-request', 'auth/access-request-status'],
+        ],
         'loginratelimit' => ['before' => ['login']],
-        'apiratelimit'   => ['before' => ['api/*']],
-        'kioskcsrflogin' => ['before' => ['login', 'logout', 'api/exam/*', 'api/student/*']],
+        'apiratelimit'   => ['before' => ['api/*', 'auth/access-request', 'auth/access-request-status']],
+        'kioskcsrflogin' => ['before' => ['login', 'logout', 'auth/access-request', 'api/exam/*', 'api/student/*']],
     ];
 }

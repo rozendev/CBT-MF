@@ -77,7 +77,12 @@ final class AttemptTransition
 
                 $db->table('users')
                     ->where('id', $userId)
-                    ->update(['is_active' => 1, 'unbanned_at' => $now]);
+                    ->update([
+                        'is_active'      => 1,
+                        'unbanned_at'    => $now,
+                        'login_attempts' => 0,
+                        'locked_until'   => null,
+                    ]);
 
                 $db->table('test_attempts')
                     ->where('user_id', $userId)
@@ -248,6 +253,11 @@ final class AttemptTransition
             return ['ok' => false, 'found' => true, 'message' => 'Gagal mereset strike ujian.'];
         }
 
-        return ['ok' => true, 'found' => true, 'message' => 'Strike ujian berhasil di-reset.'];
+        return [
+            'ok'      => true,
+            'found'   => true,
+            'user_id' => (int) $attempt->user_id,
+            'message' => 'Strike ujian berhasil di-reset.',
+        ];
     }
 }
