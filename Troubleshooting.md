@@ -15,7 +15,7 @@ Periksa dulu nama paketnya benar — misalnya `clue/redis-react`, bukan
 `clue/reactphp-redis`. Jalankan Composer lewat container, bukan dari host:
 
 ```bash
-sudo bash scripts/cbt.sh app composer require <nama-paket>
+bash scripts/cbt.sh app composer require <nama-paket>
 ```
 
 ### WebSocket terputus periodik di belakang Cloudflare
@@ -37,9 +37,47 @@ berlangsung, lalu dipindahkan ke MariaDB secara massal di akhir. Bila Redis
 mati, autosave ikut gagal.
 
 ```bash
-sudo bash scripts/cbt.sh docker status
-sudo bash scripts/cbt.sh docker logs
+bash scripts/cbt.sh docker status
+bash scripts/cbt.sh docker logs
 ```
+
+### Mengakses log, unggahan, dan halaman statis (Named Volumes)
+
+Sejak dukungan rootless Docker/Podman diaktifkan, direktori tulis-runtime (`vendor/`, `writable/`, `public/uploads/`, `public/static/`, `public/ui-bundle/`) disimpan di **named volumes** alih-alih bind-mount langsung di `./src/`, agar user biasa di host tetap dapat menjalankan container tanpa bentrok kepemilikan UID/GID `33:33` (`www-data`).
+
+- **Melihat log aplikasi** (ada di volume `writable_data`):
+  ```bash
+  bash scripts/cbt.sh docker status   # cek nama container php (mis. cbt_php)
+  docker exec -u 33:33 cbt_php ls -lh writable/logs
+  docker exec -u 33:33 cbt_php tail -n 100 writable/logs/log-$(date +%Y-%m-%d).log
+  # Di Podman: ganti 'docker' dengan 'podman'
+  ```
+- **Menyalin file keluar/masuk volume** (uploads, static, ui-bundle):
+  ```bash
+  docker cp cbt_php:/var/www/html/public/uploads ./backup-uploads
+  # Atau untuk Podman:
+  podman cp cbt_php:/var/www/html/public/uploads ./backup-uploads
+  ```
+- **Sinkronisasi edit manual `src/.env`**:
+  Host `src/.env` memakai izin `0600` dan disalin ke volume internal `/var/www/cbt-config/.env` (`0:33`, `0640`). Bila mengedit `src/.env` secara manual di host, jalankan:
+  ```bash
+  bash scripts/cbt.sh config sync
+  ```
+- **Error `looking up compose provider failed` atau provider Compose untuk Podman belum terpasang**:
+  Di Ubuntu/Debian, paket `podman` 4.x tidak menyertakan backend Compose secara bawaan. Pasang `podman-compose` terlebih dahulu:
+  ```bash
+  sudo apt-get update && sudo apt-get install -y podman-compose
+  ```
+- **Error `ulimit` / `RLIMIT_NOFILE` saat start service `websocket` di rootless Podman/Docker**:
+  `docker-compose.yml` menyetel `nofile: 65536` untuk daemon WebSocket. Jika host user dibatasi di bawah `65536`, naikkan hard limit `nofile` di `/etc/security/limits.d/` atau systemd user slice host.
+- **Migrasi data dari instalasi lama (bind-mount `./src/...`) ke named volumes**:
+  Saat container `php` berjalan (atau memakai `docker cp` / `podman cp`), salin data lama dari host lalu betulkan ownership menjadi `33:33`:
+  ```bash
+  tar -C src/public/uploads -cf - . | docker exec -i cbt_php tar -C /var/www/html/public/uploads -xf -
+  tar -C src/writable -cf - . | docker exec -i cbt_php tar -C /var/www/html/writable -xf -
+  docker exec cbt_php chown -R 33:33 /var/www/html/public/uploads /var/www/html/writable
+  docker exec cbt_php chmod 700 /var/www/html/writable/imports /var/www/html/writable/imports/jobs /var/www/html/writable/imports/uploads
+  ```
 
 ### Sesi cepat berakhir atau sesi menumpuk
 

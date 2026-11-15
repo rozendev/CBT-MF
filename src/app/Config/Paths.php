@@ -87,4 +87,21 @@ class Paths
      * value - the directory should not be publicly accessible.
      */
     public string $envDirectory = __DIR__ . '/../../';
+
+    public function __construct()
+    {
+        $cbtEnvDir = getenv('CBT_ENV_DIR');
+        $candidates = [];
+        if (is_string($cbtEnvDir) && $cbtEnvDir !== '') {
+            $candidates[] = rtrim($cbtEnvDir, '/\\');
+        }
+        $candidates[] = '/var/www/cbt-config';
+
+        foreach ($candidates as $candidate) {
+            if (is_file($candidate . '/.env')) {
+                $this->envDirectory = $candidate . '/';
+                return;
+            }
+        }
+    }
 }

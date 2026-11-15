@@ -64,29 +64,39 @@ BYOD bisa berjalan tanpa aplikasi terpisah.
 
 ### Prasyarat
 
-- Docker dan Docker Compose V2
-- Host Linux
-- Akses root, karena installer mengatur kepemilikan direktori ke GID 33
-  (`www-data`)
+- **Docker** + Compose V2 (**rootful** atau **rootless**), **atau Podman** + `podman-compose` (**rootful** atau **rootless**; di Ubuntu/Debian `podman` saja belum menyertakan Compose — pasang `podman-compose` via `sudo apt install podman-compose`)
+- Host Linux (untuk mode rootless: `subuid`/`subgid` terkonfigurasi dan hard limit `nofile` >= `65536` untuk daemon WebSocket)
+- Tidak wajib dijalankan sebagai `root`/`sudo` (kecuali bila daemon Docker hanya dapat diakses melalui socket root)
 
 ### Pemasangan
 
 ```bash
 git clone https://github.com/rozendev/CBT-MF.git
 cd CBT-MF
-sudo bash scripts/cbt.sh install
+bash scripts/cbt.sh install
 ```
 
-Installer bersifat interaktif. Ia menanyakan nama database, username dan
-password database, prefix nama container, token Cloudflare Tunnel (boleh
-dikosongkan), base URL aplikasi, password Redis, serta username dan password
-akun administrator pertama. Password admin adalah yang Anda ketik sendiri;
-tidak ada kredensial bawaan.
+Installer bersifat interaktif dan mendeteksi `docker` atau `podman` secara
+otomatis (dapat dipaksa lewat `CBT_CONTAINER_CLI=podman`). Ia menanyakan nama
+database, username dan password database, prefix nama container, token
+Cloudflare Tunnel (boleh dikosongkan), base URL aplikasi, password Redis, serta
+username dan password akun administrator pertama. Password admin adalah yang
+Anda ketik sendiri; tidak ada kredensial bawaan.
 
-Setelah pertanyaan selesai, installer menulis `.env` dan `src/.env`, membangun
-dan menyalakan seluruh container, membetulkan permission direktori, menjalankan
-`composer install`, menjalankan migrasi database, lalu membuat akun
-administrator. Tidak ada langkah manual yang tersisa sesudahnya.
+Setelah pertanyaan selesai, installer menulis `.env` akar (`0600`) dan
+`src/.env` (`0600` di host), menyinkronkan konfigurasi aplikasi ke named volume
+internal `/var/www/cbt-config/.env` (tersembunyi dari Nginx), membangun dan
+menyalakan seluruh container, menginisialisasi named volumes dengan kepemilikan
+`33:33` (`www-data`), menjalankan `composer install`, migrasi database, lalu
+membuat akun administrator.
+
+> [!NOTE]
+> Direktori tulis-runtime (`vendor/`, `writable/`, `public/uploads/`,
+> `public/static/`, `public/ui-bundle/`) disimpan di **named volumes** Docker/Podman
+> (bukan langsung di `./src/` host) agar user biasa tetap bisa menjalankan
+> container tanpa error kepemilikan. Lihat [Troubleshooting.md](Troubleshooting.md)
+> untuk cara mengakses log, menyalin berkas upload, sinkronisasi edit manual
+> `src/.env` (`bash scripts/cbt.sh config sync`), dan migrasi data instalasi lama.
 
 ### Layanan yang berjalan
 
@@ -106,18 +116,19 @@ Karena MariaDB dan Redis tidak dipublikasikan ke host, keduanya dibuka lewat
 argumen, ia membuka menu interaktif:
 
 ```bash
-sudo bash scripts/cbt.sh
+bash scripts/cbt.sh
 ```
 
 Atau langsung sebagai subperintah:
 
 ```bash
-sudo bash scripts/cbt.sh <grup> <perintah>
+bash scripts/cbt.sh <grup> <perintah>
 ```
 
 | Grup | Perintah |
 | --- | --- |
 | `docker` | `up`, `down`, `restart`, `logs`, `status` |
+| `config` | `show`, `cloudflare`, `base-url`, `cors`, `kiosk-secret`, `sync` |
 | `app` | `shell`, `php`, `composer` |
 | `db` | `shell`, `root`, `export`, `import`, `reset-password`, `unban-admin` |
 | `redis` | `shell`, `flush` |
@@ -128,7 +139,7 @@ sudo bash scripts/cbt.sh <grup> <perintah>
 | `android` | `doctor`, `setup`, `build` (build APK; tanpa server/docker — lihat di bawah) |
 
 Perintah tingkat atas tanpa grup: `backup`, `log-rotate`, `reset-install`,
-`test-k6`, `install`, `help`, `build-app` (tanpa sudo).
+`test-k6`, `install`, `help`, `build-app`.
 
 Perintah yang merusak data (`db import`, `redis flush`, `data optimize`,
 `migrate rollback`, `reset-install`) menuntut Anda mengetik ulang nama
@@ -137,18 +148,19 @@ perintahnya sebelum dijalankan.
 Yang sering dipakai sehari-hari:
 
 ```bash
-sudo bash scripts/cbt.sh docker status      # periksa kondisi seluruh container
-sudo bash scripts/cbt.sh docker logs        # ikuti log semua layanan
-sudo bash scripts/cbt.sh backup             # backup database dan Redis
-sudo bash scripts/cbt.sh db reset-password  # setel ulang password admin
-sudo bash scripts/cbt.sh data finalize      # tutup attempt yang lewat batas waktu
+bash scripts/cbt.sh docker status      # periksa kondisi seluruh container
+bash scripts/cbt.sh docker logs        # ikuti log semua layanan
+bash scripts/cbt.sh backup             # backup database dan Redis
+bash scripts/cbt.sh db reset-password  # setel ulang password admin
+bash scripts/cbt.sh data finalize      # tutup attempt yang lewat batas waktu
+bash scripts/cbt.sh config sync        # sinkronkan edit manual src/.env ke container
 ```
 
 Setelah mengubah UI ujian, bundle kiosk wajib dibangun ulang. Langkah ini mudah
 terlewat:
 
 ```bash
-sudo bash scripts/cbt.sh bundle build
+bash scripts/cbt.sh bundle build
 ```
 
 Tanpa langkah itu, perangkat yang memakai EXAMBRO tetap menerima artefak lama,
@@ -181,7 +193,7 @@ untuk memasangnya — hanya pada `setup` dan `build`, tidak pada `doctor`.
 
 ### Build melalui menu interaktif
 
-1. Dari direktori repo, buka menu dengan `sudo bash scripts/cbt.sh`.
+1. Dari direktori repo, buka menu dengan `bash scripts/cbt.sh`.
 2. Pada **AKSI CEPAT**, pilih nomor entri **build-app — Build App Android**.
 3. Masukkan nama aplikasi dan path icon PNG/JPEG/WebP. Tekan Enter untuk
    memakai nilai default yang ditampilkan; isi `default` pada prompt icon
@@ -417,10 +429,10 @@ Kasus yang paling sering menimpa pemasangan baru. Selebihnya ada di
 Gejala: peringatan "Reconnecting WebSocket..." muncul terus menerus di halaman
 ujian.
 
-1. Periksa container WebSocket berjalan: `sudo bash scripts/cbt.sh docker status`.
+1. Periksa container WebSocket berjalan: `bash scripts/cbt.sh docker status`.
 2. Bila statusnya *restarting* atau *exited*, baca lognya:
-   `sudo bash scripts/cbt.sh docker logs`.
-3. Muat ulang konfigurasi proxy: `sudo bash scripts/cbt.sh docker restart`.
+   `bash scripts/cbt.sh docker logs`.
+3. Muat ulang konfigurasi proxy: `bash scripts/cbt.sh docker restart`.
 4. Bila hanya terjadi pada halaman mode statis, hapus halaman statis itu dari
    menu admin lalu buat ulang. Halaman lama mungkin tidak membawa parameter
    `user_id` pada URL WebSocket-nya.
@@ -430,14 +442,14 @@ ujian.
 Gejala: pesan tidak dapat menulis berkas HTML, atau
 `Could not move file "..." to "/var/www/html/public/uploads/"`.
 
-Direktori `src/writable/`, `src/public/static/`, dan `src/public/uploads/` harus
-dapat ditulis oleh PHP-FPM. Jangan memakai `chmod 777`. Atur kepemilikan ke grup
-web server, lalu beri izin `775`.
+Direktori `writable/`, `public/static/`, dan `public/uploads/` di dalam named
+volumes (`writable_data`, `static_data`, `uploads_data`) harus dimiliki
+`www-data` (`33:33`). Entrypoint container `php` menormalisasi kepemilikan ini
+otomatis tiap kali container `php` dinyalakan. Restart layanan atau betulkan
+dari dalam container tanpa `chmod 777`:
 
 ```bash
-mkdir -p src/writable src/public/static src/public/uploads
-sudo chown -R :33 src/writable src/public/static src/public/uploads
-sudo chmod -R 775 src/writable src/public/static src/public/uploads
+bash scripts/cbt.sh docker restart
 ```
 
 ### Migrasi gagal dengan "Access denied for user"
@@ -452,8 +464,8 @@ lama tetap dipakai. Volume itu harus dihapus agar MariaDB terinisialisasi ulang.
 Perintah berikut menghapus seluruh data di database.
 
 ```bash
-docker compose down -v
-sudo bash scripts/cbt.sh install
+docker compose down -v   # atau: podman compose down -v
+bash scripts/cbt.sh install
 ```
 
 ## Berkontribusi
@@ -465,7 +477,7 @@ Untuk perubahan kode, buat branch dari `main` dan ajukan pull request. Jalankan
 pengujian di dalam container PHP:
 
 ```bash
-sudo bash scripts/cbt.sh app shell
+bash scripts/cbt.sh app shell
 composer test
 ```
 
@@ -522,5 +534,5 @@ Seluruh dependensi Composer berlisensi permisif dan sejalan dengan AGPL-3.0:
 (`phpoffice/phpword`). Daftar terkini bisa dilihat dengan:
 
 ```bash
-sudo bash scripts/cbt.sh app composer licenses
+bash scripts/cbt.sh app composer licenses
 ```

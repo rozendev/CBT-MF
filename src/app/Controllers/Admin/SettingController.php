@@ -419,7 +419,8 @@ class SettingController extends BaseController
 
     private function updateEnv($key, $value)
     {
-        $path = FCPATH . '../.env';
+        $paths = new \Config\Paths();
+        $path = rtrim($paths->envDirectory, '/\\') . '/.env';
         if (!file_exists($path)) {
             return;
         }

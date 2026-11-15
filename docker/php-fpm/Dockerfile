@@ -1,4 +1,4 @@
-FROM php:8.3-fpm
+FROM docker.io/library/php:8.3-fpm
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
@@ -28,21 +28,46 @@ RUN pecl install redis ev \
     && docker-php-ext-enable redis ev
 
 # Install Composer
-COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
+COPY --from=docker.io/library/composer:latest /usr/bin/composer /usr/bin/composer
 
 # Konfig tuning: nilai bawaan dipakai kalau entrypoint tidak jalan
 # (mis. image dipakai langsung tanpa entrypoint kustom).
-COPY zzz-tuning.conf /usr/local/etc/php-fpm.d/zzz-tuning.conf
+COPY docker/php-fpm/zzz-tuning.conf /usr/local/etc/php-fpm.d/zzz-tuning.conf
 
 # Entrypoint merender ulang zzz-tuning.conf dari env saat start.
-COPY entrypoint.sh /usr/local/bin/cbt-entrypoint.sh
+COPY docker/php-fpm/entrypoint.sh /usr/local/bin/cbt-entrypoint.sh
 RUN chmod +x /usr/local/bin/cbt-entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/cbt-entrypoint.sh"]
 CMD ["php-fpm"]
 
 WORKDIR /var/www/html
 
-# Set permissions
-RUN chown -R www-data:www-data /var/www/html
+# Seed writable/ dan public/uploads/ serta siapkan mountpoint named volumes
+COPY src/writable /var/www/html/writable
+COPY src/public/uploads /var/www/html/public/uploads
+RUN mkdir -p \
+        /opt/cbt-seed/writable \
+        /opt/cbt-seed/uploads \
+        /var/www/cbt-config \
+        /var/www/html/vendor \
+        /var/www/html/writable/cache \
+        /var/www/html/writable/session \
+        /var/www/html/writable/debugbar \
+        /var/www/html/writable/uploads \
+        /var/www/html/writable/logs \
+        /var/www/html/writable/imports/jobs \
+        /var/www/html/writable/imports/uploads \
+        /var/www/html/public/uploads/kiosk \
+        /var/www/html/public/uploads/questions \
+        /var/www/html/public/static \
+        /var/www/html/public/ui-bundle \
+    && cp -a /var/www/html/writable/. /opt/cbt-seed/writable/ \
+    && cp -a /var/www/html/public/uploads/. /opt/cbt-seed/uploads/ \
+    && chown -R www-data:www-data /var/www/html /opt/cbt-seed \
+    && chown root:www-data /var/www/cbt-config \
+    && chmod 750 /var/www/cbt-config \
+    && find /var/www/html/writable /var/www/html/public/uploads /var/www/html/public/static /var/www/html/public/ui-bundle /opt/cbt-seed -type d -exec chmod 775 {} + \
+    && find /var/www/html/writable /var/www/html/public/uploads /opt/cbt-seed -type f -exec chmod 664 {} + \
+    && chmod 700 /var/www/html/writable/imports /var/www/html/writable/imports/jobs /var/www/html/writable/imports/uploads
 
 EXPOSE 9000
