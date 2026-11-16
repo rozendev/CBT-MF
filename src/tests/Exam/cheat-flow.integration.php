@@ -156,7 +156,7 @@ namespace {
         $auth->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'fixture-only-not-a-real-password']),new CodeIgniter\HTTP\Response(new Config\App()),service('logger'));
         $login = $auth->attemptLogin();
         $expect($login->getStatusCode(),401,'login denied after committed ban');
-        $expect(json_decode($login->getBody(),true)['message']??null,'Username atau password salah.','inactive guard denies valid credentials with uniform error');
+        $expect(json_decode($login->getBody(),true)['message']??null,'Username atau password salah, atau akun Anda terblokir.','inactive guard denies valid credentials with uniform error');
     };
     $run('threshold commits ban','tab_switch',60,2,$ban);
     $db->table('settings')->where('key','anti_cheat_force_logout')->update(['value'=>'1']);

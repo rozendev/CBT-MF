@@ -2,6 +2,15 @@
 
 <?= $this->section('page_title') ?><?= $user ? 'Edit Pengguna' : 'Tambah Pengguna Baru' ?><?= $this->endSection() ?>
 
+<?= $this->section('styles') ?>
+<style>
+    #password::-ms-reveal,
+    #password::-ms-clear {
+        display: none;
+    }
+</style>
+<?= $this->endSection() ?>
+
 <?= $this->section('content') ?>
 <form action="<?= base_url('/admin/users/' . ($user ? 'update/'.$user->id : 'store')) ?>" method="POST">
     <?= csrf_field() ?>
@@ -89,7 +98,7 @@
                         <label for="password" class="form-label fw-semibold">Password <?= !$user ? '<span class="text-danger">*</span>' : '' ?></label>
                         <div class="input-group">
                             <input type="password" class="form-control" id="password" name="password" <?= !$user ? 'required' : '' ?>>
-                            <button type="button" class="btn btn-outline-secondary" data-target="password" aria-label="Tampilkan password">
+                            <button type="button" class="btn btn-outline-secondary toggle-password" data-target="password" aria-label="Tampilkan password" aria-pressed="false">
                                 <i class="bi bi-eye"></i>
                                 <i class="bi bi-eye-slash d-none"></i>
                             </button>
@@ -166,19 +175,5 @@
         </div>
     </div>
 </form>
-<script>
-document.querySelectorAll('.toggle-password').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-        var input = document.getElementById(btn.dataset.target);
-        if (!input) return;
-        var show = input.type === 'password';
-        input.type = show ? 'text' : 'password';
-        var eye = btn.querySelector('.bi-eye');
-        var eyeSlash = btn.querySelector('.bi-eye-slash');
-        if (eye) eye.classList.toggle('d-none', show);
-        if (eyeSlash) eyeSlash.classList.toggle('d-none', !show);
-        btn.setAttribute('aria-label', show ? 'Sembunyikan password' : 'Tampilkan password');
-    });
-});
-</script>
+<?php include __DIR__ . '/../../layouts/_password_toggle.php'; ?>
 <?= $this->endSection() ?>
