@@ -463,6 +463,13 @@ class ExamController extends BaseController
         $attempt = $this->attemptModel->getActiveAttemptCached($id, $userId);
         
         if ($attempt && !\App\Libraries\AttemptStatus::fromRaw($attempt->status)?->canAcceptWork()) {
+            if ($this->request->isAJAX()) {
+                return $this->response->setStatusCode(409)->setJSON([
+                    'status'  => 'kicked',
+                    'reason'  => 'locked',
+                    'message' => 'Sesi ujian sedang dikunci dan tidak dapat dikumpulkan.',
+                ]);
+            }
             return redirect()->to('/student/dashboard')->with('error', 'Sesi ujian sedang dikunci dan tidak dapat dikumpulkan.');
         }
 
@@ -488,13 +495,46 @@ class ExamController extends BaseController
             }
 
             if (!$this->passesKioskGate((int) $id, $attempt, (int) $userId, 'student/exam/finish')) {
+                if ($this->request->isAJAX()) {
+                    return $this->response->setStatusCode(403)->setJSON([
+                        'status'  => 'error',
+                        'reason'  => 'kiosk_required',
+                        'message' => \App\Libraries\KioskPresence::message(),
+                    ]);
+                }
                 return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
             }
 
-            $this->flushRedisAnswersToDb($attempt->id);
+            if (!$this->flushRedisAnswersToDb($attempt->id)) {
+                $syncErrMsg = 'Gagal menyinkronkan jawaban ke database. Jawaban Anda tetap tersimpan sementara; silakan coba lagi.';
+                if ($this->request->isAJAX()) {
+                    return $this->response->setStatusCode(503)->setJSON([
+                        'status'  => 'error',
+                        'state'   => 'sync_pending_retry',
+                        'reason'  => 'flush_failed',
+                        'message' => $syncErrMsg,
+                    ]);
+                }
+                return redirect()->to('/student/exam/take/' . $id)->with('error', $syncErrMsg);
+            }
 
             $scorer = new \App\Libraries\ScoringEngine();
-            $scorer->calculateAndSaveScore($attempt->id);
+            $scored = $scorer->calculateAndSaveScore((int) $attempt->id);
+            if (!$scored) {
+                $fresh = $this->attemptModel->find($attempt->id);
+                if (!$fresh || \App\Libraries\AttemptStatus::fromRaw($fresh->status) !== \App\Libraries\AttemptStatus::COMPLETED) {
+                    $scoreErrMsg = 'Gagal menyimpan penilaian akhir ujian. Silakan coba kumpulkan ulang.';
+                    if ($this->request->isAJAX()) {
+                        return $this->response->setStatusCode(503)->setJSON([
+                            'status'  => 'error',
+                            'state'   => 'scoring_failed_retry',
+                            'reason'  => 'scoring_failed',
+                            'message' => $scoreErrMsg,
+                        ]);
+                    }
+                    return redirect()->to('/student/exam/take/' . $id)->with('error', $scoreErrMsg);
+                }
+            }
             
             $this->activityLog->log('finish_test', $userId, 'test', $id, "Menyelesaikan ujian");
             $this->attemptModel->clearCacheForAttempt($attempt->id, (int)$id, (int)$userId);
@@ -595,8 +635,15 @@ class ExamController extends BaseController
             ]);
         }
 
-        // Flush redis cache 
-        $this->flushRedisAnswersToDb($attemptId);
+        // Flush redis cache
+        if (!$this->flushRedisAnswersToDb($attemptId)) {
+            return $this->response->setStatusCode(503)->setJSON([
+                'status'  => 'error',
+                'state'   => 'sync_pending_retry',
+                'reason'  => 'flush_failed',
+                'message' => 'Gagal menyinkronkan jawaban ke database.',
+            ]);
+        }
 
         return $this->response->setJSON(['status' => 'success']);
     }
@@ -643,7 +690,14 @@ class ExamController extends BaseController
         }
 
         // Flush redis cache first
-        $this->flushRedisAnswersToDb($attemptId);
+        if (!$this->flushRedisAnswersToDb($attemptId)) {
+            return $this->response->setStatusCode(503)->setJSON([
+                'status'  => 'error',
+                'state'   => 'sync_pending_retry',
+                'reason'  => 'flush_failed',
+                'message' => 'Gagal menyinkronkan jawaban sebelum mengecek skor.',
+            ]);
+        }
 
         // Preview score
         $scoringEngine = new \App\Libraries\ScoringEngine();
@@ -683,9 +737,9 @@ class ExamController extends BaseController
         ]);
     }
 
-    private function flushRedisAnswersToDb($attemptId)
+    private function flushRedisAnswersToDb($attemptId): bool
     {
         $examService = new \App\Libraries\ExamService();
-        $examService->flushRedisAnswersToDb((int)$attemptId);
+        return $examService->flushRedisAnswersToDb((int)$attemptId);
     }
 }

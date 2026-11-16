@@ -121,6 +121,69 @@ final class StateRegistry
                     ['from' => 'disabled',     'to' => 'strike_quota', 'trigger' => 'enable_anti_cheat', 'actor' => 'admin'],
                 ],
             ],
+            'environment_installer_gate' => [
+                'table'       => '.env (CBT_ENV_DIR -> /var/www/cbt-config/.env -> src/.env)',
+                'storage_truth' => 'EnvironmentGate::resolve()',
+                'degraded_policy' => 'fail_closed',
+                'states'      => [
+                    EnvironmentGate::STATE_LOCKED_READY           => ['description' => 'Readable .env found with INSTALLER_LOCKED enabled; application boots normally.'],
+                    EnvironmentGate::STATE_UNLOCKED_NEEDS_INSTALL => ['description' => 'Readable .env found without active INSTALLER_LOCKED; blocked at HTTP 503 installation gate.'],
+                    EnvironmentGate::STATE_MISSING_OR_UNREADABLE  => ['description' => 'No readable .env along candidate chain; blocked at HTTP 503 installation gate.'],
+                ],
+                'transitions' => [
+                    ['from' => EnvironmentGate::STATE_MISSING_OR_UNREADABLE,  'to' => EnvironmentGate::STATE_UNLOCKED_NEEDS_INSTALL, 'trigger' => 'env_file_created_or_synced', 'actor' => 'installer'],
+                    ['from' => EnvironmentGate::STATE_UNLOCKED_NEEDS_INSTALL, 'to' => EnvironmentGate::STATE_LOCKED_READY,           'trigger' => 'installer_locked_and_synced', 'actor' => 'installer_cli'],
+                    ['from' => EnvironmentGate::STATE_LOCKED_READY,           'to' => EnvironmentGate::STATE_MISSING_OR_UNREADABLE,  'to_note' => 'reset_install_or_permission_drift', 'trigger' => 'reset_install', 'actor' => 'admin_cli'],
+                ],
+            ],
+            'kiosk_session_phase' => [
+                'table'       => 'test_attempts + Redis (kiosk_live, kiosk_hb_ctx) + KioskManager.state',
+                'storage_truth' => 'MariaDB test_attempts.status + KioskManager.state',
+                'degraded_policy' => 'degraded_audited',
+                'states'      => [
+                    'inactive'             => ['description' => 'Outside kiosk session.'],
+                    'lock_requested'       => ['description' => 'Native LockTask confirmation requested.'],
+                    'in_exam_locked'       => ['description' => 'Attempt workable (0|1|2), heartbeat active writing kiosk_live.'],
+                    'post_submit_review'   => ['description' => 'Attempt COMPLETED (3) in Kiosk Bundle results/review; LockTask kept, heartbeat stopped/cleaned without 401 trap.'],
+                    'lock_refused'         => ['description' => 'System screen-pin dialog refused before max attempts.'],
+                    'blocked_unauthorized' => ['description' => 'Heartbeat rejected HTTP 401 (invalid token or inactive/deleted user).'],
+                    'blocked_device_banned'=> ['description' => 'Device ID banned in kiosk_banned_devices (HTTP 403).'],
+                    'failed'               => ['description' => 'Terminal kiosk setup/pin failure requiring proctor unlock.'],
+                ],
+                'transitions' => [
+                    ['from' => 'inactive',           'to' => 'lock_requested',        'trigger' => 'comms_start_kiosk', 'actor' => 'student_app'],
+                    ['from' => 'lock_requested',     'to' => 'in_exam_locked',        'trigger' => 'lock_task_confirmed', 'actor' => 'android_os'],
+                    ['from' => 'lock_requested',     'to' => 'lock_refused',          'trigger' => 'lock_task_refused_retryable', 'actor' => 'student'],
+                    ['from' => 'lock_requested',     'to' => 'failed',                'trigger' => 'lock_task_refused_final', 'actor' => 'student'],
+                    ['from' => 'in_exam_locked',     'to' => 'post_submit_review',    'trigger' => 'exam_submitted_or_heartbeat_phase_post_submit', 'actor' => 'student_or_server'],
+                    ['from' => 'post_submit_review', 'to' => 'inactive',              'trigger' => 'can_exit_or_verify_exit_approved', 'actor' => 'student_or_proctor'],
+                    ['from' => 'in_exam_locked',     'to' => 'blocked_unauthorized',  'trigger' => 'heartbeat_401', 'actor' => 'server'],
+                    ['from' => 'in_exam_locked',     'to' => 'blocked_device_banned', 'trigger' => 'heartbeat_or_start_device_banned', 'actor' => 'server'],
+                    ['from' => 'post_submit_review', 'to' => 'blocked_device_banned', 'trigger' => 'heartbeat_403_device_banned', 'actor' => 'server'],
+                ],
+            ],
+            'answer_sync_finalization' => [
+                'table'       => 'Redis exam_answers:{attemptId} + test_logs + test_log_answers + test_attempts',
+                'storage_truth' => 'MariaDB test_attempts (post-commit) + Redis exam_answers (buffered)',
+                'degraded_policy' => 'fail_closed',
+                'states'      => [
+                    'in_progress_buffered'  => ['description' => 'Active attempt buffering latest answers in Redis and periodic auto-sync.'],
+                    'flushing_to_db'        => ['description' => 'ExamService::flushRedisAnswersToDb() copying Redis hash atomically into MariaDB.'],
+                    'sync_pending_retry'    => ['description' => 'Redis/DB flush failed (HTTP 503); attempt kept uncompleted so student can retry without data loss.'],
+                    'scoring_in_transaction'=> ['description' => 'ScoringEngine::calculateAndSaveScore() executing inside DB transaction.'],
+                    'scoring_failed_retry'  => ['description' => 'Scoring transaction rolled back (HTTP 503); attempt remains pre-completion for safe retry.'],
+                    'finalized_completed'   => ['description' => 'Attempt atomically committed with status=3 (COMPLETED) and computed score.'],
+                ],
+                'transitions' => [
+                    ['from' => 'in_progress_buffered',   'to' => 'flushing_to_db',         'trigger' => 'finish_or_autosync_or_expire', 'actor' => 'student_or_cron'],
+                    ['from' => 'flushing_to_db',         'to' => 'sync_pending_retry',     'trigger' => 'redis_or_db_flush_failed', 'actor' => 'system'],
+                    ['from' => 'sync_pending_retry',     'to' => 'flushing_to_db',         'trigger' => 'student_retry_finish_or_cron', 'actor' => 'student_or_cron'],
+                    ['from' => 'flushing_to_db',         'to' => 'scoring_in_transaction', 'trigger' => 'flush_succeeded', 'actor' => 'system'],
+                    ['from' => 'scoring_in_transaction', 'to' => 'scoring_failed_retry',   'trigger' => 'scoring_tx_rolled_back', 'actor' => 'system'],
+                    ['from' => 'scoring_failed_retry',   'to' => 'scoring_in_transaction', 'trigger' => 'student_retry_finish_or_cron', 'actor' => 'student_or_cron'],
+                    ['from' => 'scoring_in_transaction', 'to' => 'finalized_completed',    'trigger' => 'scoring_tx_committed', 'actor' => 'system'],
+                ],
+            ],
         ];
     }
 
@@ -151,6 +214,10 @@ final class StateRegistry
 
         if (array_keys($defs['question_score_state']['states']) !== QuestionScoreState::STATES) {
             $errors[] = 'question_score_state keys diverge from QuestionScoreState::STATES';
+        }
+
+        if (array_keys($defs['environment_installer_gate']['states']) !== EnvironmentGate::STATES) {
+            $errors[] = 'environment_installer_gate keys diverge from EnvironmentGate::STATES';
         }
 
         foreach ($defs as $machineName => $machine) {

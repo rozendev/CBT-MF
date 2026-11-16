@@ -127,7 +127,17 @@ class HeartbeatManager(
                     val reason = response.body.optString("reason", "")
                     activity.runOnUiThread { onDeviceBanned(reason) }
                 }
-                200 -> backoff = false
+                200 -> {
+                    backoff = false
+                    val phase = response.body.optString("phase", "in_exam")
+                    if (phase == "post_submit_review") {
+                        running = false
+                        generation++
+                        handler.removeCallbacksAndMessages(null)
+                        Log.d(TAG, "heartbeat stopped for post_submit_review phase")
+                        return@thread
+                    }
+                }
                 else -> backoff = true // 503 / 5xx / network error
             }
 

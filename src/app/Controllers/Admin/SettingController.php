@@ -11,12 +11,9 @@ class SettingController extends BaseController
 
     private const BOOLEAN_KEYS = [
         'anti_cheat_enabled', 'prevent_multi_login', 'anti_cheat_force_logout',
-        'allow_registration', 'auto_submit', 'mcma_partial_score',
+        'auto_submit', 'mcma_partial_score',
         'show_score_after_exam', 'show_correct_answers', 'allow_review',
         'maintenance_mode', 'default_random_questions', 'default_random_answers',
-        'kiosk_siren_enabled', 'kiosk_siren_max_volume',
-        'kiosk_enforce_home_launcher', 'kiosk_block_clipboard', 'kiosk_overlay_guard_enabled',
-        'kiosk_enforce_dnd',
     ];
 
     private const INTEGER_KEYS = [
@@ -112,7 +109,6 @@ class SettingController extends BaseController
         if (is_array($settings)) {
             foreach ($settings as $key => $value) {
                 if ($key === 'installer_locked') {
-                    $this->updateEnv('INSTALLER_LOCKED', $value === '1' ? 'true' : 'false');
                     continue;
                 }
 
@@ -144,10 +140,6 @@ class SettingController extends BaseController
                     $this->settingModel->update($existing['id'], ['value' => '0']);
                 }
             }
-        }
-
-        if (!isset($settings['installer_locked'])) {
-            $this->updateEnv('INSTALLER_LOCKED', 'false');
         }
 
         // Sync the manual maintenance flag consumed by nginx.
@@ -415,28 +407,5 @@ class SettingController extends BaseController
         }
         
         file_put_contents($filePath, $dom->saveXML());
-    }
-
-    private function updateEnv($key, $value)
-    {
-        $paths = new \Config\Paths();
-        $path = rtrim($paths->envDirectory, '/\\') . '/.env';
-        if (!file_exists($path)) {
-            return;
-        }
-        if (!is_writable($path)) {
-            session()->setFlashdata('warning', "Pengaturan berhasil disimpan, tetapi gagal memperbarui $key di .env karena masalah permission.");
-            return;
-        }
-        $contents = file_get_contents($path);
-        $quotedKey = preg_quote($key, '/');
-        if (preg_match("/^{$quotedKey}\s*=/m", $contents)) {
-            $contents = preg_replace("/^{$quotedKey}\s*=.*/m", "{$key} = {$value}", $contents);
-        } else {
-            $contents .= "\n{$key} = {$value}\n";
-        }
-        if (@file_put_contents($path, $contents) === false) {
-            session()->setFlashdata('warning', "Gagal menulis ke file .env. Silakan ubah $key = $value secara manual.");
-        }
     }
 }

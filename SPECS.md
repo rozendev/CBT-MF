@@ -1,3 +1,38 @@
+# Perbaikan Implicit State & Silent Failure Prioritas 1 — 2026-11-16
+
+- **Tujuan**: memodelkan *explicit state* dan menutup 6 *silent failure* kritis aktif pada branch fitur `fix/implicit-state-priority-1` (dari `main` `f2b87e7`), memperluas `StateRegistry`, tanpa mengubah konfigurasi Railway.
+- **Cakupan Teknis (6 Item Prioritas 1)**:
+  1. **`EnvironmentGate` & Resolusi `.env` Eksplisit (`EnvironmentGate`, `public/index.php`, `Config\Paths`, `SettingController`, `views/admin/settings/index.php`, `scripts/cbt.sh`)**:
+     - Modelkan state `locked_ready | unlocked_needs_install | missing_or_unreadable` di `App\Libraries\EnvironmentGate::resolve()` pada rantai `CBT_ENV_DIR` -> `/var/www/cbt-config/.env` -> `src/.env` dengan syarat `is_file() && is_readable()` serta parser baris env toleran spasi/kutip (menolak baris komentar `#`).
+     - Hapus mutasi `.env` (`updateEnv()` / reset `INSTALLER_LOCKED = false` dari POST absen) di `SettingController::update()`, tampilkan status kunci installer read-only di `admin/settings/index.php`, serta normalkan baris `INSTALLER_LOCKED` dan verifikasi keterbacaan UID `33:33` di `cbt_sync_app_env()`.
+  2. **Fase Klien Ujian & Anti-Cheat Kiosk Bundle (`public/assets/exam-app.js`, `views/bundle/exam.php`)**:
+     - Kenalkan state eksplisit `window.__examPhase` (`booting | preparing | active | submitting | post_submit_review | terminated`) melalui `setExamClientPhase()` yang menyinkronkan `examStarted = (nextPhase === 'active')`.
+     - Pada `initExam()` jalur `window.__KIOSK_BUNDLE__`, hidrasi `EXAM_CONFIG.antiCheat` + fallback `auto_submit_on_cheat` dan DOM anti-cheat melalui `hydrateAntiCheatConfig()` lalu aktifkan fase `'active'` (`examStarted = true`).
+  3. **Fase `post_submit_review` Heartbeat Kiosk (`public/kiosk-heartbeat.php`, `CommsBridge.kt`, `KioskManager.kt`, `HeartbeatManager.kt`, `views/bundle/results.php`, `views/bundle/review.php`)**:
+     - Pada `kiosk-heartbeat.php`, bedakan attempt workable `[0, 1, 2]` (`phase = 'in_exam'`) dari `COMPLETED` (`status = 3`, `phase = 'post_submit_review'`) untuk akun aktif & terautentikasi: hapus `kiosk_live:{testId}:{userId}` dan balas `HTTP 200 {"status":"ok","phase":"post_submit_review"}` alih-alih `401`, sambil tetap menegakkan `DeviceBan` (`403`) dan penolakan akun nonaktif (`401`).
+     - `HeartbeatManager.kt` menghentikan loop saat menerima `phase == "post_submit_review"`; `KioskManager::setExamPhaseActive(false)` menghentikan heartbeat sambil menjaga `State.LOCKED` hingga siswa melepas kiosk; `CommsBridge::setExamActive()` memanggilnya dan `results.php`/`review.php` memanggil `setExamActive(false)` secara idempoten.
+  4. **Gerbang Kiosk `exam/start` & `DeviceBan::isBanned()` (`Api\ExamApiController`)**:
+     - Perbaiki arity `DeviceBan::isBanned($deviceId)` (1 argumen) pada `$incomingDevice` (sebelum blok Redis agar tetap fallback ke MariaDB saat Redis mati) dan `$boundDevice`.
+     - Pisahkan `catch (\RedisException)` (terapkan kebijakan `degraded_audited`: wajibkan `$incomingDevice !== ''` dan audit `'redis_degraded_start'` lewat `KioskPresence::audit`) agar `\TypeError` / `\Error` tidak pernah ditelan diam-diam sebagai *fail-open*.
+  5. **Isolasi `SettingController::BOOLEAN_KEYS` & Hapus Duplikat Input (`SettingController`, `views/admin/settings/index.php`)**:
+     - Batasi `SettingController::BOOLEAN_KEYS` hanya ke 11 kunci boolean yang benar-benar dirender di form `/admin/settings` (menghapus 6 kunci `kiosk_*` milik `KioskSettingsController` dan `allow_registration`).
+     - Hapus input duplikat `settings[max_concurrent_connections]` (`#maxConcurrent`) pada panel Anti-Cheat di `admin/settings/index.php` agar `#maxConcurrentSlots` menjadi satu-satunya sumber kebenaran form.
+  6. **Kontrak Fail-Closed `flushRedisAnswersToDb()` & Transaksi `ScoringEngine` (`ExamService`, `ScoringEngine`, `Student\ExamController`, `Api\ExamApiController`, `exam-app.js`, `views/student/exam/take.php`)**:
+     - Perketat `ExamService::flushRedisAnswersToDb()` (`catch (\Throwable)`) dan wajibkan seluruh pemanggil (`finish`, `autoSync`, `checkCurrentScore`/`checkScore`) memeriksa return `bool`: bila `false`, hentikan proses dan balas `HTTP 503` (`state: 'sync_pending_retry'`) tanpa memfinalisasi attempt.
+     - Bungkus `ScoringEngine::calculateAndSaveScore()` dalam transaksi DB (`transBegin`/`transCommit`/`transRollback`, kompatibel dengan nested depth pada `ExamService::autoSubmitCheat`) sehingga kegagalan mid-scoring mengembalikan status attempt dan tidak meninggalkan `status = 3, score = NULL`.
+     - Verifikasi `res.status === 'success'` di `.done()` `submitFinish()` pada `exam-app.js` dan `take.php` (serta kembalikan JSON 409/403/503 untuk request AJAX pada `ExamController::finish()`).
+  7. **Perluasan `StateRegistry` (`StateRegistry.php`)**:
+     - Tambahkan definisi mesin state `environment_installer_gate`, `kiosk_session_phase`, dan `answer_sync_finalization` serta konsistensi `EnvironmentGate::STATES` pada `verifyConsistency()`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `EnvironmentGate` dipanggil `public/index.php`, `Config\Paths` (web + CLI `spark`), `views/admin/settings/index.php`, dan `StateRegistry::verifyConsistency()`; `ScoringEngine::calculateAndSaveScore()` dipanggil `Student\ExamController::finish()`, `Api\ExamApiController::finish()`, `FinalizeExams::run()`, dan `ExamService::autoSubmitCheat()`; `ExamService::flushRedisAnswersToDb()` juga dipanggil `autoSync` dan `checkScore`/`checkCurrentScore`; `verifyKioskStartContext()` dipanggil `ExamApiController::start()`; `kiosk-heartbeat.php` & `HeartbeatManager` menjaga `KioskPresence` serta monitor `kiosk_live`.
+  - *Shared state*: berkas `.env` (`src/.env` & volume `/var/www/cbt-config/.env`), tabel `settings`, `test_attempts`, `test_logs`, `test_log_answers`, `exam_kiosk_events`, key Redis `exam_answers:{attemptId}`, `kiosk_live:{testId}:{userId}`, `kiosk_hb_ctx:{attemptId}`, `kiosk_device_ban:*`, serta `window.EXAM_CONFIG` / `window.__examPhase` / `KioskManager.state`.
+- **Trade-off & Batasan Validasi**:
+  - Membuat `finish()` fail-closed terhadap kegagalan flush Redis / transaksi skor mencegah kehilangan jawaban atau skor `NULL` permanen, dengan *trade-off* siswa perlu menekan ulang tombol Selesai saat Redis/DB bermasalah sesaat.
+  - Kebijakan `degraded_audited` pada `verifyKioskStartContext()` saat Redis down menjaga ujian di satu ruangan tidak langsung putus serentak selama `device_id` dikirim, namun pengecekan `device_mismatch` berbasis Redis tidak dapat dilakukan sampai Redis pulih (tetap tercatat di `exam_kiosk_events`).
+  - Memastikan 100% keandalan antar perangkat/APK nyata memerlukan rebuild bundle (`cbt.sh bundle build`) dan rebuild APK untuk perubahan Kotlin (`HeartbeatManager`, `KioskManager`, `CommsBridge`); perubahan Kotlin tidak teruji langsung di perangkat Android fisik bila Gradle/emulator tidak tersedia di host.
+
+---
+
 # Violation dan ban ujian — disetujui 2026-11-04
 
 - Tujuan: peringatan di bawah batas tidak mengeluarkan siswa; satu kejadian tidak melipatgandakan strike; alert ban sesuai status akun yang tersimpan.

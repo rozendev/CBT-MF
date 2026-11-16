@@ -225,14 +225,50 @@
         }).then(() => logoutAndRedirect(loginUrl));
     }
 
+    let examClientPhase = 'booting'; // 'booting' | 'preparing' | 'active' | 'submitting' | 'post_submit_review' | 'terminated'
+    function setExamClientPhase(nextPhase) {
+        examClientPhase = nextPhase;
+        window.__examPhase = nextPhase;
+        examStarted = (nextPhase === 'active');
+    }
+    window.__examPhase = examClientPhase;
+
+    function hydrateAntiCheatConfig(antiCheatCfg, testCfg) {
+        if (!antiCheatCfg || typeof antiCheatCfg !== 'object') return;
+        EXAM_CONFIG.antiCheat = Object.assign({}, antiCheatCfg);
+        if (EXAM_CONFIG.antiCheat.auto_submit_on_cheat === undefined && testCfg) {
+            EXAM_CONFIG.antiCheat.auto_submit_on_cheat = !!(testCfg.auto_submit_on_cheat ?? testCfg.autoSubmitOnCheat);
+        }
+        const titleEl = document.getElementById('antiCheatTitle');
+        const msgEl = document.getElementById('antiCheatMessage');
+        const timerEl = document.getElementById('suspendTimerDisplay');
+        const maxStrikesEl = document.getElementById('maxStrikes');
+        const logoImg = document.getElementById('antiCheatLogoImg');
+        if (titleEl) titleEl.textContent = EXAM_CONFIG.antiCheat.title || 'Peringatan Kecurangan!';
+        if (msgEl) msgEl.textContent = EXAM_CONFIG.antiCheat.message || 'Sistem mendeteksi Anda meninggalkan halaman ujian.';
+        if (timerEl && EXAM_CONFIG.antiCheat.suspend_timer) timerEl.textContent = EXAM_CONFIG.antiCheat.suspend_timer;
+        if (maxStrikesEl && EXAM_CONFIG.antiCheat.max_strikes) maxStrikesEl.textContent = EXAM_CONFIG.antiCheat.max_strikes;
+        if (logoImg) {
+            if (EXAM_CONFIG.antiCheat.logo) {
+                logoImg.src = (EXAM_CONFIG.appBaseUrl || API || '') + EXAM_CONFIG.antiCheat.logo;
+                logoImg.style.display = 'inline-block';
+            } else {
+                logoImg.style.display = 'none';
+            }
+        }
+    }
+
     // ═══ INIT FLOW ═══
     async function initExam() {
         if (window.__KIOSK_BUNDLE__) {
             // Bundle mode: data ujian disediakan exam.html via __bundleConfigPromise —
-            // init internal (boot-first / need_prepare / anti-cheat UI) dilewati.
+            // init internal (boot-first / need_prepare) dilewati, namun fase ujian dan
+            // konfigurasi anti-cheat tetap wajib dihidrasi di sini.
+            setExamClientPhase('preparing');
             try {
                 const ok = await window.__bundleConfigPromise;
                 if (!ok) {
+                    setExamClientPhase('terminated');
                     // Overlay "dikeluarkan" sudah tampil dan perangkat harus tetap
                     // di halaman ini; hanya kegagalan lain yang kembali ke login.
                     const ejected = document.getElementById('ejectedOverlay');
@@ -242,12 +278,20 @@
                     return;
                 }
             } catch (e) {
+                setExamClientPhase('terminated');
                 console.error('Bundle init gagal:', e);
                 return; // pesan error sudah ditampilkan exam.html di loading-screen
             }
             updateCsrf(window.__bundleCsrf || {});
             ATTEMPT_ID = EXAM_CONFIG.attemptId || null;
+            USER_ID = (window.__examData && window.__examData.user) ? window.__examData.user.id : null;
+            STUDENT_NAME = EXAM_CONFIG.studentName || '';
             if (EXAM_CONFIG.apiBaseUrl) API = EXAM_CONFIG.apiBaseUrl;
+            hydrateAntiCheatConfig(
+                EXAM_CONFIG.antiCheat || (window.__examData && window.__examData.antiCheat) || null,
+                EXAM_CONFIG
+            );
+            setExamClientPhase('active');
             return; // config sudah diset exam.html: lanjut render Alpine
         }
 
@@ -373,23 +417,7 @@
                 document.dispatchEvent(new CustomEvent('exam-data-loaded'));
 
                 if (res.anti_cheat) {
-                    EXAM_CONFIG.antiCheat = res.anti_cheat;
-                    // Ensure auto_submit_on_cheat is always present (fallback from test object)
-                    if (EXAM_CONFIG.antiCheat.auto_submit_on_cheat === undefined && res.test) {
-                        EXAM_CONFIG.antiCheat.auto_submit_on_cheat = !!(res.test.auto_submit_on_cheat);
-                    }
-                    document.getElementById('antiCheatTitle').textContent = res.anti_cheat.title || 'Peringatan Kecurangan!';
-                    document.getElementById('antiCheatMessage').textContent = res.anti_cheat.message || 'Sistem mendeteksi Anda meninggalkan halaman ujian.';
-                    if (res.anti_cheat.suspend_timer) document.getElementById('suspendTimerDisplay').textContent = res.anti_cheat.suspend_timer;
-                    if (res.anti_cheat.max_strikes) document.getElementById('maxStrikes').textContent = res.anti_cheat.max_strikes;
-                    
-                    const logoImg = document.getElementById('antiCheatLogoImg');
-                    if (res.anti_cheat.logo) {
-                        logoImg.src = EXAM_CONFIG.appBaseUrl + res.anti_cheat.logo;
-                        logoImg.style.display = 'inline-block';
-                    } else {
-                        logoImg.style.display = 'none';
-                    }
+                    hydrateAntiCheatConfig(res.anti_cheat, res.test);
                 }
 
                 // Aset besar (jQuery/Alpine) belum siap? Jangan sembunyikan
@@ -402,7 +430,7 @@
                     const bootStatus = document.getElementById('bootStatus');
                     if (bootStatus) bootStatus.textContent = 'Aset belum siap — menyiapkan mode ringan…';
                 }
-                examStarted = true;
+                setExamClientPhase('active');
                 if (!window.__KIOSK_BUNDLE__ && !window.CommsBridge && window.jQuery && window.Alpine) {
                     window.__fullscreenConsent?.maybePrompt?.();
                 }
@@ -1690,6 +1718,7 @@
 
             async submitFinish() {
                 window.isSubmitting = true;
+                setExamClientPhase('submitting');
                 window.__fullscreenConsent?.exit?.();
 
                 // URUTAN PENTING: dorong dulu simpanan yang masih tertahan timer
@@ -1703,6 +1732,7 @@
 
                 if (this.storageDown || this.unsavedCount > 0) {
                     window.isSubmitting = false;
+                    setExamClientPhase('active');
                     Swal.fire('Jawaban Belum Tersimpan', 'Coba simpan lagi dan panggil pengawas sebelum menyelesaikan ujian.', 'error');
                     return;
                 }
@@ -1721,6 +1751,15 @@
                 })
                 .done((res) => {
                     updateCsrf(res);
+                    if (!res || typeof res !== 'object' || res.status !== 'success') {
+                        this.isSaving = false;
+                        window.isSubmitting = false;
+                        setExamClientPhase('active');
+                        const errMsg = (res && res.message) ? res.message : 'Gagal menyelesaikan ujian.';
+                        Swal.fire('Error', errMsg, 'error');
+                        return;
+                    }
+                    setExamClientPhase('post_submit_review');
                     // Simpan token supaya halaman hasil bisa meminta lepas kiosk
                     // nanti, saat siswa menekan tombol keluar.
                     try {
@@ -1751,6 +1790,7 @@
                 .fail((err) => {
                     this.isSaving = false;
                     window.isSubmitting = false;
+                    setExamClientPhase('active');
                     const msg = (err.responseJSON && err.responseJSON.message) ? err.responseJSON.message : 'Gagal menyelesaikan ujian.';
                     Swal.fire('Error', msg, 'error');
                 });
@@ -1966,6 +2006,12 @@
         function stop() {
             isLocked = true;
             isSuspended = false;
+            if (typeof setExamClientPhase === 'function') {
+                setExamClientPhase('terminated');
+            } else {
+                examStarted = false;
+                window.__examPhase = 'terminated';
+            }
             consentOverlayOpen = false;
             consentFlowPending = false;
             clearInterval(suspendInterval);

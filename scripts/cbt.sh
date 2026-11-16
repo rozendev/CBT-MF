@@ -146,7 +146,9 @@ cbt_sync_app_env() {
     c=$(php_container 2>/dev/null || true)
     container_is_running "$c" || return 1
     if [ -f "$PROJECT_DIR/src/.env" ]; then
-        cbt_ctl exec -i "$c" sh -c 'umask 077 && cat > /var/www/cbt-config/.env.tmp && chown 0:33 /var/www/cbt-config/.env.tmp && chmod 640 /var/www/cbt-config/.env.tmp && mv -f /var/www/cbt-config/.env.tmp /var/www/cbt-config/.env' < "$PROJECT_DIR/src/.env"
+        sed -E 's/^[[:space:]]*INSTALLER_LOCKED[[:space:]]*=[[:space:]]*(['\''"]?)([Tt][Rr][Uu][Ee]|1)(['\''"]?)[[:space:]]*(#.*)?$/INSTALLER_LOCKED=true/' "$PROJECT_DIR/src/.env" \
+            | cbt_ctl exec -i "$c" sh -c 'umask 077 && cat > /var/www/cbt-config/.env.tmp && chown 0:33 /var/www/cbt-config/.env.tmp && chmod 640 /var/www/cbt-config/.env.tmp && mv -f /var/www/cbt-config/.env.tmp /var/www/cbt-config/.env'
+        cbt_ctl exec --user 33:33 "$c" test -r /var/www/cbt-config/.env
     else
         cbt_ctl exec "$c" rm -f /var/www/cbt-config/.env
     fi

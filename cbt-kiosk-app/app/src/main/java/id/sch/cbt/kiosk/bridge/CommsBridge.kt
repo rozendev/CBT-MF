@@ -51,6 +51,7 @@ class CommsBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun setExamActive(active: Boolean) {
         activity.uiBundleManager.examActive = active
+        activity.kioskManager.setExamPhaseActive(active)
     }
 
 

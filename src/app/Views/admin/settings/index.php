@@ -1008,7 +1008,7 @@
                         </div>
                     </div>
                     <div class="s-row">
-                        <div class="s-grid-3 w-100">
+                        <div class="s-grid-2 w-100">
                             <div class="s-field">
                                 <label for="maxStrikes">Toleransi Pelanggaran</label>
                                 <input type="number" class="form-control" id="maxStrikes" name="settings[max_cheat_strikes]" value="<?= esc(settingVal($groupedSettings, 'security', 'max_cheat_strikes', '2')) ?>" min="1" max="10">
@@ -1018,13 +1018,6 @@
                                 <div class="s-unit">
                                     <input type="number" class="form-control" id="suspendTimer" name="settings[suspend_timer_seconds]" value="<?= esc(settingVal($groupedSettings, 'security', 'suspend_timer_seconds', '180')) ?>" min="10" max="600">
                                     <span class="unit">detik</span>
-                                </div>
-                            </div>
-                            <div class="s-field">
-                                <label for="maxConcurrent">Maksimal Slot Ujian</label>
-                                <div class="s-unit">
-                                    <input type="number" class="form-control" id="maxConcurrent" name="settings[max_concurrent_connections]" value="<?= esc(settingVal($groupedSettings, 'security', 'max_concurrent_connections', '1000')) ?>" min="1" max="10000">
-                                    <span class="unit">user</span>
                                 </div>
                             </div>
                         </div>
@@ -1112,15 +1105,17 @@
                     </div>
                     <div class="s-row">
                         <div class="s-main">
-                            <label class="s-label" for="installerLockToggle">Kunci Akses Web Installer</label>
-                            <p class="s-desc">Cegah akses ke <code>/install</code>. Nonaktifkan hanya saat perlu rekonfigurasi database.</p>
+                            <span class="s-label">Kunci Akses Web Installer</span>
+                            <p class="s-desc">Dikunci otomatis melalui CLI <code>./scripts/cbt.sh</code> demi keamanan berkas <code>.env</code> read-only di container.</p>
                         </div>
                         <div class="s-ctrl">
-                            <label class="toggle">
-                                <?php $installerLocked = env('INSTALLER_LOCKED', false); ?>
-                                <input type="checkbox" id="installerLockToggle" name="settings[installer_locked]" value="1" <?= $installerLocked ? 'checked' : '' ?>>
-                                <span class="track"></span>
-                            </label>
+                            <?php
+                                $envGate = \App\Libraries\EnvironmentGate::resolve();
+                                $installerLocked = ($envGate['state'] === \App\Libraries\EnvironmentGate::STATE_LOCKED_READY);
+                            ?>
+                            <span class="badge <?= $installerLocked ? 'bg-success' : 'bg-warning text-dark' ?>">
+                                <?= $installerLocked ? 'Terkunci (Aktif)' : 'Belum Terkunci' ?>
+                            </span>
                         </div>
                     </div>
                     <div class="s-row">

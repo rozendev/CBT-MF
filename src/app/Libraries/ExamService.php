@@ -721,7 +721,7 @@ LUA;
                 return true;
             }
             return false;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             log_message('error', 'Redis flush failed for attempt ' . $attemptId . ': ' . $e->getMessage() . "\n" . $e->getTraceAsString());
             return false;
         }

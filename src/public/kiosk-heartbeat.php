@@ -11,7 +11,7 @@
  * Contract (POST, JSON body):
  *   {token, device_id, battery, charging, network, app_version,
  *    overlay_guard, pinned, dnd}
- *   200 {"status":"ok"} | 401 {"status":"invalid_token"} |
+ *   200 {"status":"ok","phase":"in_exam"|"post_submit_review"} | 401 {"status":"invalid_token"} |
  *   403 {"status":"device_banned"} | 429 {"status":"rate_limited"} |
  *   503 {"status":"maintenance","mode":"redis"}
  */
@@ -215,10 +215,11 @@ LUA;
         );
     };
 
-    // Validasi attempt/user/test aktif di MariaDB dengan micro-cache Redis 30s.
-    $ctxKey = "kiosk_hb_ctx:{$attemptId}";
-    $ctxRaw = $redis->get($ctxKey);
-    $ctxOk  = null;
+    // Validasi attempt/user/test aktif atau fase post_submit_review (status=3) di MariaDB dengan micro-cache Redis 30s.
+    $ctxKey   = "kiosk_hb_ctx:{$attemptId}";
+    $ctxRaw   = $redis->get($ctxKey);
+    $ctxOk    = null;
+    $ctxPhase = 'in_exam';
     if (is_string($ctxRaw) && $ctxRaw !== '') {
         $ctxData = json_decode($ctxRaw, true);
         if (is_array($ctxData) && array_key_exists('ok', $ctxData)) {
@@ -226,6 +227,8 @@ LUA;
                 && (int) ($ctxData['user_id'] ?? 0) === $userId
                 && (int) ($ctxData['test_id'] ?? 0) === $testId
                 && $tokenAuth >= max(1, (int) ($ctxData['auth_version'] ?? 1));
+            $cachedPhase = (string) ($ctxData['phase'] ?? 'in_exam');
+            $ctxPhase    = in_array($cachedPhase, ['in_exam', 'post_submit_review'], true) ? $cachedPhase : 'in_exam';
         }
     }
 
@@ -243,17 +246,29 @@ LUA;
             $stmtCtx->execute([$attemptId]);
             $ctxRow = $stmtCtx->fetch(PDO::FETCH_ASSOC);
 
-            $validRow = is_array($ctxRow)
+            $ownerAndAuthOk = is_array($ctxRow)
                 && (int) $ctxRow['user_id'] === $userId
                 && (int) $ctxRow['test_id'] === $testId
-                && in_array((int) $ctxRow['status'], [0, 1, 2], true)
                 && (int) $ctxRow['is_active'] === 1
                 && empty($ctxRow['user_deleted_at'])
                 && empty($ctxRow['test_deleted_at'])
                 && $tokenAuth >= max(1, (int) ($ctxRow['auth_version'] ?? 1));
 
+            $attemptStatus = is_array($ctxRow) ? (int) $ctxRow['status'] : -1;
+            if ($ownerAndAuthOk && in_array($attemptStatus, [0, 1, 2], true)) {
+                $validRow = true;
+                $ctxPhase = 'in_exam';
+            } elseif ($ownerAndAuthOk && $attemptStatus === 3) {
+                $validRow = true;
+                $ctxPhase = 'post_submit_review';
+            } else {
+                $validRow = false;
+                $ctxPhase = 'invalid';
+            }
+
             $ctxPayload = [
                 'ok'           => $validRow,
+                'phase'        => $ctxPhase,
                 'user_id'      => is_array($ctxRow) ? (int) $ctxRow['user_id'] : 0,
                 'test_id'      => is_array($ctxRow) ? (int) $ctxRow['test_id'] : 0,
                 'auth_version' => is_array($ctxRow) ? max(1, (int) ($ctxRow['auth_version'] ?? 1)) : 1,
@@ -262,7 +277,8 @@ LUA;
             $ctxOk = $validRow;
         } catch (Throwable $e) {
             error_log('[kiosk-heartbeat] cek konteks gagal: ' . $e->getMessage());
-            $ctxOk = $hasValidRedisAuth;
+            $ctxOk    = $hasValidRedisAuth;
+            $ctxPhase = 'in_exam';
         }
     }
 
@@ -410,6 +426,13 @@ LUA;
         }
     }
 
+    if ($ctxPhase === 'post_submit_review') {
+        $redis->del($key);
+        http_response_code(200);
+        echo json_encode(['status' => 'ok', 'phase' => 'post_submit_review']);
+        exit;
+    }
+
     // Race-free audit of first heartbeat of a session:
     // HSETNX returns 1 only when the key is created.
     $isNew = $redis->hSetNx($key, 'ts', (string) $now);
@@ -445,7 +468,7 @@ LUA;
     }
 
     http_response_code(200);
-    echo json_encode(['status' => 'ok']);
+    echo json_encode(['status' => 'ok', 'phase' => 'in_exam']);
 } catch (Throwable $e) {
     error_log('[kiosk-heartbeat] error: ' . $e->getMessage());
     http_response_code(503);

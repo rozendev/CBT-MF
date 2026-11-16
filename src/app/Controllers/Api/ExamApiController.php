@@ -607,7 +607,14 @@ class ExamApiController extends BaseController
             ]);
         }
 
-        $this->flushRedisAnswersToDb($attemptId);
+        if (!$this->flushRedisAnswersToDb($attemptId)) {
+            return $this->response->setStatusCode(503)->setJSON([
+                'status'  => 'error',
+                'state'   => 'sync_pending_retry',
+                'reason'  => 'flush_failed',
+                'message' => 'Gagal menyinkronkan jawaban ke database.',
+            ]);
+        }
 
         return $this->response->setJSON([
             'status' => 'success',
@@ -659,9 +666,27 @@ class ExamApiController extends BaseController
             if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
                 return $blocked;
             }
-            $this->flushRedisAnswersToDb($attempt->id);
+            if (!$this->flushRedisAnswersToDb($attempt->id)) {
+                return $this->response->setStatusCode(503)->setJSON([
+                    'status'  => 'error',
+                    'state'   => 'sync_pending_retry',
+                    'reason'  => 'flush_failed',
+                    'message' => 'Gagal menyinkronkan jawaban ke database. Jawaban Anda tetap tersimpan sementara; silakan coba lagi beberapa saat lagi.',
+                ]);
+            }
             $scorer = new \App\Libraries\ScoringEngine();
-            $scorer->calculateAndSaveScore($attempt->id);
+            $scored = $scorer->calculateAndSaveScore((int) $attempt->id);
+            if (!$scored) {
+                $fresh = $this->attemptModel->find($attempt->id);
+                if (!$fresh || \App\Libraries\AttemptStatus::fromRaw($fresh->status) !== \App\Libraries\AttemptStatus::COMPLETED) {
+                    return $this->response->setStatusCode(503)->setJSON([
+                        'status'  => 'error',
+                        'state'   => 'scoring_failed_retry',
+                        'reason'  => 'scoring_failed',
+                        'message' => 'Gagal menyimpan penilaian akhir ujian. Silakan coba lagi.',
+                    ]);
+                }
+            }
             $this->activityLog->log('finish_test', $userId, 'test', $testId, 'Menyelesaikan ujian (static)');
             $this->attemptModel->clearCacheForAttempt((int) $attempt->id, (int) $attempt->test_id, (int) $userId);
         }
@@ -712,7 +737,14 @@ class ExamApiController extends BaseController
             ]);
         }
 
-        $this->flushRedisAnswersToDb($attemptId);
+        if (!$this->flushRedisAnswersToDb($attemptId)) {
+            return $this->response->setStatusCode(503)->setJSON([
+                'status'  => 'error',
+                'state'   => 'sync_pending_retry',
+                'reason'  => 'flush_failed',
+                'message' => 'Gagal menyinkronkan jawaban sebelum mengecek skor.',
+            ]);
+        }
         $scorer = new \App\Libraries\ScoringEngine();
         $score = $scorer->calculateScorePreview($attemptId);
 
@@ -920,33 +952,38 @@ class ExamApiController extends BaseController
         if ($incomingDevice !== '' && !\App\Libraries\DeviceBan::isValidDeviceId($incomingDevice)) {
             return 'invalid_device_id';
         }
+        if ($incomingDevice !== '' && \App\Libraries\DeviceBan::isBanned($incomingDevice)) {
+            return 'device_banned';
+        }
 
         try {
             $redis = \App\Libraries\RedisClient::getInstance();
-            if ($redis) {
-                $hbTs = $redis->hGet("kiosk_live:{$testId}:{$userId}", 'ts');
-                $hasFreshHeartbeat = $hbTs !== false && $hbTs !== null && $hbTs !== ''
-                    && (time() - (int) $hbTs) <= \App\Libraries\KioskPresence::STALE_SECONDS;
-
-                $boundRaw            = $redis->get(\App\Libraries\SessionTakeover::deviceKey($userId));
-                $boundDevice         = is_string($boundRaw) ? trim($boundRaw) : '';
-                $hasValidBoundDevice = $boundDevice !== '' && \App\Libraries\DeviceBan::isValidDeviceId($boundDevice);
-
-                if ($hasValidBoundDevice && \App\Libraries\DeviceBan::isBanned($redis, $boundDevice)) {
-                    return 'device_banned';
-                }
-                if ($incomingDevice !== '' && \App\Libraries\DeviceBan::isBanned($redis, $incomingDevice)) {
-                    return 'device_banned';
-                }
-                if ($incomingDevice !== '' && $hasValidBoundDevice && !hash_equals($boundDevice, $incomingDevice)) {
-                    return 'device_mismatch';
-                }
-                if (!$hasFreshHeartbeat && !$hasValidBoundDevice) {
-                    return 'no_kiosk_session';
-                }
+            if (!$redis) {
+                \App\Libraries\KioskPresence::audit($testId, $userId, 'redis_degraded_start', 'exam/start');
+                return $incomingDevice === '' ? 'no_kiosk_session' : null;
             }
-        } catch (\Throwable $e) {
-            log_message('warning', 'ExamApiController::verifyKioskStartContext Redis warning: ' . $e->getMessage());
+
+            $hbTs = $redis->hGet("kiosk_live:{$testId}:{$userId}", 'ts');
+            $hasFreshHeartbeat = $hbTs !== false && $hbTs !== null && $hbTs !== ''
+                && (time() - (int) $hbTs) <= \App\Libraries\KioskPresence::STALE_SECONDS;
+
+            $boundRaw            = $redis->get(\App\Libraries\SessionTakeover::deviceKey($userId));
+            $boundDevice         = is_string($boundRaw) ? trim($boundRaw) : '';
+            $hasValidBoundDevice = $boundDevice !== '' && \App\Libraries\DeviceBan::isValidDeviceId($boundDevice);
+
+            if ($hasValidBoundDevice && \App\Libraries\DeviceBan::isBanned($boundDevice)) {
+                return 'device_banned';
+            }
+            if ($incomingDevice !== '' && $hasValidBoundDevice && !hash_equals($boundDevice, $incomingDevice)) {
+                return 'device_mismatch';
+            }
+            if (!$hasFreshHeartbeat && !$hasValidBoundDevice) {
+                return 'no_kiosk_session';
+            }
+        } catch (\RedisException $e) {
+            log_message('warning', 'ExamApiController::verifyKioskStartContext Redis degraded: ' . $e->getMessage());
+            \App\Libraries\KioskPresence::audit($testId, $userId, 'redis_degraded_start', 'exam/start');
+            return $incomingDevice === '' ? 'no_kiosk_session' : null;
         }
 
         return null;
@@ -983,9 +1020,9 @@ class ExamApiController extends BaseController
     /**
      * Flush Redis answers to DB (same as ExamController)
      */
-    private function flushRedisAnswersToDb($attemptId)
+    private function flushRedisAnswersToDb($attemptId): bool
     {
         $examService = new \App\Libraries\ExamService();
-        $examService->flushRedisAnswersToDb((int)$attemptId);
+        return $examService->flushRedisAnswersToDb((int)$attemptId);
     }
 }
