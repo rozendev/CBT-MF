@@ -12,7 +12,7 @@
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
     <!-- Alpine.js -->
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <script defer src="<?= base_url('vendor/alpinejs/alpine.min.js?v=3.14.8') ?>"></script>
 
     <style>
         :root {
@@ -151,7 +151,8 @@
 
     <!-- Bootstrap JS -->
     <script src="<?= base_url('vendor/bootstrap/js/bootstrap.bundle.min.js?v=1.1') ?>"></script>
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
+    <script src="<?= base_url('assets/activity-polling.js?v=' . (is_file(FCPATH . 'assets/activity-polling.js') ? filemtime(FCPATH . 'assets/activity-polling.js') : '1.1')) ?>" data-client="<?= (int) session('user_id') ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
     <?php include __DIR__ . '/_access_request_notifier.php'; ?>
     
     <?= $this->renderSection('scripts') ?>

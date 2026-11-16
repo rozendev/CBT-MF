@@ -48,9 +48,11 @@ class ExamApiController extends BaseController
         // menampilkan layar "dikeluarkan" alih-alih halaman ujian.
         if ($attempt && \App\Libraries\AttemptStatus::fromRaw($attempt->status)?->blocksResumption()) {
             return $this->response->setJSON([
-                'status'  => 'error',
-                'reason'  => 'ejected',
-                'message' => 'Ujian Anda dihentikan oleh pengawas. Serahkan perangkat kepada pengawas.',
+                'status'               => 'error',
+                'reason'               => 'ejected',
+                'attempt_id'           => (int) $attempt->id,
+                'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken($userId, (int) $attempt->id, (int) $testId),
+                'message'              => 'Ujian Anda dihentikan oleh pengawas. Serahkan perangkat kepada pengawas.',
             ]);
         }
 
@@ -760,9 +762,11 @@ class ExamApiController extends BaseController
 
         if ($status === \App\Libraries\AttemptStatus::PAUSED) {
             return $this->response->setJSON([
-                'status'  => 'kicked',
-                'reason'  => 'locked',
-                'message' => 'Ujian Anda dihentikan oleh pengawas.',
+                'status'               => 'kicked',
+                'reason'               => 'locked',
+                'attempt_id'           => (int) $attempt->id,
+                'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken((int) $attempt->user_id, (int) $attempt->id, (int) $attempt->test_id),
+                'message'              => 'Ujian Anda dihentikan oleh pengawas.',
             ]);
         }
 

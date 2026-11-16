@@ -146,6 +146,7 @@ function createProctorFixture(options = {}) {
 
     // Simulate admin or proctor PHP branch for handleProctorReport
     const isAdmin = options.role !== 'guru';
+    const testId = options.testId || 5;
     script = script.replace(
         /<\?php if\s*\(\s*session\(['"]role['"]\)\s*===\s*['"]admin['"]\s*\)\s*:\s*\?>([\s\S]*?)<\?php endif;\s*\?>/g,
         (_, body) => (isAdmin ? body : '')
@@ -154,6 +155,8 @@ function createProctorFixture(options = {}) {
     script = script.replace(/<\?=([\s\S]*?)\?>/g, (_, php) => {
         if (php.includes('$wsUrl')) return 'ws://localhost:8080/ws';
         if (php.includes('$proctorToken')) return 'proctor-token-123';
+        if (php.includes("session('role') === 'guru'")) return isAdmin ? 'false' : 'true';
+        if (php.includes('$test->id')) return String(testId);
         if (php.includes('json_encode($attempts)')) {
             return JSON.stringify(options.attempts || [
                 {
@@ -197,14 +200,35 @@ function createProctorFixture(options = {}) {
         send() {}
     }
 
+    const notifierRaw = readFileSync(resolve(__dirname, '../../app/Views/layouts/_access_request_notifier.php'), 'utf8');
+    const nStart = notifierRaw.indexOf('(function () {');
+    const nEnd = notifierRaw.lastIndexOf('</script>');
+    let notifierScript = notifierRaw.slice(nStart, nEnd).replace(/<\?=([\s\S]*?)\?>/g, (_, php) => {
+        if (php.includes('resolve-request')) return '/admin/notifications/resolve-request';
+        if (php.includes('proctor-reports')) return '/admin/notifications/proctor-reports';
+        if (php.includes('admin/suspend')) return '/admin/suspend';
+        if (php.includes('csrf_token()')) return 'csrf_test_name';
+        if (php.includes('csrf_hash()')) return 'csrf-init';
+        return '';
+    });
+
+    const storage = new Map();
     const context = {
-        window: { APP_CONFIG: { status: { banned: 2 } }, location: { href: '/proctor/live/5' } },
+        window: { APP_CONFIG: { status: { banned: 2 } }, location: { href: '/proctor/live/' + testId, pathname: '/proctor/live/' + testId } },
+        document: { readyState: 'complete', body: { appendChild() {} }, getElementById: () => null, createElement: () => ({ style: {}, addEventListener() {} }), querySelector: () => null, querySelectorAll: () => [] },
+        sessionStorage: {
+            getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+            setItem: (k, v) => storage.set(k, String(v)),
+        },
+        URLSearchParams,
+        fetch: async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => ({ status: 'success' }) }),
         WebSocket: Socket,
         bootstrap: { Modal: class { show() {} hide() {} } },
         Swal: {
+            isVisible: () => false,
             fire(opts) {
                 swalCalls.push(opts);
-                return Promise.resolve({ isConfirmed: false });
+                return Promise.resolve({ isConfirmed: false, isDenied: false });
             },
         },
         console: { log() {}, warn() {}, error() {} },
@@ -217,7 +241,10 @@ function createProctorFixture(options = {}) {
         setInterval() { return 1; },
         clearInterval(id) { timers.delete(id); },
     };
+    context.window.document = context.document;
+    context.window.Swal = context.Swal;
 
+    vm.runInNewContext(notifierScript, context);
     const dashboard = vm.runInNewContext(script + '\nproctorLiveDashboard();', context);
     dashboard.$refs = { reportModal: {} };
     dashboard.playBeep = () => {};

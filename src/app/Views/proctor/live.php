@@ -217,9 +217,10 @@
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
 const APP_CFG = window.APP_CONFIG || {};
+const IS_GURU_ROLE = <?= session('role') === 'guru' ? 'true' : 'false' ?>;
+const CURRENT_TEST_ID = <?= (int) $test->id ?>;
 function proctorLiveDashboard() {
     return {
         get wsUrl() {
@@ -325,7 +326,33 @@ function proctorLiveDashboard() {
             // Initialize bootstrap modal
             this.reportModalInstance = new bootstrap.Modal(this.$refs.reportModal);
 
+            if (typeof window !== 'undefined') {
+                window.onStudentAccessRequestResolved = (req, decision) => {
+                    if (!req) return;
+                    if (decision === 'approve_unban') {
+                        const targetStudent = this.students.find(s => Number(s.user_id) === Number(req.student_id));
+                        if (targetStudent) {
+                            targetStudent.banned = false;
+                            targetStudent.strikes = 0;
+                            if (Number(targetStudent.status) === 2) {
+                                targetStudent.status = 1;
+                            }
+                        }
+                    }
+                };
+            }
+
             this.connectWebSocket();
+        },
+
+        showToast(opts) {
+            if (typeof window !== 'undefined' && window.CbtAccessRequestNotifier && typeof window.CbtAccessRequestNotifier.showToastWhenIdle === 'function') {
+                window.CbtAccessRequestNotifier.showToastWhenIdle(opts);
+                return;
+            }
+            if (typeof Swal !== 'undefined') {
+                Swal.fire(opts);
+            }
         },
 
         escapeHtml(val) {
@@ -459,7 +486,7 @@ function proctorLiveDashboard() {
                 student.flashing = true;
                 this.playBeep(true);
                 const badges = [this.deviceBadgeLabel(student), this.fullscreenBadgeLabel(student)].filter(Boolean).join(' • ');
-                Swal.fire({
+                this.showToast({
                     toast: true,
                     position: 'top-end',
                     icon: 'warning',
@@ -477,6 +504,12 @@ function proctorLiveDashboard() {
 
         handleProctorReport(reportData) {
             if (!reportData) return;
+            if (IS_GURU_ROLE && (reportData.report_kind === 'student_access_request' || reportData.report_kind === 'student_request_resolved')) {
+                const evTestId = Number(reportData.exam_test_id || 0);
+                if (evTestId !== CURRENT_TEST_ID) {
+                    return;
+                }
+            }
             if (reportData.report_kind === 'student_access_request') {
                 if (window.CbtAccessRequestNotifier && typeof window.CbtAccessRequestNotifier.enqueueRequest === 'function') {
                     window.CbtAccessRequestNotifier.enqueueRequest(reportData);
@@ -539,7 +572,7 @@ function proctorLiveDashboard() {
                 student.status = 3; // 3 = finished
                 student.is_online = false;
                 
-                Swal.fire({
+                this.showToast({
                     title: 'Auto-Submit Terdeteksi!',
                     text: `Siswa ${student.name} (${student.username}) terdeteksi ${reason || 'melakukan pelanggaran'} dan ujiannya telah otomatis dikumpulkan.`,
                     icon: 'warning',
@@ -601,7 +634,7 @@ function proctorLiveDashboard() {
                 this.isSubmittingReport = false;
                 if(res.status === 'success') {
                     this.closeReportModal();
-                    Swal.fire({
+                    this.showToast({
                         title: 'Terkirim',
                         text: 'Laporan berhasil dikirim ke Admin.',
                         icon: 'success',
@@ -611,7 +644,7 @@ function proctorLiveDashboard() {
                         timer: 3000
                     });
                 } else {
-                    Swal.fire({
+                    this.showToast({
                         title: 'Gagal Mengirim',
                         text: res.message || 'Gagal mengirim laporan.',
                         icon: 'error',
@@ -623,7 +656,7 @@ function proctorLiveDashboard() {
                 }
             }).catch(() => {
                 this.isSubmittingReport = false;
-                Swal.fire({
+                this.showToast({
                     title: 'Gagal Mengirim',
                     text: 'Terjadi kesalahan jaringan.',
                     icon: 'error',

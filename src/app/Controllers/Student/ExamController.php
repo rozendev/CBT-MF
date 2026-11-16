@@ -465,9 +465,11 @@ class ExamController extends BaseController
         if ($attempt && !\App\Libraries\AttemptStatus::fromRaw($attempt->status)?->canAcceptWork()) {
             if ($this->request->isAJAX()) {
                 return $this->response->setStatusCode(409)->setJSON([
-                    'status'  => 'kicked',
-                    'reason'  => 'locked',
-                    'message' => 'Sesi ujian sedang dikunci dan tidak dapat dikumpulkan.',
+                    'status'               => 'kicked',
+                    'reason'               => 'locked',
+                    'attempt_id'           => (int) $attempt->id,
+                    'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken((int) $userId, (int) $attempt->id, (int) $attempt->test_id),
+                    'message'              => 'Sesi ujian sedang dikunci dan tidak dapat dikumpulkan.',
                 ]);
             }
             return redirect()->to('/student/dashboard')->with('error', 'Sesi ujian sedang dikunci dan tidak dapat dikumpulkan.');
@@ -718,9 +720,11 @@ class ExamController extends BaseController
 
         if ($status === \App\Libraries\AttemptStatus::PAUSED) {
             return $this->response->setJSON([
-                'status'  => 'kicked',
-                'reason'  => 'locked',
-                'message' => 'Ujian Anda dihentikan oleh pengawas.',
+                'status'               => 'kicked',
+                'reason'               => 'locked',
+                'attempt_id'           => (int) $attempt->id,
+                'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken((int) $attempt->user_id, (int) $attempt->id, (int) $attempt->test_id),
+                'message'              => 'Ujian Anda dihentikan oleh pengawas.',
             ]);
         }
 

@@ -119,9 +119,9 @@ final class ProctorAction
             if ($redis) {
                 WebSocketToken::revokeAttemptToken($attemptId, $redis, false);
 
-                $redis->publish('exam_events', json_encode(
-                    self::buildEjectPayload($userId, $attemptId, $testId, $reason)
-                ));
+                $ejectPayload = self::buildEjectPayload($userId, $attemptId, $testId, $reason);
+                $ejectPayload['access_request_token'] = StudentAccessRequestService::issueAccessRequestToken($userId, $attemptId, $testId);
+                $redis->publish('exam_events', json_encode($ejectPayload));
                 $realtime = true;
             }
         } catch (\Throwable $e) {
@@ -202,10 +202,14 @@ final class ProctorAction
                 WebSocketToken::revokeUserAttemptTokens($userId, $attemptIds, $redis, false);
                 $redis->setex("user_login_token:{$userId}", 7200, 'BANNED');
                 $redis->setex("ban_signal:{$userId}", 120, '1');
+                $firstAttemptId = (int) ($attemptRows[0]['id'] ?? 0);
+                $firstTestId    = (int) ($attemptRows[0]['test_id'] ?? 0);
                 $redis->publish('exam_events', json_encode([
-                    'event'   => 'ban',
-                    'user_id' => $userId,
-                    'message' => 'Akun Anda telah ditangguhkan/diblokir oleh Admin. Hubungi pengawas ujian.',
+                    'event'                => 'ban',
+                    'user_id'              => $userId,
+                    'attempt_id'           => $firstAttemptId,
+                    'access_request_token' => StudentAccessRequestService::issueAccessRequestToken($userId, $firstAttemptId, $firstTestId),
+                    'message'              => 'Akun Anda telah ditangguhkan/diblokir oleh Admin. Hubungi pengawas ujian.',
                 ]));
 
                 $iterator = null;

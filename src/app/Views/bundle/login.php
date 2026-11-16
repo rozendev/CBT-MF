@@ -55,7 +55,7 @@
         </p>
         <div id="helpHint" style="display:none;margin-top:10px;padding:12px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;font-size:12.5px;color:#475569">
             <div style="margin-bottom:8px;color:#334155;font-weight:500">
-                Masukkan Username (&amp; Password untuk Reset Sesi) di atas, lalu pilih bantuan:
+                Masukkan Username dan Password Anda pada form di atas terlebih dahulu, lalu pilih bantuan:
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <button type="button" class="k-btn btn-kiosk-access-req" data-request-type="unban" style="flex:1;min-width:130px;background:#B91C1C;border-color:#B91C1C;font-size:12.5px;padding:9px 10px">
@@ -89,6 +89,7 @@
         var btnReq = document.getElementById('btnAccessReq');
         var reqStatus = document.getElementById('accessReqStatus');
         var activeReqType = 'unban';
+        var hasPendingSession = false;
         var pollTimer = null;
 
         function fail(msg, extra) {
@@ -99,6 +100,7 @@
 
             var canReq = extra && extra.can_request_access;
             var rType = (extra && extra.access_request_type) || '';
+            hasPendingSession = !!canReq;
             if (!canReq && msg) {
                 var lower = msg.toLowerCase();
                 if (lower.indexOf('dinonaktifkan') !== -1 || lower.indexOf('ditangguhkan') !== -1 || lower.indexOf('diblokir') !== -1 || lower.indexOf('dikunci') !== -1) {
@@ -130,6 +132,10 @@
                 reqStatus.style.background = '#EFF6FF';
                 reqStatus.style.borderColor = '#93C5FD';
                 reqStatus.style.color = '#1E40AF';
+            } else if (state === 'info') {
+                reqStatus.style.background = '#FEF3C7';
+                reqStatus.style.borderColor = '#FCD34D';
+                reqStatus.style.color = '#92400E';
             } else {
                 reqStatus.style.background = '#FEF2F2';
                 reqStatus.style.borderColor = '#FCA5A5';
@@ -144,14 +150,23 @@
             if (origText) triggerBtn.textContent = origText;
         }
 
-        function startPolling(reqId, triggerBtn, origText) {
+        function startPolling(reqId, pollToken, triggerBtn, origText) {
             if (pollTimer) clearInterval(pollTimer);
+            var token = pollToken || '';
+            if (!reqId || !token) return;
             pollTimer = setInterval(function () {
-                fetch(base + '/auth/access-request-status?request_id=' + encodeURIComponent(reqId), {
+                fetch(base + '/auth/access-request-status?request_id=' + encodeURIComponent(reqId) + '&poll_token=' + encodeURIComponent(token), {
                     credentials: 'include',
                     headers: { 'Accept': 'application/json', 'X-Requested-With': 'kiosk-bundle' }
                 })
-                .then(function (r) { return r.json(); })
+                .then(function (r) {
+                    if (r.status === 403 || r.status === 404) {
+                        clearInterval(pollTimer);
+                        pollTimer = null;
+                        return null;
+                    }
+                    return r.json().catch(function () { return null; });
+                })
                 .then(function (d) {
                     if (!d || d.status !== 'success') return;
                     if (d.request_status === 'approved' || d.request_status === 'superseded') {
@@ -172,11 +187,19 @@
             }, 4000);
         }
 
-        function submitAccessRequest(reqType, triggerBtn) {
-            var u = document.getElementById('username').value.trim();
-            var p = document.getElementById('password').value;
+        function submitAccessRequest(reqType, triggerBtn, fromInlineError) {
+            var uEl = document.getElementById('username');
+            var pEl = document.getElementById('password');
+            var u = uEl ? uEl.value.trim() : '';
+            var p = pEl ? pEl.value : '';
             if (!u) {
                 setReqStatus('error', 'Masukkan nama pengguna Anda terlebih dahulu.');
+                if (uEl) uEl.focus();
+                return;
+            }
+            if (!(fromInlineError && hasPendingSession) && !p) {
+                setReqStatus('error', 'Masukkan nama pengguna dan password Anda terlebih dahulu.');
+                if (pEl) pEl.focus();
                 return;
             }
             var origText = triggerBtn.textContent;
@@ -195,11 +218,15 @@
                     + '&password=' + encodeURIComponent(p)
                     + '&request_type=' + encodeURIComponent(reqType)
             })
-            .then(function (r) { return r.json(); })
-            .then(function (res) {
-                if (res && res.status === 'already_resolved') {
-                    setReqStatus('approved', '✅ ' + res.message);
-                    if (reqWrap) reqWrap.style.display = 'none';
+            .then(function (r) {
+                return r.json().catch(function () { return null; }).then(function (j) {
+                    return { status: r.status, body: j };
+                });
+            })
+            .then(function (resp) {
+                var res = resp && resp.body;
+                if (res && res.status === 'not_required') {
+                    setReqStatus('info', 'ℹ️ ' + res.message);
                     triggerBtn.disabled = false;
                     triggerBtn.textContent = origText;
                     return;
@@ -208,10 +235,10 @@
                     setReqStatus('pending', '⏳ ' + res.message);
                     triggerBtn.textContent = 'Menunggu Persetujuan Pengawas…';
                     if (res.request && res.request.id) {
-                        startPolling(res.request.id, triggerBtn, origText);
+                        startPolling(res.request.id, res.request.poll_token || '', triggerBtn, origText);
                     }
                 } else {
-                    setReqStatus('error', (res && res.message) || 'Gagal mengirim permintaan.');
+                    setReqStatus('error', (res && res.message) || ('Gagal mengirim permintaan (HTTP ' + (resp ? resp.status : 'error') + ').'));
                     triggerBtn.disabled = false;
                     triggerBtn.textContent = origText;
                 }
@@ -225,7 +252,7 @@
 
         if (btnReq) {
             btnReq.addEventListener('click', function () {
-                submitAccessRequest(activeReqType, btnReq);
+                submitAccessRequest(activeReqType, btnReq, true);
             });
         }
 
@@ -242,7 +269,7 @@
         for (var i = 0; i < helpButtons.length; i++) {
             (function (b) {
                 b.addEventListener('click', function () {
-                    submitAccessRequest(b.getAttribute('data-request-type') || 'unban', b);
+                    submitAccessRequest(b.getAttribute('data-request-type') || 'unban', b, false);
                 });
             })(helpButtons[i]);
         }
