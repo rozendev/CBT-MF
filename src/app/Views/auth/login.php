@@ -175,12 +175,22 @@ if (!$activeTest) {
         }
 
         /* Show/Hide Password Toggle */
+        .d-none {
+            display: none !important;
+        }
+
         .password-wrap {
             position: relative;
         }
 
-        .password-wrap input[type="password"] {
+        .password-wrap input[type="password"],
+        .password-wrap input[type="text"] {
             padding-right: 44px;
+        }
+
+        .password-wrap input::-ms-reveal,
+        .password-wrap input::-ms-clear {
+            display: none;
         }
 
         .toggle-password {
@@ -370,7 +380,7 @@ if (!$activeTest) {
                 <label for="password">Password</label>
                 <div class="password-wrap">
                     <input type="password" id="password" name="password" placeholder="Masukkan password" autocomplete="current-password" required>
-                    <button type="button" class="toggle-password" data-target="password" tabindex="-1" aria-label="Tampilkan password">
+                    <button type="button" class="toggle-password" data-target="password" tabindex="-1" aria-label="Tampilkan password" aria-pressed="false">
                         <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" class="icon-eye" viewBox="0 0 16 16">
                             <path d="M16 8s-3-5.5-8-5.5S0 8 0 8s3 5.5 8 5.5S16 8 16 8M1.173 8a13 13 0 0 1 1.66-2.043C4.12 4.668 5.88 3.5 8 3.5s3.879 1.168 5.168 2.457A13 13 0 0 1 14.828 8q-.086.13-.195.288c-.335.48-.83 1.12-1.465 1.755C11.879 11.332 10.119 12.5 8 12.5s-3.879-1.168-5.168-2.457A13 13 0 0 1 1.172 8z"/>
                             <path d="M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M4.5 8a3.5 3.5 0 1 1 7 0 3.5 3.5 0 0 1-7 0"/>
@@ -453,25 +463,12 @@ if (!$activeTest) {
     </script>
     <?php endif; ?>
 
+    <?php include __DIR__ . '/../layouts/_password_toggle.php'; ?>
     <script>
     document.getElementById('helpLink').addEventListener('click', function(e) {
         e.preventDefault();
         var hint = document.getElementById('helpHint');
         hint.style.display = hint.style.display === 'none' ? 'block' : 'none';
-    });
-
-    document.querySelectorAll('.toggle-password').forEach(function(btn) {
-        btn.addEventListener('click', function() {
-            var input = document.getElementById(btn.dataset.target);
-            if (!input) return;
-            var show = input.type === 'password';
-            input.type = show ? 'text' : 'password';
-            var eye = btn.querySelector('.icon-eye');
-            var eyeSlash = btn.querySelector('.icon-eye-slash');
-            if (eye) eye.classList.toggle('d-none', show);
-            if (eyeSlash) eyeSlash.classList.toggle('d-none', !show);
-            btn.setAttribute('aria-label', show ? 'Sembunyikan password' : 'Tampilkan password');
-        });
     });
 
     var loginForm = document.querySelector('form');

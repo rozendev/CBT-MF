@@ -87,7 +87,7 @@ class AuthController extends BaseController
         // Seragamkan pesan error agar tidak membocorkan eksistensi akun,
         // status aktif/nonaktif, atau sisa waktu kunci kepada pihak tak tepercaya.
         if (!$user || !$user->is_active || $this->userModel->isLocked($user)) {
-            return $fail('Username atau password salah.');
+            return $fail('Username atau password salah, atau akun Anda terblokir.');
         }
 
         // Verify password
@@ -114,7 +114,7 @@ class AuthController extends BaseController
                     "Akun dikunci setelah {$maxAttempts} percobaan gagal");
             }
 
-            return $fail('Username atau password salah.');
+            return $fail('Username atau password salah, atau akun Anda terblokir.');
         }
 
         // Try to connect to Redis

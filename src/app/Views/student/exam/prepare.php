@@ -2,6 +2,15 @@
 
 <?= $this->section('page_title') ?>Persiapan Ujian: <?= esc($test->name) ?><?= $this->endSection() ?>
 
+<?= $this->section('styles') ?>
+<style>
+    #exam_password::-ms-reveal,
+    #exam_password::-ms-clear {
+        display: none;
+    }
+</style>
+<?= $this->endSection() ?>
+
 <?= $this->section('content') ?>
 <div class="row justify-content-center">
     <div class="col-lg-8 mt-4">
@@ -79,7 +88,7 @@
                                 <label class="form-label fw-bold text-dark"><i class="bi bi-lock-fill me-1 text-warning"></i> Masukkan Password Ujian</label>
                                 <div class="input-group input-group-lg">
                                     <input type="password" class="form-control" id="exam_password" name="password" required placeholder="Ketik password ujian...">
-                                    <button type="button" class="btn btn-outline-secondary" data-target="exam_password" aria-label="Tampilkan password ujian">
+                                    <button type="button" class="btn btn-outline-secondary toggle-password" data-target="exam_password" data-label-show="Tampilkan password ujian" data-label-hide="Sembunyikan password ujian" aria-label="Tampilkan password ujian" aria-pressed="false">
                                         <i class="bi bi-eye"></i>
                                         <i class="bi bi-eye-slash d-none"></i>
                                     </button>
@@ -330,20 +339,7 @@ document.addEventListener('DOMContentLoaded', function() {
             submitWithSeb();
         });
     }
-
-    document.querySelectorAll('.toggle-password').forEach(function(btn) {
-        btn.addEventListener('click', function() {
-            var input = document.getElementById(btn.dataset.target);
-            if (!input) return;
-            var show = input.type === 'password';
-            input.type = show ? 'text' : 'password';
-            var eye = btn.querySelector('.bi-eye');
-            var eyeSlash = btn.querySelector('.bi-eye-slash');
-            if (eye) eye.classList.toggle('d-none', show);
-            if (eyeSlash) eyeSlash.classList.toggle('d-none', !show);
-            btn.setAttribute('aria-label', show ? 'Sembunyikan password' : 'Tampilkan password');
-        });
-    });
 });
 </script>
+<?php include __DIR__ . '/../../layouts/_password_toggle.php'; ?>
 <?= $this->endSection() ?>

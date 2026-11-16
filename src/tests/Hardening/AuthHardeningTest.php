@@ -368,6 +368,11 @@ final class AuthHardeningTest extends HardeningDbTestCase
             'username'     => 'siswa_terkunci',
             'locked_until' => date('Y-m-d H:i:s', time() + 600),
         ]);
+        $bannedUid = $this->createUser('siswa', [
+            'username'  => 'siswa_banned',
+            'password'  => password_hash('BenarSekali99!', PASSWORD_BCRYPT, ['cost' => 4]),
+            'is_active' => 0,
+        ]);
         $this->setSetting('max_login_attempts', '5', 'integer', 'security');
         $this->setSetting('enable_multi_login', '1', 'boolean', 'security');
 
@@ -379,12 +384,12 @@ final class AuthHardeningTest extends HardeningDbTestCase
             'ip'      => '10.1.2.3',
         ]);
         $this->assertSame(401, $badPwRes->getStatusCode());
-        $this->assertSame('Username atau password salah.', json_decode($badPwRes->getBody(), true)['message']);
+        $this->assertSame('Username atau password salah, atau akun Anda terblokir.', json_decode($badPwRes->getBody(), true)['message']);
         $fresh = $userModel->find($uid);
         $this->assertSame(1, (int) $fresh->login_attempts);
         $this->assertNull($fresh->locked_until);
 
-        // 2. Pesan seragam untuk user tidak ada maupun akun masih terkunci
+        // 2. Pesan seragam untuk user tidak ada, akun terkunci, maupun akun nonaktif/terblokir
         $missingRes = $this->dispatchController(AuthController::class, 'attemptLogin', [], [
             'method'  => 'POST',
             'post'    => ['username' => 'tidak_ada_sama_sekali', 'password' => 'x'],
@@ -395,9 +400,16 @@ final class AuthHardeningTest extends HardeningDbTestCase
             'post'    => ['username' => 'siswa_terkunci', 'password' => 'x'],
             'headers' => ['Accept' => 'application/json'],
         ]);
-        $this->assertSame('Username atau password salah.', json_decode($missingRes->getBody(), true)['message']);
-        $this->assertSame('Username atau password salah.', json_decode($lockedRes->getBody(), true)['message']);
+        $bannedRes = $this->dispatchController(AuthController::class, 'attemptLogin', [], [
+            'method'  => 'POST',
+            'post'    => ['username' => 'siswa_banned', 'password' => 'BenarSekali99!'],
+            'headers' => ['Accept' => 'application/json'],
+        ]);
+        $this->assertSame('Username atau password salah, atau akun Anda terblokir.', json_decode($missingRes->getBody(), true)['message']);
+        $this->assertSame('Username atau password salah, atau akun Anda terblokir.', json_decode($lockedRes->getBody(), true)['message']);
+        $this->assertSame('Username atau password salah, atau akun Anda terblokir.', json_decode($bannedRes->getBody(), true)['message']);
         $this->assertNotSame(0, $lockedFutureUid);
+        $this->assertNotSame(0, $bannedUid);
 
         // 3. Sukses login hanya menghapus counter pairKey, TIDAK mengosongkan counter IP bersama
         $ip          = '203.0.113.55';
