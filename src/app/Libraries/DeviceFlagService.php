@@ -112,13 +112,52 @@ final class DeviceFlagService
     }
 
     /**
+     * Tentukan apakah browser Safari/Web iPhone diizinkan melewati gerbang
+     * `require_kiosk = 1` dengan flagging:
+     * - Saat `seb_enabled = 0`: perilaku lama tetap aktif (diizinkan).
+     * - Saat `seb_enabled = 1`: klaim UA `SEB/` tak terverifikasi tidak pernah
+     *   lolos ke fallback Safari, dan Safari biasa hanya lolos bila admin
+     *   secara eksplisit mengaktifkan `seb_allow_safari_fallback`.
+     */
+    public static function isIphoneBrowserAllowedForKiosk(?object $request = null, ?\App\Models\SettingModel $settingModel = null): bool
+    {
+        $req = $request ?? self::resolveHttpRequest();
+        if (!self::isIphoneBrowser($req)) {
+            return false;
+        }
+
+        if (!SebService::isEnabled($settingModel)) {
+            return true;
+        }
+
+        if (SebService::isSebUserAgent(self::extractUserAgent($req))) {
+            return false;
+        }
+
+        return SebService::isSafariFallbackAllowed($settingModel);
+    }
+
+    /**
      * Tentukan kelas perangkat otoritatif di sisi server dari HTTP request.
      */
-    public static function resolveDeviceClass(?object $request = null, ?string $uaOverride = null): string
+    public static function resolveDeviceClass(?object $request = null, ?string $uaOverride = null, int $userId = 0): string
     {
         $req = $request ?? self::resolveHttpRequest();
         if ($req !== null && self::isKioskAppContext($req)) {
             return 'kiosk';
+        }
+
+        $effectiveUserId = $userId;
+        if ($effectiveUserId <= 0 && function_exists('session')) {
+            try {
+                $effectiveUserId = (int) session('user_id');
+            } catch (\Throwable $e) {
+                $effectiveUserId = 0;
+            }
+        }
+
+        if ($uaOverride === null && SebService::isVerifiedRequest($req, $effectiveUserId)) {
+            return 'seb';
         }
 
         $ua = $uaOverride ?? self::extractUserAgent($req);
@@ -184,7 +223,33 @@ final class DeviceFlagService
     }
 
     /**
-     * Catat hint awal perangkat saat masuk ujian (`kiosk` dari APK atau `iphone` pada non-kiosk)
+     * Catat sesi Safe Exam Browser (SEB) terverifikasi secara idempoten tanpa
+     * menandai `kiosk_bypass`.
+     */
+    public static function recordSebEntry(
+        int $testId,
+        int $userId,
+        string $source = '',
+        ?int $attemptId = null,
+        ?object $request = null,
+        ?object $redis = null,
+        ?BaseConnection $db = null
+    ): array {
+        return self::persistFlagState(
+            $testId,
+            $userId,
+            $attemptId,
+            'seb',
+            false,
+            null,
+            $source !== '' ? $source : 'seb_entry',
+            $redis,
+            $db
+        );
+    }
+
+    /**
+     * Catat hint awal perangkat saat masuk ujian (`kiosk`, `seb`, atau `iphone` pada non-kiosk)
      * tanpa mengubah `fullscreen_status` yang mungkin sudah ada.
      */
     public static function recordInitialDeviceHint(
@@ -197,7 +262,7 @@ final class DeviceFlagService
         ?object $redis = null,
         ?BaseConnection $db = null
     ): ?array {
-        $deviceClass = self::resolveDeviceClass($request);
+        $deviceClass = self::resolveDeviceClass($request, null, $userId);
         if ($deviceClass === 'kiosk') {
             return self::persistFlagState(
                 $testId,
@@ -207,6 +272,18 @@ final class DeviceFlagService
                 false,
                 null,
                 $source !== '' ? $source : 'kiosk_entry',
+                $redis,
+                $db
+            );
+        }
+
+        if ($deviceClass === 'seb') {
+            return self::recordSebEntry(
+                $testId,
+                $userId,
+                $source !== '' ? $source : 'seb_entry',
+                $attemptId,
+                $request,
                 $redis,
                 $db
             );

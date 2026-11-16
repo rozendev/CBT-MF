@@ -298,6 +298,10 @@ class AuthController extends BaseController
                 'login_token'    => $loginToken,
                 'last_active_at' => $nowTs,
             ]);
+
+            if (\App\Libraries\SebService::verifyPayloadOrHeader($this->request)) {
+                \App\Libraries\SebService::markSessionVerified((int) $user->id, $loginToken, $this->request, $redis);
+            }
         } catch (\Exception $e) {
             log_message('error', 'Login database/session record failed: ' . $e->getMessage());
             // Clean up the Redis token/activity to avoid blocking future logins
@@ -400,6 +404,12 @@ class AuthController extends BaseController
             }
 
             $this->activityLog->log('logout', $userId, 'user', $userId, 'Logout');
+
+            \App\Libraries\SebService::clearSessionVerification(
+                (int) $userId,
+                is_string($loginToken) ? $loginToken : null,
+                $redis ?? null
+            );
         }
 
         session()->destroy();

@@ -119,7 +119,7 @@
                             </div>
                         <?php else: ?>
                             <div class="d-grid gap-2">
-                                <button type="submit" class="btn btn-primary btn-lg rounded-pill fw-bold" id="btnStart" onclick="this.innerHTML='<i class=\'bi bi-hourglass-split me-2\'></i>Mempersiapkan Soal...'; this.classList.add('disabled'); document.getElementById('startForm').submit();">
+                                <button type="button" class="btn btn-primary btn-lg rounded-pill fw-bold" id="btnStart" data-seb-start="1">
                                     <i class="bi bi-play-circle-fill me-2"></i> Mulai Kerjakan Ujian Sekarang
                                 </button>
                                 <a href="<?= base_url('/student/dashboard') ?>" class="btn btn-light rounded-pill mt-2">Batal dan Kembali</a>
@@ -229,7 +229,7 @@
                         </div>
 
                         <div class="d-grid gap-2">
-                            <button type="submit" class="btn btn-primary btn-lg rounded-pill fw-bold" id="btnStart" onclick="this.innerHTML='<i class=\'bi bi-hourglass-split me-2\'></i>Mempersiapkan Soal...'; this.classList.add('disabled'); document.getElementById('startForm').submit();">
+                            <button type="button" class="btn btn-primary btn-lg rounded-pill fw-bold" id="btnStart" data-seb-start="1">
                                 <i class="bi bi-play-circle-fill me-2"></i> Saya Paham & Mulai Kerjakan Ujian Sekarang
                             </button>
                             <button type="button" class="btn btn-light rounded-pill mt-1" id="btnBackToStep1">
@@ -303,6 +303,31 @@ document.addEventListener('DOMContentLoaded', function() {
             }
 
             window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+    }
+
+    const btnStart = document.getElementById('btnStart');
+    const startForm = document.getElementById('startForm');
+    if (btnStart && startForm) {
+        const submitWithSeb = function() {
+            if (typeof startForm.reportValidity === 'function' && !startForm.reportValidity()) {
+                return;
+            }
+            if (btnStart.classList.contains('disabled')) return;
+            btnStart.innerHTML = '<i class="bi bi-hourglass-split me-2"></i>Mempersiapkan Soal...';
+            btnStart.classList.add('disabled');
+            btnStart.disabled = true;
+            const pendingSeb = window.__cbtVerifySebPromise;
+            if (pendingSeb && typeof pendingSeb.then === 'function') {
+                pendingSeb.finally(function() { startForm.submit(); });
+            } else {
+                startForm.submit();
+            }
+        };
+        btnStart.addEventListener('click', submitWithSeb);
+        startForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            submitWithSeb();
         });
     }
 

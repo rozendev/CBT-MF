@@ -16,11 +16,14 @@ $routes->get('auth/access-request-status', 'Auth\AuthController::checkAccessRequ
 $routes->get('queue', 'Auth\QueueController::index');
 $routes->post('queue/ping', 'Auth\QueueController::ping');
 $routes->get('maintenance', 'Auth\AuthController::maintenance');
+$routes->get('seb/config.seb', 'Api\SebController::config');
+$routes->get('seb/quit/(:segment)', 'Api\SebController::quit/$1');
 
 $routes->group('api', ['filter' => 'auth'], static function ($routes) {
     // @todo remove: legacy endpoint, controller no longer exists
     // $routes->get('test-scan', 'Api\TestCheatController::test');
     $routes->post('keep-alive', 'Api\SyncController::keepAlive');
+    $routes->post('seb/verify', 'Api\SebController::verify');
     
     // Static Exam API
     // init dipanggil GET oleh bundle kiosk (exam.php) dan POST oleh web

@@ -431,7 +431,8 @@
                     if (bootStatus) bootStatus.textContent = 'Aset belum siap — menyiapkan mode ringan…';
                 }
                 setExamClientPhase('active');
-                if (!window.__KIOSK_BUNDLE__ && !window.CommsBridge && window.jQuery && window.Alpine) {
+                const sebClient = !!(window.SafeExamBrowser || (typeof navigator !== 'undefined' && /\bSEB\/[0-9]/i.test(navigator.userAgent || '')));
+                if (!window.__KIOSK_BUNDLE__ && !window.CommsBridge && !sebClient && window.jQuery && window.Alpine) {
                     window.__fullscreenConsent?.maybePrompt?.();
                 }
             }
@@ -445,7 +446,7 @@
     // ═══ AUTO FULLSCREEN ═══
     ['click', 'touchstart', 'keydown'].forEach(evt => {
         document.addEventListener(evt, function() {
-            if (window.__KIOSK_BUNDLE__ || window.CommsBridge) return;
+            if (window.__KIOSK_BUNDLE__ || window.CommsBridge || window.SafeExamBrowser || (typeof navigator !== 'undefined' && /\bSEB\/[0-9]/i.test(navigator.userAgent || ''))) return;
             if (window.__fullscreenConsent?.isWaived?.() || window.__fullscreenConsent?.isActive?.()) return;
             if (EXAM_CONFIG.antiCheat && EXAM_CONFIG.antiCheat.enabled === false && !EXAM_CONFIG.antiCheat.auto_submit_on_cheat) return;
             const fsEl = window.__fullscreenConsent?.getElement?.() ?? (document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null);
@@ -1807,6 +1808,8 @@
         const getAC = window.getAC = function() { return (typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.antiCheat) || {}; };
         const enabled = () => getAC().enabled !== false || !!getAC().auto_submit_on_cheat;
         const isKioskApp = () => !!(window.__KIOSK_BUNDLE__ || window.CommsBridge);
+        const isSebApp = () => !!(window.SafeExamBrowser || (typeof navigator !== 'undefined' && /\bSEB\/[0-9]/i.test(navigator.userAgent || '')));
+        const isLockedBrowserApp = () => isKioskApp() || isSebApp();
         const getFullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
         const getRequestFullscreenMethod = (el) => el ? (el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen || null) : null;
 
@@ -1848,7 +1851,7 @@
         const busy = () => reportInFlight || isSuspended || isLocked || !!window.isSubmitting || isConsentBusy();
 
         async function sendDeviceStatus(fullscreenStatus) {
-            if (!ATTEMPT_ID || isKioskApp() || !fullscreenStatus) return null;
+            if (!ATTEMPT_ID || isLockedBrowserApp() || !fullscreenStatus) return null;
             try {
                 const testIdVal = (typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.testId) ? EXAM_CONFIG.testId : 0;
                 const fd = buildFormData({
@@ -1872,7 +1875,7 @@
         }
 
         function showConsentOverlay(opts = {}) {
-            if (isKioskApp() || !enabled() || isLocked || window.isSubmitting || isSuspended || fullscreenWaived) return false;
+            if (isLockedBrowserApp() || !enabled() || isLocked || window.isSubmitting || isSuspended || fullscreenWaived) return false;
             if (getFullscreenElement()) {
                 fullscreenActivatedOnce = true;
                 consentOverlayOpen = false;
@@ -1982,7 +1985,7 @@
         }
 
         function onSuspendEnded() {
-            if (isKioskApp() || fullscreenWaived || !enabled() || isLocked || window.isSubmitting) return false;
+            if (isLockedBrowserApp() || fullscreenWaived || !enabled() || isLocked || window.isSubmitting) return false;
             if (fullscreenActivatedOnce && !getFullscreenElement()) {
                 bindConsentButtons();
                 return showConsentOverlay();
@@ -2068,7 +2071,7 @@
                 if (!data || data.status !== 'success') {
                     throw new Error(data?.message || 'Laporan pelanggaran belum dapat disimpan. Hubungi pengawas.');
                 }
-                if (type === 'fullscreen_exit' && document.getElementById('fullscreenConsentOverlay') && !isKioskApp() && !fullscreenWaived && (data.action === 'suspend' || data.action === 'none')) {
+                if (type === 'fullscreen_exit' && document.getElementById('fullscreenConsentOverlay') && !isLockedBrowserApp() && !fullscreenWaived && (data.action === 'suspend' || data.action === 'none')) {
                     sendDeviceStatus('exited');
                 }
                 if (data.action === 'none') return;
@@ -2122,7 +2125,7 @@
                 expectedScreenW = screen.width;
                 expectedScreenH = screen.height;
                 fullscreenActivatedOnce = true;
-                if (consentOverlayOpen && !isKioskApp()) {
+                if (consentOverlayOpen && !isLockedBrowserApp()) {
                     consentOverlayOpen = false;
                     const ov = document.getElementById('fullscreenConsentOverlay');
                     if (ov) ov.style.display = 'none';
@@ -2130,7 +2133,7 @@
                 }
                 return;
             }
-            if (isKioskApp() || fullscreenWaived || isConsentBusy()) return;
+            if (isLockedBrowserApp() || fullscreenWaived || isConsentBusy()) return;
             reportCheat('fullscreen_exit');
         }
         document.addEventListener('fullscreenchange', onFullscreenChange);

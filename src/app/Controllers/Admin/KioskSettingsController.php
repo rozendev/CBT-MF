@@ -4,6 +4,7 @@ namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
 use App\Libraries\KioskOfflineCode;
+use App\Libraries\SebService;
 use App\Models\SettingModel;
 use App\Models\ActivityLogModel;
 
@@ -20,6 +21,9 @@ class KioskSettingsController extends BaseController
         'kiosk_overlay_guard_enabled',
         'kiosk_offline_exit_enabled',
         'kiosk_enforce_dnd',
+        'seb_enabled',
+        'seb_enable_aac',
+        'seb_allow_safari_fallback',
     ];
 
     private const KEY_META = [
@@ -33,6 +37,9 @@ class KioskSettingsController extends BaseController
         'kiosk_min_app_version'       => ['group' => 'kiosk', 'type' => 'string'],
         'kiosk_root_strictness'        => ['group' => 'kiosk', 'type' => 'string'],
         'kiosk_offline_exit_enabled' => ['group' => 'kiosk', 'type' => 'boolean'],
+        'seb_enabled'                => ['group' => 'kiosk', 'type' => 'boolean'],
+        'seb_enable_aac'             => ['group' => 'kiosk', 'type' => 'boolean'],
+        'seb_allow_safari_fallback'  => ['group' => 'kiosk', 'type' => 'boolean'],
     ];
 
     public function __construct()
@@ -64,6 +71,10 @@ class KioskSettingsController extends BaseController
             'kioskSettings'      => $kioskSettings,
             'offlineCodes'       => $offlineCodes,
             'passwordWeaknesses' => KioskOfflineCode::passwordWeaknesses($exitPassword),
+            'sebEnabled'         => SebService::isEnabled($this->settingModel),
+            'sebConfigUrl'       => SebService::configUrl(),
+            'sebLaunchUrl'       => SebService::launchUrl(),
+            'sebConfigKey'       => SebService::getActiveConfigKey($this->settingModel),
         ]);
     }
 
@@ -89,6 +100,10 @@ class KioskSettingsController extends BaseController
                 $meta = self::KEY_META[$key];
                 $this->settingModel->setValue($key, (string) $val, $meta['type'], $meta['group']);
             }
+        }
+
+        if (($postedSettings['seb_enabled'] ?? '0') === '1') {
+            SebService::getOrCreateQuitToken($this->settingModel);
         }
 
         $this->activityLog->log('update', session('user_id'), 'setting', 0, 'Memperbarui pengaturan Aplikasi Kiosk Android');

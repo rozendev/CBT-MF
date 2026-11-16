@@ -99,14 +99,10 @@ class ExamApiController extends BaseController
         $gate = \App\Libraries\KioskPresence::check($test, $attempt, (int) $userId, $this->request);
         if (!$gate['ok']) {
             \App\Libraries\KioskPresence::audit((int) $test->id, (int) $userId, $gate['reason'], 'exam/init');
-            return $this->response->setStatusCode(403)->setJSON([
-                'status'  => 'error',
-                'message' => \App\Libraries\KioskPresence::message(),
-                'reason'  => 'kiosk_required',
-            ]);
+            return $this->kioskRequiredJson();
         }
 
-        if (empty($gate['kiosk_bypass'])) {
+        if (empty($gate['kiosk_bypass']) && empty($gate['seb_verified'])) {
             \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
                 (int) $test->id,
                 (int) $userId,
@@ -351,11 +347,7 @@ class ExamApiController extends BaseController
             $kioskDenial = $this->verifyKioskStartContext($testId, $userId);
             if ($kioskDenial !== null) {
                 \App\Libraries\KioskPresence::audit($testId, $userId, $kioskDenial, 'exam/start');
-                return $this->response->setStatusCode(403)->setJSON([
-                    'status'  => 'error',
-                    'reason'  => 'kiosk_required',
-                    'message' => \App\Libraries\KioskPresence::message(),
-                ]);
+                return $this->kioskRequiredJson();
             }
         }
 
@@ -459,11 +451,7 @@ class ExamApiController extends BaseController
 
         $test = $this->testModel->findCached($attempt->test_id);
         if (!$this->passesKioskGate((int) $attempt->id, (int) $userId, 'exam/autosave', $test, $attempt)) {
-            return $this->response->setStatusCode(403)->setJSON([
-                'status'  => 'error',
-                'message' => \App\Libraries\KioskPresence::message(),
-                'reason'  => 'kiosk_required',
-            ]);
+            return $this->kioskRequiredJson();
         }
 
         if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
@@ -600,11 +588,7 @@ class ExamApiController extends BaseController
         }
 
         if (!$this->passesKioskGate((int) $attemptId, (int) $userId, 'exam/auto-sync', $test, $attempt)) {
-            return $this->response->setStatusCode(403)->setJSON([
-                'status'  => 'error',
-                'message' => \App\Libraries\KioskPresence::message(),
-                'reason'  => 'kiosk_required',
-            ]);
+            return $this->kioskRequiredJson();
         }
 
         if (!$this->flushRedisAnswersToDb($attemptId)) {
@@ -656,11 +640,7 @@ class ExamApiController extends BaseController
             }
 
             if (!$this->passesKioskGate((int) $attempt->id, (int) $userId, 'exam/finish', $test, $attempt)) {
-                return $this->response->setStatusCode(403)->setJSON([
-                    'status'  => 'error',
-                    'message' => \App\Libraries\KioskPresence::message(),
-                    'reason'  => 'kiosk_required',
-                ]);
+                return $this->kioskRequiredJson();
             }
 
             if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
@@ -888,11 +868,7 @@ class ExamApiController extends BaseController
         }
 
         if (!$this->passesKioskGate($attemptId, $userId, 'exam/device-status', $test, $attempt)) {
-            return $this->response->setStatusCode(403)->setJSON([
-                'status'  => 'error',
-                'reason'  => 'kiosk_required',
-                'message' => \App\Libraries\KioskPresence::message(),
-            ]);
+            return $this->kioskRequiredJson();
         }
 
         $deviceClass = \App\Libraries\DeviceFlagService::resolveDeviceClass($this->request);
@@ -920,6 +896,17 @@ class ExamApiController extends BaseController
 
 
 
+    private function kioskRequiredJson(): \CodeIgniter\HTTP\ResponseInterface
+    {
+        $reason = \App\Libraries\SebService::shouldOfferLaunch($this->request) ? 'seb_required' : 'kiosk_required';
+
+        return $this->response->setStatusCode(403)->setJSON([
+            'status'  => 'error',
+            'reason'  => $reason,
+            'message' => \App\Libraries\SebService::messageForBlockedRequest($this->request),
+        ]);
+    }
+
     /**
      * Verify that an exam start request for a kiosk-only test genuinely comes from
      * an authenticated kiosk app context rather than a regular browser.
@@ -928,8 +915,19 @@ class ExamApiController extends BaseController
      */
     private function verifyKioskStartContext(int $testId, int $userId): ?string
     {
-        if (\App\Libraries\DeviceFlagService::isIphoneBrowser($this->request)) {
+        if (\App\Libraries\SebService::isVerifiedRequest($this->request, $userId)) {
             return null;
+        }
+        if (\App\Libraries\DeviceFlagService::isIphoneBrowserAllowedForKiosk($this->request)) {
+            return null;
+        }
+        if (\App\Libraries\SebService::isEnabled()) {
+            if (\App\Libraries\SebService::isSebRequest($this->request)) {
+                return 'seb_unverified';
+            }
+            if (\App\Libraries\SebService::shouldOfferLaunch($this->request) && !\App\Libraries\SebService::isSafariFallbackAllowed()) {
+                return 'seb_required';
+            }
         }
 
         $kioskOrigin    = 'https://appassets.androidplatform.net';

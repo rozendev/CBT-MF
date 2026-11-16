@@ -353,6 +353,8 @@ if (!$activeTest) {
         <!-- Login Form -->
         <form action="<?= base_url('login') ?>" method="POST">
             <?= csrf_field() ?>
+            <input type="hidden" name="seb_url" id="sebUrlInput" value="">
+            <input type="hidden" name="seb_ck_hash" id="sebCkHashInput" value="">
             
             <div class="form-group">
                 <label for="username">Username</label>
@@ -379,6 +381,27 @@ if (!$activeTest) {
 
             <button type="submit" id="btnSubmit" class="btn-submit">Masuk</button>
         </form>
+
+        <?php if (\App\Libraries\SebService::shouldOfferLaunch(service('request'))): ?>
+        <div style="margin-top: 16px; padding: 14px 16px; border-radius: 12px; background: #EFF6FF; border: 1px solid #BFDBFE; text-align: left;">
+            <div style="font-size: 13.5px; font-weight: 700; color: #1E3A8A; margin-bottom: 4px;">
+                Pengguna iPhone / iPad
+            </div>
+            <p style="font-size: 12.5px; color: #1E40AF; margin-bottom: 10px; line-height: 1.5;">
+                Ujian wajib aplikasi harus dikerjakan lewat <strong>Safe Exam Browser (SEB)</strong> dari App Store.
+            </p>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <a href="<?= esc(\App\Libraries\SebService::launchUrl()) ?>"
+                   style="flex: 1; text-align: center; padding: 9px 12px; border-radius: 8px; background: #1D4ED8; color: #FFFFFF; font-weight: 600; font-size: 13px; text-decoration: none;">
+                    Buka di Safe Exam Browser
+                </a>
+                <a href="<?= esc(\App\Libraries\SebService::configUrl()) ?>"
+                   style="padding: 9px 12px; border-radius: 8px; background: #FFFFFF; color: #1E40AF; border: 1px solid #93C5FD; font-weight: 600; font-size: 12.5px; text-decoration: none;">
+                    Unduh .seb
+                </a>
+            </div>
+        </div>
+        <?php endif; ?>
 
         <!-- Help Section -->
         <div class="help-link">
@@ -446,10 +469,58 @@ if (!$activeTest) {
         });
     });
 
-    document.querySelector('form').addEventListener('submit', function(e) {
+    var loginForm = document.querySelector('form');
+    var sebUrlEl = document.getElementById('sebUrlInput');
+    var sebHashEl = document.getElementById('sebCkHashInput');
+    var sebKeysPromise = null;
+
+    function populateSebKeys() {
+        if (typeof window.SafeExamBrowser === 'undefined' || !window.SafeExamBrowser.security || typeof window.SafeExamBrowser.security.updateKeys !== 'function') {
+            return Promise.resolve(false);
+        }
+        if (sebHashEl && sebHashEl.value) {
+            return Promise.resolve(true);
+        }
+        if (sebKeysPromise) return sebKeysPromise;
+        sebKeysPromise = new Promise(function(resolve) {
+            var settled = false;
+            var timer = setTimeout(function() { if (!settled) { settled = true; resolve(false); } }, 1200);
+            try {
+                window.SafeExamBrowser.security.updateKeys(function() {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    var hash = window.SafeExamBrowser.security.configKey || '';
+                    if (sebUrlEl) sebUrlEl.value = window.location.href.split('#')[0];
+                    if (sebHashEl && hash) sebHashEl.value = hash;
+                    resolve(!!hash);
+                });
+            } catch (err) {
+                settled = true;
+                clearTimeout(timer);
+                resolve(false);
+            }
+        });
+        return sebKeysPromise;
+    }
+
+    populateSebKeys();
+
+    loginForm.addEventListener('submit', function(e) {
         var btn = document.getElementById('btnSubmit');
         if (btn.classList.contains('loading')) {
             e.preventDefault(); // Batalkan submit jika sudah loading
+            return;
+        }
+
+        if (typeof window.SafeExamBrowser !== 'undefined' && window.SafeExamBrowser.security && sebHashEl && !sebHashEl.value) {
+            e.preventDefault();
+            populateSebKeys().then(function() {
+                btn.classList.add('loading');
+                btn.innerHTML = '<span class="spinner"></span> Memproses...';
+                btn.disabled = true;
+                loginForm.submit();
+            });
             return;
         }
         

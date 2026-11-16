@@ -298,6 +298,9 @@ class SettingController extends BaseController
             ['key' => 'kiosk_min_app_version',       'value' => '1.0.0',   'type' => 'string',  'group' => 'kiosk'],
             ['key' => 'kiosk_root_strictness',       'value' => 'warning', 'type' => 'string',  'group' => 'kiosk'],
             ['key' => 'kiosk_offline_exit_enabled', 'value' => '0', 'type' => 'boolean', 'group' => 'kiosk'],
+            ['key' => 'seb_enabled',                'value' => '0', 'type' => 'boolean', 'group' => 'kiosk'],
+            ['key' => 'seb_enable_aac',             'value' => '1', 'type' => 'boolean', 'group' => 'kiosk'],
+            ['key' => 'seb_allow_safari_fallback',  'value' => '0', 'type' => 'boolean', 'group' => 'kiosk'],
         ];
 
         $now = date('Y-m-d H:i:s');

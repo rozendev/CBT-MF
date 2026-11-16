@@ -51,7 +51,15 @@ class ExamController extends BaseController
         // Jadi ujian ber-require_kiosk ditolak di sini tanpa perlu menunggu
         // heartbeat -- siswa dapat pesannya sebelum menjawab satu soal pun.
         if (\App\Libraries\KioskPresence::isRequired($test)) {
-            if (\App\Libraries\DeviceFlagService::isIphoneBrowser($this->request)) {
+            if (\App\Libraries\SebService::isVerifiedRequest($this->request, $userId)) {
+                \App\Libraries\DeviceFlagService::recordSebEntry(
+                    (int) $id,
+                    $userId,
+                    'student/exam/prepare',
+                    $activeAttempt ? (int) $activeAttempt->id : null,
+                    $this->request
+                );
+            } elseif (\App\Libraries\DeviceFlagService::isIphoneBrowserAllowedForKiosk($this->request)) {
                 \App\Libraries\DeviceFlagService::recordIphoneBypass(
                     (int) $id,
                     $userId,
@@ -60,8 +68,7 @@ class ExamController extends BaseController
                     $this->request
                 );
             } else {
-                \App\Libraries\KioskPresence::audit((int) $id, $userId, 'web_entry', 'student/exam/prepare');
-                return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
+                return $this->denyKioskRedirect((int) $id, $userId, 'student/exam/prepare');
             }
         }
 
@@ -111,11 +118,11 @@ class ExamController extends BaseController
         }
 
         $isKioskRequired = \App\Libraries\KioskPresence::isRequired($test);
-        $isIphoneBrowser = \App\Libraries\DeviceFlagService::isIphoneBrowser($this->request);
+        $isVerifiedSeb   = \App\Libraries\SebService::isVerifiedRequest($this->request, $userId);
+        $isIphoneAllowed = !$isVerifiedSeb && \App\Libraries\DeviceFlagService::isIphoneBrowserAllowedForKiosk($this->request);
 
-        if ($isKioskRequired && !$isIphoneBrowser) {
-            \App\Libraries\KioskPresence::audit((int) $id, $userId, 'web_entry', 'student/exam/start');
-            return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
+        if ($isKioskRequired && !$isVerifiedSeb && !$isIphoneAllowed) {
+            return $this->denyKioskRedirect((int) $id, $userId, 'student/exam/start');
         }
 
         // Verify password if any
@@ -125,7 +132,15 @@ class ExamController extends BaseController
         }
 
         if ($activeAttempt) {
-            if ($isIphoneBrowser) {
+            if ($isVerifiedSeb) {
+                \App\Libraries\DeviceFlagService::recordSebEntry(
+                    (int) $id,
+                    $userId,
+                    'student/exam/start',
+                    (int) $activeAttempt->id,
+                    $this->request
+                );
+            } elseif ($isIphoneAllowed || \App\Libraries\DeviceFlagService::isIphoneBrowser($this->request)) {
                 \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
                     (int) $id,
                     $userId,
@@ -156,7 +171,15 @@ class ExamController extends BaseController
             return redirect()->to('/student/results/view/' . $id)->with('error', 'Ujian ini hanya dapat dikerjakan satu kali atau terjadi kesalahan saat menyiapkan ujian.');
         }
 
-        if ($isIphoneBrowser) {
+        if ($isVerifiedSeb) {
+            \App\Libraries\DeviceFlagService::recordSebEntry(
+                (int) $id,
+                $userId,
+                'student/exam/start',
+                (int) $attempt->id,
+                $this->request
+            );
+        } elseif ($isIphoneAllowed || \App\Libraries\DeviceFlagService::isIphoneBrowser($this->request)) {
             \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
                 (int) $id,
                 $userId,
@@ -205,11 +228,10 @@ class ExamController extends BaseController
 
         $gate = \App\Libraries\KioskPresence::check($test, $attempt, (int) $userId, $this->request);
         if (!$gate['ok']) {
-            \App\Libraries\KioskPresence::audit((int) $id, (int) $userId, $gate['reason'], 'student/exam/take');
-            return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
+            return $this->denyKioskRedirect((int) $id, (int) $userId, 'student/exam/take', (string) $gate['reason']);
         }
 
-        if (empty($gate['kiosk_bypass']) && \App\Libraries\DeviceFlagService::isIphoneBrowser($this->request)) {
+        if (empty($gate['kiosk_bypass']) && empty($gate['seb_verified'])) {
             \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
                 (int) $id,
                 (int) $userId,
@@ -365,11 +387,7 @@ class ExamController extends BaseController
         }
 
         if (!$this->passesKioskGate((int) $attempt->test_id, $attempt, (int) session('user_id'), 'student/exam/autosave')) {
-            return $this->response->setStatusCode(403)->setJSON([
-                'status'  => 'error',
-                'message' => \App\Libraries\KioskPresence::message(),
-                'reason'  => 'kiosk_required',
-            ]);
+            return $this->kioskBlockedJson();
         }
 
         if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
@@ -496,13 +514,9 @@ class ExamController extends BaseController
 
             if (!$this->passesKioskGate((int) $id, $attempt, (int) $userId, 'student/exam/finish')) {
                 if ($this->request->isAJAX()) {
-                    return $this->response->setStatusCode(403)->setJSON([
-                        'status'  => 'error',
-                        'reason'  => 'kiosk_required',
-                        'message' => \App\Libraries\KioskPresence::message(),
-                    ]);
+                    return $this->kioskBlockedJson();
                 }
-                return redirect()->to('/student/dashboard')->with('error', \App\Libraries\KioskPresence::message());
+                return $this->denyKioskRedirect((int) $id, (int) $userId, 'student/exam/finish', null, false);
             }
 
             if (!$this->flushRedisAnswersToDb($attempt->id)) {
@@ -570,6 +584,35 @@ class ExamController extends BaseController
     }
 
 
+    private function denyKioskRedirect(int $testId, int $userId, string $endpoint, ?string $reasonOverride = null, bool $shouldAudit = true)
+    {
+        if ($shouldAudit) {
+            $reason = $reasonOverride !== null && $reasonOverride !== ''
+                ? $reasonOverride
+                : \App\Libraries\SebService::denyAuditReason($this->request);
+            \App\Libraries\KioskPresence::audit($testId, $userId, $reason, $endpoint);
+        }
+
+        $redirect = redirect()->to('/student/dashboard')
+            ->with('error', \App\Libraries\SebService::messageForBlockedRequest($this->request));
+        if (\App\Libraries\SebService::shouldOfferLaunch($this->request)) {
+            $redirect = $redirect->with('show_seb_launch', true);
+        }
+
+        return $redirect;
+    }
+
+    private function kioskBlockedJson(): \CodeIgniter\HTTP\ResponseInterface
+    {
+        $reason = \App\Libraries\SebService::shouldOfferLaunch($this->request) ? 'seb_required' : 'kiosk_required';
+
+        return $this->response->setStatusCode(403)->setJSON([
+            'status'  => 'error',
+            'message' => \App\Libraries\SebService::messageForBlockedRequest($this->request),
+            'reason'  => $reason,
+        ]);
+    }
+
     /**
      * Gerbang kiosk untuk jalur web desktop. Lihat App\Libraries\KioskPresence.
      *
@@ -628,11 +671,7 @@ class ExamController extends BaseController
         }
 
         if (!$this->passesKioskGate((int) $attempt->test_id, $attempt, (int) $userId, 'student/exam/auto-sync')) {
-            return $this->response->setStatusCode(403)->setJSON([
-                'status'  => 'error',
-                'message' => \App\Libraries\KioskPresence::message(),
-                'reason'  => 'kiosk_required',
-            ]);
+            return $this->kioskBlockedJson();
         }
 
         // Flush redis cache

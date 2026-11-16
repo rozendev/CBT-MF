@@ -69,6 +69,50 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                     });
                     var data = null;
                     try { data = await res.json(); } catch (parseErr) {}
+                    if (res.status === 403 && data && (data.reason === 'kiosk_required' || data.reason === 'seb_required')
+                        && window.SafeExamBrowser && window.SafeExamBrowser.security && typeof window.SafeExamBrowser.security.updateKeys === 'function') {
+                        var sebOk = await new Promise(function (resolve) {
+                            var settled = false;
+                            var timer = setTimeout(function () { if (!settled) { settled = true; resolve(false); } }, 1500);
+                            try {
+                                window.SafeExamBrowser.security.updateKeys(function () {
+                                    if (settled) return;
+                                    var hash = window.SafeExamBrowser.security.configKey || '';
+                                    if (!hash) { settled = true; clearTimeout(timer); resolve(false); return; }
+                                    var sebBody = new URLSearchParams();
+                                    sebBody.set('url', window.location.href.split('#')[0]);
+                                    sebBody.set('config_key_hash', hash);
+                                    if (csrfToken) sebBody.set(csrfName, csrfToken);
+                                    fetch(API + '/api/seb/verify', {
+                                        method: 'POST',
+                                        credentials: 'same-origin',
+                                        headers: {
+                                            'Content-Type': 'application/x-www-form-urlencoded',
+                                            'X-Requested-With': 'XMLHttpRequest',
+                                            'X-CSRF-TOKEN': csrfToken
+                                        },
+                                        body: sebBody.toString()
+                                    }).then(function (r) { settled = true; clearTimeout(timer); resolve(r.ok); })
+                                      .catch(function () { settled = true; clearTimeout(timer); resolve(false); });
+                                });
+                            } catch (err) { settled = true; clearTimeout(timer); resolve(false); }
+                        });
+                        if (sebOk) {
+                            res = await fetch(API + '/api/exam/init', {
+                                method: 'POST',
+                                credentials: 'same-origin',
+                                cache: 'no-store',
+                                headers: {
+                                    'Content-Type': 'application/x-www-form-urlencoded',
+                                    'X-CSRF-TOKEN': csrfToken
+                                },
+                                body: body.toString(),
+                                signal: AbortSignal.timeout(20000)
+                            });
+                            data = null;
+                            try { data = await res.json(); } catch (parseErr2) {}
+                        }
+                    }
                     if (!res.ok && !(data && data.status)) {
                         throw new Error('init HTTP ' + res.status);
                     }
