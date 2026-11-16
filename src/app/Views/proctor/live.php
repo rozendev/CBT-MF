@@ -98,6 +98,9 @@
                 <button type="button" class="btn" :class="deviceFilter === 'kiosk' ? 'btn-info text-white' : 'btn-outline-secondary'" @click="deviceFilter = 'kiosk'">
                     Kiosk (<span x-text="kioskCount"></span>)
                 </button>
+                <button type="button" class="btn" :class="deviceFilter === 'seb' ? 'btn-success text-white' : 'btn-outline-secondary'" @click="deviceFilter = 'seb'">
+                    SEB (<span x-text="sebCount"></span>)
+                </button>
             </div>
         </div>
         <div class="card-body p-0">
@@ -139,9 +142,10 @@
                                                     'bg-danger text-white': student.device_class === 'iphone' && student.kiosk_bypass,
                                                     'bg-info text-dark': student.device_class === 'iphone' && !student.kiosk_bypass,
                                                     'bg-primary': student.device_class === 'kiosk',
-                                                    'bg-secondary': student.device_class !== 'iphone' && student.device_class !== 'kiosk'
+                                                    'bg-success text-white': student.device_class === 'seb',
+                                                    'bg-secondary': !['iphone', 'kiosk', 'seb'].includes(student.device_class)
                                                   }">
-                                                <i class="bi me-1" :class="student.device_class === 'iphone' ? 'bi-phone' : (student.device_class === 'kiosk' ? 'bi-shield-check' : 'bi-laptop')"></i>
+                                                <i class="bi me-1" :class="student.device_class === 'iphone' ? 'bi-phone' : ((student.device_class === 'kiosk' || student.device_class === 'seb') ? 'bi-shield-check' : 'bi-laptop')"></i>
                                                 <span x-text="deviceBadgeLabel(student)"></span>
                                             </span>
                                         </template>
@@ -272,6 +276,9 @@ function proctorLiveDashboard() {
         get kioskCount() {
             return this.students.filter(s => s.device_class === 'kiosk').length;
         },
+        get sebCount() {
+            return this.students.filter(s => s.device_class === 'seb').length;
+        },
         get filteredStudents() {
             if (this.deviceFilter === 'flagged') {
                 return this.students.filter(s => this.isStudentFlagged(s));
@@ -285,6 +292,9 @@ function proctorLiveDashboard() {
             if (this.deviceFilter === 'kiosk') {
                 return this.students.filter(s => s.device_class === 'kiosk');
             }
+            if (this.deviceFilter === 'seb') {
+                return this.students.filter(s => s.device_class === 'seb');
+            }
             return this.students;
         },
         deviceBadgeLabel(s) {
@@ -293,6 +303,7 @@ function proctorLiveDashboard() {
                 return s.kiosk_bypass ? 'iPhone (Non-Kiosk)' : 'iPhone';
             }
             if (s.device_class === 'kiosk') return 'Kiosk';
+            if (s.device_class === 'seb') return 'SEB';
             if (s.device_class === 'android_browser') return 'Browser Android';
             if (s.device_class === 'desktop') return 'Web Desktop';
             return '';

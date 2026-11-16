@@ -6,6 +6,7 @@ use App\Controllers\BaseController;
 use App\Libraries\DeviceFlagService;
 use App\Libraries\ExamService;
 use App\Libraries\KioskPresence;
+use App\Libraries\SebService;
 use App\Models\TestAttemptModel;
 use App\Models\TestModel;
 
@@ -67,11 +68,17 @@ class StaticAssetController extends BaseController
 
             if ($role !== 'guru') {
                 $isKioskReq      = KioskPresence::isRequired($test);
-                $isIphoneBrowser = DeviceFlagService::isIphoneBrowser($this->request);
+                $isVerifiedSeb   = SebService::isVerifiedRequest($this->request, $userId);
+                $isIphoneAllowed = !$isVerifiedSeb && DeviceFlagService::isIphoneBrowserAllowedForKiosk($this->request);
 
-                if ($isKioskReq && !$isIphoneBrowser) {
-                    KioskPresence::audit((int) $test->id, $userId, 'web_static_entry', 'static/' . $relSuffix);
-                    return redirect()->to('/student/dashboard')->with('error', KioskPresence::message());
+                if ($isKioskReq && !$isVerifiedSeb && !$isIphoneAllowed) {
+                    $reason = SebService::denyAuditReason($this->request);
+                    KioskPresence::audit((int) $test->id, $userId, $reason, 'static/' . $relSuffix);
+                    $redirect = redirect()->to('/student/dashboard')->with('error', SebService::messageForBlockedRequest($this->request));
+                    if (SebService::shouldOfferLaunch($this->request)) {
+                        $redirect = $redirect->with('show_seb_launch', true);
+                    }
+                    return $redirect;
                 }
 
                 $attemptModel = new TestAttemptModel();
@@ -88,7 +95,15 @@ class StaticAssetController extends BaseController
                     return redirect()->to('/student/dashboard')->with('error', $auth['message']);
                 }
 
-                if ($isKioskReq && $isIphoneBrowser) {
+                if ($isKioskReq && $isVerifiedSeb) {
+                    DeviceFlagService::recordSebEntry(
+                        (int) $test->id,
+                        $userId,
+                        'static/' . $relSuffix,
+                        $attempt ? (int) $attempt->id : null,
+                        $this->request
+                    );
+                } elseif ($isKioskReq && $isIphoneAllowed) {
                     DeviceFlagService::recordIphoneBypass(
                         (int) $test->id,
                         $userId,
@@ -96,7 +111,7 @@ class StaticAssetController extends BaseController
                         $attempt ? (int) $attempt->id : null,
                         $this->request
                     );
-                } elseif ($isIphoneBrowser) {
+                } elseif ($isVerifiedSeb || DeviceFlagService::isIphoneBrowser($this->request)) {
                     DeviceFlagService::recordInitialDeviceHint(
                         (int) $test->id,
                         $userId,

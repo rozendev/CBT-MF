@@ -222,6 +222,82 @@ if (!function_exists('kioskSettingChecked')) {
             </div>
         </div>
 
+        <!-- PANEL 3: SAFE EXAM BROWSER (iPHONE / iOS) -->
+        <div class="col-12">
+            <div class="card shadow-sm border-0 rounded-4 overflow-hidden mb-4">
+                <div class="card-header bg-white border-bottom py-3 px-4 d-flex align-items-center gap-3">
+                    <div class="rounded-3 bg-info bg-opacity-10 p-2 text-info">
+                        <i class="bi bi-apple fs-5"></i>
+                    </div>
+                    <div>
+                        <h6 class="m-0 fw-bold text-dark">Safe Exam Browser (SEB) — iPhone / iOS</h6>
+                        <small class="text-muted">Penguncian perangkat iPhone melalui aplikasi resmi Safe Exam Browser + Apple Assessment Mode (AAC).</small>
+                    </div>
+                </div>
+                <div class="card-body p-4">
+                    <div class="row g-4">
+                        <div class="col-md-6">
+                            <div class="d-flex align-items-center justify-content-between p-3 rounded-3 border bg-light">
+                                <div>
+                                    <h6 class="fw-bold mb-1 text-dark">Aktifkan Dukungan SEB (iOS)</h6>
+                                    <p class="text-muted fs-7 mb-0">Menyediakan endpoint <code>/seb/config.seb</code> dan memverifikasi klien SEB pada ujian wajib EXAMBRO.</p>
+                                </div>
+                                <div class="form-check form-switch m-0 ms-3 fs-4">
+                                    <input class="form-check-input" type="checkbox" role="switch" id="sebEnabled"
+                                           name="settings[seb_enabled]" value="1"
+                                           <?= kioskSettingChecked($kioskSettings, 'seb_enabled', false) ? 'checked' : '' ?>>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="d-flex align-items-center justify-content-between p-3 rounded-3 border">
+                                <div>
+                                    <h6 class="fw-bold mb-1 text-dark">Apple Assessment Mode (AAC)</h6>
+                                    <p class="text-muted fs-7 mb-0">Mengaktifkan <code>mobileEnableASAM</code> agar iPhone terkunci ke satu aplikasi tanpa MDM.</p>
+                                </div>
+                                <div class="form-check form-switch m-0 ms-3 fs-4">
+                                    <input class="form-check-input" type="checkbox" role="switch" id="sebEnableAac"
+                                           name="settings[seb_enable_aac]" value="1"
+                                           <?= kioskSettingChecked($kioskSettings, 'seb_enable_aac', true) ? 'checked' : '' ?>>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="d-flex align-items-center justify-content-between p-3 rounded-3 border">
+                                <div>
+                                    <h6 class="fw-bold mb-1 text-dark">Izinkan Fallback Safari iPhone (Transisi)</h6>
+                                    <p class="text-muted fs-7 mb-0">Jika mati (rekomendasi), iPhone wajib masuk lewat SEB. Jika aktif, Safari iPhone masih lolos dengan flag pengawas.</p>
+                                </div>
+                                <div class="form-check form-switch m-0 ms-3 fs-4">
+                                    <input class="form-check-input" type="checkbox" role="switch" id="sebAllowSafariFallback"
+                                           name="settings[seb_allow_safari_fallback]" value="1"
+                                           <?= kioskSettingChecked($kioskSettings, 'seb_allow_safari_fallback', false) ? 'checked' : '' ?>>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="p-3 rounded-3 border bg-light h-100">
+                                <div class="small fw-bold text-dark mb-1">Tautan Peluncur &amp; Berkas Konfigurasi SEB</div>
+                                <div class="small text-muted mb-2">
+                                    Password keluar pengawas otomatis memakai <strong>Password Keluar EXAMBRO</strong> pada Panel 1 (plus tombol keluar otomatis setelah ujian selesai).
+                                </div>
+                                <?php if (!empty($sebEnabled)): ?>
+                                    <div class="small mb-1">Launch URI: <code class="user-select-all"><?= esc($sebLaunchUrl ?? '') ?></code></div>
+                                    <div class="small mb-2">Config URL: <a href="<?= esc($sebConfigUrl ?? '') ?>" target="_blank" rel="noopener"><code><?= esc($sebConfigUrl ?? '') ?></code></a></div>
+                                    <div class="small text-muted">ConfigKey (SHA-256): <code class="user-select-all"><?= esc(substr((string) ($sebConfigKey ?? ''), 0, 24)) ?>...</code></div>
+                                <?php else: ?>
+                                    <div class="small text-warning-emphasis"><i class="bi bi-info-circle me-1"></i>Aktifkan dan simpan dukungan SEB untuk mengaktifkan endpoint konfigurasi.</div>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
     </div>
 
     <!-- ACTION BUTTON -->

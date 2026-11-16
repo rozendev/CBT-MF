@@ -178,6 +178,45 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
                     method: 'POST', signal, headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '<?= csrf_hash() ?>' }
                 })
             }).start();
+
+            if (typeof window.SafeExamBrowser !== 'undefined' && window.SafeExamBrowser.security && typeof window.SafeExamBrowser.security.updateKeys === 'function') {
+                window.__cbtVerifySebPromise = new Promise(function(resolve) {
+                    var settled = false;
+                    var timer = setTimeout(function() { if (!settled) { settled = true; resolve(false); } }, 1500);
+                    try {
+                        window.SafeExamBrowser.security.updateKeys(function() {
+                            if (settled) return;
+                            var hash = window.SafeExamBrowser.security.configKey || '';
+                            if (!hash) { settled = true; clearTimeout(timer); resolve(false); return; }
+                            var body = new URLSearchParams();
+                            body.set('url', window.location.href.split('#')[0]);
+                            body.set('config_key_hash', hash);
+                            fetch('<?= base_url('api/seb/verify') ?>', {
+                                method: 'POST',
+                                credentials: 'same-origin',
+                                headers: {
+                                    'Content-Type': 'application/x-www-form-urlencoded',
+                                    'X-Requested-With': 'XMLHttpRequest',
+                                    'X-CSRF-TOKEN': '<?= csrf_hash() ?>'
+                                },
+                                body: body.toString()
+                            }).then(function(r) {
+                                settled = true;
+                                clearTimeout(timer);
+                                resolve(r.ok);
+                            }).catch(function() {
+                                settled = true;
+                                clearTimeout(timer);
+                                resolve(false);
+                            });
+                        });
+                    } catch (e) {
+                        settled = true;
+                        clearTimeout(timer);
+                        resolve(false);
+                    }
+                });
+            }
         });
     </script>
     

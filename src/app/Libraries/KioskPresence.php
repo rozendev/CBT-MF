@@ -45,7 +45,7 @@ class KioskPresence
      * @param object|null $test    Baris tests (butuh require_kiosk).
      * @param object|null $attempt Baris test_attempts (butuh started_at/created_at).
      *
-     * @return array{ok: bool, reason: string, kiosk_bypass?: bool} reason kosong bila lolos.
+     * @return array{ok: bool, reason: string, kiosk_bypass?: bool, seb_verified?: bool} reason kosong bila lolos.
      */
     public static function check($test, $attempt, int $userId, ?object $request = null, ?object $redisOverride = null): array
     {
@@ -53,10 +53,35 @@ class KioskPresence
             return ['ok' => true, 'reason' => '', 'kiosk_bypass' => false];
         }
 
-        // Pengecualian ber-flag untuk browser iPhone/iPod web asli (APK Kiosk
-        // Android dan UA palsu yang menyelipkan token Android tidak termasuk).
-        if (DeviceFlagService::isIphoneBrowser($request)) {
-            $attemptId = isset($attempt->id) ? (int) $attempt->id : null;
+        $attemptId = isset($attempt->id) ? (int) $attempt->id : null;
+
+        // Jalur utama iOS/SEB: verifikasi kriptografis ConfigKey + sesi/Redis.
+        if (SebService::isVerifiedRequest($request, $userId, $redisOverride)) {
+            DeviceFlagService::recordSebEntry(
+                (int) $test->id,
+                $userId,
+                'kiosk_presence',
+                $attemptId,
+                $request,
+                $redisOverride
+            );
+            return ['ok' => true, 'reason' => 'seb_verified', 'kiosk_bypass' => false, 'seb_verified' => true];
+        }
+
+        // Jika SEB aktif: klaim UA SEB/ tak terverifikasi atau Safari iPhone (saat
+        // fallback dimatikan) harus ditolak seketika tanpa menunggu grace 120 detik.
+        if (SebService::isEnabled()) {
+            if (SebService::isSebRequest($request)) {
+                return ['ok' => false, 'reason' => 'seb_unverified', 'kiosk_bypass' => false];
+            }
+            if (SebService::shouldOfferLaunch($request) && !SebService::isSafariFallbackAllowed()) {
+                return ['ok' => false, 'reason' => 'seb_required', 'kiosk_bypass' => false];
+            }
+        }
+
+        // Pengecualian ber-flag untuk browser iPhone/iPod web asli saat SEB
+        // nonaktif atau fallback Safari diizinkan eksplisit oleh admin.
+        if (DeviceFlagService::isIphoneBrowserAllowedForKiosk($request)) {
             DeviceFlagService::recordIphoneBypass(
                 (int) $test->id,
                 $userId,

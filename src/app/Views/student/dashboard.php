@@ -136,7 +136,37 @@
 
 <?php if (session()->has('error')): ?>
     <div class="alert alert-danger shadow-sm rounded-3 mt-3">
-        <i class="bi bi-exclamation-triangle-fill me-2"></i> <?= session('error') ?>
+        <i class="bi bi-exclamation-triangle-fill me-2"></i> <?= esc(session('error')) ?>
+    </div>
+<?php endif; ?>
+
+<?php if (\App\Libraries\SebService::shouldOfferLaunch(service('request'))): ?>
+    <div class="alert alert-primary border-primary-subtle shadow-sm rounded-4 mt-3 p-3">
+        <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
+            <div>
+                <h6 class="fw-bold mb-1"><i class="bi bi-shield-lock-fill me-1"></i> Gunakan Safe Exam Browser (SEB) untuk iPhone/iPad</h6>
+                <p class="small mb-0 text-dark">
+                    Untuk mengerjakan ujian yang mewajibkan aplikasi, buka konfigurasi sekolah langsung di aplikasi <strong>Safe Exam Browser</strong> (tersedia di App Store).
+                </p>
+            </div>
+            <div class="d-flex flex-wrap gap-2 flex-shrink-0">
+                <a href="<?= esc(\App\Libraries\SebService::launchUrl()) ?>" class="btn btn-primary rounded-pill fw-bold px-4">
+                    <i class="bi bi-box-arrow-up-right me-1"></i> Buka di Safe Exam Browser
+                </a>
+                <a href="<?= esc(\App\Libraries\SebService::configUrl()) ?>" class="btn btn-outline-primary rounded-pill fw-semibold px-3">
+                    <i class="bi bi-download me-1"></i> Unduh .seb
+                </a>
+            </div>
+        </div>
+    </div>
+<?php elseif (\App\Libraries\SebService::isEnabled() && \App\Libraries\SebService::isSebRequest(service('request')) && !\App\Libraries\SebService::hasPendingAttempts((int) session('user_id'))): ?>
+    <div class="alert alert-success border-success-subtle shadow-sm rounded-4 mt-3 p-3 d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2">
+        <div class="small fw-medium text-dark">
+            <i class="bi bi-check-circle-fill text-success me-1"></i> Tidak ada sesi ujian aktif. Anda dapat keluar dari Safe Exam Browser dengan aman.
+        </div>
+        <a href="<?= esc(\App\Libraries\SebService::quitUrl(\App\Libraries\SebService::getOrCreateQuitToken())) ?>" class="btn btn-outline-danger btn-sm rounded-pill fw-bold px-3 flex-shrink-0">
+            <i class="bi bi-box-arrow-right me-1"></i> Keluar dari SEB
+        </a>
     </div>
 <?php endif; ?>
 

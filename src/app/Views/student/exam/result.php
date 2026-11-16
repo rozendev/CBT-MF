@@ -305,9 +305,16 @@
                     </div>
                     <h6 class="fw-bold mb-1">Kembali ke Dashboard</h6>
                     <p class="text-muted small mb-3">Lihat ujian lain yang tersedia atau periksa jadwal ujian berikutnya.</p>
-                    <a href="<?= base_url('/student/dashboard') ?>" class="btn btn-outline-secondary fw-semibold px-4">
-                        <i class="bi bi-house-door me-1"></i> Dashboard
-                    </a>
+                    <div class="d-flex flex-wrap justify-content-center gap-2">
+                        <a href="<?= base_url('/student/dashboard') ?>" class="btn btn-outline-secondary fw-semibold px-4">
+                            <i class="bi bi-house-door me-1"></i> Dashboard
+                        </a>
+                        <?php if (\App\Libraries\SebService::isEnabled() && \App\Libraries\SebService::isSebRequest(service('request')) && !\App\Libraries\SebService::hasPendingAttempts((int) session('user_id'))): ?>
+                        <a href="<?= esc(\App\Libraries\SebService::quitUrl(\App\Libraries\SebService::getOrCreateQuitToken())) ?>" class="btn btn-danger fw-semibold px-4">
+                            <i class="bi bi-box-arrow-right me-1"></i> Keluar dari SEB
+                        </a>
+                        <?php endif; ?>
+                    </div>
                 </div>
             </div>
         </div>
