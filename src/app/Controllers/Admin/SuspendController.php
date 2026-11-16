@@ -72,17 +72,24 @@ class SuspendController extends BaseController
         foreach ($userIds as $id) {
             $user = $this->userModel->find($id);
             if ($user) {
+                $ok = true;
                 if ($action === 'ban') {
                     $this->_doBan($id);
                 } elseif ($action === 'unban') {
-                    $this->_doRelease($id);
+                    $ok = $this->_doRelease($id);
                 } elseif ($action === 'reset_login') {
-                    $this->_doResetLogin($id);
+                    $ok = $this->_doResetLogin($id);
                 } elseif ($action === 'reset_strikes') {
-                    $this->_doResetStrikes($id);
+                    $ok = $this->_doResetStrikes($id);
                 }
-                $count++;
+                if ($ok) {
+                    $count++;
+                }
             }
+        }
+
+        if ($count === 0) {
+            return redirect()->to('/admin/suspend')->with('error', 'Aksi massal gagal dijalankan pada user terpilih.');
         }
 
         return redirect()->to('/admin/suspend')->with('success', "Aksi massal berhasil diterapkan pada {$count} user.");
@@ -117,9 +124,9 @@ class SuspendController extends BaseController
         return $this->_doRelease($userId, $supersedeRequests);
     }
 
-    public function executeResetLoginForUser(int $userId, bool $supersedeRequests = false): void
+    public function executeResetLoginForUser(int $userId, bool $supersedeRequests = false): bool
     {
-        $this->_doResetLogin($userId, $supersedeRequests);
+        return $this->_doResetLogin($userId, $supersedeRequests);
     }
 
     private function _doRelease($userId, bool $supersedeRequests = true): bool
@@ -189,34 +196,56 @@ class SuspendController extends BaseController
         return redirect()->to('/admin/suspend')->with('success', "Strike pelanggaran {$user->username} berhasil di-reset.");
     }
 
-    private function _doResetLogin($userId, bool $supersedeRequests = true)
+    private function _doResetLogin($userId, bool $supersedeRequests = true): bool
     {
+        $uid = (int) $userId;
+        if ($uid <= 0) {
+            return false;
+        }
+
+        $ok = false;
         try {
             $redis = \App\Libraries\RedisClient::getInstance();
             if ($redis) {
-                $redis->del("user_login_token:{$userId}");
-                $redis->del(SessionTakeover::deviceKey($userId));
-                $redis->zRem('active_sessions', $userId);
-                $redis->zRem('login_queue', $userId);
+                $existingToken = $redis->get("user_login_token:{$uid}");
+                $redis->del("user_login_token:{$uid}");
+                $redis->del(SessionTakeover::deviceKey($uid));
+                $redis->del(\App\Libraries\StudentIdleSession::idleKey($uid));
+                if (method_exists($redis, 'zRem')) {
+                    $redis->zRem('active_sessions', $uid);
+                    $redis->zRem('login_queue', $uid);
+                }
 
-                $failedIp = $redis->get("last_failed_login_ip:{$userId}");
+                $failedIp = $redis->get("last_failed_login_ip:{$uid}");
                 if ($failedIp) {
                     \App\Libraries\LoginThrottle::clearForIp((string) $failedIp);
-                    $redis->del("last_failed_login_ip:{$userId}");
+                    $redis->del("last_failed_login_ip:{$uid}");
                 }
+
+                \App\Libraries\WebSocketToken::revokeAllForUser($uid, $redis, false);
+                $redis->publish('exam_events', (string) json_encode([
+                    'event'       => 'session_expired',
+                    'user_id'     => $uid,
+                    'login_token' => (is_string($existingToken) && $existingToken !== '' && $existingToken !== 'BANNED') ? $existingToken : '',
+                ], JSON_UNESCAPED_UNICODE));
+
+                $ok = true;
             }
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             log_message('error', 'Redis error on reset login: ' . $e->getMessage());
+            $ok = false;
         }
 
-        if ($supersedeRequests) {
+        if ($ok && $supersedeRequests) {
             $this->accessRequestService->supersedePendingForUsers(
-                [(int) $userId],
+                [$uid],
                 (int) session('user_id'),
                 $this->currentActorName(),
                 'manual_reset_login'
             );
         }
+
+        return $ok;
     }
 
     public function resetLogin($userId)
@@ -226,7 +255,9 @@ class SuspendController extends BaseController
             return redirect()->to('/admin/suspend')->with('error', 'User tidak ditemukan.');
         }
 
-        $this->_doResetLogin($userId);
+        if (!$this->_doResetLogin($userId)) {
+            return redirect()->to('/admin/suspend')->with('error', "Gagal mereset sesi login {$user->username}: layanan sesi (Redis) tidak tersedia.");
+        }
 
         return redirect()->to('/admin/suspend')->with('success', "Sesi login {$user->username} berhasil di-reset. Siswa kini bisa login kembali.");
     }

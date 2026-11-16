@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Libraries {
     // Deliberately no network Redis: capture terminal events in memory.
     final class RedisClient {
-        public static object $spy;
-        public static function getInstance(): object { return self::$spy; }
+        public static ?object $spy = null;
+        public static function getInstance(): ?object { return self::$spy; }
     }
 }
 namespace {
@@ -20,23 +20,37 @@ namespace {
     $source = getenv('CBT_TEST_SOURCE') ?: '/var/www/html';
     require_once $source . '/app/Libraries/ExamService.php';
     Config\Services::injectMock('cache', new CodeIgniter\Cache\Handlers\DummyHandler(new Config\Cache()));
-    $testSession = new class {
+    $testSession = new class extends CodeIgniter\Session\Session {
         public bool $destroyed = false;
         public array $data = [];
-        public function get($key) { return array_key_exists($key, $this->data) ? $this->data[$key] : ($key === 'user_id' ? 900001 : null); }
-        public function set($key, $val = null): void {
-            if (is_array($key)) { foreach ($key as $k => $v) $this->data[$k] = $v; }
-            else { $this->data[$key] = $val; }
+        public function __construct() {}
+        public function start() { return $this; }
+        public function close() {}
+        public function get(?string $key = null) {
+            if ($key === null) return $this->data;
+            return array_key_exists($key, $this->data) ? $this->data[$key] : ($key === 'user_id' ? 900001 : null);
         }
-        public function setFlashdata(...$args): void {}
-        public function destroy(): void { $this->destroyed = true; }
+        public function has(string $key): bool { return $this->get($key) !== null; }
+        public function set($key, $val = null) {
+            if (is_array($key)) { foreach ($key as $k => $v) $this->data[$k] = $v; }
+            else { $this->data[(string)$key] = $val; }
+        }
+        public function remove($key) { foreach ((array) $key as $k) unset($this->data[$k]); }
+        public function setFlashdata($data, $val = null) {}
+        public function destroy() { $this->destroyed = true; $this->data = ['user_id' => null]; }
     };
     Config\Services::injectMock('session', $testSession);
     $redis = new class {
-        public array $kv = [], $events = [];
+        public array $kv = [], $events = [], $sets = [], $zsets = [];
         public function get($key) { return $this->kv[$key] ?? false; }
         public function setex($key, $ttl, $value) { $this->kv[$key] = $value; return true; }
-        public function del(...$keys) { foreach ($keys as $key) unset($this->kv[$key]); return 1; }
+        public function incr($key) { $this->kv[$key] = ((int) ($this->kv[$key] ?? 0)) + 1; return $this->kv[$key]; }
+        public function expire($key, $ttl) { return true; }
+        public function del(...$keys) { foreach ($keys as $key) { unset($this->kv[$key], $this->sets[$key]); } return 1; }
+        public function sAdd($key, $member) { $this->sets[$key][(string) $member] = true; return 1; }
+        public function sMembers($key) { return array_keys($this->sets[$key] ?? []); }
+        public function zAdd($key, $score, $member) { $this->zsets[$key][(string) $member] = $score; return 1; }
+        public function zRem($key, $member) { $had = isset($this->zsets[$key][(string) $member]); unset($this->zsets[$key][(string) $member]); return $had ? 1 : 0; }
         public function hGetAll($key) { return []; }
         public function scan(&$iterator, ...$args) { $iterator = 0; return false; }
         public function publish($channel, $value) { $this->events[] = json_decode($value, true); return 1; }
@@ -105,6 +119,7 @@ namespace {
     $run = function(string $label,string $type,int $age,int $strikes,callable $verify) use ($db,$redis,$aid,$uid,$testSession,&$failures): void {
         $db->resetTransStatus();
         $testSession->destroyed = false;
+        $testSession->data = [];
         $db->table('users')->where('id',$uid)->update(['is_active'=>1]);
         $db->table('test_attempts')->where('id',$aid)->update(['status'=>1,'score'=>null,'cheat_strikes'=>$strikes,'started_at'=>date('Y-m-d H:i:s',time()-$age)]);
         $redis->kv=[]; $redis->events=[];
@@ -309,8 +324,12 @@ namespace {
         echo "PASS TestController::resetAttempts purges logs and attempts while keeping test\n";
     } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
 
-    // Verify Student Access Request flow: submit, deduplication, strike/violation inspection, atomic resolution, late-responder invalidation, and zero post-resolution push notifications
+    // Verify Student Access Request security gates, tokens, CSRF bypass, and guru/admin resolution
     require_once $source.'/app/Libraries/StudentAccessRequestService.php';
+    require_once $source.'/app/Libraries/StudentIdleSession.php';
+    require_once $source.'/app/Libraries/WebSocketToken.php';
+    require_once $source.'/app/Libraries/LoginThrottle.php';
+    require_once $source.'/app/Filters/KioskOriginCsrfFilter.php';
     require_once $source.'/app/Controllers/Admin/NotificationController.php';
 
     $db->table('test_attempts')->insert(['id'=>$aid,'test_id'=>$tid,'user_id'=>$uid,'status'=>2,'cheat_strikes'=>2,'started_at'=>date('Y-m-d H:i:s',time()-60)]);
@@ -324,29 +343,186 @@ namespace {
         'created_at'  => date('Y-m-d H:i:s'),
     ]);
 
-    $redis->events = [];
-    $authReqCtrl = new App\Controllers\Auth\AuthController();
-    $authReqCtrl->initController($requestFor(['username'=>'diagnosis_fixture','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
-    $subRes1 = json_decode($authReqCtrl->submitAccessRequest()->getBody(), true);
-    $reqId1 = (int) ($subRes1['request']['id'] ?? 0);
+    // 1. Unauthenticated submitAccessRequest (logged out) MUST reject 401 without password/session/token for BOTH unban & reset_session
+    $testSession->set(['user_id' => null, 'pending_access_request_user' => null]);
+    $redis->kv = []; $redis->events = [];
 
-    // Duplicate click while pending must NOT broadcast again or create a second row
-    $authReqCtrl2 = new App\Controllers\Auth\AuthController();
-    $authReqCtrl2->initController($requestFor(['username'=>'diagnosis_fixture','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
-    $subRes2 = json_decode($authReqCtrl2->submitAccessRequest()->getBody(), true);
+    $unauthUnbanCtrl = new App\Controllers\Auth\AuthController();
+    $unauthUnbanCtrl->initController($requestFor(['username'=>'diagnosis_fixture','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $unauthUnbanRes = $unauthUnbanCtrl->submitAccessRequest();
+    $unauthUnbanBody = json_decode($unauthUnbanRes->getBody(), true);
+
+    $unauthResetCtrl = new App\Controllers\Auth\AuthController();
+    $unauthResetCtrl->initController($requestFor(['attempt_id'=>$aid,'request_type'=>'reset_session']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $unauthResetRes = $unauthResetCtrl->submitAccessRequest();
+    $unauthResetBody = json_decode($unauthResetRes->getBody(), true);
+
+    // Wrong password on active/banned user returns identical uniform 401 message (no A6 ban status oracle)
+    $wrongPwCtrl = new App\Controllers\Auth\AuthController();
+    $wrongPwCtrl->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'wrong-pass','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $wrongPwRes = $wrongPwCtrl->submitAccessRequest();
+    $wrongPwBody = json_decode($wrongPwRes->getBody(), true);
 
     try {
-        $expect($subRes1['status'] ?? null, 'success', 'first unban request succeeds');
+        $expect($unauthUnbanRes->getStatusCode(), 401, 'unauthenticated unban without password/token returns HTTP 401');
+        $expect($unauthResetRes->getStatusCode(), 401, 'unauthenticated reset_session with raw attempt_id only returns HTTP 401');
+        $expect($wrongPwRes->getStatusCode(), 401, 'wrong password returns HTTP 401');
+        $expect($unauthUnbanBody['message'] ?? null, $wrongPwBody['message'] ?? null, 'no A6 oracle between empty password and wrong password on banned user');
+        $expect((int)$db->table('student_access_requests')->countAllResults(), 0, 'unauthenticated probe inserts zero rows');
+        echo "PASS submitAccessRequest rejects unauthenticated / raw attempt_id / bad password with uniform 401\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // 2. Per-(IP, username) throttle returns HTTP 429 after pairMaxAttempts() wrong passwords
+    $pairMax = App\Libraries\LoginThrottle::pairMaxAttempts();
+    $redis->kv = [];
+    for ($i = 0; $i < $pairMax; $i++) {
+        $c = new App\Controllers\Auth\AuthController();
+        $c->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'wrong-'.$i,'request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+        $c->submitAccessRequest();
+    }
+    $throttledCtrl = new App\Controllers\Auth\AuthController();
+    $throttledCtrl->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'wrong-final','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $throttledRes = $throttledCtrl->submitAccessRequest();
+    App\Libraries\LoginThrottle::clearForPair('0.0.0.0', 'diagnosis_fixture');
+    $redis->kv = [];
+    try {
+        $expect($throttledRes->getStatusCode(), 429, 'exceeding pairMaxAttempts returns HTTP 429');
+        echo "PASS submitAccessRequest enforces per-(IP, username) throttle (HTTP 429)\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // 3. Valid password when NOT banned / prevent_multi_login=0 / no Redis session returns 'not_required' (NOT green already_resolved)
+    $db->table('users')->where('id',$uid)->update(['is_active'=>1]);
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>1,'cheat_strikes'=>0]);
+    $db->table('settings')->insert(['key'=>'prevent_multi_login','value'=>'0','type'=>'boolean','group'=>'security']);
+
+    $notBannedCtrl = new App\Controllers\Auth\AuthController();
+    $notBannedCtrl->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'fixture-only-not-a-real-password','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $notBannedBody = json_decode($notBannedCtrl->submitAccessRequest()->getBody(), true);
+
+    $noMultiLoginCtrl = new App\Controllers\Auth\AuthController();
+    $noMultiLoginCtrl->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'fixture-only-not-a-real-password','request_type'=>'reset_session']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $noMultiLoginBody = json_decode($noMultiLoginCtrl->submitAccessRequest()->getBody(), true);
+
+    $db->table('settings')->where('key','prevent_multi_login')->update(['value'=>'1']);
+    $noSessionCtrl = new App\Controllers\Auth\AuthController();
+    $noSessionCtrl->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'fixture-only-not-a-real-password','request_type'=>'reset_session']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $noSessionBody = json_decode($noSessionCtrl->submitAccessRequest()->getBody(), true);
+
+    try {
+        $expect($notBannedBody['status'] ?? null, 'not_required', 'unban on active non-paused account returns not_required');
+        $expect($noMultiLoginBody['status'] ?? null, 'not_required', 'reset_session with prevent_multi_login=0 returns not_required');
+        $expect($noSessionBody['status'] ?? null, 'not_required', 'reset_session with no active Redis session returns not_required');
+        $expect((int)$db->table('student_access_requests')->countAllResults(), 0, 'not_required creates zero rows');
+        echo "PASS submitAccessRequest returns not_required (never already_resolved) on login path when unblocked\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // 4. Post-ban access_request_token issuance, KioskOriginCsrfFilter, deduplication, and poll_token enforcement
+    $testSession->set(['user_id' => $uid, 'role' => 'siswa']);
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>1,'cheat_strikes'=>2]);
+    $banResult = (new App\Libraries\ExamService())->handleCheat($aid, $uid, 'tab_switch');
+    $postBanToken = (string) ($banResult['access_request_token'] ?? '');
+    $testSession->set(['user_id' => null]); // simulate destroyed session after ban
+
+    // KioskOriginCsrfFilter tests on POST auth/access-request (web Origin, no session CSRF)
+    $makeFilterReq = function(array $post, string $origin = 'https://cbt.example.test') {
+        $req = new CodeIgniter\HTTP\IncomingRequest(new Config\App(), new CodeIgniter\HTTP\SiteURI(new Config\App(), 'auth/access-request'), null, new CodeIgniter\HTTP\UserAgent());
+        $req->setMethod('POST');
+        $req->setHeader('Origin', $origin);
+        $req->setHeader('Accept', 'application/json');
+        $req->setHeader('X-Requested-With', 'XMLHttpRequest');
+        $req->setGlobal('post', $post);
+        $req->setGlobal('request', $post);
+        return $req;
+    };
+    $csrfFilter = new App\Filters\KioskOriginCsrfFilter();
+    Config\Services::injectMock('security', new CodeIgniter\Security\Security(new Config\Security()));
+    $filterNoTokenRes = $csrfFilter->before($makeFilterReq(['username'=>'diagnosis_fixture','request_type'=>'unban']));
+    $filterBadTokenRes = $csrfFilter->before($makeFilterReq(['attempt_id'=>$aid,'request_type'=>'unban','access_request_token'=>'tampered-token']));
+    $filterGoodTokenRes = $csrfFilter->before($makeFilterReq(['attempt_id'=>$aid,'request_type'=>'unban','access_request_token'=>$postBanToken]));
+
+    // Mismatched attempt_id with valid token must fail 401
+    $mismatchAttCtrl = new App\Controllers\Auth\AuthController();
+    $mismatchAttCtrl->initController($requestFor(['attempt_id'=>999999,'request_type'=>'unban','access_request_token'=>$postBanToken]), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $mismatchAttRes = $mismatchAttCtrl->submitAccessRequest();
+
+    // Valid access_request_token submits request & deduplicates
+    $redis->events = [];
+    $authReqCtrl = new App\Controllers\Auth\AuthController();
+    $authReqCtrl->initController($requestFor(['attempt_id'=>$aid,'request_type'=>'unban','access_request_token'=>$postBanToken]), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $subRes1 = json_decode($authReqCtrl->submitAccessRequest()->getBody(), true);
+    $reqId1 = (int) ($subRes1['request']['id'] ?? 0);
+    $pollToken1 = (string) ($subRes1['request']['poll_token'] ?? '');
+
+    $authReqCtrl2 = new App\Controllers\Auth\AuthController();
+    $authReqCtrl2->initController($requestFor(['attempt_id'=>$aid,'request_type'=>'unban','access_request_token'=>$postBanToken]), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $subRes2 = json_decode($authReqCtrl2->submitAccessRequest()->getBody(), true);
+
+    // checkAccessRequestStatus poll_token check
+    $makeGetReq = function(array $get) {
+        $req = new CodeIgniter\HTTP\IncomingRequest(new Config\App(), new CodeIgniter\HTTP\SiteURI(new Config\App(), 'auth/access-request-status'), null, new CodeIgniter\HTTP\UserAgent());
+        $req->setMethod('GET');
+        $req->setHeader('Accept', 'application/json');
+        $req->setGlobal('get', $get);
+        return $req;
+    };
+    $statusNoTokCtrl = new App\Controllers\Auth\AuthController();
+    $statusNoTokCtrl->initController($makeGetReq(['request_id'=>$reqId1]), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $statusNoTokRes = $statusNoTokCtrl->checkAccessRequestStatus();
+
+    $statusBadTokCtrl = new App\Controllers\Auth\AuthController();
+    $statusBadTokCtrl->initController($makeGetReq(['request_id'=>$reqId1,'poll_token'=>'invalid-poll-token']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $statusBadTokRes = $statusBadTokCtrl->checkAccessRequestStatus();
+
+    $statusOkCtrl = new App\Controllers\Auth\AuthController();
+    $statusOkCtrl->initController($makeGetReq(['request_id'=>$reqId1,'poll_token'=>$pollToken1]), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $statusOkRes = $statusOkCtrl->checkAccessRequestStatus();
+    $statusOkBody = json_decode($statusOkRes->getBody(), true);
+
+    try {
+        $expect(strlen($postBanToken) >= 64, true, 'notifyCheatBan issues 32+ byte access_request_token');
+        $expect($filterNoTokenRes !== null ? $filterNoTokenRes->getStatusCode() : 200, 403, 'KioskOriginCsrfFilter blocks web POST without CSRF or token (403)');
+        $expect($filterBadTokenRes !== null ? $filterBadTokenRes->getStatusCode() : 200, 403, 'KioskOriginCsrfFilter blocks web POST with invalid access_request_token (403)');
+        $expect($filterGoodTokenRes, null, 'KioskOriginCsrfFilter allows web POST with valid access_request_token');
+        $expect($mismatchAttRes->getStatusCode(), 401, 'mismatched attempt_id rejected 401');
+        $expect($subRes1['status'] ?? null, 'success', 'post-ban access_request_token request succeeds');
         $expect($subRes1['is_new'] ?? null, true, 'first unban request is_new=true');
-        $expect($subRes1['request']['strike_count'] ?? null, 2, 'strike_count populated from attempt');
+        $expect($subRes1['request']['strike_count'] ?? null, 3, 'strike_count populated from attempt');
         $expect($subRes1['request']['last_violation'] ?? null, 'Pindah Tab / Aplikasi Lain', 'last_violation translated accurately');
         $expect($subRes2['is_new'] ?? null, false, 'duplicate click deduplicated');
         $expect((int) ($subRes2['request']['id'] ?? 0), $reqId1, 'duplicate click returns same request ID');
         $expect(count($redis->events), 1, 'only 1 realtime broadcast sent despite multiple student clicks');
-        echo "PASS StudentAccessRequestService populates strike/violation and deduplicates repeated clicks\n";
+        $expect($statusNoTokRes->getStatusCode(), 403, 'checkAccessRequestStatus rejects missing poll_token (403)');
+        $expect($statusBadTokRes->getStatusCode(), 403, 'checkAccessRequestStatus rejects wrong poll_token (403)');
+        $expect($statusOkRes->getStatusCode(), 200, 'checkAccessRequestStatus accepts valid poll_token (200)');
+        $expect($statusOkBody['request_status'] ?? null, 'pending', 'poll status reports pending');
+        echo "PASS Post-ban access_request_token, KioskOriginCsrfFilter, deduplication, and poll_token gate verified\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // 5. Verify ExamApiController::init ejected & ExamController::nonWorkableAttemptResponse locked emit access_request_token
+    require_once $source.'/app/Controllers/Api/ExamApiController.php';
+    require_once $source.'/app/Controllers/Student/ExamController.php';
+    $testSession->set(['user_id' => $uid, 'role' => 'siswa']);
+    $apiInitCtrl = new App\Controllers\Api\ExamApiController();
+    $apiInitCtrl->initController($requestFor(['test_id'=>$tid]), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $ejectedInitBody = json_decode($apiInitCtrl->init()->getBody(), true);
+    $testSession->set(['user_id' => null]);
+    $ejectedSubmitCtrl = new App\Controllers\Auth\AuthController();
+    $ejectedSubmitCtrl->initController($requestFor([
+        'attempt_id' => $ejectedInitBody['attempt_id'] ?? 0,
+        'request_type' => 'unban',
+        'access_request_token' => $ejectedInitBody['access_request_token'] ?? '',
+    ]), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $ejectedSubmitBody = json_decode($ejectedSubmitCtrl->submitAccessRequest()->getBody(), true);
+    try {
+        $expect($ejectedInitBody['reason'] ?? null, 'ejected', 'ExamApiController::init returns ejected on paused attempt');
+        $expect((int)($ejectedInitBody['attempt_id'] ?? 0), $aid, 'ExamApiController::init ejected includes attempt_id');
+        $expect(!empty($ejectedInitBody['access_request_token']), true, 'ExamApiController::init ejected includes access_request_token');
+        $expect($ejectedSubmitBody['status'] ?? null, 'success', 'ejected access_request_token accepted by submitAccessRequest');
+        echo "PASS ExamApiController::init ejected emits attempt_id + valid access_request_token\n";
     } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
 
     // Admin 1 resolves the request -> unbans student, unlocks attempt, clears strikes
+    $testSession->set(['role'=>'admin','user_id'=>1,'username'=>'admin_fixture']);
     $notifCtrl1 = new App\Controllers\Admin\NotificationController();
     $notifCtrl1->initController($requestFor(['request_id'=>$reqId1,'decision'=>'approve_unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
     $resolveRes1 = $notifCtrl1->resolveRequest();
@@ -367,6 +543,13 @@ namespace {
     $notifPollCtrl->initController($pollReq, new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
     $pollBody = json_decode($notifPollCtrl->proctorReports()->getBody(), true);
 
+    // Post-ban token after manual/admin release returns already_resolved so student exam modal reloads
+    $testSession->set(['user_id' => null]);
+    $afterReleaseCtrl = new App\Controllers\Auth\AuthController();
+    $afterReleaseCtrl->initController($requestFor(['attempt_id'=>$aid,'request_type'=>'unban','access_request_token'=>$postBanToken]), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $afterReleaseBody = json_decode($afterReleaseCtrl->submitAccessRequest()->getBody(), true);
+    $testSession->set(['role'=>'admin','user_id'=>1,'username'=>'admin_fixture']);
+
     $stateAfterApprove = array_map('intval', $db->query('SELECT u.is_active,ta.status,ta.cheat_strikes FROM users u JOIN test_attempts ta ON ta.user_id=u.id WHERE ta.id=?',[$aid])->getRowArray());
     try {
         $expect($resolveRes1->getStatusCode(), 200, 'first responder HTTP 200');
@@ -375,17 +558,20 @@ namespace {
         $expect($resolveRes2->getStatusCode(), 409, 'late responder HTTP 409');
         $expect($resolveBody2['status'] ?? null, 'invalidated', 'late responder marked invalidated');
         $expect($pollBody['access_requests'] ?? null, [], 'zero pending push notifications after request answered');
+        $expect($afterReleaseBody['status'] ?? null, 'already_resolved', 'post-ban access_request_token after admin release returns already_resolved');
         echo "PASS Atomic resolution unbans student, invalidates late responder (HTTP 409), and stops push notifications\n";
     } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
 
     // Manual release in SuspendController supersedes pending student request and invalidates late popup clicks
     $db->table('users')->where('id',$uid)->update(['is_active'=>0,'login_attempts'=>5,'locked_until'=>date('Y-m-d H:i:s',time()+1800)]);
     $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'cheat_strikes'=>1]);
+    $testSession->set(['user_id'=>null]);
     $authReqCtrl3 = new App\Controllers\Auth\AuthController();
-    $authReqCtrl3->initController($requestFor(['username'=>'diagnosis_fixture','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $authReqCtrl3->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'fixture-only-not-a-real-password','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
     $subRes3 = json_decode($authReqCtrl3->submitAccessRequest()->getBody(), true);
     $reqId3 = (int) ($subRes3['request']['id'] ?? 0);
 
+    $testSession->set(['role'=>'admin','user_id'=>1]);
     $suspendCtrl->release($uid);
     $afterManualReleaseUser = $db->query('SELECT is_active, login_attempts, locked_until FROM users WHERE id=?',[$uid])->getRowArray();
 
@@ -405,10 +591,12 @@ namespace {
 
     // resetAttemptStrikes must supersede pending requests for the attempt's student
     $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'cheat_strikes'=>2]);
+    $testSession->set(['user_id'=>null]);
     $authReqCtrl4 = new App\Controllers\Auth\AuthController();
-    $authReqCtrl4->initController($requestFor(['attempt_id'=>$aid,'request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $authReqCtrl4->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'fixture-only-not-a-real-password','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
     $subRes4 = json_decode($authReqCtrl4->submitAccessRequest()->getBody(), true);
     $reqId4 = (int) ($subRes4['request']['id'] ?? 0);
+    $testSession->set(['role'=>'admin','user_id'=>1]);
     $suspendCtrl->resetAttemptStrikes($aid);
     $req4Row = $db->table('student_access_requests')->where('id',$reqId4)->get()->getRowArray();
     try {
@@ -416,15 +604,18 @@ namespace {
         echo "PASS SuspendController::resetAttemptStrikes supersedes pending access request\n";
     } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
 
-    // Guru role isolation in NotificationController: foreign test request invisible in polling and returns 403 without claiming
+    // Guru role ownership + isolation + reset_session Redis cleanup + atomic rollback on Redis failure
+    $db->table('users')->insert(['id'=>900098,'username'=>'guru_owner','password'=>'x','firstname'=>'Owner','role'=>'guru','is_active'=>1]);
     $db->table('users')->insert(['id'=>900099,'username'=>'guru_other','password'=>'x','firstname'=>'Guru','role'=>'guru','is_active'=>1]);
     $db->table('tests')->where('id',$tid)->update(['user_id'=>900098]);
     $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'cheat_strikes'=>2]);
+    $testSession->set(['user_id'=>null]);
     $authReqCtrl5 = new App\Controllers\Auth\AuthController();
-    $authReqCtrl5->initController($requestFor(['attempt_id'=>$aid,'request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $authReqCtrl5->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'fixture-only-not-a-real-password','request_type'=>'unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
     $subRes5 = json_decode($authReqCtrl5->submitAccessRequest()->getBody(), true);
     $reqId5 = (int) ($subRes5['request']['id'] ?? 0);
 
+    // Foreign guru_other -> empty polling & 403 resolve
     $testSession->set(['role'=>'guru','user_id'=>900099]);
     $guruPollReq = new CodeIgniter\HTTP\IncomingRequest(new Config\App(), new CodeIgniter\HTTP\SiteURI(new Config\App(), 'admin/notifications/proctor-reports'), null, new CodeIgniter\HTTP\UserAgent());
     $guruPollReq->setMethod('GET');
@@ -437,13 +628,145 @@ namespace {
     $guruResolveCtrl = new App\Controllers\Admin\NotificationController();
     $guruResolveCtrl->initController($requestFor(['request_id'=>$reqId5,'decision'=>'approve_unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
     $guruResolveRes = $guruResolveCtrl->resolveRequest();
-    $req5AfterGuru = $db->table('student_access_requests')->where('id',$reqId5)->get()->getRowArray();
+    $req5AfterForeign = $db->table('student_access_requests')->where('id',$reqId5)->get()->getRowArray();
+
+    // Owner guru_owner -> sees reqId5 in proctorReports AND mismatch decision returns 422 AND approve_unban succeeds
+    $testSession->set(['role'=>'guru','user_id'=>900098,'username'=>'guru_owner']);
+    Config\Services::injectMock('request', $guruPollReq);
+    $ownerPollCtrl = new App\Controllers\Admin\NotificationController();
+    $ownerPollCtrl->initController($guruPollReq, new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $ownerPollBody = json_decode($ownerPollCtrl->proctorReports()->getBody(), true);
+
+    $mismatchDecisionCtrl = new App\Controllers\Admin\NotificationController();
+    $mismatchDecisionCtrl->initController($requestFor(['request_id'=>$reqId5,'decision'=>'approve_reset_session']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $mismatchDecisionRes = $mismatchDecisionCtrl->resolveRequest();
+
+    $ownerResolveCtrl = new App\Controllers\Admin\NotificationController();
+    $ownerResolveCtrl->initController($requestFor(['request_id'=>$reqId5,'decision'=>'approve_unban']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $ownerResolveRes = $ownerResolveCtrl->resolveRequest();
+    $req5AfterOwner = $db->table('student_access_requests')->where('id',$reqId5)->get()->getRowArray();
+
+    // Reset session request: owner guru resolves when Redis UP (clears idleKey, wsToken, session_expired) AND rolls back when Redis DOWN
+    $redis->kv["user_login_token:{$uid}"] = 'tok-live-1';
+    $redis->kv[App\Libraries\SessionTakeover::deviceKey($uid)] = 'dev-1';
+    $redis->kv[App\Libraries\StudentIdleSession::idleKey($uid)] = json_encode(['login_token'=>'tok-live-1']);
+    $redis->kv[App\Libraries\WebSocketToken::userAttemptsKey($uid)] = '1';
+    $redis->sAdd(App\Libraries\WebSocketToken::userAttemptsKey($uid), (string) $aid);
+    $redis->kv[App\Libraries\WebSocketToken::attemptTokenKey($aid)] = 'ws-hex-1';
+    $redis->kv[App\Libraries\WebSocketToken::studentTokenKey('ws-hex-1')] = '{}';
+    $redis->zAdd('active_sessions', time(), $uid);
+
+    $testSession->set(['user_id'=>null]);
+    $resetReqCtrl = new App\Controllers\Auth\AuthController();
+    $resetReqCtrl->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'fixture-only-not-a-real-password','request_type'=>'reset_session']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $resetReqBody = json_decode($resetReqCtrl->submitAccessRequest()->getBody(), true);
+    $reqId6 = (int) ($resetReqBody['request']['id'] ?? 0);
+
+    // Simulate Redis down during resolveRequest(approve_reset_session) -> must rollback to pending & return 500
+    $testSession->set(['role'=>'guru','user_id'=>900098,'username'=>'guru_owner']);
+    App\Libraries\RedisClient::$spy = null;
+    $failedResetCtrl = new App\Controllers\Admin\NotificationController();
+    $failedResetCtrl->initController($requestFor(['request_id'=>$reqId6,'decision'=>'approve_reset_session']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $failedResetRes = $failedResetCtrl->resolveRequest();
+    $req6AfterFail = $db->table('student_access_requests')->where('id',$reqId6)->get()->getRowArray();
+
+    // Restore Redis and resolve approve_reset_session -> succeeds & cleans idle + WS + publishes session_expired
+    App\Libraries\RedisClient::$spy = $redis;
+    $redis->events = [];
+    $okResetCtrl = new App\Controllers\Admin\NotificationController();
+    $okResetCtrl->initController($requestFor(['request_id'=>$reqId6,'decision'=>'approve_reset_session']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $okResetRes = $okResetCtrl->resolveRequest();
+    $req6AfterOk = $db->table('student_access_requests')->where('id',$reqId6)->get()->getRowArray();
+    $sessionExpiredEvents = array_values(array_filter($redis->events, static fn($e) => ($e['event'] ?? '') === 'session_expired'));
+
     $testSession->set(['role'=>'admin','user_id'=>900001]);
     try {
         $expect($guruPollBody['access_requests'] ?? null, [], 'guru poll excludes foreign-test pending request');
         $expect($guruResolveRes->getStatusCode(), 403, 'guru resolving foreign-test request returns HTTP 403');
-        $expect($req5AfterGuru['status'] ?? null, 'pending', 'rejected foreign guru did not mutate request status');
-        echo "PASS NotificationController enforces guru ownership isolation without mutating foreign requests\n";
+        $expect($req5AfterForeign['status'] ?? null, 'pending', 'rejected foreign guru did not mutate request status');
+        $expect(count($ownerPollBody['access_requests'] ?? []), 1, 'owner guru poll sees own test pending request');
+        $expect($mismatchDecisionRes->getStatusCode(), 422, 'mismatched decision for unban returns HTTP 422');
+        $expect($ownerResolveRes->getStatusCode(), 200, 'owner guru resolves own test unban request (HTTP 200)');
+        $expect($req5AfterOwner['status'] ?? null, 'approved', 'owner guru approval persisted');
+        $expect($resetReqBody['status'] ?? null, 'success', 'valid reset_session with multi-login & active Redis token creates pending request');
+        $expect($failedResetRes->getStatusCode(), 500, 'approve_reset_session returns 500 when Redis down');
+        $expect($req6AfterFail['status'] ?? null, 'pending', 'failed approve_reset_session rolls back status to pending');
+        $expect($okResetRes->getStatusCode(), 200, 'owner guru resolves reset_session when Redis UP');
+        $expect($req6AfterOk['status'] ?? null, 'approved', 'reset_session approval persisted');
+        $expect($redis->kv["user_login_token:{$uid}"] ?? null, null, 'reset_session clears user_login_token');
+        $expect($redis->kv[App\Libraries\StudentIdleSession::idleKey($uid)] ?? null, null, 'reset_session clears StudentIdleSession idleKey');
+        $expect($redis->kv[App\Libraries\WebSocketToken::studentTokenKey('ws-hex-1')] ?? null, null, 'reset_session revokes WebSocket student token');
+        $expect(count($sessionExpiredEvents), 1, 'reset_session publishes session_expired event');
+        $expect($sessionExpiredEvents[0]['login_token'] ?? null, 'tok-live-1', 'session_expired targets previous login_token');
+        echo "PASS NotificationController enforces guru isolation, owner resolution, and atomic reset_session cleanup/rollback\n";
+    } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
+
+    // 6. Proof (b): pending_access_request_user from BUSY attemptLogin(), cross-user spoof blocked, and autoSync/ExamStatusController locked tokens
+    $db->table('users')->where('id',$uid)->update(['is_active'=>1,'login_attempts'=>0,'locked_until'=>null]);
+    $db->table('test_attempts')->where('id',$aid)->update(['status'=>2,'cheat_strikes'=>2]);
+    $db->table('users')->insert(['id'=>900105,'username'=>'siswa_other','password'=>'x','firstname'=>'Other','role'=>'siswa','is_active'=>1]);
+    $redis->kv["user_login_token:{$uid}"] = 'busy-other-device-tok';
+    $testSession->set(['user_id'=>null,'role'=>null,'pending_access_request_user'=>null]);
+
+    $busyLoginCtrl = new App\Controllers\Auth\AuthController();
+    $busyLoginCtrl->initController($requestFor(['username'=>'diagnosis_fixture','password'=>'fixture-only-not-a-real-password']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $busyLoginRes = $busyLoginCtrl->attemptLogin();
+    $busyLoginBody = json_decode($busyLoginRes->getBody(), true);
+
+    // Cross-user spoof with pending_access_request_user for diagnosis_fixture -> MUST return 401
+    $spoofReqCtrl = new App\Controllers\Auth\AuthController();
+    $spoofReqCtrl->initController($requestFor(['username'=>'siswa_other','request_type'=>'reset_session']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $spoofReqRes = $spoofReqCtrl->submitAccessRequest();
+
+    // Legitimate Proof (b) submit without re-typing password
+    $proofBCtrl = new App\Controllers\Auth\AuthController();
+    $proofBCtrl->initController($requestFor(['username'=>'diagnosis_fixture','request_type'=>'reset_session']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $proofBRes = $proofBCtrl->submitAccessRequest();
+    $proofBBody = json_decode($proofBRes->getBody(), true);
+
+    // Reject & verify ExamController::autoSync + ExamStatusController emit access_request_token
+    $reqId7 = (int) ($proofBBody['request']['id'] ?? 0);
+    $testSession->set(['role'=>'guru','user_id'=>900098,'username'=>'guru_owner']);
+    $rejectCtrl = new App\Controllers\Admin\NotificationController();
+    $rejectCtrl->initController($requestFor(['request_id'=>$reqId7,'decision'=>'reject']), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $rejectRes = $rejectCtrl->resolveRequest();
+
+    $testSession->set(['user_id'=>$uid,'role'=>'siswa']);
+    $autoSyncCtrl = new App\Controllers\Student\ExamController();
+    $autoSyncCtrl->initController($requestFor(['attempt_id'=>$aid]), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $autoSyncBody = json_decode($autoSyncCtrl->autoSync()->getBody(), true);
+
+    require_once $source.'/app/Controllers/Api/ExamStatusController.php';
+    $statusCtrl = new App\Controllers\Api\ExamStatusController();
+    $statusCtrl->initController($requestFor([]), new CodeIgniter\HTTP\Response(new Config\App()), service('logger'));
+    $statusBody = json_decode($statusCtrl->show($aid)->getBody(), true);
+
+    // Redis-down fail-closed when secret empty vs HMAC fallback when Encryption key set
+    App\Libraries\RedisClient::$spy = null;
+    $origEncKey = config('Encryption')->key;
+    config('Encryption')->key = '';
+    $failClosedToken = App\Libraries\StudentAccessRequestService::issueAccessRequestToken($uid, $aid, $tid);
+    config('Encryption')->key = 'hex2bin:' . str_repeat('ab', 32);
+    $hmacToken = App\Libraries\StudentAccessRequestService::issueAccessRequestToken($uid, $aid, $tid);
+    $hmacVerified = App\Libraries\StudentAccessRequestService::verifyAccessRequestToken($hmacToken, $aid);
+    config('Encryption')->key = $origEncKey;
+    App\Libraries\RedisClient::$spy = $redis;
+
+    try {
+        $expect($busyLoginRes->getStatusCode(), 401, 'BUSY attemptLogin returns 401');
+        $expect($busyLoginBody['can_request_access'] ?? null, true, 'BUSY attemptLogin sets can_request_access');
+        $expect($spoofReqRes->getStatusCode(), 401, 'pending_access_request_user cannot be spoofed for another username');
+        $expect($proofBRes->getStatusCode(), 200, 'Proof (b) pending_access_request_user succeeds without password');
+        $expect($proofBBody['status'] ?? null, 'success', 'Proof (b) creates pending request');
+        $expect($rejectRes->getStatusCode(), 200, 'owner guru can reject request');
+        $expect($autoSyncBody['reason'] ?? null, 'locked', 'ExamController::autoSync returns locked on paused attempt');
+        $expect(!empty($autoSyncBody['access_request_token']), true, 'ExamController::autoSync locked includes access_request_token');
+        $expect($statusBody['status'] ?? null, 'ejected', 'ExamStatusController returns ejected on paused attempt');
+        $expect(!empty($statusBody['access_request_token']), true, 'ExamStatusController ejected includes access_request_token');
+        $expect($failClosedToken, '', 'issueAccessRequestToken is fail-closed when Redis down and secret empty');
+        $expect(str_starts_with($hmacToken, 'hmac1.'), true, 'issueAccessRequestToken falls back to hmac1 when Encryption key present');
+        $expect($hmacVerified['user_id'] ?? null, $uid, 'HMAC fallback token verifies user_id');
+        echo "PASS Proof (b), locked/status tokens, and Redis-down fail-closed vs HMAC fallback verified\n";
     } catch (Throwable $e) { $failures++; echo 'FAIL '.$e->getMessage()."\n"; }
 
     echo "Checks: $checks; failed scenarios: $failures\n";

@@ -1,9 +1,9 @@
 <?php
 /**
  * Notifier & Handler Permintaan Unban / Reset Sesi Siswa.
- * Default repo: hanya role 'admin'. Pada instance sekolah ini: 'admin' dan 'guru'.
+ * Aktif untuk role 'admin' dan 'guru' (terisolasi A8 di NotificationController).
  */
-$notifierRoles = $notifierRoles ?? ['admin'];
+$notifierRoles = $notifierRoles ?? ['admin', 'guru'];
 if (!in_array((string) session('role'), $notifierRoles, true)) {
     return;
 }
@@ -21,7 +21,6 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
 
     let lastCheckTime = sessionStorage.getItem('lastCheckTime') || '';
     let seenReportIds;
-    let seenAccessRequestIds;
     let resolvedRequestMap = {};
 
     try {
@@ -31,26 +30,49 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
     }
 
     try {
-        seenAccessRequestIds = new Set(JSON.parse(sessionStorage.getItem('seenAccessRequestIds') || '[]'));
-    } catch (e) {
-        seenAccessRequestIds = new Set();
-    }
-
-    try {
         resolvedRequestMap = JSON.parse(sessionStorage.getItem('resolvedAccessRequests') || '{}') || {};
     } catch (e) {
         resolvedRequestMap = {};
     }
 
-    let requestQueue = [];
+    // Simpan hanya di memori halaman aktif agar request 'pending' tidak tenggelam
+    // permanen ketika halaman berpindah, Swal terlambat dimuat, atau user klik Tunda.
+    const pendingRequestsMap = new Map();
+    const dismissedInPageIds = new Set();
+    const deferredToasts     = [];
+    let requestQueue         = [];
     let activePopupRequestId = null;
+    let swalWaitTimer        = null;
 
     function persistSeen() {
         try {
             sessionStorage.setItem('seenReportIds', JSON.stringify(Array.from(seenReportIds).slice(-200)));
-            sessionStorage.setItem('seenAccessRequestIds', JSON.stringify(Array.from(seenAccessRequestIds).slice(-200)));
+            const resolvedEntries = Object.entries(resolvedRequestMap).slice(-200);
+            resolvedRequestMap = Object.fromEntries(resolvedEntries);
             sessionStorage.setItem('resolvedAccessRequests', JSON.stringify(resolvedRequestMap));
         } catch (e) {}
+    }
+
+    function readLatestCsrf() {
+        const metaToken = document.querySelector('meta[name="csrf-token"]');
+        if (metaToken && metaToken.getAttribute('content')) {
+            csrfTokenValue = metaToken.getAttribute('content');
+        }
+        const hiddenInput = document.querySelector('input[name="' + csrfTokenName + '"]');
+        if (hiddenInput && hiddenInput.value) {
+            csrfTokenValue = hiddenInput.value;
+        }
+        return csrfTokenValue;
+    }
+
+    function writeLatestCsrf(newHash) {
+        if (!newHash) return;
+        csrfTokenValue = newHash;
+        const metaToken = document.querySelector('meta[name="csrf-token"]');
+        if (metaToken) metaToken.setAttribute('content', newHash);
+        document.querySelectorAll('input[name="' + csrfTokenName + '"]').forEach(el => {
+            el.value = newHash;
+        });
     }
 
     function escapeHtml(str) {
@@ -76,6 +98,101 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
                 osc.stop(ctx.currentTime + delay + 0.11);
             });
         } catch (e) {}
+    }
+
+    function ensurePendingBadge() {
+        let badge = document.getElementById('cbtPendingAccessBadge');
+        if (badge) return badge;
+        if (!document.body) return null;
+
+        badge = document.createElement('button');
+        badge.type = 'button';
+        badge.id = 'cbtPendingAccessBadge';
+        badge.style.cssText = [
+            'display:none',
+            'position:fixed',
+            'bottom:20px',
+            'right:20px',
+            'z-index:1055',
+            'padding:10px 16px',
+            'border-radius:999px',
+            'border:1px solid #FCA5A5',
+            'background:#B91C1C',
+            'color:#FFFFFF',
+            'font-weight:700',
+            'font-size:13px',
+            'box-shadow:0 10px 25px rgba(185,28,28,0.35)',
+            'cursor:pointer',
+            'align-items:center',
+            'gap:8px'
+        ].join(';');
+        badge.innerHTML = '<i class="bi bi-bell-fill"></i> <span id="cbtPendingAccessBadgeText">Permintaan Akses Pending (0)</span>';
+        badge.addEventListener('click', reopenPendingQueue);
+        document.body.appendChild(badge);
+        return badge;
+    }
+
+    function renderPendingBadge() {
+        for (const id of Array.from(pendingRequestsMap.keys())) {
+            if (resolvedRequestMap[id]) {
+                pendingRequestsMap.delete(id);
+            }
+        }
+        const count = pendingRequestsMap.size;
+        const badge = ensurePendingBadge();
+        if (!badge) return;
+
+        if (count <= 0) {
+            badge.style.display = 'none';
+            return;
+        }
+        const label = document.getElementById('cbtPendingAccessBadgeText');
+        if (label) {
+            label.textContent = 'Permintaan Akses Pending (' + count + ')';
+        }
+        badge.style.display = 'inline-flex';
+    }
+
+    function reopenPendingQueue() {
+        dismissedInPageIds.clear();
+        for (const [reqId, req] of pendingRequestsMap.entries()) {
+            if (resolvedRequestMap[reqId]) continue;
+            if (activePopupRequestId === reqId) continue;
+            if (!requestQueue.some(item => Number(item.request_id) === reqId)) {
+                requestQueue.push(req);
+            }
+        }
+        if (activePopupRequestId === null) {
+            showNextInQueue();
+        }
+    }
+
+    function flushDeferredToasts() {
+        if (activePopupRequestId !== null || requestQueue.length > 0) return;
+        if (typeof Swal === 'undefined' || deferredToasts.length === 0) return;
+        if (typeof Swal.isVisible === 'function' && Swal.isVisible()) return;
+        const nextToast = deferredToasts.shift();
+        if (nextToast) {
+            Swal.fire(nextToast).then(() => {
+                if (deferredToasts.length > 0 && activePopupRequestId === null) {
+                    setTimeout(flushDeferredToasts, 150);
+                }
+            });
+        }
+    }
+
+    function showToastWhenIdle(swalOptions) {
+        if (!swalOptions) return;
+        const popupBusy = activePopupRequestId !== null
+            || (typeof Swal !== 'undefined' && typeof Swal.isVisible === 'function' && Swal.isVisible());
+        if (popupBusy || typeof Swal === 'undefined') {
+            if (deferredToasts.length >= 5) {
+                deferredToasts.shift();
+            }
+            deferredToasts.push(swalOptions);
+            return;
+        }
+        Swal.fire(swalOptions);
     }
 
     function renderInvalidatedPopup(reqId, byName, customMessage) {
@@ -110,10 +227,12 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
             resolved_by_name: resolvedObj.resolved_by_name || 'Admin/Guru lain',
             resolved_at: resolvedObj.resolved_at || ''
         };
-        seenAccessRequestIds.add(reqId);
         persistSeen();
 
+        pendingRequestsMap.delete(reqId);
+        dismissedInPageIds.delete(reqId);
         requestQueue = requestQueue.filter(item => Number(item.request_id) !== reqId);
+        renderPendingBadge();
 
         if (activePopupRequestId === reqId) {
             renderInvalidatedPopup(
@@ -132,15 +251,12 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
             return;
         }
 
-        const metaToken = document.querySelector('meta[name="csrf-token"]');
-        if (metaToken && metaToken.getAttribute('content')) {
-            csrfTokenValue = metaToken.getAttribute('content');
-        }
+        const token = readLatestCsrf();
 
         const body = new URLSearchParams();
         body.append('request_id', String(reqId));
         body.append('decision', decision);
-        body.append(csrfTokenName, csrfTokenValue);
+        body.append(csrfTokenName, token);
 
         fetch(RESOLVE_URL, {
             method: 'POST',
@@ -149,26 +265,29 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
                 'Content-Type': 'application/x-www-form-urlencoded',
                 'X-Requested-With': 'XMLHttpRequest',
                 'Accept': 'application/json',
-                'X-CSRF-TOKEN': csrfTokenValue
+                'X-CSRF-TOKEN': token
             },
             body: body.toString()
         })
-        .then(r => r.json().then(j => ({ statusHttp: r.status, body: j })))
+        .then(r => {
+            const hdrCsrf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
+            if (hdrCsrf) writeLatestCsrf(hdrCsrf);
+            return r.json().catch(() => null).then(j => ({ statusHttp: r.status, body: j }));
+        })
         .then(({ statusHttp, body: res }) => {
             if (res && res.csrf_hash) {
-                csrfTokenValue = res.csrf_hash;
-                if (metaToken) metaToken.setAttribute('content', res.csrf_hash);
+                writeLatestCsrf(res.csrf_hash);
             }
 
             if (statusHttp === 409 || (res && res.status === 'invalidated')) {
                 markResolved({
                     request_id: reqId,
-                    status: res.resolved_status || 'resolved',
-                    resolved_action: res.resolved_action || '',
-                    resolved_by_name: res.resolved_by_name || 'Admin/Guru lain',
-                    resolved_at: res.resolved_at || ''
+                    status: (res && res.resolved_status) || 'resolved',
+                    resolved_action: (res && res.resolved_action) || '',
+                    resolved_by_name: (res && res.resolved_by_name) || 'Admin/Guru lain',
+                    resolved_at: (res && res.resolved_at) || ''
                 });
-                renderInvalidatedPopup(reqId, res.resolved_by_name, res.message);
+                renderInvalidatedPopup(reqId, res && res.resolved_by_name, res && res.message);
                 return;
             }
 
@@ -185,22 +304,33 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
                     try { window.onStudentAccessRequestResolved(req, decision, res); } catch (e) {}
                 }
 
-                Swal.fire({
-                    title: decision === 'reject' ? 'Permintaan Ditolak' : 'Berhasil Diproses',
-                    text: res.message || 'Permintaan siswa telah diproses.',
-                    icon: decision === 'reject' ? 'info' : 'success',
-                    timer: 3000,
-                    showConfirmButton: false,
-                    toast: true,
-                    position: 'top-end'
-                });
-
-                showNextInQueue();
+                if (requestQueue.length > 0) {
+                    showToastWhenIdle({
+                        title: decision === 'reject' ? 'Permintaan Ditolak' : 'Berhasil Diproses',
+                        text: res.message || 'Permintaan siswa telah diproses.',
+                        icon: decision === 'reject' ? 'info' : 'success',
+                        timer: 3000,
+                        showConfirmButton: false,
+                        toast: true,
+                        position: 'top-end'
+                    });
+                    showNextInQueue();
+                } else {
+                    Swal.fire({
+                        title: decision === 'reject' ? 'Permintaan Ditolak' : 'Berhasil Diproses',
+                        text: res.message || 'Permintaan siswa telah diproses.',
+                        icon: decision === 'reject' ? 'info' : 'success',
+                        timer: 3000,
+                        showConfirmButton: false,
+                        toast: true,
+                        position: 'top-end'
+                    }).then(() => flushDeferredToasts());
+                }
             } else {
                 activePopupRequestId = null;
                 Swal.fire({
                     title: 'Gagal Memproses',
-                    text: (res && res.message) || 'Terjadi kesalahan saat memproses permintaan.',
+                    text: (res && res.message) || ('Terjadi kesalahan saat memproses permintaan (HTTP ' + statusHttp + ').'),
                     icon: 'error'
                 }).then(() => showNextInQueue());
             }
@@ -219,6 +349,8 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
         if (typeof Swal === 'undefined') return;
         const reqId = Number(req.request_id);
         if (resolvedRequestMap[reqId]) {
+            pendingRequestsMap.delete(reqId);
+            renderPendingBadge();
             showNextInQueue();
             return;
         }
@@ -262,7 +394,7 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
 
         const approveDecision = isResetSession ? 'approve_reset_session' : 'approve_unban';
         const approveLabel    = isResetSession
-            ? '<i class="bi bi-arrow-Repeat"></i> Setujui Reset Sesi'
+            ? '<i class="bi bi-arrow-repeat"></i> Setujui Reset Sesi'
             : '<i class="bi bi-unlock-fill"></i> Setujui (Release & Reset Strike)';
 
         Swal.fire({
@@ -276,7 +408,7 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
             denyButtonText: '<i class="bi bi-x-circle"></i> Tolak',
             denyButtonColor: '#DC2626',
             showCancelButton: true,
-            cancelButtonText: 'Tutup',
+            cancelButtonText: 'Tunda / Tutup',
             customClass: { popup: 'rounded-4' }
         }).then((result) => {
             if (activePopupRequestId !== reqId) {
@@ -288,6 +420,8 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
                 submitResolution(req, 'reject');
             } else {
                 activePopupRequestId = null;
+                dismissedInPageIds.add(reqId);
+                renderPendingBadge();
                 showNextInQueue();
             }
         });
@@ -295,27 +429,42 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
 
     function showNextInQueue() {
         if (activePopupRequestId !== null) return;
+        if (typeof Swal === 'undefined') {
+            if (requestQueue.length > 0 && !swalWaitTimer) {
+                swalWaitTimer = setTimeout(() => {
+                    swalWaitTimer = null;
+                    showNextInQueue();
+                }, 300);
+            }
+            return;
+        }
         while (requestQueue.length > 0) {
             const next = requestQueue.shift();
             const rId = Number(next.request_id);
-            if (!resolvedRequestMap[rId]) {
+            if (!resolvedRequestMap[rId] && !dismissedInPageIds.has(rId)) {
                 openRequestPopup(next);
                 return;
             }
         }
+        flushDeferredToasts();
     }
 
     function enqueueRequest(req) {
         if (!req) return;
         const reqId = Number(req.request_id || 0);
-        if (!reqId) return;
-
-        if (resolvedRequestMap[reqId] || seenAccessRequestIds.has(reqId)) {
+        if (!reqId || resolvedRequestMap[reqId]) {
             return;
         }
 
-        seenAccessRequestIds.add(reqId);
-        persistSeen();
+        pendingRequestsMap.set(reqId, req);
+        renderPendingBadge();
+
+        if (dismissedInPageIds.has(reqId)) {
+            return;
+        }
+        if (activePopupRequestId === reqId || requestQueue.some(item => Number(item.request_id) === reqId)) {
+            return;
+        }
 
         requestQueue.push(req);
         if (activePopupRequestId === null) {
@@ -324,13 +473,14 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
     }
 
     function handleProctorSupervisorReport(report) {
-        if (!report || !report.id) return;
-        if (seenReportIds.has(report.id)) return;
-        seenReportIds.add(report.id);
+        if (!report || typeof report !== 'object') return;
+        const repKey = report.id || ('ws_' + String(report.student_id || 0) + '_' + String(report.suggested_action || '') + '_' + String(report.reason || ''));
+        if (seenReportIds.has(repKey)) return;
+        seenReportIds.add(repKey);
         persistSeen();
 
         playAlertSound();
-        if (typeof Swal !== 'undefined') {
+        if (typeof Swal !== 'undefined' && activePopupRequestId === null) {
             Swal.fire({
                 title: '<i class="bi bi-flag-fill" style="color: var(--warn, #f59e0b);"></i> Laporan Pengawas!',
                 html: `Pengawas <strong>${escapeHtml(report.proctor_name)}</strong> menyarankan tindakan <strong>${escapeHtml(String(report.suggested_action || 'ban').toUpperCase())}</strong>.<br><br>Alasan:<br><span class="text-danger fw-bold">"${escapeHtml(report.reason)}"</span>`,
@@ -355,7 +505,12 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
             : (u, opts) => fetch(u, opts);
 
         return reqFn(url, { signal, credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
-            .then(r => r.json())
+            .then(r => {
+                const hdrCsrf = r && r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
+                if (hdrCsrf) writeLatestCsrf(hdrCsrf);
+                if (!r || !r.ok) return null;
+                return r.json().catch(() => null);
+            })
             .then(res => {
                 if (!res || res.status !== 'success') return;
                 if (res.server_time) {
@@ -368,7 +523,16 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
                 }
 
                 if (Array.isArray(res.access_requests)) {
+                    const freshIds = new Set(res.access_requests.map(r => Number(r.request_id || 0)).filter(id => id > 0));
+                    for (const id of Array.from(pendingRequestsMap.keys())) {
+                        if (!freshIds.has(id)) {
+                            pendingRequestsMap.delete(id);
+                            dismissedInPageIds.delete(id);
+                            requestQueue = requestQueue.filter(item => Number(item.request_id) !== id);
+                        }
+                    }
                     res.access_requests.forEach(req => enqueueRequest(req));
+                    renderPendingBadge();
                 }
 
                 if (Array.isArray(res.reports)) {
@@ -382,8 +546,17 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
         enqueueRequest,
         markResolved,
         handleProctorSupervisorReport,
-        pollNotifications
+        pollNotifications,
+        isPopupOpen: () => activePopupRequestId !== null,
+        showToastWhenIdle,
+        reopenPendingQueue
     };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', renderPendingBadge);
+    } else {
+        renderPendingBadge();
+    }
 
     const dashboardPath = /(?:^|\/)(?:admin|proctor)(?:\/dashboard)?\/?$/.test(window.location.pathname);
     if (window.CbtPolling && typeof window.CbtPolling.create === 'function') {

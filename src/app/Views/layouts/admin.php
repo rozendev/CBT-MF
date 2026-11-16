@@ -1163,7 +1163,6 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         }).start();
 
     </script>
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <?php include __DIR__ . '/_access_request_notifier.php'; ?>
     <?= $this->renderSection('scripts') ?>
     <form id="logout-form" action="<?= base_url('logout') ?>" method="POST" style="display: none;">

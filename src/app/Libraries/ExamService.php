@@ -781,9 +781,16 @@ LUA;
             if ((int) $attempt->status === 2) {
                 $db->transRollback();
                 // An already locked attempt is not another violation or a new account ban.
-                return ['status' => 'success', 'action' => 'lock', 'account_banned' => !(int) $user->is_active,
-                    'message' => 'Ujian telah dikunci. Hubungi pengawas.',
-                    'current_strikes' => (int) $attempt->cheat_strikes, 'max_strikes' => $maxStrikes];
+                return [
+                    'status'               => 'success',
+                    'action'               => 'lock',
+                    'account_banned'       => !(int) ($user->is_active ?? 0),
+                    'attempt_id'           => $attemptId,
+                    'access_request_token' => StudentAccessRequestService::issueAccessRequestToken($userId, $attemptId, (int) $attempt->test_id),
+                    'message'              => 'Ujian telah dikunci. Hubungi pengawas.',
+                    'current_strikes'      => (int) $attempt->cheat_strikes,
+                    'max_strikes'          => $maxStrikes,
+                ];
             }
 
             $currentStrikes = min(255, max(0, (int) $attempt->cheat_strikes) + 1);
@@ -896,6 +903,8 @@ LUA;
     /** Notify an account ban already committed to the database. */
     private function notifyCheatBan(int $userId, int $attemptId, int $testId, int $serverStrikes, int $maxStrikes, string $violationType, bool $forceLogout): array
     {
+        $accessRequestToken = StudentAccessRequestService::issueAccessRequestToken($userId, $attemptId, $testId);
+
         try {
             $redis = \App\Libraries\RedisClient::getInstance();
             if ($redis) {
@@ -908,9 +917,11 @@ LUA;
                     : 'melewati batas maksimal peringatan (' . $serverStrikes . '/' . $maxStrikes . ')';
 
                 $redis->publish('exam_events', json_encode([
-                    'event' => 'ban',
-                    'user_id' => $userId,
-                    'message' => "Akun Anda telah dikunci karena pelanggaran ($violationType: $serverStrikes strikes). $reason"
+                    'event'                => 'ban',
+                    'user_id'              => $userId,
+                    'attempt_id'           => $attemptId,
+                    'access_request_token' => $accessRequestToken,
+                    'message'              => "Akun Anda telah dikunci karena pelanggaran ($violationType: $serverStrikes strikes). $reason",
                 ]));
 
                 // Real-time Proctor WebSocket Alert for System Auto-Ban
@@ -959,12 +970,14 @@ LUA;
             "AUTO-BAN: System reported $serverStrikes strikes (violation: $violationType)");
 
         return [
-            'status' => 'success',
-            'action' => 'lock',
-            'account_banned' => true,
-            'message' => 'Ujian dikunci karena pelanggaran berulang.',
-            'current_strikes' => $serverStrikes,
-            'max_strikes' => $maxStrikes,
+            'status'               => 'success',
+            'action'               => 'lock',
+            'account_banned'       => true,
+            'attempt_id'           => $attemptId,
+            'access_request_token' => $accessRequestToken,
+            'message'              => 'Ujian dikunci karena pelanggaran berulang.',
+            'current_strikes'      => $serverStrikes,
+            'max_strikes'          => $maxStrikes,
         ];
     }
 }

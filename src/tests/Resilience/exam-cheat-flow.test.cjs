@@ -14,7 +14,7 @@ function fixture(file) {
     const marker = isStatic ? '// ═══ ANTI-CHEAT ENGINE' : '//  3. ANTI-CHEAT ENGINE';
     const begin = source.indexOf('(function() {', source.indexOf(marker));
     const end = isStatic ? source.indexOf('// ═══ BOOT', begin) : source.indexOf('//  4. IMAGE LIGHTBOX', begin);
-    const handlers = { document: {}, window: {} }, calls = [], alerts = [], redirects = [];
+    const handlers = { document: {}, window: {} }, calls = [], alerts = [], redirects = [], unbanPrompts = [];
     const timers = new Map(); let serial = 0, now = 100000;
     const elements = Object.fromEntries(['examContent', 'suspendOverlay', 'strikeCount', 'maxStrikes', 'suspendTimerDisplay'].map(key => [key, { style: { display: key === 'suspendOverlay' ? 'none' : 'block' } }]));
     const c = {
@@ -40,6 +40,10 @@ function fixture(file) {
         buildFormData: value => value, updateCsrf() {},
         Swal: { fire(...args) { alerts.push(args); return Promise.resolve(); } },
         logoutAndRedirect(url) { redirects.push(url); return Promise.resolve(); },
+        promptUnbanOrRedirect(title, message, loginUrl, accessToken) {
+            unbanPrompts.push({ title, message, loginUrl, accessToken });
+            return c.logoutAndRedirect(loginUrl);
+        },
         redirectReplace: url => redirects.push(url), location: { href: '', replace: url => redirects.push(url) },
         console: { warn() {}, error() {}, log() {} },
     };
@@ -78,7 +82,7 @@ function fixture(file) {
         }
         now = until; await flush();
     }
-    return { c, calls, alerts, redirects, elements, fire, flush, respond, advance, realtime };
+    return { c, calls, alerts, redirects, unbanPrompts, elements, fire, flush, respond, advance, realtime };
 }
 
 for (const file of files) {
@@ -148,9 +152,21 @@ for (const file of files) {
     test(file + ': none keeps working, lock logs out, auto-submit goes to results', async () => {
         for (const action of ['none', 'lock', 'auto_submitted']) {
             const f = fixture(file); f.fire('window', 'blur'); await f.flush();
-            await f.respond({ status: 'success', action, current_strikes: action === 'lock' ? 3 : 0, max_strikes: 3, message: 'Server decision', redirect: '/results' });
+            await f.respond({
+                status: 'success',
+                action,
+                current_strikes: action === 'lock' ? 3 : 0,
+                max_strikes: 3,
+                message: 'Server decision',
+                redirect: '/results',
+                access_request_token: action === 'lock' ? 'tok-lock-123' : undefined,
+            });
             if (action === 'none') assert.deepEqual(f.redirects, []);
-            else if (action === 'lock') assert.deepEqual(f.redirects, ['/login']);
+            else if (action === 'lock') {
+                assert.deepEqual(f.redirects, ['/login']);
+                assert.equal(f.unbanPrompts.length, 1);
+                assert.equal(f.unbanPrompts[0].accessToken, 'tok-lock-123');
+            }
             else assert.ok(f.redirects.includes('/results') || f.c.location.href === '/results');
         }
     });

@@ -31,10 +31,20 @@ final class ExamStatusController extends BaseController
             return $this->response->setStatusCode(404)->setJSON(['status' => 'error']);
         }
         if (!(int) $row->is_active) {
-            return $this->response->setJSON(['status' => 'ban', 'message' => 'Akun Anda telah dinonaktifkan. Hubungi pengawas.']);
+            return $this->response->setJSON([
+                'status'               => 'ban',
+                'attempt_id'           => $attemptId,
+                'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken($userId, $attemptId, (int) $row->test_id),
+                'message'              => 'Akun Anda telah dinonaktifkan. Hubungi pengawas.',
+            ]);
         }
         if (in_array((int) $row->status, \App\Libraries\AttemptStatus::pausedOrLockedRawValues(), true)) {
-            return $this->response->setJSON(['status' => 'ejected', 'message' => \App\Libraries\ProctorAction::STUDENT_MESSAGE]);
+            return $this->response->setJSON([
+                'status'               => 'ejected',
+                'attempt_id'           => $attemptId,
+                'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken($userId, $attemptId, (int) $row->test_id),
+                'message'              => \App\Libraries\ProctorAction::STUDENT_MESSAGE,
+            ]);
         }
         if (\App\Libraries\AttemptStatus::fromRaw($row->status) === \App\Libraries\AttemptStatus::COMPLETED) {
             return $this->response->setJSON(['status' => 'finished', 'message' => 'Ujian Anda telah diselesaikan.']);

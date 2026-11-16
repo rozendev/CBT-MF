@@ -27,6 +27,265 @@ class StudentAccessRequestService
     public const STATUS_REJECTED   = 'rejected';
     public const STATUS_SUPERSEDED = 'superseded';
 
+    public const ACCESS_TOKEN_PREFIX = 'access_req_token:';
+    public const ACCESS_TOKEN_TTL    = 1800;
+    public const POLL_TOKEN_PREFIX   = 'access_req_poll:';
+    public const POLL_TOKEN_TTL      = 7200;
+
+    private static function appSecretKey(): string
+    {
+        $candidates = [];
+        if (function_exists('config')) {
+            try {
+                $enc = config('Encryption');
+                if ($enc && !empty($enc->key)) {
+                    $candidates[] = (string) $enc->key;
+                }
+                $app = config('App');
+                if ($app && isset($app->key) && !empty($app->key)) {
+                    $candidates[] = (string) $app->key;
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+        if (function_exists('env')) {
+            foreach (['encryption.key', 'ENCRYPTION_KEY', 'app.key', 'APP_KEY'] as $envKey) {
+                $val = env($envKey, '');
+                if (is_string($val) && $val !== '') {
+                    $candidates[] = $val;
+                }
+            }
+        }
+
+        foreach ($candidates as $raw) {
+            $trimmed = trim($raw);
+            if ($trimmed === '') {
+                continue;
+            }
+            if (str_starts_with($trimmed, 'hex2bin:')) {
+                $bin = @hex2bin(substr($trimmed, 8));
+                if (is_string($bin) && $bin !== '') {
+                    return $bin;
+                }
+            }
+            return $trimmed;
+        }
+
+        return '';
+    }
+
+    /**
+     * Terbitkan token acak 32-byte (tersimpan di Redis TTL 1800s) untuk pengajuan
+     * Request Unban pasca-ban/eject/locked ketika sesi login telah dihancurkan.
+     * Bila Redis tidak tersedia, jatuh ke token HMAC-SHA256 berbatas waktu
+     * dengan secret aplikasi (tetap fail-closed bila secret kosong).
+     */
+    public static function issueAccessRequestToken(int $userId, int $attemptId, int $testId = 0, int $ttl = self::ACCESS_TOKEN_TTL): string
+    {
+        if ($userId <= 0) {
+            return '';
+        }
+
+        $ttl = max(60, $ttl);
+        $now = time();
+
+        try {
+            $redis = RedisClient::getInstance();
+            if ($redis) {
+                $token   = bin2hex(random_bytes(32));
+                $payload = json_encode([
+                    'user_id'    => $userId,
+                    'attempt_id' => $attemptId,
+                    'test_id'    => $testId,
+                    'exp'        => $now + $ttl,
+                ], JSON_UNESCAPED_UNICODE);
+                if ($payload !== false && $redis->setex(self::ACCESS_TOKEN_PREFIX . $token, $ttl, $payload)) {
+                    return $token;
+                }
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', '[StudentAccessRequestService] Gagal simpan access_request_token ke Redis: ' . $e->getMessage());
+        }
+
+        $secret = self::appSecretKey();
+        if ($secret === '') {
+            return '';
+        }
+
+        $payloadArr = [
+            'uid' => $userId,
+            'aid' => $attemptId,
+            'tid' => $testId,
+            'exp' => $now + $ttl,
+            'n'   => bin2hex(random_bytes(16)),
+        ];
+        $json = json_encode($payloadArr, JSON_UNESCAPED_UNICODE);
+        if ($json === false) {
+            return '';
+        }
+        $b64 = rtrim(strtr(base64_encode($json), '+/', '-_'), '=');
+        $sig = hash_hmac('sha256', $b64, $secret);
+
+        return "hmac1.{$b64}.{$sig}";
+    }
+
+    /**
+     * Verifikasi token pengajuan akses pasca-ban/eject dari Redis atau fallback HMAC.
+     *
+     * @return array{user_id:int, attempt_id:int, test_id:int, exp:int}|null
+     */
+    public static function verifyAccessRequestToken(string $token, ?int $expectedAttemptId = null): ?array
+    {
+        $token = trim($token);
+        if ($token === '') {
+            return null;
+        }
+
+        $now = time();
+
+        if (preg_match('/^[a-f0-9]{64,128}$/', strtolower($token))) {
+            $normalized = strtolower($token);
+            try {
+                $redis = RedisClient::getInstance();
+                if ($redis) {
+                    $raw = $redis->get(self::ACCESS_TOKEN_PREFIX . $normalized);
+                    if (is_string($raw) && $raw !== '') {
+                        $data = json_decode($raw, true);
+                        if (!is_array($data)) {
+                            return null;
+                        }
+                        $uid = (int) ($data['user_id'] ?? 0);
+                        $aid = (int) ($data['attempt_id'] ?? 0);
+                        $tid = (int) ($data['test_id'] ?? 0);
+                        $exp = (int) ($data['exp'] ?? 0);
+                        if ($uid <= 0 || $exp < $now) {
+                            return null;
+                        }
+                        if ($expectedAttemptId !== null && $expectedAttemptId > 0 && $aid > 0 && $aid !== $expectedAttemptId) {
+                            return null;
+                        }
+                        return [
+                            'user_id'    => $uid,
+                            'attempt_id' => $aid,
+                            'test_id'    => $tid,
+                            'exp'        => $exp,
+                        ];
+                    }
+                }
+            } catch (\Throwable $e) {
+                log_message('warning', '[StudentAccessRequestService] Gagal membaca access_request_token di Redis: ' . $e->getMessage());
+            }
+            return null;
+        }
+
+        if (str_starts_with($token, 'hmac1.')) {
+            $secret = self::appSecretKey();
+            if ($secret === '') {
+                return null;
+            }
+            $parts = explode('.', $token);
+            if (count($parts) !== 3) {
+                return null;
+            }
+            [, $b64, $sig] = $parts;
+            if ($b64 === '' || $sig === '') {
+                return null;
+            }
+            $expectedSig = hash_hmac('sha256', $b64, $secret);
+            if (!hash_equals($expectedSig, $sig)) {
+                return null;
+            }
+            $padded = $b64 . str_repeat('=', (4 - (strlen($b64) % 4)) % 4);
+            $json   = base64_decode(strtr($padded, '-_', '+/'), true);
+            $data   = is_string($json) ? json_decode($json, true) : null;
+            if (!is_array($data)) {
+                return null;
+            }
+            $uid = (int) ($data['uid'] ?? 0);
+            $aid = (int) ($data['aid'] ?? 0);
+            $tid = (int) ($data['tid'] ?? 0);
+            $exp = (int) ($data['exp'] ?? 0);
+            if ($uid <= 0 || $exp < $now) {
+                return null;
+            }
+            if ($expectedAttemptId !== null && $expectedAttemptId > 0 && $aid > 0 && $aid !== $expectedAttemptId) {
+                return null;
+            }
+            return [
+                'user_id'    => $uid,
+                'attempt_id' => $aid,
+                'test_id'    => $tid,
+                'exp'        => $exp,
+            ];
+        }
+
+        return null;
+    }
+
+    public function getOrIssuePollToken(int $requestId, int $userId, string $createdAt): string
+    {
+        if ($requestId <= 0 || $userId <= 0) {
+            return '';
+        }
+
+        $key = self::POLL_TOKEN_PREFIX . $requestId;
+        try {
+            $redis = RedisClient::getInstance();
+            if ($redis) {
+                $existing = $redis->get($key);
+                if (is_string($existing) && strlen($existing) >= 32) {
+                    $redis->setex($key, self::POLL_TOKEN_TTL, $existing);
+                    return $existing;
+                }
+                $token = bin2hex(random_bytes(32));
+                if ($redis->setex($key, self::POLL_TOKEN_TTL, $token)) {
+                    return $token;
+                }
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', '[StudentAccessRequestService] Gagal menerbitkan poll_token ke Redis: ' . $e->getMessage());
+        }
+
+        $secret = self::appSecretKey();
+        if ($secret === '') {
+            return '';
+        }
+
+        return hash_hmac('sha256', "{$requestId}|{$userId}|{$createdAt}", $secret);
+    }
+
+    public function verifyPollToken(int $requestId, string $pollToken, array $row): bool
+    {
+        $pollToken = trim($pollToken);
+        if ($requestId <= 0 || $pollToken === '') {
+            return false;
+        }
+
+        try {
+            $redis = RedisClient::getInstance();
+            if ($redis) {
+                $stored = $redis->get(self::POLL_TOKEN_PREFIX . $requestId);
+                if (is_string($stored) && $stored !== '' && hash_equals($stored, $pollToken)) {
+                    return true;
+                }
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', '[StudentAccessRequestService] Gagal verifikasi poll_token di Redis: ' . $e->getMessage());
+        }
+
+        $secret = self::appSecretKey();
+        if ($secret !== '') {
+            $userId    = (int) ($row['user_id'] ?? 0);
+            $createdAt = (string) ($row['created_at'] ?? '');
+            $expected  = hash_hmac('sha256', "{$requestId}|{$userId}|{$createdAt}", $secret);
+            if (hash_equals($expected, $pollToken)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * Terjemahkan kode pelanggaran teknis ke Bahasa Indonesia yang jelas bagi Pengawas/Guru/Admin.
      */
@@ -90,10 +349,10 @@ class StudentAccessRequestService
         $settingModel = new SettingModel();
         $maxStrikes   = max(1, min(255, (int) $settingModel->getValue('max_cheat_strikes', 2)));
 
-        // Cari attempt terbaru yang sedang berjalan / dijeda (status 1 atau 2) atau baru selesai
+        // Cari attempt terbaru pada ujian aktif (non-deleted) yang sedang berjalan / dijeda / baru selesai
         $attempt = $db->table('test_attempts ta')
             ->select('ta.id, ta.test_id, ta.status, ta.cheat_strikes, t.name as test_name')
-            ->join('tests t', 't.id = ta.test_id', 'left')
+            ->join('tests t', 't.id = ta.test_id AND t.deleted_at IS NULL', 'inner')
             ->where('ta.user_id', $userId)
             ->orderBy('FIELD(ta.status, 2, 1, 0, 3, 4)', '', false)
             ->orderBy('ta.id', 'DESC')
@@ -176,10 +435,16 @@ class StudentAccessRequestService
 
             if ($existing) {
                 $db->transCommit();
+                $formattedExisting               = $this->formatRequestRow($existing, $user);
+                $formattedExisting['poll_token'] = $this->getOrIssuePollToken(
+                    (int) $existing['id'],
+                    $userId,
+                    (string) ($existing['created_at'] ?? '')
+                );
                 return [
                     'ok'      => true,
                     'is_new'  => false,
-                    'request' => $this->formatRequestRow($existing, $user),
+                    'request' => $formattedExisting,
                     'message' => 'Permintaan Anda sudah dikirim sebelumnya dan sedang menunggu persetujuan Pengawas / Admin.',
                 ];
             }
@@ -226,7 +491,7 @@ class StudentAccessRequestService
 
         $formatted = $this->formatRequestRow($insertData, $user, $context['test_name']);
 
-        // Broadcast real-time SEKALI saja saat request baru dibuat ke seluruh room pengawas/admin
+        // Broadcast real-time SEKALI saja saat request baru dibuat ke room pengawas ujian terkait
         $this->publishRealtimeAlert([
             'report_kind'      => 'student_access_request',
             'id'               => 'req_' . $formatted['id'],
@@ -244,6 +509,12 @@ class StudentAccessRequestService
             'created_at'       => $formatted['created_at'],
         ], $formatted['test_id']);
 
+        $formatted['poll_token'] = $this->getOrIssuePollToken(
+            (int) $formatted['id'],
+            $userId,
+            (string) ($formatted['created_at'] ?? '')
+        );
+
         return [
             'ok'      => true,
             'is_new'  => true,
@@ -256,8 +527,10 @@ class StudentAccessRequestService
      * Klaim dan selesaikan request secara atomic (SELECT ... FOR UPDATE).
      * Jika sudah diselesaikan oleh Admin/Guru lain (atau di-release manual),
      * langsung mengembalikan status 'invalidated'.
+     * Jika `$executor` diberikan, eksekusi berjalan sebelum commit DB dan
+     * me-rollback klaim bila `$executor` mengembalikan false/melempar exception.
      */
-    public function claimRequestForResolution(int $requestId, string $decision, int $actorId, string $actorName): array
+    public function claimRequestForResolution(int $requestId, string $decision, int $actorId, string $actorName, ?callable $executor = null): array
     {
         $db  = \Config\Database::connect();
         $now = date('Y-m-d H:i:s');
@@ -294,6 +567,20 @@ class StudentAccessRequestService
                 ];
             }
 
+            $reqType = (string) ($row['request_type'] ?? self::TYPE_UNBAN);
+            if ($decision !== 'reject') {
+                $isCompatible = ($decision === 'approve_unban' && $reqType === self::TYPE_UNBAN)
+                    || ($decision === 'approve_reset_session' && $reqType === self::TYPE_RESET_SESSION);
+                if (!$isCompatible) {
+                    $db->transRollback();
+                    return [
+                        'ok'      => false,
+                        'status'  => 'mismatch',
+                        'message' => 'Keputusan tidak sesuai dengan jenis permintaan siswa.',
+                    ];
+                }
+            }
+
             $newStatus = ($decision === 'reject') ? self::STATUS_REJECTED : self::STATUS_APPROVED;
 
             // Tandai request ini (dan seluruh request pending milik user_id yang sama) sebagai selesai
@@ -314,6 +601,26 @@ class StudentAccessRequestService
                     'ok'      => false,
                     'status'  => 'error',
                     'message' => 'Gagal memperbarui status permintaan.',
+                ];
+            }
+
+            if ($executor !== null && $executor($row) === false) {
+                $db->transRollback();
+                return [
+                    'ok'      => false,
+                    'status'  => 'exec_failed',
+                    'message' => $decision === 'approve_reset_session'
+                        ? 'Gagal mereset sesi login siswa (layanan Redis tidak tersedia).'
+                        : 'Gagal me-release akun & sesi siswa.',
+                ];
+            }
+
+            if ($db->transStatus() === false) {
+                $db->transRollback();
+                return [
+                    'ok'      => false,
+                    'status'  => 'error',
+                    'message' => 'Gagal menyelesaikan transaksi permintaan.',
                 ];
             }
             $db->transCommit();
@@ -441,10 +748,12 @@ class StudentAccessRequestService
 
             $redis = RedisClient::getInstance();
             if ($redis) {
-                // test_id = 0 agar WebSocketServerHandler mem-broadcast ke seluruh ruang proctor aktif
+                // Kirim ke room test terkait (bila testId ada) agar guru lain tidak
+                // menerima notifikasi WS lintas kepemilikan; admin & guru lintas ujian
+                // miliknya tetap menerima via polling /admin/notifications/proctor-reports.
                 $redis->publish('exam_events', json_encode([
                     'event'   => 'proctor_report_alert',
-                    'test_id' => 0,
+                    'test_id' => $testId ? (int) $testId : 0,
                     'data'    => $payload,
                 ], JSON_UNESCAPED_UNICODE));
             }
