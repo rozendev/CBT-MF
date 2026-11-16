@@ -131,11 +131,11 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         $routes->get('suspend/user-attempts/(:num)', 'Admin\SuspendController::getUserAttempts/$1');
         $routes->post('suspend/reset-attempt/(:num)', 'Admin\SuspendController::resetAttempt/$1');
         $routes->post('suspend/reset-attempt-strikes/(:num)', 'Admin\SuspendController::resetAttemptStrikes/$1');
-
-        // Proctor Report & Student Access Request Notifications (default repo: admin only)
-        $routes->get('notifications/proctor-reports', 'Admin\NotificationController::proctorReports');
-        $routes->post('notifications/resolve-request', 'Admin\NotificationController::resolveRequest');
     });
+
+    // Proctor Report & Student Access Request Notifications (admin & guru terisolasi A8)
+    $routes->get('notifications/proctor-reports', 'Admin\NotificationController::proctorReports');
+    $routes->post('notifications/resolve-request', 'Admin\NotificationController::resolveRequest');
 
     // Modules
     $routes->get('modules', 'Admin\ModuleController::index');

@@ -48,6 +48,10 @@ function fixture(file, options = {}) {
         clearInterval() {},
         Swal: { fire(...args) { messages.push(args); return Promise.resolve(); } },
         logoutAndRedirect(url) { context.window.location.href = url; },
+        promptUnbanOrRedirect(title, message, loginUrl) {
+            messages.push([title, message]);
+            return context.logoutAndRedirect(loginUrl);
+        },
         updateCsrf() {}, buildFormData: x => x,
         fetch: async (url, opts) => {
             calls.push({ at: now, url, opts });

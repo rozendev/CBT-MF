@@ -958,8 +958,9 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             redirectReplace(loginUrl);
         }
 
-        function promptUnbanOrRedirect(title, message, loginUrl) {
+        function promptUnbanOrRedirect(title, message, loginUrl, accessToken) {
             let pollTimer = null;
+            if (accessToken) window.__lastAccessRequestToken = accessToken;
             const safeMsg = String(message || 'Ujian Anda dihentikan.').replace(/</g, '&lt;').replace(/>/g, '&gt;');
             return Swal.fire({
                 title: title,
@@ -977,10 +978,11 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     btn.addEventListener('click', () => {
                         btn.disabled = true;
                         btn.textContent = 'Mengirim permintaan...';
+                        const token = accessToken || window.__lastAccessRequestToken || '';
                         $.ajax({
                             url: '<?= base_url('/auth/access-request') ?>',
                             type: 'POST',
-                            data: { request_type: 'unban', attempt_id: ATTEMPT_ID || 0 },
+                            data: { request_type: 'unban', attempt_id: ATTEMPT_ID || 0, access_request_token: token },
                             dataType: 'json'
                         }).done((res) => {
                             st.style.display = 'block';
@@ -991,29 +993,43 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                                 setTimeout(() => window.location.reload(), 1000);
                                 return;
                             }
+                            if (res && res.status === 'not_required') {
+                                st.style.background = '#fef3c7';
+                                st.style.color = '#92400e';
+                                st.textContent = 'ℹ️ ' + res.message;
+                                btn.disabled = false;
+                                btn.textContent = '🔓 Ajukan Request Unban ke Pengawas/Admin';
+                                return;
+                            }
                             if (res && res.status === 'success') {
                                 st.style.background = '#eff6ff';
                                 st.style.color = '#1e40af';
                                 st.textContent = '⏳ ' + res.message;
                                 btn.textContent = 'Menunggu Persetujuan Pengawas...';
-                                if (res.request && res.request.id) {
+                                if (res.request && res.request.id && res.request.poll_token) {
                                     pollTimer = setInterval(() => {
-                                        $.getJSON('<?= base_url('/auth/access-request-status') ?>', { request_id: res.request.id })
-                                         .done((d) => {
-                                             if (!d || d.status !== 'success') return;
-                                             if (d.request_status === 'approved' || d.request_status === 'superseded') {
-                                                 clearInterval(pollTimer);
-                                                 st.style.background = '#dcfce7';
-                                                 st.style.color = '#15803d';
-                                                 st.textContent = '✅ ' + (d.message || 'Disetujui! Memuat ulang ujian...');
-                                                 setTimeout(() => window.location.reload(), 1200);
-                                             } else if (d.request_status === 'rejected') {
-                                                 clearInterval(pollTimer);
-                                                 st.style.background = '#fee2e2';
-                                                 st.style.color = '#b91c1c';
-                                                 st.textContent = '❌ ' + (d.message || 'Permintaan ditolak oleh Pengawas.');
-                                             }
-                                         });
+                                        $.getJSON('<?= base_url('/auth/access-request-status') ?>', {
+                                            request_id: res.request.id,
+                                            poll_token: res.request.poll_token
+                                        }).done((d) => {
+                                            if (!d || d.status !== 'success') return;
+                                            if (d.request_status === 'approved' || d.request_status === 'superseded') {
+                                                clearInterval(pollTimer);
+                                                st.style.background = '#dcfce7';
+                                                st.style.color = '#15803d';
+                                                st.textContent = '✅ ' + (d.message || 'Disetujui! Memuat ulang ujian...');
+                                                setTimeout(() => window.location.reload(), 1200);
+                                            } else if (d.request_status === 'rejected') {
+                                                clearInterval(pollTimer);
+                                                st.style.background = '#fee2e2';
+                                                st.style.color = '#b91c1c';
+                                                st.textContent = '❌ ' + (d.message || 'Permintaan ditolak oleh Pengawas.');
+                                            }
+                                        }).fail((xhr2) => {
+                                            if (xhr2 && (xhr2.status === 403 || xhr2.status === 404)) {
+                                                clearInterval(pollTimer);
+                                            }
+                                        });
                                     }, 4000);
                                 }
                             } else {
@@ -1024,10 +1040,14 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                                 btn.textContent = '🔓 Ajukan Request Unban ke Pengawas/Admin';
                             }
                         }).fail((xhr) => {
+                            let parsed = xhr && xhr.responseJSON ? xhr.responseJSON : null;
+                            if (!parsed && xhr && typeof xhr.responseText === 'string') {
+                                try { parsed = JSON.parse(xhr.responseText); } catch (e) { parsed = null; }
+                            }
                             st.style.display = 'block';
                             st.style.background = '#fee2e2';
                             st.style.color = '#b91c1c';
-                            st.textContent = (xhr.responseJSON && xhr.responseJSON.message) || 'Gagal terhubung ke server.';
+                            st.textContent = (parsed && parsed.message) || 'Gagal terhubung ke server.';
                             btn.disabled = false;
                             btn.textContent = '🔓 Ajukan Request Unban ke Pengawas/Admin';
                         });
@@ -1317,7 +1337,8 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
 
                         if (eventName === 'ban' || eventName === 'ejected') {
                             this.stopRealtime();
-                            promptUnbanOrRedirect(eventName === 'ban' ? 'Akun Di-Ban' : 'Ujian Dihentikan', data.message, LOGIN_URL);
+                            if (data && data.access_request_token) window.__lastAccessRequestToken = data.access_request_token;
+                            promptUnbanOrRedirect(eventName === 'ban' ? 'Akun Di-Ban' : 'Ujian Dihentikan', data.message, LOGIN_URL, data && data.access_request_token);
                         } 
                         else if (eventName === 'kick') {
                             this.stopRealtime();
@@ -1464,8 +1485,9 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 applyExamStatus(status) {
                     if (['ban', 'ejected', 'finished'].includes(status.status)) {
                         this.stopRealtime();
+                        if (status && status.access_request_token) window.__lastAccessRequestToken = status.access_request_token;
                         if (status.status === 'finished') Swal.fire('Ujian Selesai', status.message, 'info').then(() => { window.location.href = DASHBOARD_URL; });
-                        else promptUnbanOrRedirect(status.status === 'ban' ? 'Akun Di-Ban' : 'Sesi Dihentikan', status.message, LOGIN_URL);
+                        else promptUnbanOrRedirect(status.status === 'ban' ? 'Akun Di-Ban' : 'Sesi Dihentikan', status.message, LOGIN_URL, status && status.access_request_token);
                         return;
                     }
                     if (status.status !== 'success') return;
@@ -1715,6 +1737,16 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                             $.ajax({ url: '<?= base_url('/student/exam/auto-sync') ?>', type: 'POST', data: { attempt_id: ATTEMPT_ID }, timeout: FETCH_TIMEOUT_MS })
                              .always((res) => {
                                  if (!res || res.status !== 'success') {
+                                     if (res && res.status === 'kicked' && res.reason === 'locked') {
+                                         this.syncRetryStopped = true;
+                                         this.stopRealtime?.();
+                                         window.__antiCheat?.stop();
+                                         window.__fullscreenConsent?.exit?.();
+                                         if (res.access_request_token) window.__lastAccessRequestToken = res.access_request_token;
+                                         promptUnbanOrRedirect('Ujian Dihentikan', res.message, LOGIN_URL, res.access_request_token);
+                                         resolve();
+                                         return;
+                                     }
                                      const status = typeof res?.status === 'number' ? res.status : 400;
                                      if (status === 401 || status === 403 || res?.action === 'logout') {
                                          this.syncRetryStopped = true;
@@ -1793,9 +1825,14 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                                  if (res && res.status === 'kicked') {
                                      window.__antiCheat?.stop();
                                      window.__fullscreenConsent?.exit?.();
-                                     Swal.fire('Informasi', res.message, 'info').then(() => {
-                                         redirectReplace(LOGIN_URL);
-                                     });
+                                     if (res.reason === 'locked') {
+                                         if (res.access_request_token) window.__lastAccessRequestToken = res.access_request_token;
+                                         promptUnbanOrRedirect('Ujian Dihentikan', res.message, LOGIN_URL, res.access_request_token);
+                                     } else {
+                                         Swal.fire('Informasi', res.message, 'info').then(() => {
+                                             redirectReplace(LOGIN_URL);
+                                         });
+                                     }
                                      resolve();
                                      return;
                                  }
@@ -2347,7 +2384,13 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         data: { attempt_id: ATTEMPT_ID, type, detail: detail || '' },
                         dataType: 'json', timeout: FETCH_TIMEOUT_MS,
                         success: resolve,
-                        error: err => reject(new Error(err.responseJSON?.message || 'Laporan pelanggaran belum dapat disimpan. Hubungi pengawas.'))
+                        error: err => {
+                            let parsed = err && err.responseJSON ? err.responseJSON : null;
+                            if (!parsed && err && typeof err.responseText === 'string') {
+                                try { parsed = JSON.parse(err.responseText); } catch (e) { parsed = null; }
+                            }
+                            reject(new Error((parsed && parsed.message) || 'Laporan pelanggaran belum dapat disimpan. Hubungi pengawas.'));
+                        }
                     });
                 });
             }
@@ -2389,7 +2432,8 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                             });
                             window.location.href = data.redirect || DASHBOARD_URL;
                         } else {
-                            await promptUnbanOrRedirect('Ujian Dikunci', data.message, LOGIN_URL);
+                            if (data && data.access_request_token) window.__lastAccessRequestToken = data.access_request_token;
+                            await promptUnbanOrRedirect('Ujian Dikunci', data.message, LOGIN_URL, data && data.access_request_token);
                         }
                         return;
                     }

@@ -145,8 +145,9 @@
         redirectReplace(window.__KIOSK_BUNDLE__ ? 'login.html' : loginUrl);
     }
 
-    function promptUnbanOrRedirect(title, message, loginUrl) {
+    function promptUnbanOrRedirect(title, message, loginUrl, accessToken) {
         let pollTimer = null;
+        if (accessToken) window.__lastAccessRequestToken = accessToken;
         const safeMsg = String(message || 'Ujian Anda dihentikan.').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         return Swal.fire({
             title: title,
@@ -164,11 +165,22 @@
                 btn.addEventListener('click', () => {
                     btn.disabled = true;
                     btn.textContent = 'Mengirim permintaan...';
-                    const fd = buildFormData({ request_type: 'unban', attempt_id: ATTEMPT_ID || 0 });
-                    fetch(API + '/auth/access-request', { method: 'POST', credentials: 'include', body: fd })
-                        .then(r => r.json())
-                        .then(res => {
-                            if (typeof updateCsrf === 'function') updateCsrf(res);
+                    const token = accessToken || window.__lastAccessRequestToken || '';
+                    const attId = ATTEMPT_ID || window.__lastEjectedAttemptId || 0;
+                    const fd = buildFormData({ request_type: 'unban', attempt_id: attId, access_request_token: token });
+                    fetch(API + '/auth/access-request', {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: { 'Accept': 'application/json', 'X-Requested-With': window.__KIOSK_BUNDLE__ ? 'kiosk-bundle' : 'XMLHttpRequest' },
+                        body: fd
+                    })
+                        .then(async (r) => {
+                            let data = null;
+                            try { data = await r.json(); } catch (e) { data = null; }
+                            return { ok: r.ok, status: r.status, body: data };
+                        })
+                        .then(({ status: httpStatus, body: res }) => {
+                            if (res && typeof updateCsrf === 'function') updateCsrf(res);
                             st.style.display = 'block';
                             if (res && res.status === 'already_resolved') {
                                 st.style.background = '#dcfce7';
@@ -177,15 +189,29 @@
                                 setTimeout(() => window.location.reload(), 1000);
                                 return;
                             }
+                            if (res && res.status === 'not_required') {
+                                st.style.background = '#fef3c7';
+                                st.style.color = '#92400e';
+                                st.textContent = 'ℹ️ ' + res.message;
+                                btn.disabled = false;
+                                btn.textContent = '🔓 Ajukan Request Unban ke Pengawas/Admin';
+                                return;
+                            }
                             if (res && res.status === 'success') {
                                 st.style.background = '#eff6ff';
                                 st.style.color = '#1e40af';
                                 st.textContent = '⏳ ' + res.message;
                                 btn.textContent = 'Menunggu Persetujuan Pengawas...';
-                                if (res.request && res.request.id) {
+                                if (res.request && res.request.id && res.request.poll_token) {
                                     pollTimer = setInterval(() => {
-                                        fetch(API + '/auth/access-request-status?request_id=' + encodeURIComponent(res.request.id), { credentials: 'include' })
-                                            .then(r2 => r2.json())
+                                        fetch(API + '/auth/access-request-status?request_id=' + encodeURIComponent(res.request.id) + '&poll_token=' + encodeURIComponent(res.request.poll_token), { credentials: 'include', headers: { 'Accept': 'application/json' } })
+                                            .then(async (r2) => {
+                                                if (r2.status === 403 || r2.status === 404) {
+                                                    clearInterval(pollTimer);
+                                                    return null;
+                                                }
+                                                try { return await r2.json(); } catch (e) { return null; }
+                                            })
                                             .then(d => {
                                                 if (!d || d.status !== 'success') return;
                                                 if (d.request_status === 'approved' || d.request_status === 'superseded') {
@@ -206,7 +232,7 @@
                             } else {
                                 st.style.background = '#fee2e2';
                                 st.style.color = '#b91c1c';
-                                st.textContent = (res && res.message) || 'Gagal mengirim permintaan.';
+                                st.textContent = (res && res.message) || ('Gagal mengirim permintaan (HTTP ' + httpStatus + ').');
                                 btn.disabled = false;
                                 btn.textContent = '🔓 Ajukan Request Unban ke Pengawas/Admin';
                             }
@@ -216,6 +242,7 @@
                             st.style.color = '#b91c1c';
                             st.textContent = 'Gagal terhubung ke server.';
                             btn.disabled = false;
+                            btn.textContent = '🔓 Ajukan Request Unban ke Pengawas/Admin';
                         });
                 });
             },
@@ -318,6 +345,15 @@
 
             if (res.status === 'error') {
                 loading.style.display = 'none';
+                if (res.reason === 'ejected') {
+                    if (res.attempt_id) {
+                        ATTEMPT_ID = res.attempt_id;
+                        window.__lastEjectedAttemptId = res.attempt_id;
+                    }
+                    if (res.access_request_token) window.__lastAccessRequestToken = res.access_request_token;
+                    await promptUnbanOrRedirect('Ujian Dihentikan', res.message, API + '/login', res.access_request_token);
+                    return;
+                }
                 if (res.action === 'logout') {
                     await logoutAndRedirect(API + '/login');
                     return;
@@ -749,7 +785,9 @@
                memanggil logoutAndRedirect() maupun CBTKioskRequestExit(): di
                kiosk, perangkat harus tetap terkunci sampai pengawas membuka
                dengan password. */
-            showEjected(message) {
+            showEjected(message, accessToken, attemptId) {
+                if (accessToken) window.__lastAccessRequestToken = accessToken;
+                if (attemptId) window.__lastEjectedAttemptId = attemptId;
                 try { if (this.ws) this.ws.close(); } catch (e) {}
                 if (this.timerInterval) clearInterval(this.timerInterval);
                 if (this.syncTimeout) clearTimeout(this.syncTimeout);
@@ -760,12 +798,16 @@
                 this.isSaving = false;
 
                 if (window.__KIOSK_BUNDLE__ && typeof window.showKioskEjected === 'function') {
-                    window.showKioskEjected(message);
+                    window.showKioskEjected(
+                        message,
+                        accessToken || window.__lastAccessRequestToken || '',
+                        attemptId || ATTEMPT_ID || window.__lastEjectedAttemptId || 0
+                    );
                     return;
                 }
 
                 window.isSubmitting = true;
-                promptUnbanOrRedirect('Ujian Dihentikan', message, API + '/login');
+                promptUnbanOrRedirect('Ujian Dihentikan', message, API + '/login', accessToken || window.__lastAccessRequestToken || '');
             },
 
             initRealtimeLifecycle() {
@@ -863,7 +905,9 @@
 
                     if (eventName === 'ban') {
                         this.stopRealtime();
-                        promptUnbanOrRedirect('Akun Di-Ban', d.message, window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login'));
+                        if (d && d.access_request_token) window.__lastAccessRequestToken = d.access_request_token;
+                        if (d && d.attempt_id) window.__lastEjectedAttemptId = d.attempt_id;
+                        promptUnbanOrRedirect('Akun Di-Ban', d.message, window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login'), d && d.access_request_token);
                     }
                     else if (eventName === 'ejected') {
                         // BEDA dari 'kick': 'kick' memanggil logoutAndRedirect(),
@@ -872,7 +916,7 @@
                         // 'ejected' hanya menghentikan ujian; lock task Android
                         // dibiarkan aktif, jadi keluar tetap butuh password pengawas.
                         this.stopRealtime();
-                        this.showEjected(d.message || 'Ujian Anda dihentikan oleh pengawas.');
+                        this.showEjected(d.message || 'Ujian Anda dihentikan oleh pengawas.', d && d.access_request_token, d && d.attempt_id);
                     }
                     else if (eventName === 'kick') {
                         this.stopRealtime();
@@ -1025,9 +1069,11 @@
             applyExamStatus(status) {
                 if (['ban', 'ejected', 'finished'].includes(status.status)) {
                     this.stopRealtime();
-                    if (status.status === 'ejected') this.showEjected(status.message);
+                    if (status.access_request_token) window.__lastAccessRequestToken = status.access_request_token;
+                    if (status.attempt_id) window.__lastEjectedAttemptId = status.attempt_id;
+                    if (status.status === 'ejected') this.showEjected(status.message, status.access_request_token, status.attempt_id);
                     else if (status.status === 'finished') Swal.fire('Ujian Selesai', status.message, 'info').then(() => { window.location.href = API + '/student/dashboard'; });
-                    else Swal.fire('Akun Di-Ban', status.message, 'error').then(() => logoutAndRedirect(window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login')));
+                    else promptUnbanOrRedirect('Akun Di-Ban', status.message, window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login'), status.access_request_token);
                     return;
                 }
                 if (status.status !== 'success') return;
@@ -1224,6 +1270,18 @@
                             timeout: FETCH_TIMEOUT_MS,
                         }).always((res) => {
                             if (!res || res.status !== 'success') {
+                                if (res && res.status === 'kicked' && res.reason === 'locked') {
+                                    this.syncRetryStopped = true;
+                                    this.stopRealtime?.();
+                                    window.__antiCheat?.stop();
+                                    window.__fullscreenConsent?.exit?.();
+                                    if (res.access_request_token) window.__lastAccessRequestToken = res.access_request_token;
+                                    if (res.attempt_id) window.__lastEjectedAttemptId = res.attempt_id;
+                                    const loginUrl = window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login');
+                                    this.showEjected(res.message || 'Ujian Anda dihentikan oleh pengawas.', res.access_request_token, res.attempt_id);
+                                    resolve();
+                                    return;
+                                }
                                 const status = typeof res?.status === 'number' ? res.status : 400;
                                 if (status === 401 || status === 403 || res?.action === 'logout') {
                                     this.syncRetryStopped = true;
@@ -1328,6 +1386,13 @@
                                     this.stopRealtime?.();
                                     window.__fullscreenConsent?.exit?.();
                                     const loginUrl = window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login');
+                                    if (res.status === 'kicked' && res.reason === 'locked') {
+                                        if (res.access_request_token) window.__lastAccessRequestToken = res.access_request_token;
+                                        if (res.attempt_id) window.__lastEjectedAttemptId = res.attempt_id;
+                                        this.showEjected(res.message || 'Ujian Anda dihentikan oleh pengawas.', res.access_request_token, res.attempt_id);
+                                        resolve();
+                                        return;
+                                    }
                                     Swal.fire('Informasi', res.message || 'Sesi Anda telah berakhir atau dihentikan.', 'info').then(() => {
                                         if (typeof logoutAndRedirect === 'function') logoutAndRedirect(loginUrl);
                                         else window.location.href = loginUrl;
@@ -2050,7 +2115,14 @@
             // A violation changes a counter; retrying it can count the same incident twice.
             const fd = buildFormData({ attempt_id: ATTEMPT_ID, type, detail });
             const response = await fetchWithRetry(API + '/api/exam/report-cheat', { method: 'POST', body: fd }, 0, FETCH_TIMEOUT_MS);
-            return response.json();
+            let data = null;
+            if (response && typeof response.json === 'function') {
+                try { data = await response.json(); } catch (e) { data = null; }
+            }
+            if (response && response.ok === false) {
+                throw new Error((data && data.message) || 'Laporan pelanggaran belum dapat disimpan. Hubungi pengawas.');
+            }
+            return data;
         }
 
         async function reportCheat(type, detail) {
@@ -2090,7 +2162,9 @@
                         });
                         window.location.href = data.redirect || API + '/student/dashboard';
                     } else {
-                        await promptUnbanOrRedirect('Ujian Dikunci', data.message, window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login'));
+                        if (data && data.access_request_token) window.__lastAccessRequestToken = data.access_request_token;
+                        if (data && data.attempt_id) window.__lastEjectedAttemptId = data.attempt_id;
+                        await promptUnbanOrRedirect('Ujian Dikunci', data.message, window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login'), data && data.access_request_token);
                     }
                     return;
                 }

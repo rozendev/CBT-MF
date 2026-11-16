@@ -191,11 +191,27 @@ class NotificationController extends BaseController
         $actorId   = (int) session('user_id');
         $actorName = trim((string) (session('fullname') ?: session('username') ?: 'Admin/Guru'));
 
+        $suspendCtrl = new SuspendController();
+        $executor    = static function (array $row) use ($decision, $suspendCtrl): bool {
+            $targetStudentId = (int) ($row['user_id'] ?? 0);
+            if ($targetStudentId <= 0) {
+                return false;
+            }
+            if ($decision === 'approve_unban') {
+                return $suspendCtrl->executeReleaseForUser($targetStudentId, false);
+            }
+            if ($decision === 'approve_reset_session') {
+                return $suspendCtrl->executeResetLoginForUser($targetStudentId, false);
+            }
+            return true;
+        };
+
         $service = new StudentAccessRequestService();
-        $claim   = $service->claimRequestForResolution($requestId, $decision, $actorId, $actorName);
+        $claim   = $service->claimRequestForResolution($requestId, $decision, $actorId, $actorName, $executor);
 
         if (empty($claim['ok'])) {
-            if (($claim['status'] ?? '') === 'invalidated') {
+            $claimStatus = (string) ($claim['status'] ?? '');
+            if ($claimStatus === 'invalidated') {
                 return $this->response->setStatusCode(409)->setJSON([
                     'status'           => 'invalidated',
                     'message'          => $claim['message'],
@@ -204,6 +220,22 @@ class NotificationController extends BaseController
                     'resolved_by_name' => $claim['resolved_by_name'] ?? 'Admin/Guru lain',
                     'resolved_at'      => $claim['resolved_at'] ?? null,
                     'csrf_hash'        => $this->safeCsrfHash(),
+                ]);
+            }
+
+            if ($claimStatus === 'mismatch') {
+                return $this->response->setStatusCode(422)->setJSON([
+                    'status'    => 'error',
+                    'message'   => $claim['message'] ?? 'Keputusan tidak sesuai dengan jenis permintaan.',
+                    'csrf_hash' => $this->safeCsrfHash(),
+                ]);
+            }
+
+            if ($claimStatus === 'exec_failed' || $claimStatus === 'error') {
+                return $this->response->setStatusCode(500)->setJSON([
+                    'status'    => 'error',
+                    'message'   => $claim['message'] ?? 'Gagal mengeksekusi permintaan siswa.',
+                    'csrf_hash' => $this->safeCsrfHash(),
                 ]);
             }
 
@@ -216,19 +248,6 @@ class NotificationController extends BaseController
 
         $reqRow    = $claim['request'];
         $studentId = (int) $reqRow['user_id'];
-
-        $suspendCtrl = new SuspendController();
-        if ($decision === 'approve_unban') {
-            if (!$suspendCtrl->executeReleaseForUser($studentId, false)) {
-                return $this->response->setStatusCode(500)->setJSON([
-                    'status'    => 'error',
-                    'message'   => 'Gagal me-release akun & sesi siswa.',
-                    'csrf_hash' => $this->safeCsrfHash(),
-                ]);
-            }
-        } elseif ($decision === 'approve_reset_session') {
-            $suspendCtrl->executeResetLoginForUser($studentId, false);
-        }
 
         try {
             (new ActivityLogModel())->log(

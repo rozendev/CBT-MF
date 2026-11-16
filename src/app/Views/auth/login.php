@@ -322,6 +322,10 @@ if (!$activeTest) {
             $errMsg = (string) session()->getFlashdata('error');
             $canReq = (bool) session()->getFlashdata('can_request_access');
             $reqType = (string) session()->getFlashdata('access_request_type');
+            $pendingAccessUser = session()->get('pending_access_request_user');
+            $hasPendingAccessSession = is_array($pendingAccessUser)
+                && !empty($pendingAccessUser['id'])
+                && (int) ($pendingAccessUser['exp'] ?? 0) >= time();
             if (!$canReq && $errMsg !== '') {
                 if (stripos($errMsg, 'dinonaktifkan') !== false || stripos($errMsg, 'ditangguhkan') !== false || stripos($errMsg, 'diblokir') !== false || stripos($errMsg, 'dikunci') !== false) {
                     $canReq = true;
@@ -340,6 +344,7 @@ if (!$activeTest) {
                         <button type="button"
                                 class="btn-access-request"
                                 data-request-type="<?= esc($reqType ?: 'unban') ?>"
+                                data-has-pending-session="<?= $hasPendingAccessSession ? '1' : '0' ?>"
                                 style="width: 100%; padding: 10px 14px; border-radius: 8px; border: none; background: #B91C1C; color: #FFFFFF; font-weight: 600; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
                             <?= ($reqType === 'reset_session') ? '🔄 Ajukan Request Reset Sesi ke Pengawas/Admin' : '🔓 Ajukan Request Unban ke Pengawas/Admin' ?>
                         </button>
@@ -385,7 +390,7 @@ if (!$activeTest) {
             Terkendala masuk / akun terkunci? <a href="#" id="helpLink">Minta Bantuan Pengawas</a>
             <div id="helpHint" style="display: none; margin-top: 10px; padding: 14px; background: #F1F5F9; border: 1px solid #E2E8F0; border-radius: 12px; font-size: 13px; color: var(--text-muted); text-align: left;">
                 <div style="margin-bottom: 10px; color: #334155; font-weight: 500;">
-                    Masukkan <strong>Username</strong> Anda di atas, lalu pilih jenis bantuan yang ingin dikirim ke layar Pengawas / Admin:
+                    Masukkan <strong>Username</strong> dan <strong>Password</strong> Anda pada form di atas terlebih dahulu, lalu pilih jenis bantuan yang ingin dikirim ke layar Pengawas / Admin:
                 </div>
                 <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                     <button type="button" class="btn-access-request" data-request-type="unban"
@@ -464,6 +469,7 @@ if (!$activeTest) {
     (function() {
         var pollTimer = null;
         var currentRequestId = 0;
+        var currentPollToken = '';
         var csrfInput = document.querySelector('input[name="<?= csrf_token() ?>"]');
         var statusBox = document.getElementById('accessRequestStatusBox');
 
@@ -478,6 +484,10 @@ if (!$activeTest) {
                 statusBox.style.background = '#DCFCE7';
                 statusBox.style.border = '1px solid #86EFAC';
                 statusBox.style.color = '#15803D';
+            } else if (state === 'info') {
+                statusBox.style.background = '#FEF3C7';
+                statusBox.style.border = '1px solid #FCD34D';
+                statusBox.style.color = '#92400E';
             } else {
                 statusBox.style.background = '#FEF2F2';
                 statusBox.style.border = '1px solid #FCA5A5';
@@ -486,15 +496,23 @@ if (!$activeTest) {
             statusBox.textContent = text;
         }
 
-        function startPollingStatus(reqId) {
+        function startPollingStatus(reqId, pollToken) {
             currentRequestId = reqId;
+            currentPollToken = pollToken || '';
             if (pollTimer) clearInterval(pollTimer);
             pollTimer = setInterval(function() {
-                if (!currentRequestId) return;
-                fetch('<?= base_url('auth/access-request-status') ?>?request_id=' + encodeURIComponent(currentRequestId), {
+                if (!currentRequestId || !currentPollToken) return;
+                fetch('<?= base_url('auth/access-request-status') ?>?request_id=' + encodeURIComponent(currentRequestId) + '&poll_token=' + encodeURIComponent(currentPollToken), {
                     headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
                 })
-                .then(function(r) { return r.json(); })
+                .then(function(r) {
+                    if (r.status === 403 || r.status === 404) {
+                        clearInterval(pollTimer);
+                        pollTimer = null;
+                        return null;
+                    }
+                    return r.json().catch(function() { return null; });
+                })
                 .then(function(data) {
                     if (!data || data.status !== 'success') return;
                     if (data.request_status === 'approved' || data.request_status === 'superseded') {
@@ -516,6 +534,7 @@ if (!$activeTest) {
         document.querySelectorAll('.btn-access-request').forEach(function(btn) {
             btn.addEventListener('click', function() {
                 var reqType = btn.getAttribute('data-request-type') || 'unban';
+                var hasPendingSession = btn.getAttribute('data-has-pending-session') === '1';
                 var usernameEl = document.getElementById('username');
                 var passwordEl = document.getElementById('password');
                 var username = usernameEl ? usernameEl.value.trim() : '';
@@ -524,6 +543,11 @@ if (!$activeTest) {
                 if (!username) {
                     showStatusBox('error', '⚠️ Masukkan Username Anda terlebih dahulu pada kolom di atas.');
                     if (usernameEl) usernameEl.focus();
+                    return;
+                }
+                if (!hasPendingSession && !password) {
+                    showStatusBox('error', '⚠️ Masukkan Username dan Password Anda terlebih dahulu pada kolom di atas.');
+                    if (passwordEl) passwordEl.focus();
                     return;
                 }
 
@@ -548,13 +572,18 @@ if (!$activeTest) {
                     },
                     body: formData.toString()
                 })
-                .then(function(r) { return r.json(); })
-                .then(function(res) {
+                .then(function(r) {
+                    return r.json().catch(function() { return null; }).then(function(data) {
+                        return { status: r.status, body: data };
+                    });
+                })
+                .then(function(resp) {
+                    var res = resp && resp.body;
                     if (res && res.csrf_hash && csrfInput) {
                         csrfInput.value = res.csrf_hash;
                     }
-                    if (res && res.status === 'already_resolved') {
-                        showStatusBox('approved', '✅ ' + res.message);
+                    if (res && res.status === 'not_required') {
+                        showStatusBox('info', 'ℹ️ ' + res.message);
                         btn.innerHTML = origText;
                         btn.disabled = false;
                         return;
@@ -563,10 +592,10 @@ if (!$activeTest) {
                         showStatusBox('pending', '⏳ ' + res.message);
                         btn.textContent = 'Menunggu Persetujuan Pengawas...';
                         if (res.request && res.request.id) {
-                            startPollingStatus(res.request.id);
+                            startPollingStatus(res.request.id, res.request.poll_token || '');
                         }
                     } else {
-                        showStatusBox('error', '⚠️ ' + ((res && res.message) ? res.message : 'Gagal mengirim permintaan.'));
+                        showStatusBox('error', '⚠️ ' + ((res && res.message) ? res.message : 'Gagal mengirim permintaan (HTTP ' + (resp ? resp.status : 'error') + ').'));
                         btn.innerHTML = origText;
                         btn.disabled = false;
                     }

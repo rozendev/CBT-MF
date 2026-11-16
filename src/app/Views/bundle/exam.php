@@ -107,7 +107,9 @@
     window.EXAM_CONFIG = { apiBaseUrl: base, antiCheat: { enabled: false } };
 
     window.__bundleConfigPromise = (function () {
-        window.showKioskEjected = function (message) {
+        window.showKioskEjected = function (message, accessToken, attemptId) {
+            if (accessToken) window.__lastAccessRequestToken = accessToken;
+            if (attemptId) window.__lastEjectedAttemptId = attemptId;
             var ls = document.getElementById('loading-screen');
             if (ls) ls.style.display = 'none';
             var gate = document.getElementById('prepareScreen');
@@ -127,7 +129,10 @@
             if (!btn || !st) return;
             btn.disabled = true;
             btn.textContent = 'Mengirim permintaan…';
-            var attId = (window.EXAM_CONFIG && window.EXAM_CONFIG.attemptId) ? window.EXAM_CONFIG.attemptId : 0;
+            var attId = (window.EXAM_CONFIG && window.EXAM_CONFIG.attemptId)
+                ? window.EXAM_CONFIG.attemptId
+                : (window.__lastEjectedAttemptId || 0);
+            var token = window.__lastAccessRequestToken || '';
 
             fetch(base + '/auth/access-request', {
                 method: 'POST',
@@ -138,9 +143,15 @@
                     'X-Requested-With': 'kiosk-bundle'
                 },
                 body: 'request_type=unban&attempt_id=' + encodeURIComponent(attId)
+                    + '&access_request_token=' + encodeURIComponent(token)
             })
-            .then(function (r) { return r.json(); })
-            .then(function (res) {
+            .then(function (r) {
+                return r.json().catch(function () { return null; }).then(function (j) {
+                    return { status: r.status, body: j };
+                });
+            })
+            .then(function (resp) {
+                var res = resp && resp.body;
                 st.style.display = 'block';
                 if (res && res.status === 'already_resolved') {
                     st.style.background = '#dcfce7';
@@ -149,19 +160,34 @@
                     setTimeout(function () { window.location.reload(); }, 1200);
                     return;
                 }
+                if (res && res.status === 'not_required') {
+                    st.style.background = '#fef3c7';
+                    st.style.color = '#92400e';
+                    st.textContent = 'ℹ️ ' + res.message;
+                    btn.disabled = false;
+                    btn.textContent = '🔓 Ajukan Request Unban ke Pengawas';
+                    return;
+                }
                 if (res && res.status === 'success') {
                     st.style.background = '#eff6ff';
                     st.style.color = '#1e40af';
                     st.textContent = '⏳ ' + res.message;
                     btn.textContent = 'Menunggu Persetujuan Pengawas…';
-                    if (res.request && res.request.id) {
+                    if (res.request && res.request.id && res.request.poll_token) {
                         if (ejectedPollTimer) clearInterval(ejectedPollTimer);
+                        var reqPollToken = res.request.poll_token;
                         ejectedPollTimer = setInterval(function () {
-                            fetch(base + '/auth/access-request-status?request_id=' + encodeURIComponent(res.request.id), {
+                            fetch(base + '/auth/access-request-status?request_id=' + encodeURIComponent(res.request.id) + '&poll_token=' + encodeURIComponent(reqPollToken), {
                                 credentials: 'include',
                                 headers: { 'Accept': 'application/json', 'X-Requested-With': 'kiosk-bundle' }
                             })
-                            .then(function (r2) { return r2.json(); })
+                            .then(function (r2) {
+                                if (r2.status === 403 || r2.status === 404) {
+                                    clearInterval(ejectedPollTimer);
+                                    return null;
+                                }
+                                return r2.json().catch(function () { return null; });
+                            })
                             .then(function (d) {
                                 if (!d || d.status !== 'success') return;
                                 if (d.request_status === 'approved' || d.request_status === 'superseded') {
@@ -183,7 +209,7 @@
                 } else {
                     st.style.background = '#fee2e2';
                     st.style.color = '#b91c1c';
-                    st.textContent = (res && res.message) || 'Gagal mengirim permintaan.';
+                    st.textContent = (res && res.message) || ('Gagal mengirim permintaan (HTTP ' + (resp ? resp.status : 'error') + ').');
                     btn.disabled = false;
                     btn.textContent = '🔓 Ajukan Request Unban ke Pengawas';
                 }
@@ -202,7 +228,7 @@
             // Attempt yang sudah dikunci pengawas: tampilkan layar dikeluarkan,
             // bukan pesan error biasa -- dan jangan pernah menavigasi keluar bundle.
             if (j.status !== 'success' && j.reason === 'ejected') {
-                window.showKioskEjected(j.message);
+                window.showKioskEjected(j.message, j.access_request_token || '', j.attempt_id || 0);
                 return false;
             }
             if (j.status !== 'success') { throw new Error(j.message || 'Gagal memuat soal'); }
