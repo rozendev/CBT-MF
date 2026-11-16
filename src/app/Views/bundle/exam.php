@@ -207,6 +207,12 @@
             }
             if (j.status !== 'success') { throw new Error(j.message || 'Gagal memuat soal'); }
             if (!j.test) { throw new Error('Respon init tidak valid.'); }
+            var antiCheatCfg = j.anti_cheat ? Object.assign({}, j.anti_cheat) : null;
+            if (antiCheatCfg && antiCheatCfg.auto_submit_on_cheat === undefined && j.test) {
+                antiCheatCfg.auto_submit_on_cheat = !!(j.test.auto_submit_on_cheat);
+            } else if (!antiCheatCfg && j.test && j.test.auto_submit_on_cheat) {
+                antiCheatCfg = { enabled: false, auto_submit_on_cheat: true };
+            }
             // mapping penuh — kunci persis yang dibaca exam-app.js
             // (kontrak lihat static_exam_template.php :200-221):
             window.EXAM_CONFIG = {
@@ -218,8 +224,9 @@
                 showMenu: j.test.show_menu,
                 allowNoanswer: j.test.allow_noanswer,
                 autoLogoutOnTimeout: j.test.auto_logout_on_timeout,
+                autoSubmitOnCheat: !!(j.test && j.test.auto_submit_on_cheat),
                 hasPassword: false,
-                antiCheat: j.anti_cheat || {},
+                antiCheat: antiCheatCfg || {},
                 apiBaseUrl: base,
                 appBaseUrl: base,
                 questionsData: j.questions || [],
@@ -247,7 +254,7 @@
                 studentName: window.EXAM_CONFIG.studentName,
                 beginTimeMs: j.test.begin_time_ms,
                 timeOffset: (j.test.server_now_ms || Date.now()) - Date.now(),
-                antiCheat: j.anti_cheat || null,
+                antiCheat: antiCheatCfg,
                 user: j.user || null,
                 wsToken: j.ws_token || null
             };

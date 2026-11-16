@@ -119,6 +119,17 @@ class KioskManager(private val activity: Activity) {
     }
 
     @Synchronized
+    fun setExamPhaseActive(active: Boolean) {
+        if (!active) {
+            heartbeatManager?.stop()
+            return
+        }
+        if (isSessionActive && currentExamId.isNotBlank() && currentToken.isNotBlank()) {
+            heartbeatManager?.start(currentExamId, currentToken)
+        }
+    }
+
+    @Synchronized
     fun stopKiosk(): Boolean {
         currentExamId = ""
         currentToken = ""

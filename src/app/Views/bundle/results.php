@@ -12,6 +12,9 @@
 
 <script>
     (function () {
+        if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+            window.CommsBridge.setExamActive(false);
+        }
         var base = window.KIOSK_BASE_URL;
         var params = new URLSearchParams(location.search);
         var testId = params.get('test_id') || '';

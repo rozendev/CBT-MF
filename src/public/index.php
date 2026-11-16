@@ -8,28 +8,15 @@ use Config\Paths;
  * CHECK INSTALLER
  *---------------------------------------------------------------
  */
-$cbtEnvDir = getenv('CBT_ENV_DIR');
-$envCandidates = [];
-if (is_string($cbtEnvDir) && $cbtEnvDir !== '') {
-    $envCandidates[] = rtrim($cbtEnvDir, '/\\') . '/.env';
-}
-$envCandidates[] = '/var/www/cbt-config/.env';
-$envCandidates[] = __DIR__ . '/../.env';
+require_once __DIR__ . '/../app/Libraries/EnvironmentGate.php';
 
-$envPath = __DIR__ . '/../.env';
-foreach ($envCandidates as $candidateEnvPath) {
-    if (is_file($candidateEnvPath)) {
-        $envPath = $candidateEnvPath;
-        break;
-    }
-}
-$needsInstall = true;
-if (file_exists($envPath)) {
-    $envContent = file_get_contents($envPath);
-    if (strpos($envContent, 'INSTALLER_LOCKED=true') !== false || strpos($envContent, 'INSTALLER_LOCKED = true') !== false) {
-        $needsInstall = false;
-    }
-}
+$cbtEnvDir = getenv('CBT_ENV_DIR');
+$envGate = \App\Libraries\EnvironmentGate::resolve(
+    dirname(__DIR__),
+    is_string($cbtEnvDir) ? $cbtEnvDir : '',
+    '/var/www/cbt-config/.env'
+);
+$needsInstall = ($envGate['state'] !== \App\Libraries\EnvironmentGate::STATE_LOCKED_READY);
 
 // Allow health check endpoint even when installer is unlocked
 $requestUri = $_SERVER['REQUEST_URI'] ?? '';

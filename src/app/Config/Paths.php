@@ -2,6 +2,8 @@
 
 namespace Config;
 
+require_once __DIR__ . '/../Libraries/EnvironmentGate.php';
+
 /**
  * Paths
  *
@@ -91,17 +93,11 @@ class Paths
     public function __construct()
     {
         $cbtEnvDir = getenv('CBT_ENV_DIR');
-        $candidates = [];
-        if (is_string($cbtEnvDir) && $cbtEnvDir !== '') {
-            $candidates[] = rtrim($cbtEnvDir, '/\\');
-        }
-        $candidates[] = '/var/www/cbt-config';
-
-        foreach ($candidates as $candidate) {
-            if (is_file($candidate . '/.env')) {
-                $this->envDirectory = $candidate . '/';
-                return;
-            }
-        }
+        $gate = \App\Libraries\EnvironmentGate::resolve(
+            realpath(__DIR__ . '/../../') ?: (__DIR__ . '/../../'),
+            is_string($cbtEnvDir) ? $cbtEnvDir : '',
+            '/var/www/cbt-config'
+        );
+        $this->envDirectory = $gate['env_dir'];
     }
 }

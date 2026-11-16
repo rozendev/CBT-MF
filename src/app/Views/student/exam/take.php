@@ -1965,8 +1965,14 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     }
                     await waitForRetryCooldown();
 
-                    $.ajax({ url: FINISH_URL, type: 'POST', data: { attempt_id: ATTEMPT_ID }, timeout: FINISH_TIMEOUT_MS })
+                    $.ajax({ url: FINISH_URL, type: 'POST', data: { attempt_id: ATTEMPT_ID }, dataType: 'json', timeout: FINISH_TIMEOUT_MS })
                      .done((res) => {
+                         if (!res || typeof res !== 'object' || res.status !== 'success') {
+                             window.isSubmitting = false;
+                             const errMsg = (res && res.message) ? res.message : 'Gagal menyelesaikan ujian. Silakan coba lagi.';
+                             Swal.fire('Error', errMsg, 'error');
+                             return;
+                         }
                          if (window.CommsBridge) {
                              window.CommsBridge.requestExit("<?= esc($wsToken) ?>");
                          }
@@ -1976,9 +1982,12 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                              window.location.href = "<?= base_url('/student/results/view/' . $test->id) ?>";
                          }
                      })
-                     .fail(() => {
+                     .fail((err) => {
                          window.isSubmitting = false;
-                         Swal.fire('Error', 'Gagal menyelesaikan ujian. Silakan coba lagi.', 'error');
+                         const errMsg = (err && err.responseJSON && err.responseJSON.message)
+                             ? err.responseJSON.message
+                             : 'Gagal menyelesaikan ujian. Silakan coba lagi.';
+                         Swal.fire('Error', errMsg, 'error');
                      });
                 },
 
