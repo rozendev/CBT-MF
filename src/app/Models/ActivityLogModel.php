@@ -18,7 +18,7 @@ class ActivityLogModel extends Model
     ];
 
     /**
-     * Log an activity
+     * Log an activity and return the inserted log ID (or false on failure).
      */
     public function log(
         string $action,
@@ -26,7 +26,7 @@ class ActivityLogModel extends Model
         ?string $entityType = null,
         ?int $entityId = null,
         ?string $description = null
-    ): void {
+    ): int|false {
         $request = service('request');
 
         // Dipanggil juga dari perintah spark (finalize:expired, kiosk:prune),
@@ -34,7 +34,7 @@ class ActivityLogModel extends Model
         // melempar Error dan menghentikan perintahnya di tengah jalan.
         $isCli = $request instanceof \CodeIgniter\HTTP\CLIRequest;
 
-        $this->insert([
+        $ok = $this->insert([
             'user_id'     => $userId,
             'action'      => $action,
             'entity_type' => $entityType,
@@ -44,6 +44,13 @@ class ActivityLogModel extends Model
             'user_agent'  => $isCli ? 'CLI' : (string) $request->getUserAgent(),
             'created_at'  => date('Y-m-d H:i:s'),
         ]);
+
+        if ($ok === false) {
+            return false;
+        }
+
+        $insertId = (int) $this->getInsertID();
+        return $insertId > 0 ? $insertId : false;
     }
 
     /**

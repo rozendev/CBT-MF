@@ -239,11 +239,13 @@ $routes->group('student', ['filter' => 'role:siswa,admin,guru'], static function
     $routes->get('results/review/(:num)', 'Student\ResultController::review/$1');
 });
 
-// ── Proctor Routes (role-protected: guru, admin) ───
-$routes->group('proctor', ['filter' => 'role:guru,admin'], static function ($routes) {
+// ── Proctor Routes (role-protected: guru, admin, proctor) ───
+$routes->group('proctor', ['filter' => 'role:guru,admin,proctor'], static function ($routes) {
     $routes->get('/', 'Proctor\DashboardController::index');
     $routes->get('dashboard', 'Proctor\DashboardController::index');
     $routes->get('live/(:num)', 'Proctor\LiveController::monitor/$1');
+    $routes->get('live/(:num)/snapshot', 'Proctor\LiveController::snapshot/$1');
+    $routes->post('live/eject-student', 'Proctor\LiveController::ejectStudent');
     $routes->post('live/report-student', 'Proctor\LiveController::reportStudent');
 });
 

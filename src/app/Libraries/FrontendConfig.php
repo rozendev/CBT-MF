@@ -53,15 +53,21 @@ class FrontendConfig
     }
 
     /**
-     * Pure status codes exposed to frontend JS (`CBT_CONFIG.status`).
+     * Pure status codes exposed to frontend JS (`APP_CONFIG.status`).
      *
-     * @return array{banned: int, finished: int}
+     * @return array{created: int, active: int, paused: int, completed: int, locked: int, banned: int, finished: int}
      */
     public static function statusCodes(): array
     {
         return [
-            'banned'   => AttemptStatus::PAUSED->value,
-            'finished' => AttemptStatus::COMPLETED->value,
+            'created'   => AttemptStatus::CREATED->value,
+            'active'    => AttemptStatus::ACTIVE->value,
+            'paused'    => AttemptStatus::PAUSED->value,
+            'completed' => AttemptStatus::COMPLETED->value,
+            'locked'    => AttemptStatus::LOCKED->value,
+            // Legacy aliases retained for static HTML / existing JS compatibility
+            'banned'    => AttemptStatus::PAUSED->value,
+            'finished'  => AttemptStatus::COMPLETED->value,
         ];
     }
 

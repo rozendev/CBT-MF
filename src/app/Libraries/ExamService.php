@@ -339,9 +339,10 @@ class ExamService
             return null;
         }
 
-        // 2. Lock and check if an active attempt exists
+        // 2. Lock and check if an active / paused / locked attempt exists
+        $activeStatusesSql = implode(', ', AttemptStatus::activeQueryValues());
         $active = $db->query(
-            "SELECT id FROM test_attempts WHERE user_id = ? AND test_id = ? AND status IN (0, 1, 2) LIMIT 1 FOR UPDATE",
+            "SELECT id FROM test_attempts WHERE user_id = ? AND test_id = ? AND status IN ({$activeStatusesSql}) LIMIT 1 FOR UPDATE",
             [$userId, $testId]
         )->getRow();
 
@@ -352,8 +353,8 @@ class ExamService
 
         // 3. Lock and check if an existing completed attempt exists
         $existing = $db->query(
-            "SELECT id FROM test_attempts WHERE user_id = ? AND test_id = ? AND status IN (3, 4) ORDER BY id DESC LIMIT 1 FOR UPDATE",
-            [$userId, $testId]
+            "SELECT id FROM test_attempts WHERE user_id = ? AND test_id = ? AND status = ? ORDER BY id DESC LIMIT 1 FOR UPDATE",
+            [$userId, $testId, AttemptStatus::COMPLETED->value]
         )->getRow();
 
         if ($existing) {
@@ -365,16 +366,21 @@ class ExamService
 
             // REUSE & RESET the existing attempt record on retake instead of inserting stacked new attempt rows
             $attemptId = (int)$existing->id;
+            $retakeUpdate = [
+                'status'        => 1, // reset to active
+                'started_at'    => date('Y-m-d H:i:s'),
+                'finished_at'   => null,
+                'score'         => null,
+                'cheat_strikes' => 0,
+            ];
+            if (AttemptReasonSchema::hasColumns($db)) {
+                $retakeUpdate['pause_reason']      = 'none';
+                $retakeUpdate['completion_reason'] = 'none';
+            }
 
             $db->table('test_attempts')
                ->where('id', $attemptId)
-               ->update([
-                   'status'        => 1, // reset to active
-                   'started_at'    => date('Y-m-d H:i:s'),
-                   'finished_at'   => null,
-                   'score'         => null,
-                   'cheat_strikes' => 0,
-               ]);
+               ->update($retakeUpdate);
 
             // Clean up old test_log_answers & test_logs for this attempt
             $existingLogIds = $db->table('test_logs')->select('id')->where('test_attempt_id', $attemptId)->get()->getResultArray();
@@ -608,7 +614,44 @@ class ExamService
         }
 
         $this->activityLog->log('start_test', $userId, 'test', $testId, "Memulai ujian: {$test->name}");
-        return $this->attemptModel->find($attemptId);
+        $createdAttempt = $this->attemptModel->find($attemptId);
+
+        if ($createdAttempt) {
+            try {
+                $redis = \App\Libraries\RedisClient::getInstance();
+                if ($redis) {
+                    $uRow = $db->table('users')
+                        ->select('username, firstname, lastname, is_active')
+                        ->where('id', $userId)
+                        ->get()
+                        ->getRow();
+                    $fullName = $uRow
+                        ? trim(((string) ($uRow->firstname ?? '')) . ' ' . ((string) ($uRow->lastname ?? '')))
+                        : '';
+                    $redis->publish('exam_events', json_encode([
+                        'event'   => 'proctor_alert',
+                        'test_id' => (int) $testId,
+                        'data'    => [
+                            'event'             => 'student_started',
+                            'test_id'           => (int) $testId,
+                            'user_id'           => (int) $userId,
+                            'attempt_id'        => (int) $attemptId,
+                            'status'            => AttemptStatus::ACTIVE->value,
+                            'pause_reason'      => 'none',
+                            'completion_reason' => 'none',
+                            'strikes'           => 0,
+                            'is_active'         => $uRow ? (int) ($uRow->is_active ?? 1) : 1,
+                            'username'          => $uRow ? (string) ($uRow->username ?? '') : '',
+                            'name'              => $fullName !== '' ? $fullName : ($uRow ? (string) ($uRow->username ?? '') : ('User #' . $userId)),
+                        ],
+                    ], JSON_UNESCAPED_UNICODE));
+                }
+            } catch (\Throwable $e) {
+                log_message('warning', 'ExamService student_started publish failed: ' . $e->getMessage());
+            }
+        }
+
+        return $createdAttempt;
     }
 
     /**
@@ -774,13 +817,14 @@ LUA;
             }
             // Serialize concurrent reports against the current persisted count.
             $attempt = $db->query('SELECT * FROM test_attempts WHERE id = ? AND user_id = ? FOR UPDATE', [$attemptId, $userId])->getRow();
-            if (!$attempt || !in_array((int) $attempt->status, [0, 1, 2], true)) {
+            $attemptStatus = $attempt ? AttemptStatus::fromRaw($attempt->status) : null;
+            if (!$attempt || !$attemptStatus || (!$attemptStatus->canAcceptWork() && !$attemptStatus->blocksResumption())) {
                 $db->transRollback();
                 return ['status' => 'error', 'action' => 'kick', 'message' => 'Sesi ujian tidak valid.'];
             }
-            if ((int) $attempt->status === 2) {
+            if ($attemptStatus->blocksResumption()) {
                 $db->transRollback();
-                // An already locked attempt is not another violation or a new account ban.
+                // An already paused/locked attempt is not another violation or a new account ban.
                 return [
                     'status'               => 'success',
                     'action'               => 'lock',
@@ -803,7 +847,10 @@ LUA;
             }
             $change = ['cheat_strikes' => $currentStrikes, 'updated_at' => date('Y-m-d H:i:s')];
             if ($isBanned) {
-                $change['status'] = 2;
+                $change['status'] = AttemptStatus::LOCKED->value;
+                if (AttemptReasonSchema::hasColumns($db)) {
+                    $change['pause_reason'] = 'cheat_ban';
+                }
             }
             if (!$db->table('test_attempts')->where('id', $attemptId)->update($change)) {
                 throw new \RuntimeException('Cannot persist violation counter');
@@ -823,6 +870,28 @@ LUA;
         }
         $this->logCheat('exam_suspended', $userId, (int) $attempt->test_id,
             "WARNING: $cheatType (Strike: $currentStrikes/$maxStrikes)");
+
+        try {
+            $redis = \App\Libraries\RedisClient::getInstance();
+            if ($redis) {
+                $redis->publish('exam_events', json_encode([
+                    'event'   => 'proctor_alert',
+                    'test_id' => (int) $attempt->test_id,
+                    'data'    => [
+                        'event'       => 'cheat_strike',
+                        'user_id'     => $userId,
+                        'attempt_id'  => $attemptId,
+                        'test_id'     => (int) $attempt->test_id,
+                        'strikes'     => $currentStrikes,
+                        'max_strikes' => $maxStrikes,
+                        'reason'      => $cheatType,
+                    ],
+                ], JSON_UNESCAPED_UNICODE));
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', 'ExamService cheat_strike publish failed: ' . $e->getMessage());
+        }
+
         return ['status' => 'success', 'action' => 'suspend',
             'timer' => (int) $settingModel->getValue('suspend_timer_seconds', 30),
             'strike' => $currentStrikes, 'current_strikes' => $currentStrikes, 'max_strikes' => $maxStrikes];
@@ -868,10 +937,11 @@ LUA;
                 $db->transRollback();
                 return ['status' => 'error', 'action' => 'kick', 'message' => 'Sesi ujian tidak dapat dikumpulkan.'];
             }
+            $nextStrikes = min(255, max(0, (int) ($fresh->cheat_strikes ?? 0)) + 1);
             if ($freshStatus !== AttemptStatus::COMPLETED) {
-                if (!(new \App\Libraries\ScoringEngine())->calculateAndSaveScore($attemptId)
+                if (!(new \App\Libraries\ScoringEngine())->calculateAndSaveScore($attemptId, 'auto_submit_cheat')
                     || !$db->table('test_attempts')->where('id', $attemptId)->update([
-                        'cheat_strikes' => min(255, max(0, (int) $fresh->cheat_strikes) + 1),
+                        'cheat_strikes' => $nextStrikes,
                     ])) {
                     throw new \RuntimeException('Cannot persist auto-submit score');
                 }
@@ -889,7 +959,16 @@ LUA;
                 $redis = \App\Libraries\RedisClient::getInstance();
                 if ($redis) {
                     $redis->publish('exam_events', json_encode(['event' => 'proctor_alert', 'test_id' => (int) $test->id,
-                        'data' => ['user_id' => $userId, 'test_id' => (int) $test->id, 'event' => 'auto_submit', 'reason' => $cheatType]]));
+                        'data' => [
+                            'user_id'           => $userId,
+                            'attempt_id'        => $attemptId,
+                            'test_id'           => (int) $test->id,
+                            'event'             => 'auto_submit',
+                            'status'            => AttemptStatus::COMPLETED->value,
+                            'completion_reason' => 'auto_submit_cheat',
+                            'strikes'           => $nextStrikes,
+                            'reason'            => $cheatType,
+                        ]]));
                 }
             } catch (\Throwable $e) {
                 log_message('error', 'Auto-submit notification failed: ' . $e->getMessage());
@@ -929,10 +1008,17 @@ LUA;
                     'event'   => 'proctor_alert',
                     'test_id' => $testId,
                     'data'    => [
-                        'user_id' => $userId,
-                        'test_id' => $testId,
-                        'event'   => 'ban'
-                    ]
+                        'user_id'      => $userId,
+                        'attempt_id'   => $attemptId,
+                        'test_id'      => $testId,
+                        'event'        => 'ban',
+                        'status'       => AttemptStatus::LOCKED->value,
+                        'pause_reason' => 'cheat_ban',
+                        'is_active'    => 0,
+                        'strikes'      => $serverStrikes,
+                        'max_strikes'  => $maxStrikes,
+                        'reason'       => $violationType,
+                    ],
                 ]));
 
                 $currentSessionKey = 'ci_session:' . session_id();

@@ -21,6 +21,10 @@ final class StateRegistryTest extends TestCase
         $this->assertArrayHasKey('question_score_state', $defs);
         $this->assertArrayHasKey('test_visibility_policy', $defs);
         $this->assertArrayHasKey('cheat_enforcement_mode', $defs);
+        $this->assertArrayHasKey('proctor_role_policy', $defs);
+        $this->assertArrayHasKey('proctor_connection_state', $defs);
+        $this->assertArrayHasKey('proctor_participant_presence', $defs);
+        $this->assertArrayHasKey('proctor_report_lifecycle', $defs);
 
         foreach ($defs as $name => $machine) {
             $stateIds = array_keys($machine['states']);

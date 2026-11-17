@@ -59,7 +59,7 @@ class DashboardController extends BaseController
                     JOIN tests t ON t.id = ta.test_id
                     WHERE u.role = 'siswa' AND u.deleted_at IS NULL
                       AND t.user_id = ? AND t.deleted_at IS NULL
-                      AND ta.status IN (1, 2)
+                      AND ta.status IN (1, 2, 4)
                 ", [$actorId])->getRow();
 
                 $doneQuery = $db->query("
@@ -73,7 +73,7 @@ class DashboardController extends BaseController
                       AND NOT EXISTS (
                           SELECT 1 FROM test_attempts ta2
                           JOIN tests t2 ON t2.id = ta2.test_id
-                          WHERE ta2.user_id = ta.user_id AND ta2.status IN (1, 2)
+                          WHERE ta2.user_id = ta.user_id AND ta2.status IN (1, 2, 4)
                             AND t2.user_id = ? AND t2.deleted_at IS NULL
                       )
                 ", [$actorId, $actorId])->getRow();
@@ -83,13 +83,13 @@ class DashboardController extends BaseController
                                     ->where('deleted_at', null)
                                     ->countAllResults();
 
-                // Sedang mengerjakan: peserta dengan attempt berstatus aktif/paused
+                // Sedang mengerjakan: peserta dengan attempt berstatus aktif/paused/locked
                 $inProgressQuery = $db->query("
                     SELECT COUNT(DISTINCT ta.user_id) as total
                     FROM test_attempts ta
                     JOIN users u ON u.id = ta.user_id
                     WHERE u.role = 'siswa' AND u.deleted_at IS NULL
-                      AND ta.status IN (1, 2)
+                      AND ta.status IN (1, 2, 4)
                 ")->getRow();
 
                 // Sudah mengerjakan: peserta dengan attempt selesai yang tidak sedang mengerjakan
@@ -101,7 +101,7 @@ class DashboardController extends BaseController
                       AND ta.status = 3
                       AND NOT EXISTS (
                           SELECT 1 FROM test_attempts ta2
-                          WHERE ta2.user_id = ta.user_id AND ta2.status IN (1, 2)
+                          WHERE ta2.user_id = ta.user_id AND ta2.status IN (1, 2, 4)
                       )
                 ")->getRow();
             }

@@ -10,9 +10,21 @@ class RoleFilter implements FilterInterface
 {
     public function before(RequestInterface $request, $arguments = null)
     {
-        $session = session();
+        $session   = session();
+        $wantsJson = $request->isAJAX()
+            || str_contains($request->getHeaderLine('Accept'), 'application/json');
 
         if (!$session->get('logged_in')) {
+            if ($wantsJson) {
+                return service('response')
+                    ->setStatusCode(401)
+                    ->setJSON([
+                        'status'  => 'error',
+                        'action'  => 'logout',
+                        'message' => 'Silakan login terlebih dahulu.',
+                    ]);
+            }
+
             return redirect()->to('/login')
                 ->with('error', 'Silakan login terlebih dahulu.');
         }
@@ -26,6 +38,15 @@ class RoleFilter implements FilterInterface
 
         // Check if user's role is in the allowed list
         if (!in_array($userRole, $arguments, true)) {
+            if ($wantsJson) {
+                return service('response')
+                    ->setStatusCode(403)
+                    ->setJSON([
+                        'status'  => 'error',
+                        'message' => 'Anda tidak memiliki akses ke halaman ini.',
+                    ]);
+            }
+
             // Return 403 Forbidden
             return service('response')
                 ->setStatusCode(403)

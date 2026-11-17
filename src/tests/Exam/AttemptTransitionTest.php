@@ -69,19 +69,26 @@ final class AttemptTransitionTest extends TestCase
         $this->assertSame(['transStart', 'dbWrite', 'transComplete'], $failEvents);
     }
 
-    public function testBuildStrikeResetUpdateUnlocksOnlyPausedWhenUserActive(): void
+    public function testBuildStrikeResetUpdateUnlocksOnlyPausedAndLockedWhenUserActive(): void
     {
         $now = '2026-11-13 12:00:00';
 
-        $pausedActiveUser = AttemptTransition::buildStrikeResetUpdate(AttemptStatus::PAUSED->value, true, $now);
+        $pausedActiveUser = AttemptTransition::buildStrikeResetUpdate(AttemptStatus::PAUSED->value, true, $now, true);
         $this->assertSame(AttemptStatus::ACTIVE->value, $pausedActiveUser['status']);
         $this->assertSame(0, $pausedActiveUser['cheat_strikes']);
+        $this->assertSame('none', $pausedActiveUser['pause_reason']);
 
-        $pausedBannedUser = AttemptTransition::buildStrikeResetUpdate(AttemptStatus::PAUSED->value, false, $now);
-        $this->assertArrayNotHasKey('status', $pausedBannedUser);
-        $this->assertSame(0, $pausedBannedUser['cheat_strikes']);
+        $lockedActiveUser = AttemptTransition::buildStrikeResetUpdate(AttemptStatus::LOCKED->value, true, $now, true);
+        $this->assertSame(AttemptStatus::ACTIVE->value, $lockedActiveUser['status']);
+        $this->assertSame(0, $lockedActiveUser['cheat_strikes']);
+        $this->assertSame('none', $lockedActiveUser['pause_reason']);
 
-        $completedAttempt = AttemptTransition::buildStrikeResetUpdate(AttemptStatus::COMPLETED->value, true, $now);
+        $lockedBannedUser = AttemptTransition::buildStrikeResetUpdate(AttemptStatus::LOCKED->value, false, $now, false);
+        $this->assertArrayNotHasKey('status', $lockedBannedUser);
+        $this->assertArrayNotHasKey('pause_reason', $lockedBannedUser);
+        $this->assertSame(0, $lockedBannedUser['cheat_strikes']);
+
+        $completedAttempt = AttemptTransition::buildStrikeResetUpdate(AttemptStatus::COMPLETED->value, true, $now, true);
         $this->assertArrayNotHasKey('status', $completedAttempt);
         $this->assertSame(0, $completedAttempt['cheat_strikes']);
     }

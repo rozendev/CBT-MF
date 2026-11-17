@@ -230,4 +230,33 @@ class WebSocketTokenTest extends TestCase
         $this->assertSame(SessionInvalidation::STATE_TTL_SECONDS, $redis->ttls[$stuStateKey]);
         $this->assertSame(SessionInvalidation::STATE_TTL_SECONDS, $redis->ttls[$procStateKey]);
     }
+
+    public function testIssueProctorTokenReturnsNullOnRedisFailureAndRevokeAllCleansProctorTokens(): void
+    {
+        // 1) Null Redis -> null token explicitly (no silent fake token string)
+        $this->assertNull(WebSocketToken::issueProctorToken(7, 12, 1, null, false));
+
+        // 2) Redis setex returns false -> null
+        $failingRedis = new class {
+            public function setex(string $key, int $ttl, string $val): bool
+            {
+                return false;
+            }
+        };
+        $this->assertNull(WebSocketToken::issueProctorToken(7, 12, 1, $failingRedis, false));
+
+        // 3) Issued proctor tokens are tracked in user_ws_proctor_tokens:{userId} and revoked by revokeAllForUser
+        $redis = new InMemoryRedisStub();
+        $pt1 = WebSocketToken::issueProctorToken(55, 10, 1, $redis, false);
+        $pt2 = WebSocketToken::issueProctorToken(55, 11, 1, $redis, false);
+        $other = WebSocketToken::issueProctorToken(88, 10, 1, $redis, false);
+
+        $this->assertIsString($pt1);
+        $this->assertIsString($pt2);
+        $this->assertSame(2, WebSocketToken::revokeAllForUser(55, $redis, false));
+        $this->assertFalse($redis->get(WebSocketToken::proctorTokenKey((string) $pt1)));
+        $this->assertFalse($redis->get(WebSocketToken::proctorTokenKey((string) $pt2)));
+        $this->assertEmpty($redis->sets[WebSocketToken::userProctorTokensKey(55)] ?? []);
+        $this->assertNotFalse($redis->get(WebSocketToken::proctorTokenKey((string) $other)));
+    }
 }

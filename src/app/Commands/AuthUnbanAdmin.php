@@ -284,7 +284,7 @@ class AuthUnbanAdmin extends BaseCommand
             ->select('id')
             ->where('user_id', $userId)
             ->groupStart()
-                ->where('status', 2)
+                ->whereIn('status', [2, 4])
                 ->orWhere('cheat_strikes >', 0)
             ->groupEnd()
             ->limit(1)
@@ -374,17 +374,21 @@ class AuthUnbanAdmin extends BaseCommand
                 ->select('id, test_id, user_id')
                 ->where('user_id', $adminId)
                 ->groupStart()
-                    ->where('status', 2)
+                    ->whereIn('status', [2, 4])
                     ->orWhere('cheat_strikes >', 0)
                 ->groupEnd()
                 ->get()
                 ->getResult();
 
             if (!empty($attemptRows)) {
+                $reopenAdmin = ['status' => 1, 'cheat_strikes' => 0, 'updated_at' => $now];
+                if (\App\Libraries\AttemptReasonSchema::hasColumns($db)) {
+                    $reopenAdmin['pause_reason'] = 'none';
+                }
                 $ok1 = $db->table('test_attempts')
                     ->where('user_id', $adminId)
-                    ->where('status', 2)
-                    ->update(['status' => 1, 'cheat_strikes' => 0, 'updated_at' => $now]);
+                    ->whereIn('status', [2, 4])
+                    ->update($reopenAdmin);
                 $ok2 = $db->table('test_attempts')
                     ->where('user_id', $adminId)
                     ->where('cheat_strikes >', 0)

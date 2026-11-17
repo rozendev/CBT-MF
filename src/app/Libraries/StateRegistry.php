@@ -36,36 +36,41 @@ final class StateRegistry
                         'code'        => 2,
                         'workable'    => false,
                         'terminal'    => false,
-                        'description' => 'Overloaded lock/pause state disambiguated by users.is_active and test_attempts.cheat_strikes.',
+                        'description' => 'Session-level pause (proctor_eject or device_ban_eject) preserving users.is_active=1.',
                     ],
                     'completed' => [
                         'code'        => 3,
                         'workable'    => false,
                         'terminal'    => true,
-                        'description' => 'Submitted and scored attempt.',
+                        'description' => 'Submitted and scored attempt (manual_submit, auto_submit_cheat, or expiry_cron).',
                     ],
                     'locked' => [
                         'code'        => 4,
                         'workable'    => false,
-                        'terminal'    => true,
-                        'description' => 'Hard-locked session blocked from resumption.',
+                        'terminal'    => false,
+                        'description' => 'Permanent/cheat/account lock (cheat_ban or account_ban) awaiting admin/guru release or expiry finalization.',
                     ],
                 ],
+                'pause_reasons'      => AttemptStatus::PAUSE_REASONS,
+                'completion_reasons' => AttemptStatus::COMPLETION_REASONS,
                 'transitions' => [
                     ['from' => 'created', 'to' => 'active',    'trigger' => 'student_take_or_autosave', 'actor' => 'student'],
-                    ['from' => 'active',  'to' => 'paused',    'trigger' => 'cheat_lock_or_proctor_eject', 'actor' => 'system_or_proctor'],
-                    ['from' => 'created', 'to' => 'paused',    'trigger' => 'cheat_lock_or_proctor_ban', 'actor' => 'system_or_proctor'],
-                    ['from' => 'paused',  'to' => 'active',    'trigger' => 'proctor_release', 'actor' => 'proctor'],
+                    ['from' => 'active',  'to' => 'paused',    'trigger' => 'proctor_eject_or_device_ban_eject', 'actor' => 'system_or_proctor'],
+                    ['from' => 'created', 'to' => 'paused',    'trigger' => 'proctor_eject_or_device_ban_eject', 'actor' => 'system_or_proctor'],
+                    ['from' => 'paused',  'to' => 'active',    'trigger' => 'proctor_release_or_strikes_reset', 'actor' => 'admin_or_guru'],
+                    ['from' => 'locked',  'to' => 'active',    'trigger' => 'proctor_release_or_strikes_reset', 'actor' => 'admin_or_guru'],
                     ['from' => 'created', 'to' => 'completed', 'trigger' => 'manual_finish_or_cheat_autosubmit', 'actor' => 'student_or_system'],
                     ['from' => 'active',  'to' => 'completed', 'trigger' => 'finish_autosubmit_or_expiry_finalize', 'actor' => 'student_or_cron'],
                     ['from' => 'paused',  'to' => 'completed', 'trigger' => 'expiry_finalize_only', 'actor' => 'cron'],
-                    ['from' => 'paused',  'to' => 'locked',    'trigger' => 'administrative_hard_lock', 'actor' => 'proctor'],
-                    ['from' => 'active',  'to' => 'locked',    'trigger' => 'administrative_hard_lock', 'actor' => 'proctor'],
+                    ['from' => 'locked',  'to' => 'completed', 'trigger' => 'expiry_finalize_only', 'actor' => 'cron'],
+                    ['from' => 'created', 'to' => 'locked',    'trigger' => 'cheat_ban_or_account_ban', 'actor' => 'system_or_admin'],
+                    ['from' => 'active',  'to' => 'locked',    'trigger' => 'cheat_ban_or_account_ban', 'actor' => 'system_or_admin'],
+                    ['from' => 'paused',  'to' => 'locked',    'trigger' => 'cheat_ban_or_account_ban', 'actor' => 'system_or_admin'],
                 ],
                 'paused_semantics' => [
-                    'banned_locked'  => 'status=2 AND users.is_active=0',
-                    'cheat_paused'   => 'status=2 AND users.is_active=1 AND test_attempts.cheat_strikes>0',
-                    'proctor_paused' => 'status=2 AND users.is_active=1 AND test_attempts.cheat_strikes=0',
+                    'banned_locked'  => 'status=4 (or legacy status=2) AND users.is_active=0 (account_ban)',
+                    'cheat_paused'   => 'status=4 (or legacy status=2) AND users.is_active=1 AND cheat_strikes>0 (cheat_ban)',
+                    'proctor_paused' => 'status=2 AND users.is_active=1 AND pause_reason IN (proctor_eject, device_ban_eject)',
                 ],
             ],
             'question_score_state' => [
@@ -184,6 +189,83 @@ final class StateRegistry
                     ['from' => 'scoring_in_transaction', 'to' => 'finalized_completed',    'trigger' => 'scoring_tx_committed', 'actor' => 'system'],
                 ],
             ],
+            'proctor_role_policy' => [
+                'table'           => 'users.role (App\\Libraries\\RolePolicy)',
+                'storage_truth'   => 'RolePolicy::allDefinitions()',
+                'degraded_policy' => 'fail_closed',
+                'states'          => array_map(
+                    static fn (array $caps): array => ['capabilities' => $caps],
+                    RolePolicy::allDefinitions()
+                ),
+                'transitions'     => [],
+            ],
+            'proctor_connection_state' => [
+                'table'           => 'proctor/live Alpine connectionState + WebSocketServerHandler::$pubSubHealthy',
+                'storage_truth'   => 'WS handshake + heartbeat pubsub_healthy + HTTP /proctor/live/{id}/snapshot',
+                'degraded_policy' => 'degraded_polling_fallback',
+                'states'          => [
+                    'connecting'       => ['description' => 'Attempting WebSocket handshake or reconnecting after disconnect.'],
+                    'live_ws'          => ['description' => 'WebSocket authenticated and Redis Pub/Sub healthy.'],
+                    'pubsub_degraded'  => ['description' => 'WebSocket connected but Redis Pub/Sub down; HTTP polling fallback active.'],
+                    'polling_fallback' => ['description' => 'WebSocket/Redis unavailable; syncing snapshot & checking token recovery over HTTP.'],
+                    'auth_required'    => ['description' => 'Proctor kicked/banned or HTTP 401/403 received; redirecting to login.'],
+                ],
+                'transitions'     => [
+                    ['from' => 'connecting',       'to' => 'live_ws',          'trigger' => 'ws_connected_pubsub_healthy',    'actor' => 'ws_server'],
+                    ['from' => 'connecting',       'to' => 'pubsub_degraded',  'trigger' => 'ws_connected_pubsub_unhealthy',  'actor' => 'ws_server'],
+                    ['from' => 'connecting',       'to' => 'polling_fallback', 'trigger' => 'no_proctor_token_or_redis_down', 'actor' => 'server_or_client'],
+                    ['from' => 'connecting',       'to' => 'auth_required',    'trigger' => 'unauth_close_limit_or_http_401', 'actor' => 'client'],
+                    ['from' => 'live_ws',          'to' => 'pubsub_degraded',  'trigger' => 'pubsub_status_unhealthy',        'actor' => 'ws_server'],
+                    ['from' => 'pubsub_degraded',  'to' => 'live_ws',          'trigger' => 'pubsub_status_recovered',        'actor' => 'ws_server'],
+                    ['from' => 'live_ws',          'to' => 'connecting',       'trigger' => 'ws_closed_after_auth',           'actor' => 'network'],
+                    ['from' => 'live_ws',          'to' => 'auth_required',    'trigger' => 'ws_kick_or_ban_or_http_401',     'actor' => 'server'],
+                    ['from' => 'pubsub_degraded',  'to' => 'polling_fallback', 'trigger' => 'ws_closed_or_redis_down',        'actor' => 'network'],
+                    ['from' => 'polling_fallback', 'to' => 'connecting',       'trigger' => 'snapshot_fresh_proctor_token',   'actor' => 'client'],
+                    ['from' => 'polling_fallback', 'to' => 'auth_required',    'trigger' => 'snapshot_http_401_403',          'actor' => 'server'],
+                ],
+            ],
+            'proctor_participant_presence' => [
+                'table'           => 'Redis (ws_presence, kiosk_live, active_sessions) + users.last_active_at',
+                'storage_truth'   => 'LiveController::buildParticipantsSnapshot()',
+                'degraded_policy' => 'explicit_unknown_degraded',
+                'states'          => [
+                    'live_ws'          => ['description' => 'Student holds fresh WebSocket presence in ws_presence:{testId}.'],
+                    'kiosk_only'       => ['description' => 'No WS presence, but native kiosk heartbeat kiosk_live is online/stale.'],
+                    'http_recent'      => ['description' => 'Neither WS nor Kiosk recent, but active_sessions / last_active_at within 300s.'],
+                    'offline'          => ['description' => 'Redis available and no active WS, kiosk, or HTTP signals.'],
+                    'unknown_degraded' => ['description' => 'Redis unavailable; real-time presence cannot be verified reliably.'],
+                ],
+                'transitions'     => [
+                    ['from' => 'offline',          'to' => 'live_ws',          'trigger' => 'student_ws_handshake',        'actor' => 'student'],
+                    ['from' => 'http_recent',      'to' => 'live_ws',          'trigger' => 'student_ws_handshake',        'actor' => 'student'],
+                    ['from' => 'kiosk_only',       'to' => 'live_ws',          'trigger' => 'student_ws_handshake',        'actor' => 'student'],
+                    ['from' => 'live_ws',          'to' => 'kiosk_only',       'trigger' => 'ws_closed_kiosk_alive',       'actor' => 'network'],
+                    ['from' => 'live_ws',          'to' => 'offline',          'trigger' => 'last_ws_tab_closed',          'actor' => 'network'],
+                    ['from' => 'kiosk_only',       'to' => 'offline',          'trigger' => 'kiosk_heartbeat_expired',     'actor' => 'timer'],
+                    ['from' => 'offline',          'to' => 'http_recent',      'trigger' => 'keep_alive_or_exam_api',      'actor' => 'student'],
+                    ['from' => 'unknown_degraded', 'to' => 'offline',          'trigger' => 'redis_restored_no_signals',   'actor' => 'infra'],
+                ],
+            ],
+            'proctor_report_lifecycle' => [
+                'table'           => 'activity_logs (proctor_report) + Redis proctor_report_alert + sessionStorage cursor',
+                'storage_truth'   => 'activity_logs PK id (with after_id cursor & rep_{id} dedup)',
+                'degraded_policy' => 'http_poll_recovery',
+                'states'          => [
+                    'created_logged'      => ['description' => 'Report persisted in activity_logs with monotonic report_id.'],
+                    'published_ws'        => ['description' => 'Report alert broadcast via Redis exam_events with report_id.'],
+                    'delivered_to_admin'  => ['description' => 'Received once via WS or HTTP after_id poll and marked in seenReportIds.'],
+                    'deferred_busy'       => ['description' => 'Queued while an unban/reset access-request modal is open so alert is not dropped.'],
+                    'dismissed_or_opened' => ['description' => 'Admin dismissed alert or navigated to Suspend menu.'],
+                ],
+                'transitions'     => [
+                    ['from' => 'created_logged',     'to' => 'published_ws',        'trigger' => 'redis_publish_ok',              'actor' => 'server'],
+                    ['from' => 'published_ws',       'to' => 'delivered_to_admin',  'trigger' => 'ws_received_rep_id',            'actor' => 'client'],
+                    ['from' => 'created_logged',     'to' => 'delivered_to_admin',  'trigger' => 'http_poll_after_id',            'actor' => 'client'],
+                    ['from' => 'delivered_to_admin', 'to' => 'deferred_busy',       'trigger' => 'access_request_modal_open',     'actor' => 'client'],
+                    ['from' => 'deferred_busy',      'to' => 'delivered_to_admin',  'trigger' => 'access_request_queue_drained',  'actor' => 'client'],
+                    ['from' => 'delivered_to_admin', 'to' => 'dismissed_or_opened', 'trigger' => 'admin_action',                  'actor' => 'admin'],
+                ],
+            ],
         ];
     }
 
@@ -203,13 +285,44 @@ final class StateRegistry
         if ($declaredAttempts !== $expectedAttempts) {
             $errors[] = 'attempt_lifecycle states diverge from AttemptStatus enum values';
         }
+        if (($defs['attempt_lifecycle']['pause_reasons'] ?? null) !== AttemptStatus::PAUSE_REASONS) {
+            $errors[] = 'attempt_lifecycle pause_reasons diverge from AttemptStatus::PAUSE_REASONS';
+        }
+        if (($defs['attempt_lifecycle']['completion_reasons'] ?? null) !== AttemptStatus::COMPLETION_REASONS) {
+            $errors[] = 'attempt_lifecycle completion_reasons diverge from AttemptStatus::COMPLETION_REASONS';
+        }
 
         $statusCodes = FrontendConfig::statusCodes();
+        if (($statusCodes['created'] ?? null) !== AttemptStatus::CREATED->value) {
+            $errors[] = 'FrontendConfig created status code diverges from AttemptStatus::CREATED';
+        }
+        if (($statusCodes['active'] ?? null) !== AttemptStatus::ACTIVE->value) {
+            $errors[] = 'FrontendConfig active status code diverges from AttemptStatus::ACTIVE';
+        }
+        if (($statusCodes['paused'] ?? null) !== AttemptStatus::PAUSED->value) {
+            $errors[] = 'FrontendConfig paused status code diverges from AttemptStatus::PAUSED';
+        }
+        if (($statusCodes['completed'] ?? null) !== AttemptStatus::COMPLETED->value) {
+            $errors[] = 'FrontendConfig completed status code diverges from AttemptStatus::COMPLETED';
+        }
+        if (($statusCodes['locked'] ?? null) !== AttemptStatus::LOCKED->value) {
+            $errors[] = 'FrontendConfig locked status code diverges from AttemptStatus::LOCKED';
+        }
         if (($statusCodes['banned'] ?? null) !== AttemptStatus::PAUSED->value) {
             $errors[] = 'FrontendConfig banned status code diverges from AttemptStatus::PAUSED';
         }
         if (($statusCodes['finished'] ?? null) !== AttemptStatus::COMPLETED->value) {
             $errors[] = 'FrontendConfig finished status code diverges from AttemptStatus::COMPLETED';
+        }
+
+        $rolePolicyStates = $defs['proctor_role_policy']['states'] ?? [];
+        if (array_keys($rolePolicyStates) !== RolePolicy::ALL_ROLES) {
+            $errors[] = 'proctor_role_policy keys diverge from RolePolicy::ALL_ROLES';
+        } elseif ($rolePolicyStates !== array_map(
+            static fn (array $caps): array => ['capabilities' => $caps],
+            RolePolicy::allDefinitions()
+        )) {
+            $errors[] = 'proctor_role_policy capabilities diverge from RolePolicy::allDefinitions()';
         }
 
         if (array_keys($defs['question_score_state']['states']) !== QuestionScoreState::STATES) {

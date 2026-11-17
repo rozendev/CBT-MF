@@ -128,7 +128,7 @@ class FinalizeExams extends BaseCommand
 
                 // 2. Calculate score and set status = 3 (finished)
                 //    Returns falsy if already finalized (optimistic lock).
-                $scored = $scorer->calculateAndSaveScore((int) $attempt->attempt_id);
+                $scored = $scorer->calculateAndSaveScore((int) $attempt->attempt_id, 'expiry_cron');
 
                 if ($scored) {
                     $finalized++;

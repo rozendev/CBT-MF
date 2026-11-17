@@ -42,11 +42,14 @@ final class AttemptStatusTest extends TestCase
         $this->assertTrue(AttemptStatus::ACTIVE->canFinalizeOnExpiry());
         $this->assertTrue(AttemptStatus::PAUSED->canFinalizeOnExpiry());
         $this->assertFalse(AttemptStatus::COMPLETED->canFinalizeOnExpiry());
-        $this->assertFalse(AttemptStatus::LOCKED->canFinalizeOnExpiry());
+        $this->assertTrue(AttemptStatus::LOCKED->canFinalizeOnExpiry());
 
         $this->assertFalse(AttemptStatus::ACTIVE->blocksResumption());
         $this->assertTrue(AttemptStatus::PAUSED->blocksResumption());
         $this->assertTrue(AttemptStatus::LOCKED->blocksResumption());
+
+        $this->assertSame([2, 4], AttemptStatus::pausedOrLockedRawValues());
+        $this->assertSame([1, 2, 4], AttemptStatus::expirySweepRawValues());
     }
 
     public function testClassifyPausedSemanticsDistinguishesProctorPauseCheatPauseAndBanLock(): void
@@ -55,10 +58,20 @@ final class AttemptStatusTest extends TestCase
         $this->assertSame('active', AttemptStatus::classifyPausedSemantics(1, true, 1));
         $this->assertSame('banned_locked', AttemptStatus::classifyPausedSemantics(2, false, 0));
         $this->assertSame('banned_locked', AttemptStatus::classifyPausedSemantics(2, false, 3));
+        $this->assertSame('banned_locked', AttemptStatus::classifyPausedSemantics(4, true, 0));
         $this->assertSame('cheat_paused', AttemptStatus::classifyPausedSemantics(2, true, 2));
         $this->assertSame('proctor_paused', AttemptStatus::classifyPausedSemantics(2, true, 0));
+        $this->assertSame('cheat_ban', AttemptStatus::classifyPausedSemantics(4, false, 2, 'cheat_ban'));
+        $this->assertSame('account_ban', AttemptStatus::classifyPausedSemantics(4, false, 0, 'account_ban'));
+        $this->assertSame('proctor_eject', AttemptStatus::classifyPausedSemantics(2, true, 0, 'proctor_eject'));
+        $this->assertSame('device_ban_eject', AttemptStatus::classifyPausedSemantics(2, true, 0, 'device_ban_eject'));
         $this->assertSame('terminal', AttemptStatus::classifyPausedSemantics(3, true, 0));
-        $this->assertSame('terminal', AttemptStatus::classifyPausedSemantics(4, true, 0));
+
+        $this->assertSame('account_ban', AttemptStatus::resolveEffectivePauseReason(4, false, 0, null));
+        $this->assertSame('cheat_ban', AttemptStatus::resolveEffectivePauseReason(4, true, 2, null));
+        $this->assertSame('proctor_eject', AttemptStatus::resolveEffectivePauseReason(2, true, 0, null));
+        $this->assertSame('device_ban_eject', AttemptStatus::resolveEffectivePauseReason(2, true, 0, 'device_ban_eject'));
+        $this->assertSame('none', AttemptStatus::resolveEffectivePauseReason(3, true, 0, 'cheat_ban'));
     }
 
     public function testResolveStudentAvailabilityHandlesAllStatusesConsistently(): void

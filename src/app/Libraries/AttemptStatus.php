@@ -17,6 +17,33 @@ enum AttemptStatus: int
     case COMPLETED = 3;
     case LOCKED    = 4;
 
+    public const PAUSE_REASONS = [
+        'none',
+        'cheat_ban',
+        'account_ban',
+        'proctor_eject',
+        'device_ban_eject',
+    ];
+
+    public const COMPLETION_REASONS = [
+        'none',
+        'manual_submit',
+        'auto_submit_cheat',
+        'expiry_cron',
+    ];
+
+    public static function normalizePauseReason(?string $reason): string
+    {
+        $val = strtolower(trim((string) $reason));
+        return in_array($val, self::PAUSE_REASONS, true) ? $val : 'none';
+    }
+
+    public static function normalizeCompletionReason(?string $reason): string
+    {
+        $val = strtolower(trim((string) $reason));
+        return in_array($val, self::COMPLETION_REASONS, true) ? $val : 'none';
+    }
+
     public static function fromRaw(int|string|null $status): ?self
     {
         if ($status === null || $status === '') {
@@ -45,13 +72,13 @@ enum AttemptStatus: int
     }
 
     /**
-     * Statuses eligible for getActiveAttempt() lookups (uncompleted / possibly paused).
+     * Statuses eligible for getActiveAttempt() lookups (uncompleted / paused / hard-locked).
      *
      * @return list<int>
      */
     public static function activeQueryValues(): array
     {
-        return [self::CREATED->value, self::ACTIVE->value, self::PAUSED->value];
+        return [self::CREATED->value, self::ACTIVE->value, self::PAUSED->value, self::LOCKED->value];
     }
 
     /**
@@ -71,7 +98,7 @@ enum AttemptStatus: int
      */
     public static function expirySweepRawValues(): array
     {
-        return [self::ACTIVE->value, self::PAUSED->value];
+        return [self::ACTIVE->value, self::PAUSED->value, self::LOCKED->value];
     }
 
     /**
@@ -81,17 +108,17 @@ enum AttemptStatus: int
      */
     public static function scoringCompletableRawValues(): array
     {
-        return [self::CREATED->value, self::ACTIVE->value, self::PAUSED->value];
+        return [self::CREATED->value, self::ACTIVE->value, self::PAUSED->value, self::LOCKED->value];
     }
 
     /**
-     * Statuses treated as prior finished/locked attempts on retake creation.
+     * Statuses treated as prior finished attempts on retake creation.
      *
      * @return list<int>
      */
     public static function terminatedOrCompletedRawValues(): array
     {
-        return [self::COMPLETED->value, self::LOCKED->value];
+        return [self::COMPLETED->value];
     }
 
     /**
@@ -127,12 +154,12 @@ enum AttemptStatus: int
 
     public function canFinalizeOnExpiry(): bool
     {
-        return $this === self::ACTIVE || $this === self::PAUSED;
+        return $this === self::ACTIVE || $this === self::PAUSED || $this === self::LOCKED;
     }
 
     public function canCompleteViaScoring(): bool
     {
-        return $this === self::CREATED || $this === self::ACTIVE || $this === self::PAUSED;
+        return $this === self::CREATED || $this === self::ACTIVE || $this === self::PAUSED || $this === self::LOCKED;
     }
 
     public function blocksResumption(): bool
@@ -141,12 +168,41 @@ enum AttemptStatus: int
     }
 
     /**
-     * Disambiguates overloaded `status = 2` from persisted columns without schema changes.
+     * Resolves explicit pause reason for PAUSED (2) or LOCKED (4), falling back
+     * deterministically for legacy rows where `pause_reason` is 'none'.
+     */
+    public static function resolveEffectivePauseReason(
+        int|string|null $status,
+        bool $userIsActive,
+        int $cheatStrikes = 0,
+        ?string $storedPauseReason = null
+    ): string {
+        $resolved = self::fromRaw($status);
+        if ($resolved !== self::PAUSED && $resolved !== self::LOCKED) {
+            return 'none';
+        }
+
+        $normalized = self::normalizePauseReason($storedPauseReason);
+        if ($normalized !== 'none') {
+            return $normalized;
+        }
+
+        if ($resolved === self::LOCKED || !$userIsActive) {
+            return $cheatStrikes > 0 ? 'cheat_ban' : 'account_ban';
+        }
+
+        return $cheatStrikes > 0 ? 'cheat_ban' : 'proctor_eject';
+    }
+
+    /**
+     * Disambiguates PAUSED (2) / LOCKED (4), preferring persisted `pause_reason`
+     * when available and falling back to legacy heuristics when absent.
      */
     public static function classifyPausedSemantics(
         int|string|null $status,
         bool $userIsActive,
-        int $cheatStrikes = 0
+        int $cheatStrikes = 0,
+        ?string $storedPauseReason = null
     ): string {
         $resolved = self::fromRaw($status);
 
@@ -154,8 +210,13 @@ enum AttemptStatus: int
             return 'active';
         }
 
-        if ($resolved === self::PAUSED) {
-            if (!$userIsActive) {
+        if ($resolved === self::PAUSED || $resolved === self::LOCKED) {
+            $explicit = self::normalizePauseReason($storedPauseReason);
+            if ($explicit !== 'none') {
+                return $explicit;
+            }
+
+            if ($resolved === self::LOCKED || !$userIsActive) {
                 return 'banned_locked';
             }
 

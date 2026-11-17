@@ -32,7 +32,7 @@ class SuspendController extends BaseController
 
         $this->userModel->select('users.id, users.username, users.firstname, users.lastname, users.is_active, users.created_at')
             ->select('(SELECT COUNT(*) FROM test_attempts ta WHERE ta.user_id = users.id) as total_attempts')
-            ->select('(SELECT COUNT(*) FROM test_attempts ta2 WHERE ta2.user_id = users.id AND ta2.status IN (1,2)) as active_attempts')
+            ->select('(SELECT COUNT(*) FROM test_attempts ta2 WHERE ta2.user_id = users.id AND ta2.status IN (1,2,4)) as active_attempts')
             ->select('(SELECT SUM(ta3.cheat_strikes) FROM test_attempts ta3 WHERE ta3.user_id = users.id) as total_strikes')
             ->where('users.role', 'siswa');
 
@@ -325,9 +325,11 @@ class SuspendController extends BaseController
                     $redis->del("exam_answers:{$attempt->id}");
                     \App\Libraries\WebSocketToken::revokeAttemptToken((int) $attempt->id, $redis, false);
                     $redis->publish('exam_events', json_encode([
-                        'event' => 'kick',
-                        'attempt_id' => $attempt->id,
-                        'message' => 'Sesi ujian Anda telah dihapus oleh Admin.'
+                        'event'      => 'kick',
+                        'user_id'    => (int) $attempt->user_id,
+                        'attempt_id' => (int) $attempt->id,
+                        'test_id'    => (int) $attempt->test_id,
+                        'message'    => 'Sesi ujian Anda telah dihapus oleh Admin.',
                     ]));
                 }
             } catch (\Exception $e) {
@@ -348,6 +350,26 @@ class SuspendController extends BaseController
         // cache di antara invalidasi awal dan commit delete.
         foreach ($attempts as $attempt) {
             $this->attemptModel->clearCacheForAttempt($attempt->id, $attempt->test_id, $attempt->user_id);
+        }
+
+        try {
+            $redis = \App\Libraries\RedisClient::getInstance();
+            if ($redis) {
+                foreach ($attempts as $attempt) {
+                    $redis->publish('exam_events', json_encode([
+                        'event'   => 'proctor_alert',
+                        'test_id' => (int) $attempt->test_id,
+                        'data'    => [
+                            'event'      => 'attempt_removed',
+                            'user_id'    => (int) $attempt->user_id,
+                            'attempt_id' => (int) $attempt->id,
+                            'test_id'    => (int) $attempt->test_id,
+                        ],
+                    ]));
+                }
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', 'Redis proctor_alert error in SuspendController::reset: ' . $e->getMessage());
         }
 
         $this->accessRequestService->supersedePendingForUsers(
@@ -409,9 +431,11 @@ class SuspendController extends BaseController
                 $redis->del("exam_answers:{$attemptId}");
                 \App\Libraries\WebSocketToken::revokeAttemptToken((int) $attemptId, $redis, false);
                 $redis->publish('exam_events', json_encode([
-                    'event' => 'kick',
-                    'attempt_id' => $attemptId,
-                    'message' => 'Sesi ujian Anda telah dihapus oleh Admin.'
+                    'event'      => 'kick',
+                    'user_id'    => (int) $attempt->user_id,
+                    'attempt_id' => (int) $attemptId,
+                    'test_id'    => (int) $attempt->test_id,
+                    'message'    => 'Sesi ujian Anda telah dihapus oleh Admin.',
                 ]));
             }
         } catch (\Exception $e) {
@@ -428,6 +452,24 @@ class SuspendController extends BaseController
         }
 
         $this->attemptModel->clearCacheForAttempt($attempt->id, $attempt->test_id, $attempt->user_id);
+
+        try {
+            $redis = \App\Libraries\RedisClient::getInstance();
+            if ($redis) {
+                $redis->publish('exam_events', json_encode([
+                    'event'   => 'proctor_alert',
+                    'test_id' => (int) $attempt->test_id,
+                    'data'    => [
+                        'event'      => 'attempt_removed',
+                        'user_id'    => (int) $attempt->user_id,
+                        'attempt_id' => (int) $attempt->id,
+                        'test_id'    => (int) $attempt->test_id,
+                    ],
+                ]));
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', 'Redis proctor_alert error in SuspendController::resetAttempt: ' . $e->getMessage());
+        }
 
         $this->accessRequestService->supersedePendingForUsers(
             [(int) $attempt->user_id],

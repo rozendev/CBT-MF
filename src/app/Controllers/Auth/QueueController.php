@@ -14,11 +14,7 @@ class QueueController extends BaseController
         
         // If already fully logged in, go to dashboard
         if ($session->get('logged_in')) {
-            $role = $session->get('role');
-            if (in_array($role, ['admin', 'guru'])) {
-                return redirect()->to('/admin/dashboard');
-            }
-            return redirect()->to('/student/dashboard');
+            return redirect()->to(\App\Libraries\RolePolicy::homePath((string) $session->get('role')));
         }
 
         // If not in queue, go to login

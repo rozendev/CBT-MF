@@ -109,17 +109,27 @@
             </a>
             
             <div class="d-flex align-items-center">
-                <span class="text-secondary fw-medium me-4"><i class="bi bi-person-circle me-1"></i> <?= esc($userName ?? session('username')) ?> (<?= esc($userRole ?? session('role')) ?>)</span>
+                <?php
+                $displayName = trim((string) ($userName ?? ''));
+                if ($displayName === '') {
+                    $displayName = trim((string) (session('firstname') ?? '') . ' ' . (string) (session('lastname') ?? ''));
+                }
+                if ($displayName === '') {
+                    $displayName = (string) (session('username') ?? 'Pengawas');
+                }
+                $displayRole = (string) ($userRole ?? session('role') ?? '');
+                ?>
+                <span class="text-secondary fw-medium me-4"><i class="bi bi-person-circle me-1"></i> <?= esc($displayName) ?> (<?= esc($displayRole) ?>)</span>
                 
-                <?php if(in_array(session('role'), ['admin', 'guru'], true)): ?>
+                <?php if (\App\Libraries\RolePolicy::canAccessAdminPanel($displayRole)): ?>
                     <a href="<?= base_url('admin/dashboard') ?>" class="btn btn-light text-primary btn-sm rounded-pill px-3 fw-medium me-2 border shadow-sm">
                         <i class="bi bi-arrow-left"></i> Panel Admin
                     </a>
                 <?php endif; ?>
                 
-                <a href="<?= base_url('logout') ?>" class="btn btn-outline-danger btn-sm rounded-pill px-3 fw-medium">
+                <button type="submit" form="proctor-logout-form" class="btn btn-outline-danger btn-sm rounded-pill px-3 fw-medium">
                     <i class="bi bi-box-arrow-right"></i> Logout
-                </a>
+                </button>
             </div>
         </div>
     </nav>
@@ -153,8 +163,28 @@
     <script src="<?= base_url('vendor/bootstrap/js/bootstrap.bundle.min.js?v=1.1') ?>"></script>
     <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
     <script src="<?= base_url('assets/activity-polling.js?v=' . (is_file(FCPATH . 'assets/activity-polling.js') ? filemtime(FCPATH . 'assets/activity-polling.js') : '1.1')) ?>" data-client="<?= (int) session('user_id') ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
+    <script>
+        if (window.CbtPolling) {
+            window.CbtPolling.create({
+                key: 'presence',
+                task: 'presence',
+                interval: 60000,
+                run: signal => window.CbtPolling.request('<?= base_url('/api/keep-alive') ?>', {
+                    method: 'POST',
+                    signal,
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-CSRF-TOKEN': '<?= csrf_hash() ?>'
+                    }
+                })
+            }).start();
+        }
+    </script>
     <?php include __DIR__ . '/_access_request_notifier.php'; ?>
-    
+
     <?= $this->renderSection('scripts') ?>
+    <form id="proctor-logout-form" action="<?= base_url('logout') ?>" method="POST" style="display: none;">
+        <?= csrf_field() ?>
+    </form>
 </body>
 </html>

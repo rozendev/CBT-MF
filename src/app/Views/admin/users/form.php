@@ -113,6 +113,7 @@
                         <select class="form-select" id="role" name="role" required>
                             <option value="siswa" <?= old('role', $user->role ?? 'siswa') === 'siswa' ? 'selected' : '' ?>>Siswa</option>
                             <option value="guru" <?= old('role', $user->role ?? '') === 'guru' ? 'selected' : '' ?>>Guru</option>
+                            <option value="proctor" <?= old('role', $user->role ?? '') === 'proctor' ? 'selected' : '' ?>>Proctor (Pengawas)</option>
                             <option value="admin" <?= old('role', $user->role ?? '') === 'admin' ? 'selected' : '' ?>>Admin</option>
                         </select>
                     </div>

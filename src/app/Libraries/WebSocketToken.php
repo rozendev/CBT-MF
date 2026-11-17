@@ -39,6 +39,11 @@ final class WebSocketToken
         return "user_ws_attempts:{$userId}";
     }
 
+    public static function userProctorTokensKey(int|string $userId): string
+    {
+        return "user_ws_proctor_tokens:{$userId}";
+    }
+
     /**
      * Terbitkan token WebSocket siswa baru sambil mencabut token lama milik
      * attempt yang sama bila ada.
@@ -97,6 +102,10 @@ final class WebSocketToken
     /**
      * Terbitkan token WebSocket pengawas dengan mengikat `user_id`, `test_id`,
      * dan `auth_version` saat ini.
+     *
+     * Mengembalikan `null` apabila Redis tidak tersedia atau penulisan gagal
+     * agar pemanggil (controller) tahu secara eksplisit bahwa kanal WS belum siap
+     * dan langsung mengaktifkan mode polling HTTP tanpa jeda retry sia-sia.
      */
     public static function issueProctorToken(
         int $userId,
@@ -104,12 +113,12 @@ final class WebSocketToken
         int $authVersion = 1,
         ?object $redis = null,
         bool $resolveRedis = true
-    ): string {
+    ): ?string {
         $token  = bin2hex(random_bytes(16));
         $client = $redis ?? ($resolveRedis ? RedisClient::getInstance() : null);
 
         if ($client === null) {
-            return $token;
+            return null;
         }
 
         try {
@@ -119,13 +128,26 @@ final class WebSocketToken
                 'auth_version' => SessionInvalidation::normalizeVersion($authVersion),
             ], JSON_UNESCAPED_UNICODE);
 
-            $client->setex(self::proctorTokenKey($token), self::TTL_SECONDS, (string) $payload);
+            $written = $client->setex(self::proctorTokenKey($token), self::TTL_SECONDS, (string) $payload);
+            if ($written === false) {
+                log_message('error', 'WebSocketToken::issueProctorToken setex mengembalikan false untuk user #' . $userId);
+                return null;
+            }
+
+            if ($userId > 0 && method_exists($client, 'sAdd')) {
+                $proctorTokensKey = self::userProctorTokensKey($userId);
+                $client->sAdd($proctorTokensKey, $token);
+                if (method_exists($client, 'expire')) {
+                    $client->expire($proctorTokensKey, self::TTL_SECONDS);
+                }
+            }
+
             self::ensureAuthStateInRedis($client, $userId);
+            return $token;
         } catch (\Throwable $e) {
             log_message('error', 'WebSocketToken::issueProctorToken gagal menulis ke Redis: ' . $e->getMessage());
+            return null;
         }
-
-        return $token;
     }
 
     /**
@@ -217,10 +239,24 @@ final class WebSocketToken
             if (method_exists($client, 'sMembers')) {
                 $attemptIds = $client->sMembers($attemptsKey);
                 if (is_array($attemptIds) && $attemptIds !== []) {
-                    $count = self::revokeUserAttemptTokens($userId, $attemptIds, $client, false);
+                    $count += self::revokeUserAttemptTokens($userId, $attemptIds, $client, false);
                 }
             }
             $client->del($attemptsKey);
+
+            $proctorTokensKey = self::userProctorTokensKey($userId);
+            if (method_exists($client, 'sMembers')) {
+                $proctorTokens = $client->sMembers($proctorTokensKey);
+                if (is_array($proctorTokens) && $proctorTokens !== []) {
+                    foreach ($proctorTokens as $ptoken) {
+                        if (is_string($ptoken) && $ptoken !== '') {
+                            $client->del(self::proctorTokenKey($ptoken));
+                            $count++;
+                        }
+                    }
+                }
+            }
+            $client->del($proctorTokensKey);
         } catch (\Throwable $e) {
             log_message('warning', "WebSocketToken::revokeAllForUser gagal untuk user #{$userId}: " . $e->getMessage());
         }

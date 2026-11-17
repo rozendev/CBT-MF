@@ -198,7 +198,18 @@ class TestController extends BaseController
                         'event'      => 'kick',
                         'attempt_id' => (int) $attempt->id,
                         'user_id'    => (int) $attempt->user_id,
+                        'test_id'    => (int) $id,
                         'message'    => 'Sesi ujian ini telah di-reset oleh pengawas/admin.',
+                    ]));
+                    $redis->publish('exam_events', json_encode([
+                        'event'   => 'proctor_alert',
+                        'test_id' => (int) $id,
+                        'data'    => [
+                            'event'      => 'attempt_removed',
+                            'user_id'    => (int) $attempt->user_id,
+                            'attempt_id' => (int) $attempt->id,
+                            'test_id'    => (int) $id,
+                        ],
                     ]));
                 }
             } catch (\Exception $e) {

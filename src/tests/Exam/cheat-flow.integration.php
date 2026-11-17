@@ -132,7 +132,8 @@ namespace {
     $warning = function($r,$s,$redis,$session) use ($expect) {
         $expect($r['action']??null,'suspend','warning action');
         $expect($s,['is_active'=>1,'status'=>1,'cheat_strikes'=>1],'warning state');
-        $expect($redis->events,[],'no terminal event');
+        $expect(count($redis->events),1,'emits single cheat_strike proctor_alert event');
+        $expect($redis->events[0]['data']['event']??null,'cheat_strike','non-terminal cheat_strike event only');
         $expect($session->destroyed,false,'session retained');
     };
     $run('warning after 60 seconds','tab_switch',60,0,$warning);
@@ -148,7 +149,7 @@ namespace {
     $ban = function($r,$s,$redis,$session) use ($expect,$uid,$requestFor) {
         $expect($r['action']??null,'lock','ban action');
         $expect($s['is_active'],0,'ban persists inactive account');
-        $expect($s['status'],2,'attempt locked');
+        $expect($s['status'],4,'attempt locked');
         $expect($redis->kv['user_login_token:'.$uid]??null,'BANNED','ban sentinel');
         $expect($redis->events[0]['event']??null,'ban','ban notification');
         $expect($session->destroyed,true,'ban ends session');
@@ -236,7 +237,7 @@ namespace {
     $afterCommittedLock = array_map('intval', $db->query('SELECT u.is_active,ta.status FROM users u JOIN test_attempts ta ON ta.user_id=u.id WHERE ta.id=?',[$aid])->getRowArray());
     try {
         $expect($committedLock['ok']??null,true,'ProctorAction::lockAccount succeeds when transaction commits');
-        $expect($afterCommittedLock,['is_active'=>0,'status'=>2],'ProctorAction::lockAccount persists inactive account and status=2');
+        $expect($afterCommittedLock,['is_active'=>0,'status'=>4],'ProctorAction::lockAccount persists inactive account and status=4');
         $expect($redis->events[0]['event']??null,'ban','ProctorAction::lockAccount publishes ban after commit');
         $expect($redis->kv['ban_signal:'.$uid]??null,'1','ProctorAction::lockAccount writes ban_signal after commit');
         echo "PASS ProctorAction::lockAccount commits ban and realtime notifications\n";

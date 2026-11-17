@@ -19,7 +19,7 @@ class KioskLiveController extends BaseController
         $activeTests = $db->table('tests')
             ->select('tests.id, tests.name, COUNT(ta.id) AS attempt_count')
             ->join('test_attempts ta', 'ta.test_id = tests.id', 'inner')
-            ->whereIn('ta.status', [0, 1, 2])
+            ->whereIn('ta.status', \App\Libraries\AttemptStatus::activeQueryValues())
             ->groupBy('tests.id, tests.name')
             ->orderBy('tests.id', 'DESC')
             ->limit(100)
@@ -47,7 +47,7 @@ class KioskLiveController extends BaseController
             ->select('test_attempts.user_id, users.firstname, users.lastname, users.username')
             ->join('users', 'users.id = test_attempts.user_id')
             ->where('test_attempts.test_id', $testId)
-            ->whereIn('test_attempts.status', [0, 1, 2])
+            ->whereIn('test_attempts.status', \App\Libraries\AttemptStatus::activeQueryValues())
             ->get()
             ->getResultArray();
 
@@ -170,7 +170,7 @@ class KioskLiveController extends BaseController
             // Eject yang gagal (mis. siswa memang tidak sedang ujian) TIDAK
             // membatalkan ban: perangkatnya tetap terblokir, dan pesannya
             // mengatakan apa adanya supaya pengawas tidak salah menyimpulkan.
-            $ejectResult = (new ProctorAction())->eject($testId, $userId, $actorId, 'Perangkat diblokir pengawas');
+            $ejectResult = (new ProctorAction())->eject($testId, $userId, $actorId, 'Perangkat diblokir pengawas', 'device_ban_eject');
 
             return $this->response->setJSON([
                 'status'  => 'success',

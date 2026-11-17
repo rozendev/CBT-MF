@@ -1,10 +1,12 @@
 <?php
 /**
  * Notifier & Handler Permintaan Unban / Reset Sesi Siswa.
- * Aktif untuk role 'admin' dan 'guru' (terisolasi A8 di NotificationController).
+ * Aktif sesuai RolePolicy::canReceiveAccessRequests (admin & guru). Role 'proctor'
+ * dikecualikan agar pengawas tidak menerima popup permintaan akses / menu suspend admin.
  */
 $notifierRoles = $notifierRoles ?? ['admin', 'guru'];
-if (!in_array((string) session('role'), $notifierRoles, true)) {
+$currentRole   = (string) session('role');
+if (!in_array($currentRole, $notifierRoles, true) || !\App\Libraries\RolePolicy::canReceiveAccessRequests($currentRole)) {
     return;
 }
 ?>
@@ -15,41 +17,50 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
     const RESOLVE_URL = '<?= base_url('admin/notifications/resolve-request') ?>';
     const POLL_URL    = '<?= base_url('admin/notifications/proctor-reports') ?>';
     const SUSPEND_URL = '<?= base_url('admin/suspend') ?>';
+    const CURRENT_USER_ID = Number('<?= (int) session('user_id') ?>') || 0;
+    const CAN_RECEIVE_PROCTOR_REPORTS = '<?= \App\Libraries\RolePolicy::canReceiveProctorReports((string) session('role')) ? '1' : '0' ?>' !== '0';
+    const STORAGE_SCOPE = CURRENT_USER_ID > 0 ? String(CURRENT_USER_ID) : 'anon';
+    const KEY_LAST_CHECK    = 'lastCheckTime_' + STORAGE_SCOPE;
+    const KEY_LAST_REPORT   = 'lastReportId_' + STORAGE_SCOPE;
+    const KEY_SEEN_REPORTS  = 'seenReportIds_' + STORAGE_SCOPE;
+    const KEY_RESOLVED_REQS = 'resolvedAccessRequests_' + STORAGE_SCOPE;
 
     let csrfTokenName  = '<?= csrf_token() ?>';
     let csrfTokenValue = '<?= csrf_hash() ?>';
 
-    let lastCheckTime = sessionStorage.getItem('lastCheckTime') || '';
+    let lastCheckTime = sessionStorage.getItem(KEY_LAST_CHECK) || '';
+    let lastReportId  = Number(sessionStorage.getItem(KEY_LAST_REPORT) || '0') || 0;
     let seenReportIds;
     let resolvedRequestMap = {};
 
     try {
-        seenReportIds = new Set(JSON.parse(sessionStorage.getItem('seenReportIds') || '[]'));
+        seenReportIds = new Set(JSON.parse(sessionStorage.getItem(KEY_SEEN_REPORTS) || '[]'));
     } catch (e) {
         seenReportIds = new Set();
     }
 
     try {
-        resolvedRequestMap = JSON.parse(sessionStorage.getItem('resolvedAccessRequests') || '{}') || {};
+        resolvedRequestMap = JSON.parse(sessionStorage.getItem(KEY_RESOLVED_REQS) || '{}') || {};
     } catch (e) {
         resolvedRequestMap = {};
     }
 
     // Simpan hanya di memori halaman aktif agar request 'pending' tidak tenggelam
     // permanen ketika halaman berpindah, Swal terlambat dimuat, atau user klik Tunda.
-    const pendingRequestsMap = new Map();
-    const dismissedInPageIds = new Set();
-    const deferredToasts     = [];
-    let requestQueue         = [];
-    let activePopupRequestId = null;
-    let swalWaitTimer        = null;
+    const pendingRequestsMap     = new Map();
+    const dismissedInPageIds     = new Set();
+    const deferredToasts         = [];
+    const deferredSupervisorReps = [];
+    let requestQueue             = [];
+    let activePopupRequestId     = null;
+    let swalWaitTimer            = null;
 
     function persistSeen() {
         try {
-            sessionStorage.setItem('seenReportIds', JSON.stringify(Array.from(seenReportIds).slice(-200)));
+            sessionStorage.setItem(KEY_SEEN_REPORTS, JSON.stringify(Array.from(seenReportIds).slice(-200)));
             const resolvedEntries = Object.entries(resolvedRequestMap).slice(-200);
             resolvedRequestMap = Object.fromEntries(resolvedEntries);
-            sessionStorage.setItem('resolvedAccessRequests', JSON.stringify(resolvedRequestMap));
+            sessionStorage.setItem(KEY_RESOLVED_REQS, JSON.stringify(resolvedRequestMap));
         } catch (e) {}
     }
 
@@ -169,15 +180,24 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
 
     function flushDeferredToasts() {
         if (activePopupRequestId !== null || requestQueue.length > 0) return;
-        if (typeof Swal === 'undefined' || deferredToasts.length === 0) return;
+        if (typeof Swal === 'undefined') return;
         if (typeof Swal.isVisible === 'function' && Swal.isVisible()) return;
-        const nextToast = deferredToasts.shift();
-        if (nextToast) {
-            Swal.fire(nextToast).then(() => {
-                if (deferredToasts.length > 0 && activePopupRequestId === null) {
-                    setTimeout(flushDeferredToasts, 150);
-                }
-            });
+        if (deferredToasts.length > 0) {
+            const nextToast = deferredToasts.shift();
+            if (nextToast) {
+                Swal.fire(nextToast).then(() => {
+                    if ((deferredToasts.length > 0 || deferredSupervisorReps.length > 0) && activePopupRequestId === null) {
+                        setTimeout(flushDeferredToasts, 150);
+                    }
+                });
+            }
+            return;
+        }
+        if (deferredSupervisorReps.length > 0) {
+            const nextRep = deferredSupervisorReps.shift();
+            if (nextRep) {
+                showSupervisorReportModal(nextRep);
+            }
         }
     }
 
@@ -472,34 +492,57 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
         }
     }
 
+    function showSupervisorReportModal(report) {
+        if (typeof Swal === 'undefined') return;
+        Swal.fire({
+            title: '<i class="bi bi-flag-fill" style="color: var(--warn, #f59e0b);"></i> Laporan Pengawas!',
+            html: `Pengawas <strong>${escapeHtml(report.proctor_name)}</strong> menyarankan tindakan <strong>${escapeHtml(String(report.suggested_action || 'ban').toUpperCase())}</strong>.<br><br>Alasan:<br><span class="text-danger fw-bold">"${escapeHtml(report.reason)}"</span>`,
+            icon: 'warning',
+            showConfirmButton: true,
+            confirmButtonText: '<i class="bi bi-shield-lock"></i> Buka Suspend Menu',
+            showCancelButton: true,
+            cancelButtonText: 'Tutup',
+            customClass: { popup: 'rounded-4' }
+        }).then((result) => {
+            if (result.isConfirmed) {
+                window.location.href = SUSPEND_URL + '?search=' + encodeURIComponent(report.student_username || '');
+            } else if (deferredSupervisorReps.length > 0 && activePopupRequestId === null) {
+                setTimeout(flushDeferredToasts, 150);
+            }
+        });
+    }
+
     function handleProctorSupervisorReport(report) {
-        if (!report || typeof report !== 'object') return;
-        const repKey = report.id || ('ws_' + String(report.student_id || 0) + '_' + String(report.suggested_action || '') + '_' + String(report.reason || ''));
+        if (!CAN_RECEIVE_PROCTOR_REPORTS || !report || typeof report !== 'object') return;
+        const actorId = Number(report.actor_id || 0);
+        if (CURRENT_USER_ID > 0 && actorId > 0 && actorId === CURRENT_USER_ID) return;
+
+        const numericId = Number(report.id || 0);
+        const repKey    = numericId > 0
+            ? ('rep_' + numericId)
+            : ('ws_' + String(report.student_id || 0) + '_' + String(report.suggested_action || '') + '_' + String(report.reason || ''));
         if (seenReportIds.has(repKey)) return;
         seenReportIds.add(repKey);
         persistSeen();
 
         playAlertSound();
-        if (typeof Swal !== 'undefined' && activePopupRequestId === null) {
-            Swal.fire({
-                title: '<i class="bi bi-flag-fill" style="color: var(--warn, #f59e0b);"></i> Laporan Pengawas!',
-                html: `Pengawas <strong>${escapeHtml(report.proctor_name)}</strong> menyarankan tindakan <strong>${escapeHtml(String(report.suggested_action || 'ban').toUpperCase())}</strong>.<br><br>Alasan:<br><span class="text-danger fw-bold">"${escapeHtml(report.reason)}"</span>`,
-                icon: 'warning',
-                showConfirmButton: true,
-                confirmButtonText: '<i class="bi bi-shield-lock"></i> Buka Suspend Menu',
-                showCancelButton: true,
-                cancelButtonText: 'Tutup',
-                customClass: { popup: 'rounded-4' }
-            }).then((result) => {
-                if (result.isConfirmed) {
-                    window.location.href = SUSPEND_URL + '?search=' + encodeURIComponent(report.student_username || '');
-                }
-            });
+        const modalBusy = activePopupRequestId !== null
+            || (typeof Swal !== 'undefined' && typeof Swal.isVisible === 'function' && Swal.isVisible());
+        if (modalBusy || typeof Swal === 'undefined') {
+            if (deferredSupervisorReps.length >= 10) {
+                deferredSupervisorReps.shift();
+            }
+            deferredSupervisorReps.push(report);
+            return;
         }
+        showSupervisorReportModal(report);
     }
 
     function pollNotifications(signal) {
-        const url = POLL_URL + (lastCheckTime ? '?since=' + encodeURIComponent(lastCheckTime) : '');
+        const params = [];
+        if (lastReportId > 0) params.push('after_id=' + encodeURIComponent(String(lastReportId)));
+        if (lastCheckTime) params.push('since=' + encodeURIComponent(lastCheckTime));
+        const url = POLL_URL + (params.length > 0 ? '?' + params.join('&') : '');
         const reqFn = (window.CbtPolling && typeof window.CbtPolling.request === 'function')
             ? (u, opts) => window.CbtPolling.request(u, opts)
             : (u, opts) => fetch(u, opts);
@@ -515,7 +558,11 @@ if (!in_array((string) session('role'), $notifierRoles, true)) {
                 if (!res || res.status !== 'success') return;
                 if (res.server_time) {
                     lastCheckTime = res.server_time;
-                    sessionStorage.setItem('lastCheckTime', lastCheckTime);
+                    sessionStorage.setItem(KEY_LAST_CHECK, lastCheckTime);
+                }
+                if (res.last_report_id) {
+                    lastReportId = Math.max(lastReportId, Number(res.last_report_id) || 0);
+                    sessionStorage.setItem(KEY_LAST_REPORT, String(lastReportId));
                 }
 
                 if (Array.isArray(res.resolved_requests)) {

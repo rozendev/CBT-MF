@@ -3,6 +3,7 @@
 namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
+use App\Libraries\RolePolicy;
 use App\Libraries\StudentAccessRequestService;
 use App\Models\ActivityLogModel;
 
@@ -10,7 +11,7 @@ class NotificationController extends BaseController
 {
     /**
      * Returns proctor report notifications and pending student access requests.
-     * Used by admin & proctor layout polling to show real-time alerts.
+     * Used by admin & guru layout polling to show real-time alerts.
      *
      * JAMINAN ANTI-SPAM:
      * Hanya student_access_requests berstatus 'pending' yang dikembalikan di `access_requests`.
@@ -23,37 +24,59 @@ class NotificationController extends BaseController
             return $this->response->setStatusCode(400)->setJSON(['status' => 'error']);
         }
 
-        $since = $this->request->getGet('since') ?? date('Y-m-d H:i:s', strtotime('-30 seconds'));
-
-        $db = \Config\Database::connect();
-        $builder = $db->table('activity_logs')
-                      ->select('activity_logs.*, users.username as proctor_username, users.firstname as proctor_firstname')
-                      ->join('users', 'users.id = activity_logs.user_id', 'left')
-                      ->where('activity_logs.action', 'proctor_report')
-                      ->where('activity_logs.created_at >', $since);
-
-        if ($this->isGuruRole()) {
-            $builder->join('tests', 'tests.id = activity_logs.entity_id AND tests.deleted_at IS NULL')
-                    ->where('tests.user_id', $this->actorUserId());
+        $role = (string) (session('role') ?? '');
+        if (!RolePolicy::canReceiveAccessRequests($role)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Peran tidak memiliki akses notifikasi ini.',
+            ]);
         }
 
-        $reports = $builder->orderBy('activity_logs.created_at', 'ASC')
-                      ->get()
-                      ->getResultArray();
+        $afterId = (int) ($this->request->getGet('after_id') ?? 0);
+        $since   = trim((string) ($this->request->getGet('since') ?? ''));
+        if ($since === '') {
+            $since = date('Y-m-d H:i:s', strtotime('-30 seconds'));
+        }
 
-        // Parse the JSON description for each report
-        $parsed = [];
+        $isOwnerScoped = RolePolicy::isTestOwnerScoped($role);
+
+        $db      = \Config\Database::connect();
+        $builder = $db->table('activity_logs')
+            ->select('activity_logs.*, users.username as proctor_username, users.firstname as proctor_firstname')
+            ->join('users', 'users.id = activity_logs.user_id', 'left')
+            ->where('activity_logs.action', 'proctor_report');
+
+        if ($afterId > 0) {
+            $builder->where('activity_logs.id >', $afterId);
+        } else {
+            $builder->where('activity_logs.created_at >', $since);
+        }
+
+        if ($isOwnerScoped) {
+            $builder->join('tests', 'tests.id = activity_logs.entity_id AND tests.deleted_at IS NULL')
+                ->where('tests.user_id', $this->actorUserId());
+        }
+
+        $reports = $builder->orderBy('activity_logs.id', 'ASC')
+            ->get()
+            ->getResultArray();
+
+        $parsed       = [];
+        $lastReportId = $afterId;
         foreach ($reports as $report) {
-            $detail = json_decode($report['description'] ?? '{}', true);
-            $parsed[] = [
-                'id'                => $report['id'],
-                'proctor_name'      => $detail['proctor_name'] ?? $report['proctor_firstname'] ?? 'Unknown',
-                'student_id'        => $detail['student_id'] ?? null,
-                'student_username'  => $detail['student_username'] ?? 'Siswa',
-                'suggested_action'  => $detail['suggested_action'] ?? 'ban',
-                'reason'            => $detail['reason'] ?? '',
-                'created_at'        => $report['created_at'],
-                'test_id'           => $report['entity_id'] ?? null,
+            $id           = (int) ($report['id'] ?? 0);
+            $lastReportId = max($lastReportId, $id);
+            $detail       = json_decode($report['description'] ?? '{}', true);
+            $parsed[]     = [
+                'id'               => $id,
+                'actor_id'         => isset($report['user_id']) ? (int) $report['user_id'] : null,
+                'proctor_name'     => $detail['proctor_name'] ?? $report['proctor_firstname'] ?? 'Unknown',
+                'student_id'       => isset($detail['student_id']) ? (int) $detail['student_id'] : null,
+                'student_username' => $detail['student_username'] ?? 'Siswa',
+                'suggested_action' => $detail['suggested_action'] ?? 'ban',
+                'reason'           => $detail['reason'] ?? '',
+                'created_at'       => $report['created_at'],
+                'test_id'          => isset($report['entity_id']) ? (int) $report['entity_id'] : null,
             ];
         }
 
@@ -68,7 +91,7 @@ class NotificationController extends BaseController
                 ->where('sar.status', StudentAccessRequestService::STATUS_PENDING)
                 ->where('sar.created_at >=', date('Y-m-d H:i:s', strtotime('-2 hours')));
 
-            if ($this->isGuruRole()) {
+            if ($isOwnerScoped) {
                 $pendingQuery->where('t.deleted_at IS NULL', null, false)
                     ->where('t.user_id', $this->actorUserId());
             }
@@ -102,7 +125,7 @@ class NotificationController extends BaseController
                 ->where('sar.status !=', StudentAccessRequestService::STATUS_PENDING)
                 ->where('sar.resolved_at >=', date('Y-m-d H:i:s', strtotime('-10 minutes')));
 
-            if ($this->isGuruRole()) {
+            if ($isOwnerScoped) {
                 $resolvedQuery->join('tests t', 't.id = sar.test_id AND t.deleted_at IS NULL', 'inner')
                     ->where('t.user_id', $this->actorUserId());
             }
@@ -129,6 +152,7 @@ class NotificationController extends BaseController
         return $this->response->setJSON([
             'status'            => 'success',
             'reports'           => $parsed,
+            'last_report_id'    => $lastReportId,
             'access_requests'   => $accessRequests,
             'resolved_requests' => $resolvedRequests,
             'server_time'       => date('Y-m-d H:i:s'),

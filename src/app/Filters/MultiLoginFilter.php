@@ -20,9 +20,9 @@ class MultiLoginFilter implements FilterInterface
             return;
         }
 
-        // Admin dan Guru bebas multi-login dan tidak dikenai batas idle 30 menit siswa
+        // Admin, Guru, dan Proctor bebas multi-login dan tidak dikenai batas idle 30 menit siswa
         $role = $session->get('role');
-        if (in_array($role, ['admin', 'guru'], true)) {
+        if (\App\Libraries\RolePolicy::isExemptFromStudentSessionRules((string) $role)) {
             return;
         }
 
