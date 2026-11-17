@@ -149,7 +149,7 @@ final class UserAuthState
         $row = $db->table('test_attempts')
             ->select('id')
             ->where('user_id', $userId)
-            ->whereIn('status', [1, 2])
+            ->whereIn('status', [1, 2, 4])
             ->limit(1)
             ->get()
             ->getRow();

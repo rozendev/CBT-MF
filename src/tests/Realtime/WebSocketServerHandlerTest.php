@@ -83,6 +83,9 @@ final class FakeAsyncRedis
     /** @var array<string, list<string>> */
     public array $lists = [];
 
+    /** @var array<string, array<string, string>> */
+    public array $hashes = [];
+
     /** @var list<array{0:string, 1:array<int, mixed>}> */
     public array $commands = [];
 
@@ -93,6 +96,27 @@ final class FakeAsyncRedis
             return $this->deferredGets[$key]->promise();
         }
         return resolve($this->kv[$key] ?? null);
+    }
+
+    public function hset(string $key, string $field, string $value): PromiseInterface
+    {
+        $this->commands[] = ['hset', [$key, $field, $value]];
+        $this->hashes[$key] ??= [];
+        $this->hashes[$key][$field] = $value;
+        return resolve(1);
+    }
+
+    public function hdel(string $key, string ...$fields): PromiseInterface
+    {
+        $this->commands[] = ['hdel', [$key, $fields]];
+        $deleted = 0;
+        foreach ($fields as $field) {
+            if (isset($this->hashes[$key][$field])) {
+                unset($this->hashes[$key][$field]);
+                $deleted++;
+            }
+        }
+        return resolve($deleted);
     }
 
     public function rpush(string $key, string $value): PromiseInterface
@@ -609,5 +633,80 @@ class WebSocketServerHandlerTest extends TestCase
         $handler->onMessage($proctor2, (string) json_encode(['event' => 'pong']));
         $handler->pruneStaleConnections();
         $this->assertSame(1, $proctor2->closeCalls, 'Proctor whose ws_proctor_token disappeared must be disconnected periodically');
+    }
+
+    public function testPubSubHealthWsPresenceMultiTabDisconnectAndProctorSessionExpired(): void
+    {
+        $now     = 1_700_000_000;
+        $redis   = new FakeAsyncRedis();
+        $handler = new WebSocketServerHandler($redis, static function () use (&$now): int {
+            return $now;
+        });
+
+        // 1) Initial pubsub_healthy=false propagates into connected handshake, pubsub_status, and heartbeat
+        $handler->setPubSubHealthy(false);
+        $this->assertFalse($handler->isPubSubHealthy());
+
+        $redis->kv[WebSocketToken::proctorTokenKey('proc-health')] = (string) json_encode([
+            'user_id'      => 701,
+            'test_id'      => 20,
+            'auth_version' => 1,
+        ]);
+        $redis->kv[SessionInvalidation::stateKey(701)] = (string) json_encode([
+            'auth_version' => 1,
+            'cred_version' => 1,
+            'is_active'    => 1,
+            'role'         => 'proctor',
+        ]);
+        $procConn = new FakeWsConnection('proctor_token=proc-health');
+        $procConn->onCloseCallback = static fn (FakeWsConnection $c) => $handler->onClose($c);
+        $handler->onOpen($procConn);
+
+        $this->assertCount(1, $procConn->sent);
+        $this->assertSame('connected', $procConn->sent[0]['event']);
+        $this->assertFalse($procConn->sent[0]['data']['pubsub_healthy'] ?? true);
+
+        $procConn->sent = [];
+        $handler->setPubSubHealthy(true);
+        $this->assertCount(1, $procConn->sent);
+        $this->assertSame('proctor_alert', $procConn->sent[0]['event']);
+        $this->assertSame('pubsub_status', $procConn->sent[0]['data']['event'] ?? null);
+        $this->assertTrue($procConn->sent[0]['data']['pubsub_healthy'] ?? false);
+
+        $procConn->sent = [];
+        $handler->broadcastHeartbeat();
+        $this->assertSame('heartbeat', $procConn->sent[0]['event']);
+        $this->assertTrue($procConn->sent[0]['data']['pubsub_healthy'] ?? false);
+
+        // 2) Student multi-tab connection writes ws_presence and only clears/broadcasts disconnect when last socket closes
+        $procConn->sent = [];
+        $stuTab1 = $this->openAuthenticatedStudent($handler, $redis, 'stu-tab1', 801, 901, 20);
+        $stuTab2 = $this->openAuthenticatedStudent($handler, $redis, 'stu-tab2', 801, 901, 20);
+
+        $presenceKey = WebSocketServerHandler::wsPresenceKey(20);
+        $this->assertSame((string) $now, $redis->hashes[$presenceKey]['801'] ?? null);
+
+        $now += 15;
+        $handler->onMessage($stuTab2, (string) json_encode(['event' => 'pong']));
+        $this->assertSame((string) $now, $redis->hashes[$presenceKey]['801'] ?? null);
+
+        $procConn->sent = [];
+        $handler->onClose($stuTab1);
+        $this->assertArrayHasKey('801', $redis->hashes[$presenceKey] ?? []);
+        $this->assertCount(0, $procConn->sent, 'Closing 1 of 2 student sockets must NOT broadcast student_disconnected');
+
+        $handler->onClose($stuTab2);
+        $this->assertArrayNotHasKey('801', $redis->hashes[$presenceKey] ?? []);
+        $this->assertCount(1, $procConn->sent);
+        $this->assertSame('proctor_alert', $procConn->sent[0]['event']);
+        $this->assertSame('student_disconnected', $procConn->sent[0]['data']['event'] ?? null);
+        $this->assertSame(801, $procConn->sent[0]['data']['user_id'] ?? null);
+
+        // 3) session_expired without login_token must disconnect active proctor connections too
+        $handler->broadcastEvent([
+            'event'   => 'session_expired',
+            'user_id' => 701,
+        ]);
+        $this->assertSame(1, $procConn->closeCalls);
     }
 }

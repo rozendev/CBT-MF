@@ -12,12 +12,16 @@ class ScoringEngine
      * Calculates and saves the score for a test attempt.
      * Implements optimistic locking and batch-updates logs.
      */
-    public function calculateAndSaveScore(int $attemptId)
+    public function calculateAndSaveScore(int $attemptId, string $completionReason = 'manual_submit')
     {
         $db = \Config\Database::connect();
         $testAttemptModel = new TestAttemptModel($db);
         $testModel = new TestModel($db);
         $testLogModel = new TestLogModel($db);
+        $normalizedCompletion = AttemptStatus::normalizeCompletionReason($completionReason);
+        if ($normalizedCompletion === 'none') {
+            $normalizedCompletion = 'manual_submit';
+        }
 
         if ($db->transDepth === 0) {
             $db->resetTransStatus();
@@ -27,14 +31,20 @@ class ScoringEngine
         }
 
         try {
-            // Optimistic locking check: only score if attempt is in created/active/paused state (0, 1, 2)
+            // Optimistic locking check: only score if attempt is in created/active/paused/locked state (0, 1, 2, 4)
+            $completeUpdate = [
+                'status'      => AttemptStatus::COMPLETED->value,
+                'finished_at' => date('Y-m-d H:i:s'),
+            ];
+            if (AttemptReasonSchema::hasColumns($db)) {
+                $completeUpdate['completion_reason'] = $normalizedCompletion;
+                $completeUpdate['pause_reason']      = 'none';
+            }
+
             $updated = $db->table('test_attempts')
                 ->where('id', $attemptId)
                 ->whereIn('status', AttemptStatus::scoringCompletableRawValues())
-                ->update([
-                    'status'      => AttemptStatus::COMPLETED->value,
-                    'finished_at' => date('Y-m-d H:i:s'),
-                ]);
+                ->update($completeUpdate);
 
             if ($updated === false || $db->affectedRows() == 0) {
                 // Already scored, locked, or completed by another concurrent request
@@ -179,6 +189,28 @@ class ScoringEngine
 
             if (!$db->transCommit()) {
                 throw new \RuntimeException("ScoringEngine: commit failed for attempt {$attemptId}");
+            }
+
+            if ($db->transDepth === 0 && $normalizedCompletion !== 'auto_submit_cheat') {
+                try {
+                    $redis = RedisClient::getInstance();
+                    if ($redis) {
+                        $redis->publish('exam_events', json_encode([
+                            'event'   => 'proctor_alert',
+                            'test_id' => (int) $attempt->test_id,
+                            'data'    => [
+                                'event'             => 'student_finished',
+                                'user_id'           => (int) $attempt->user_id,
+                                'attempt_id'        => $attemptId,
+                                'test_id'           => (int) $attempt->test_id,
+                                'status'            => AttemptStatus::COMPLETED->value,
+                                'completion_reason' => $normalizedCompletion,
+                            ],
+                        ], JSON_UNESCAPED_UNICODE));
+                    }
+                } catch (\Throwable $pubEx) {
+                    log_message('warning', 'ScoringEngine student_finished publish failed: ' . $pubEx->getMessage());
+                }
             }
 
             return true;

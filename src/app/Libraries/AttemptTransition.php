@@ -37,22 +37,27 @@ final class AttemptTransition
 
     /**
      * Computes row update for clearing strikes on an attempt without accidentally reopening
-     * completed (`3`) / locked (`4`) rows or unpausing banned (`is_active=0`) accounts.
+     * completed (`3`) rows or unpausing banned (`is_active=0`) accounts.
      *
-     * @return array{cheat_strikes: int, updated_at: string, status?: int}
+     * @return array{cheat_strikes: int, updated_at: string, status?: int, pause_reason?: string}
      */
     public static function buildStrikeResetUpdate(
         int|string|null $currentStatus,
         bool $userIsActive,
-        string $now
+        string $now,
+        bool $includeReasonColumn = false
     ): array {
         $update = [
             'cheat_strikes' => 0,
             'updated_at'    => $now,
         ];
 
-        if (AttemptStatus::fromRaw($currentStatus) === AttemptStatus::PAUSED && $userIsActive) {
+        $resolved = AttemptStatus::fromRaw($currentStatus);
+        if (($resolved === AttemptStatus::PAUSED || $resolved === AttemptStatus::LOCKED) && $userIsActive) {
             $update['status'] = AttemptStatus::ACTIVE->value;
+            if ($includeReasonColumn) {
+                $update['pause_reason'] = 'none';
+            }
         }
 
         return $update;
@@ -60,16 +65,18 @@ final class AttemptTransition
 
     public static function releaseSuspendedUser(object $db, TestAttemptModel $attemptModel, int $userId): bool
     {
-        $now = date('Y-m-d H:i:s');
+        $now            = date('Y-m-d H:i:s');
+        $hasReasonCols  = AttemptReasonSchema::hasColumns($db);
+        $pausedOrLocked = AttemptStatus::pausedOrLockedRawValues();
 
         $result = self::runWithPostCommit(
             $db,
-            static function () use ($db, $userId, $now): array {
+            static function () use ($db, $userId, $now, $hasReasonCols, $pausedOrLocked): array {
                 $attempts = $db->table('test_attempts')
                     ->select('id, test_id, user_id')
                     ->where('user_id', $userId)
                     ->groupStart()
-                        ->where('status', AttemptStatus::PAUSED->value)
+                        ->whereIn('status', $pausedOrLocked)
                         ->orWhere('cheat_strikes >', 0)
                     ->groupEnd()
                     ->get()
@@ -84,14 +91,19 @@ final class AttemptTransition
                         'locked_until'   => null,
                     ]);
 
+                $reopenUpdate = [
+                    'status'        => AttemptStatus::ACTIVE->value,
+                    'cheat_strikes' => 0,
+                    'updated_at'    => $now,
+                ];
+                if ($hasReasonCols) {
+                    $reopenUpdate['pause_reason'] = 'none';
+                }
+
                 $db->table('test_attempts')
                     ->where('user_id', $userId)
-                    ->where('status', AttemptStatus::PAUSED->value)
-                    ->update([
-                        'status'        => AttemptStatus::ACTIVE->value,
-                        'cheat_strikes' => 0,
-                        'updated_at'    => $now,
-                    ]);
+                    ->whereIn('status', $pausedOrLocked)
+                    ->update($reopenUpdate);
 
                 $db->table('test_attempts')
                     ->where('user_id', $userId)
@@ -116,6 +128,27 @@ final class AttemptTransition
                         $redis->del("user_login_token:{$userId}");
                         $redis->del(SessionTakeover::deviceKey($userId));
                         $redis->del("ban_signal:{$userId}");
+
+                        foreach ($payload['attempts'] ?? [] as $attempt) {
+                            $tId = (int) ($attempt->test_id ?? 0);
+                            if ($tId <= 0) {
+                                continue;
+                            }
+                            $redis->publish('exam_events', json_encode([
+                                'event'   => 'proctor_alert',
+                                'test_id' => $tId,
+                                'data'    => [
+                                    'event'        => 'attempt_released',
+                                    'user_id'      => $userId,
+                                    'attempt_id'   => (int) $attempt->id,
+                                    'test_id'      => $tId,
+                                    'status'       => AttemptStatus::ACTIVE->value,
+                                    'pause_reason' => 'none',
+                                    'is_active'    => 1,
+                                    'strikes'      => 0,
+                                ],
+                            ], JSON_UNESCAPED_UNICODE));
+                        }
                     }
                 } catch (\Throwable $e) {
                     log_message('error', 'Redis error on release: ' . $e->getMessage());
@@ -128,11 +161,13 @@ final class AttemptTransition
 
     public static function resetStrikesForUser(object $db, TestAttemptModel $attemptModel, int $userId, int $actorId): bool
     {
-        $now = date('Y-m-d H:i:s');
+        $now            = date('Y-m-d H:i:s');
+        $hasReasonCols  = AttemptReasonSchema::hasColumns($db);
+        $pausedOrLocked = AttemptStatus::pausedOrLockedRawValues();
 
         $result = self::runWithPostCommit(
             $db,
-            static function () use ($db, $userId, $now): array {
+            static function () use ($db, $userId, $now, $hasReasonCols, $pausedOrLocked): array {
                 $user = $db->table('users')
                     ->select('id, is_active')
                     ->where('id', $userId)
@@ -140,10 +175,10 @@ final class AttemptTransition
                     ->getRow();
 
                 $attempts = $db->table('test_attempts')
-                    ->select('id, test_id, user_id')
+                    ->select('id, test_id, user_id, status')
                     ->where('user_id', $userId)
                     ->groupStart()
-                        ->where('status', AttemptStatus::PAUSED->value)
+                        ->whereIn('status', $pausedOrLocked)
                         ->orWhere('cheat_strikes >', 0)
                     ->groupEnd()
                     ->get()
@@ -153,15 +188,21 @@ final class AttemptTransition
                     ->where('id', $userId)
                     ->update(['unbanned_at' => $now]);
 
-                if ($user && (int) ($user->is_active ?? 0) === 1) {
+                $userIsActive = $user && (int) ($user->is_active ?? 0) === 1;
+                if ($userIsActive) {
+                    $reopenUpdate = [
+                        'status'        => AttemptStatus::ACTIVE->value,
+                        'cheat_strikes' => 0,
+                        'updated_at'    => $now,
+                    ];
+                    if ($hasReasonCols) {
+                        $reopenUpdate['pause_reason'] = 'none';
+                    }
+
                     $db->table('test_attempts')
                         ->where('user_id', $userId)
-                        ->where('status', AttemptStatus::PAUSED->value)
-                        ->update([
-                            'status'        => AttemptStatus::ACTIVE->value,
-                            'cheat_strikes' => 0,
-                            'updated_at'    => $now,
-                        ]);
+                        ->whereIn('status', $pausedOrLocked)
+                        ->update($reopenUpdate);
                 }
 
                 $db->table('test_attempts')
@@ -172,13 +213,46 @@ final class AttemptTransition
                         'updated_at'    => $now,
                     ]);
 
-                return ['attempts' => $attempts];
+                return ['attempts' => $attempts, 'user_is_active' => $userIsActive];
             },
             static function (array $payload) use ($attemptModel, $userId, $actorId): void {
                 UserAuthState::invalidateCache($userId);
                 $attemptModel->clearCacheWhereIn('user_id', $userId);
+                $userIsActive = !empty($payload['user_is_active']);
                 foreach ($payload['attempts'] ?? [] as $attempt) {
                     $attemptModel->clearCacheForAttempt((int) $attempt->id, (int) $attempt->test_id, (int) $attempt->user_id);
+                }
+
+                try {
+                    $redis = RedisClient::getInstance();
+                    if ($redis) {
+                        foreach ($payload['attempts'] ?? [] as $attempt) {
+                            $tId = (int) ($attempt->test_id ?? 0);
+                            if ($tId <= 0) {
+                                continue;
+                            }
+                            $prevStatus = (int) ($attempt->status ?? 1);
+                            $nextStatus = ($userIsActive && in_array($prevStatus, AttemptStatus::pausedOrLockedRawValues(), true))
+                                ? AttemptStatus::ACTIVE->value
+                                : $prevStatus;
+                            $redis->publish('exam_events', json_encode([
+                                'event'   => 'proctor_alert',
+                                'test_id' => $tId,
+                                'data'    => [
+                                    'event'        => 'strikes_reset',
+                                    'user_id'      => $userId,
+                                    'attempt_id'   => (int) $attempt->id,
+                                    'test_id'      => $tId,
+                                    'status'       => $nextStatus,
+                                    'pause_reason' => $nextStatus === AttemptStatus::ACTIVE->value ? 'none' : null,
+                                    'is_active'    => $userIsActive ? 1 : 0,
+                                    'strikes'      => 0,
+                                ],
+                            ], JSON_UNESCAPED_UNICODE));
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    log_message('warning', 'Redis error on resetStrikesForUser: ' . $e->getMessage());
                 }
 
                 try {
@@ -199,7 +273,7 @@ final class AttemptTransition
     }
 
     /**
-     * @return array{ok: bool, found: bool, message: string}
+     * @return array{ok: bool, found: bool, message: string, user_id?: int}
      */
     public static function resetStrikesForAttempt(object $db, TestAttemptModel $attemptModel, int $attemptId, int $actorId): array
     {
@@ -216,17 +290,27 @@ final class AttemptTransition
             ->getRow();
 
         $userIsActive = !$user || (int) ($user->is_active ?? 0) === 1;
-        $update       = self::buildStrikeResetUpdate($attempt->status, $userIsActive, $now);
+        $update       = self::buildStrikeResetUpdate(
+            $attempt->status,
+            $userIsActive,
+            $now,
+            AttemptReasonSchema::hasColumns($db)
+        );
 
         $result = self::runWithPostCommit(
             $db,
-            static function () use ($db, $attemptId, $attempt, $user, $update, $now): array {
+            static function () use ($db, $attemptId, $attempt, $user, $update, $now, $userIsActive): array {
                 $db->table('test_attempts')->where('id', $attemptId)->update($update);
                 if ($user) {
                     $db->table('users')->where('id', $attempt->user_id)->update(['unbanned_at' => $now]);
                 }
 
-                return ['attempt' => $attempt, 'has_user' => (bool) $user];
+                return [
+                    'attempt'        => $attempt,
+                    'has_user'       => (bool) $user,
+                    'next_status'    => $update['status'] ?? (int) $attempt->status,
+                    'user_is_active' => $userIsActive,
+                ];
             },
             static function (array $payload) use ($attemptModel, $attemptId, $actorId): void {
                 $row = $payload['attempt'];
@@ -234,6 +318,29 @@ final class AttemptTransition
                     UserAuthState::invalidateCache((int) $row->user_id);
                 }
                 $attemptModel->clearCacheForAttempt((int) $row->id, (int) $row->test_id, (int) $row->user_id);
+
+                try {
+                    $redis = RedisClient::getInstance();
+                    if ($redis && (int) $row->test_id > 0) {
+                        $nextStatus = (int) ($payload['next_status'] ?? $row->status);
+                        $redis->publish('exam_events', json_encode([
+                            'event'   => 'proctor_alert',
+                            'test_id' => (int) $row->test_id,
+                            'data'    => [
+                                'event'        => 'strikes_reset',
+                                'user_id'      => (int) $row->user_id,
+                                'attempt_id'   => (int) $row->id,
+                                'test_id'      => (int) $row->test_id,
+                                'status'       => $nextStatus,
+                                'pause_reason' => $nextStatus === AttemptStatus::ACTIVE->value ? 'none' : null,
+                                'is_active'    => !empty($payload['user_is_active']) ? 1 : 0,
+                                'strikes'      => 0,
+                            ],
+                        ], JSON_UNESCAPED_UNICODE));
+                    }
+                } catch (\Throwable $e) {
+                    log_message('warning', 'Redis error on resetStrikesForAttempt: ' . $e->getMessage());
+                }
 
                 try {
                     (new ActivityLogModel())->log(

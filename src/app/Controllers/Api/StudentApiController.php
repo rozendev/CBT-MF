@@ -135,7 +135,7 @@ class StudentApiController extends BaseController
                    ta.status, ta.finished_at
             FROM test_attempts ta
             JOIN tests t ON t.id = ta.test_id
-            WHERE ta.user_id = ? AND ta.status IN (3, 4)
+            WHERE ta.user_id = ? AND ta.status = 3
             ORDER BY ta.finished_at DESC
         ", [$userId])->getResult();
 

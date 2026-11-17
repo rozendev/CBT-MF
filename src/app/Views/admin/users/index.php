@@ -8,7 +8,7 @@
     <div>
         <div class="eyebrow">Manajemen Pengguna</div>
         <h1>Pengguna</h1>
-        <p class="sub">Kelola akun admin, guru, dan siswa — filter, impor massal, atau cetak kartu ujian.</p>
+        <p class="sub">Kelola akun admin, guru, proctor, dan siswa — filter, impor massal, atau cetak kartu ujian.</p>
     </div>
     <div class="actions">
         <button type="button" class="btn btn-ghost btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
@@ -37,6 +37,7 @@
                     <option value="">Semua Role</option>
                     <option value="admin" <?= ($role ?? '') === 'admin' ? 'selected' : '' ?>>Admin</option>
                     <option value="guru" <?= ($role ?? '') === 'guru' ? 'selected' : '' ?>>Guru</option>
+                    <option value="proctor" <?= ($role ?? '') === 'proctor' ? 'selected' : '' ?>>Proctor (Pengawas)</option>
                     <option value="siswa" <?= ($role ?? '') === 'siswa' ? 'selected' : '' ?>>Siswa</option>
                 </select>
             </div>
@@ -120,9 +121,10 @@
                                 <td>
                                     <?php
                                         $roleClass = match($user->role) {
-                                            'admin' => 'chip danger',
-                                            'guru'  => 'chip info',
-                                            default => 'chip ghost',
+                                            'admin'   => 'chip danger',
+                                            'guru'    => 'chip info',
+                                            'proctor' => 'chip warn',
+                                            default   => 'chip ghost',
                                         };
                                     ?>
                                     <span class="<?= $roleClass ?>">

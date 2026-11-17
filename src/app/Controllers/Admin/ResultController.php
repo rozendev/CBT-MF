@@ -269,9 +269,11 @@ class ResultController extends BaseController
             $redis = \App\Libraries\RedisClient::getInstance();
             if ($redis) {
                 $kickPayload = json_encode([
-                    'event' => 'kick',
-                    'user_id' => $attempt->user_id,
-                    'message' => 'Ujian Anda telah di-reset oleh pengawas/admin. Silakan mulai ulang.'
+                    'event'      => 'kick',
+                    'user_id'    => (int) $attempt->user_id,
+                    'attempt_id' => (int) $attempt->id,
+                    'test_id'    => (int) $attempt->test_id,
+                    'message'    => 'Ujian Anda telah di-reset oleh pengawas/admin. Silakan mulai ulang.',
                 ]);
                 $redis->publish('exam_events', $kickPayload);
             }
@@ -292,6 +294,24 @@ class ResultController extends BaseController
         }
 
         $this->attemptModel->clearCacheForAttempt($attempt->id, $attempt->test_id, $attempt->user_id);
+
+        try {
+            $redis = \App\Libraries\RedisClient::getInstance();
+            if ($redis) {
+                $redis->publish('exam_events', json_encode([
+                    'event'   => 'proctor_alert',
+                    'test_id' => (int) $attempt->test_id,
+                    'data'    => [
+                        'event'      => 'attempt_removed',
+                        'user_id'    => (int) $attempt->user_id,
+                        'attempt_id' => (int) $attempt->id,
+                        'test_id'    => (int) $attempt->test_id,
+                    ],
+                ]));
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', 'Redis proctor_alert error on deleteAttempt: ' . $e->getMessage());
+        }
 
         if ($this->request->isAJAX()) {
             return $this->response->setJSON(['status' => 'success', 'message' => 'Hasil ujian berhasil dihapus.']);

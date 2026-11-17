@@ -73,6 +73,9 @@ class ExamController extends BaseController
         }
 
         if ($activeAttempt) {
+            if (\App\Libraries\AttemptStatus::fromRaw($activeAttempt->status)?->blocksResumption()) {
+                return redirect()->to('/student/dashboard')->with('error', 'Sesi ujian Anda sedang dikunci atau dijeda oleh pengawas.');
+            }
             if ($test->exam_mode == 'static' && !empty($test->static_page_path)) {
                 return redirect()->to(base_url($test->static_page_path));
             }
@@ -83,7 +86,7 @@ class ExamController extends BaseController
         if (empty($test->is_repeatable)) {
             $completed = $this->attemptModel->where('user_id', $userId)
                                              ->where('test_id', $id)
-                                             ->whereIn('status', [3, 4])
+                                             ->where('status', \App\Libraries\AttemptStatus::COMPLETED->value)
                                              ->first();
             if ($completed) {
                 return redirect()->to('/student/results/view/' . $id)->with('error', 'Anda telah menyelesaikan ujian ini.');
@@ -132,6 +135,9 @@ class ExamController extends BaseController
         }
 
         if ($activeAttempt) {
+            if (\App\Libraries\AttemptStatus::fromRaw($activeAttempt->status)?->blocksResumption()) {
+                return redirect()->to('/student/dashboard')->with('error', 'Sesi ujian Anda sedang dikunci atau dijeda oleh pengawas.');
+            }
             if ($isVerifiedSeb) {
                 \App\Libraries\DeviceFlagService::recordSebEntry(
                     (int) $id,
@@ -157,7 +163,7 @@ class ExamController extends BaseController
         if (empty($test->is_repeatable)) {
             $completed = $this->attemptModel->where('user_id', $userId)
                                              ->where('test_id', $id)
-                                             ->whereIn('status', [3, 4])
+                                             ->where('status', \App\Libraries\AttemptStatus::COMPLETED->value)
                                              ->first();
             if ($completed) {
                 return redirect()->to('/student/results/view/' . $id)->with('error', 'Ujian ini hanya dapat dikerjakan satu kali.');
@@ -757,13 +763,16 @@ class ExamController extends BaseController
             return null;
         }
 
-        if ($status === \App\Libraries\AttemptStatus::PAUSED) {
+        if ($status === \App\Libraries\AttemptStatus::PAUSED || $status === \App\Libraries\AttemptStatus::LOCKED) {
+            $isAccountLocked = ($status === \App\Libraries\AttemptStatus::LOCKED);
             return $this->response->setJSON([
                 'status'               => 'kicked',
                 'reason'               => 'locked',
                 'attempt_id'           => (int) $attempt->id,
                 'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken((int) $attempt->user_id, (int) $attempt->id, (int) $attempt->test_id),
-                'message'              => 'Ujian Anda dihentikan oleh pengawas.',
+                'message'              => $isAccountLocked
+                    ? 'Akun atau sesi ujian Anda telah dikunci karena pelanggaran/tindakan admin.'
+                    : 'Ujian Anda dihentikan oleh pengawas.',
             ]);
         }
 

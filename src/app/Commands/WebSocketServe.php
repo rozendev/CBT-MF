@@ -54,21 +54,25 @@ class WebSocketServe extends BaseCommand
         // Create the WebSocket handler
         $wsHandler = new WebSocketServerHandler($asyncRedis);
 
-        // ─── Pub/Sub with automatic reconnection ──────────────────────────
-        // A single-shot createClient() + subscribe() dies silently when Redis
-        // restarts and never comes back. We track connection state and let a
-        // periodic timer recreate + resubscribe until it succeeds again.
-        $pubSubConnected = false;
-        $pubSubConnecting = false;
+        // ─── Pub/Sub with explicit connection state ─────────────────────────
+        // Track explicit state ('disconnected' | 'connecting' | 'subscribed')
+        // and surface Pub/Sub health to connected proctors so degraded mode
+        // immediately enables HTTP polling fallback instead of failing silently.
+        $pubSubState = 'disconnected';
+        $setPubSubState = static function (string $next) use (&$pubSubState, $wsHandler): void {
+            $pubSubState = $next;
+            $wsHandler->setPubSubHealthy($next === 'subscribed');
+        };
+        $setPubSubState('disconnected');
 
-        $connectPubSub = function () use (&$connectPubSub, $factory, $redisUrl, $wsHandler, &$pubSubConnected, &$pubSubConnecting) {
-            if ($pubSubConnecting) {
-                return; // an attempt is already in flight
+        $connectPubSub = function () use (&$connectPubSub, $factory, $redisUrl, $wsHandler, &$pubSubState, $setPubSubState) {
+            if ($pubSubState !== 'disconnected') {
+                return;
             }
-            $pubSubConnecting = true;
+            $setPubSubState('connecting');
 
             $factory->createClient($redisUrl)->then(
-                function (Client $client) use ($wsHandler, &$pubSubConnected, &$pubSubConnecting) {
+                function (Client $client) use ($wsHandler, $setPubSubState) {
                     $client->on('message', function ($channel, $payload) use ($wsHandler) {
                         if ($channel === 'exam_events') {
                             $eventData = json_decode($payload, true);
@@ -80,33 +84,30 @@ class WebSocketServe extends BaseCommand
 
                     // Swallow connection errors (e.g. Redis restarted) instead
                     // of killing the event loop; the timer below reconnects.
-                    $client->on('error', function ($e) use (&$pubSubConnected) {
-                        $pubSubConnected = false;
+                    $client->on('error', function ($e) use ($setPubSubState) {
+                        $setPubSubState('disconnected');
                         CLI::write('Redis Pub/Sub error (' . get_class($e) . ')', 'red');
                     });
 
-                    $client->on('close', function () use (&$pubSubConnected) {
-                        $pubSubConnected = false;
+                    $client->on('close', function () use ($setPubSubState) {
+                        $setPubSubState('disconnected');
                         CLI::write("Redis Pub/Sub connection closed. Will reconnect...", 'yellow');
                     });
 
                     $client->subscribe('exam_events')->then(
-                        function () use (&$pubSubConnected, &$pubSubConnecting): void {
-                            $pubSubConnected = true;
-                            $pubSubConnecting = false;
+                        function () use ($setPubSubState): void {
+                            $setPubSubState('subscribed');
                             CLI::write('Connected to Redis for Pub/Sub.', 'green');
                         },
-                        function (\Throwable $e) use ($client, &$pubSubConnected, &$pubSubConnecting): void {
-                            $pubSubConnected = false;
-                            $pubSubConnecting = false;
+                        function (\Throwable $e) use ($client, $setPubSubState): void {
+                            $setPubSubState('disconnected');
                             CLI::error('Redis subscription failed (' . get_class($e) . ')');
                             $client->close();
                         }
                     );
                 },
-                function (\Exception $e) use (&$pubSubConnected, &$pubSubConnecting) {
-                    $pubSubConnected = false;
-                    $pubSubConnecting = false;
+                function (\Throwable $e) use ($setPubSubState) {
+                    $setPubSubState('disconnected');
                     CLI::write('Failed to connect to Redis (' . get_class($e) . ')', 'red');
                 }
             );
@@ -115,10 +116,10 @@ class WebSocketServe extends BaseCommand
         $connectPubSub();
 
         // Every 15s, if the Pub/Sub link is down (initial failure or lost
-        // connection), attempt to recreate it. While connected,
-        // the state flag prevents duplicate subscriptions.
-        $loop->addPeriodicTimer(15, function () use (&$pubSubConnected, $connectPubSub) {
-            if (!$pubSubConnected) {
+        // connection), attempt to recreate it. While connecting/subscribed,
+        // the explicit state prevents duplicate subscriptions.
+        $loop->addPeriodicTimer(15, function () use (&$pubSubState, $connectPubSub) {
+            if ($pubSubState === 'disconnected') {
                 CLI::write("Attempting to reconnect Redis Pub/Sub...", 'yellow');
                 $connectPubSub();
             }

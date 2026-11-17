@@ -359,6 +359,15 @@ class ExamApiController extends BaseController
         }
 
         if ($activeAttempt) {
+            if (\App\Libraries\AttemptStatus::fromRaw($activeAttempt->status)?->blocksResumption()) {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'               => 'error',
+                    'reason'               => 'attempt_locked',
+                    'attempt_id'           => (int) $activeAttempt->id,
+                    'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken($userId, (int) $activeAttempt->id, $testId),
+                    'message'              => 'Sesi ujian Anda sedang dikunci atau dijeda oleh pengawas.',
+                ]);
+            }
             \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
                 $testId,
                 $userId,
@@ -373,7 +382,7 @@ class ExamApiController extends BaseController
         if (empty($test->is_repeatable)) {
             $completed = $this->attemptModel->where('user_id', $userId)
                                              ->where('test_id', $testId)
-                                             ->whereIn('status', [3, 4])
+                                             ->where('status', \App\Libraries\AttemptStatus::COMPLETED->value)
                                              ->first();
             if ($completed) {
                 return $this->response->setJSON(['status' => 'error', 'message' => 'Ujian ini hanya dapat dikerjakan satu kali.']);
@@ -740,13 +749,16 @@ class ExamApiController extends BaseController
             return null;
         }
 
-        if ($status === \App\Libraries\AttemptStatus::PAUSED) {
+        if ($status === \App\Libraries\AttemptStatus::PAUSED || $status === \App\Libraries\AttemptStatus::LOCKED) {
+            $isAccountLocked = ($status === \App\Libraries\AttemptStatus::LOCKED);
             return $this->response->setJSON([
                 'status'               => 'kicked',
                 'reason'               => 'locked',
                 'attempt_id'           => (int) $attempt->id,
                 'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken((int) $attempt->user_id, (int) $attempt->id, (int) $attempt->test_id),
-                'message'              => 'Ujian Anda dihentikan oleh pengawas.',
+                'message'              => $isAccountLocked
+                    ? 'Akun atau sesi ujian Anda telah dikunci.'
+                    : 'Ujian Anda dihentikan oleh pengawas.',
             ]);
         }
 

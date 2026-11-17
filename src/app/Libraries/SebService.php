@@ -108,7 +108,7 @@ final class SebService
             return \Config\Database::connect()
                 ->table('test_attempts')
                 ->where('user_id', $userId)
-                ->whereIn('status', [0, 1, 2])
+                ->whereIn('status', AttemptStatus::activeQueryValues())
                 ->countAllResults() > 0;
         } catch (\Throwable $e) {
             return true; // fail-closed: jangan tampilkan quitURL jika query gagal

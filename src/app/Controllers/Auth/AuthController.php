@@ -257,10 +257,13 @@ class AuthController extends BaseController
             $redis->zRemRangeByScore('active_sessions', 0, time() - 300); // Clean dead sessions
             $activeCount = $redis->zCard('active_sessions');
             
-            // If this user is already in active_sessions, let them re-login without queuing
+            // If this user is already in active_sessions (or is staff), let them re-login without queuing
             $score = $redis->zScore('active_sessions', $user->id);
-            
-            if ($score === false && $activeCount >= $maxConnections) {
+
+            if (!\App\Libraries\RolePolicy::isExemptFromStudentSessionRules($user->role)
+                && $score === false
+                && $activeCount >= $maxConnections
+            ) {
                 $isQueued = true;
                 // EDGE-05: Use microtime(true) as score for login_queue
                 $redis->zAdd('login_queue', microtime(true), $user->id);
@@ -487,12 +490,7 @@ class AuthController extends BaseController
      */
     private function redirectByRole()
     {
-        $role = session()->get('role');
-
-        return match ($role) {
-            'admin', 'guru' => redirect()->to('/admin/dashboard'),
-            default         => redirect()->to('/student/dashboard'),
-        };
+        return redirect()->to(\App\Libraries\RolePolicy::homePath((string) session()->get('role')));
     }
 
     /**
@@ -644,7 +642,7 @@ class AuthController extends BaseController
         $db = \Config\Database::connect();
         $hasPausedAttempt = $db->table('test_attempts')
             ->where('user_id', (int) $user->id)
-            ->where('status', 2)
+            ->whereIn('status', \App\Libraries\AttemptStatus::pausedOrLockedRawValues())
             ->countAllResults() > 0;
 
         $isBannedOrLocked = ((int) $user->is_active === 0) || $this->userModel->isLocked($user);

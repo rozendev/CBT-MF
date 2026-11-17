@@ -31,17 +31,28 @@ final class ProctorAction
     }
 
     /** Logika murni: bentuk pesan yang dipublikasikan ke kanal exam_events. */
-    public static function buildEjectPayload(int $userId, int $attemptId, int $testId, string $reason): array
-    {
+    public static function buildEjectPayload(
+        int $userId,
+        int $attemptId,
+        int $testId,
+        string $reason,
+        string $pauseReason = 'proctor_eject'
+    ): array {
         $reason = trim($reason);
+        $pause  = AttemptStatus::normalizePauseReason($pauseReason);
+        if ($pause === 'none') {
+            $pause = 'proctor_eject';
+        }
 
         return [
-            'event'      => 'ejected',
-            'user_id'    => $userId,
-            'attempt_id' => $attemptId,
-            'test_id'    => $testId,
-            'reason'     => $reason !== '' ? $reason : self::DEFAULT_REASON,
-            'message'    => self::STUDENT_MESSAGE,
+            'event'        => 'ejected',
+            'user_id'      => $userId,
+            'attempt_id'   => $attemptId,
+            'test_id'      => $testId,
+            'status'       => AttemptStatus::PAUSED->value,
+            'pause_reason' => $pause,
+            'reason'       => $reason !== '' ? $reason : self::DEFAULT_REASON,
+            'message'      => self::STUDENT_MESSAGE,
         ];
     }
 
@@ -52,11 +63,20 @@ final class ProctorAction
      * terlepas: heartbeat native menjawab 401 dan /api/kiosk/can-exit menolak,
      * sehingga satu-satunya jalan keluar tetap password pengawas.
      *
-     * @return array{ok:bool, message:string, realtime:bool, attempt_id:int}
+     * @return array{ok:bool, message:string, realtime:bool, attempt_id:int, pause_reason?:string}
      */
-    public function eject(int $testId, int $userId, int $actorId, string $reason = ''): array
-    {
+    public function eject(
+        int $testId,
+        int $userId,
+        int $actorId,
+        string $reason = '',
+        string $pauseReason = 'proctor_eject'
+    ): array {
         $db = \Config\Database::connect();
+        $normalizedPause = AttemptStatus::normalizePauseReason($pauseReason);
+        if (!in_array($normalizedPause, ['proctor_eject', 'device_ban_eject'], true)) {
+            $normalizedPause = 'proctor_eject';
+        }
 
         $attempt = $db->table('test_attempts')
             ->select('id')
@@ -76,12 +96,21 @@ final class ProctorAction
         }
 
         $attemptId = (int) $attempt->id;
+        $now       = date('Y-m-d H:i:s');
+
+        $updateData = [
+            'status'     => AttemptStatus::PAUSED->value,
+            'updated_at' => $now,
+        ];
+        if (AttemptReasonSchema::hasColumns($db)) {
+            $updateData['pause_reason'] = $normalizedPause;
+        }
 
         // 1) Penegakan inti — tidak bergantung Redis.
         $updated = $db->table('test_attempts')
             ->where('id', $attemptId)
             ->whereIn('status', AttemptStatus::workableRawValues())
-            ->update(['status' => AttemptStatus::PAUSED->value]);
+            ->update($updateData);
         if (!$updated) {
             return [
                 'ok'         => false,
@@ -99,14 +128,18 @@ final class ProctorAction
                 $actorId,
                 'test',
                 $testId,
-                "Mengeluarkan user #{$userId} dari ujian (attempt #{$attemptId})"
+                "Mengeluarkan user #{$userId} dari ujian (attempt #{$attemptId}, reason={$normalizedPause})"
             );
             $db->table('exam_kiosk_events')->insert([
                 'exam_session_id' => $testId,
                 'student_id'      => $userId,
                 'event_type'      => 'proctor_eject',
-                'event_details'   => json_encode(['actor_id' => $actorId, 'reason' => trim($reason)], JSON_UNESCAPED_UNICODE),
-                'created_at'      => date('Y-m-d H:i:s'),
+                'event_details'   => json_encode([
+                    'actor_id'     => $actorId,
+                    'pause_reason' => $normalizedPause,
+                    'reason'       => trim($reason),
+                ], JSON_UNESCAPED_UNICODE),
+                'created_at'      => $now,
             ]);
         } catch (\Throwable $e) {
             log_message('error', 'ProctorAction eject audit gagal: ' . $e->getMessage());
@@ -119,7 +152,7 @@ final class ProctorAction
             if ($redis) {
                 WebSocketToken::revokeAttemptToken($attemptId, $redis, false);
 
-                $ejectPayload = self::buildEjectPayload($userId, $attemptId, $testId, $reason);
+                $ejectPayload = self::buildEjectPayload($userId, $attemptId, $testId, $reason, $normalizedPause);
                 $ejectPayload['access_request_token'] = StudentAccessRequestService::issueAccessRequestToken($userId, $attemptId, $testId);
                 $redis->publish('exam_events', json_encode($ejectPayload));
                 $realtime = true;
@@ -129,26 +162,40 @@ final class ProctorAction
         }
 
         return [
-            'ok'         => true,
-            'message'    => $realtime
+            'ok'           => true,
+            'message'      => $realtime
                 ? 'Siswa dikeluarkan dari ujian.'
                 : 'Siswa sudah dikunci, tetapi perintah real-time gagal terkirim. Layar siswa akan berubah paling lambat 60 detik.',
-            'realtime'   => $realtime,
-            'attempt_id' => $attemptId,
+            'realtime'     => $realtime,
+            'attempt_id'   => $attemptId,
+            'pause_reason' => $normalizedPause,
         ];
     }
 
     /**
-     * Kunci akun seketika: nonaktifkan user, kunci attempt yang berjalan, cabut
-     * token login, dan hapus sesi aktifnya.
-     *
-     * Ini adalah logika yang sebelumnya hidup di SuspendController::_doBan.
+     * Kunci akun seketika: nonaktifkan user, kunci attempt yang berjalan (LOCKED = 4),
+     * cabut token login & WS, dan hapus sesi aktifnya.
      *
      * @return array{ok:bool, message:string, realtime:bool}
      */
     public function lockAccount(int $userId, int $actorId): array
     {
         $db = \Config\Database::connect();
+        $userRow = $db->table('users')
+            ->select('id')
+            ->where('id', $userId)
+            ->where('deleted_at', null)
+            ->get()
+            ->getRow();
+
+        if (!$userRow) {
+            return [
+                'ok'       => false,
+                'message'  => 'Akun pengguna tidak ditemukan.',
+                'realtime' => false,
+            ];
+        }
+
         $attemptRows = $db->table('test_attempts')
             ->select('id, test_id, user_id')
             ->where('user_id', $userId)
@@ -156,6 +203,15 @@ final class ProctorAction
             ->get()
             ->getResultArray();
         $attemptIds = array_map(static fn (array $r): int => (int) ($r['id'] ?? 0), $attemptRows);
+        $now        = date('Y-m-d H:i:s');
+
+        $attemptUpdate = [
+            'status'     => AttemptStatus::LOCKED->value,
+            'updated_at' => $now,
+        ];
+        if (AttemptReasonSchema::hasColumns($db)) {
+            $attemptUpdate['pause_reason'] = 'account_ban';
+        }
 
         $db->transStart();
 
@@ -163,14 +219,14 @@ final class ProctorAction
             ->set('auth_version', 'auth_version + 1', false)
             ->set('is_active', 0)
             ->set('cred_grace_until', null)
-            ->set('updated_at', date('Y-m-d H:i:s'))
+            ->set('updated_at', $now)
             ->where('id', $userId)
             ->update();
 
         $db->table('test_attempts')
             ->where('user_id', $userId)
             ->whereIn('status', AttemptStatus::activeQueryValues())
-            ->update(['status' => AttemptStatus::PAUSED->value]);
+            ->update($attemptUpdate);
 
         $db->transComplete();
 
@@ -199,24 +255,70 @@ final class ProctorAction
         try {
             $redis = RedisClient::getInstance();
             if ($redis) {
+                WebSocketToken::revokeAllForUser($userId, $redis, false);
                 WebSocketToken::revokeUserAttemptTokens($userId, $attemptIds, $redis, false);
                 $redis->setex("user_login_token:{$userId}", 7200, 'BANNED');
                 $redis->setex("ban_signal:{$userId}", 120, '1');
+                StudentIdleSession::forceRevokeInRedis($redis, $userId, time(), 'banned');
+                $redis->del(SessionTakeover::deviceKey($userId));
+                if (method_exists($redis, 'zRem')) {
+                    $redis->zRem('active_sessions', $userId);
+                    $redis->zRem('login_queue', $userId);
+                }
+
                 $firstAttemptId = (int) ($attemptRows[0]['id'] ?? 0);
                 $firstTestId    = (int) ($attemptRows[0]['test_id'] ?? 0);
                 $redis->publish('exam_events', json_encode([
                     'event'                => 'ban',
                     'user_id'              => $userId,
                     'attempt_id'           => $firstAttemptId,
+                    'test_id'              => $firstTestId,
+                    'status'               => AttemptStatus::LOCKED->value,
+                    'pause_reason'         => 'account_ban',
+                    'is_active'            => 0,
                     'access_request_token' => StudentAccessRequestService::issueAccessRequestToken($userId, $firstAttemptId, $firstTestId),
                     'message'              => 'Akun Anda telah ditangguhkan/diblokir oleh Admin. Hubungi pengawas ujian.',
                 ]));
 
+                // Kabari seluruh room proctor yang memiliki attempt aktif milik user ini
+                // meskipun soket WS siswa sedang offline saat diban dari menu Admin.
+                $seenTests = [];
+                foreach ($attemptRows as $row) {
+                    $tId = (int) ($row['test_id'] ?? 0);
+                    $aId = (int) ($row['id'] ?? 0);
+                    if ($tId <= 0 || isset($seenTests[$tId])) {
+                        continue;
+                    }
+                    $seenTests[$tId] = true;
+                    $redis->publish('exam_events', json_encode([
+                        'event'   => 'proctor_alert',
+                        'test_id' => $tId,
+                        'data'    => [
+                            'event'        => 'ban',
+                            'user_id'      => $userId,
+                            'attempt_id'   => $aId,
+                            'test_id'      => $tId,
+                            'status'       => AttemptStatus::LOCKED->value,
+                            'pause_reason' => 'account_ban',
+                            'is_active'    => 0,
+                        ],
+                    ]));
+                }
+
+                $currentSessionKey = function_exists('session_id') && session_id() !== ''
+                    ? 'ci_session:' . session_id()
+                    : '';
                 $iterator = null;
                 do {
                     $keys = $redis->scan($iterator, 'ci_session:*', 100);
+                    if ($keys === false) {
+                        break;
+                    }
                     if ($keys) {
                         foreach ($keys as $key) {
+                            if ($currentSessionKey !== '' && $key === $currentSessionKey) {
+                                continue;
+                            }
                             $data = $redis->get($key);
                             if ($data && (strpos($data, "user_id|i:{$userId};") !== false ||
                                           strpos($data, "user_id|s:" . strlen((string) $userId) . ":\"{$userId}\";") !== false)) {

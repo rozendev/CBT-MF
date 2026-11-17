@@ -255,7 +255,7 @@ LUA;
                 && $tokenAuth >= max(1, (int) ($ctxRow['auth_version'] ?? 1));
 
             $attemptStatus = is_array($ctxRow) ? (int) $ctxRow['status'] : -1;
-            if ($ownerAndAuthOk && in_array($attemptStatus, [0, 1, 2], true)) {
+            if ($ownerAndAuthOk && in_array($attemptStatus, [0, 1, 2, 4], true)) {
                 $validRow = true;
                 $ctxPhase = 'in_exam';
             } elseif ($ownerAndAuthOk && $attemptStatus === 3) {

@@ -298,7 +298,7 @@ class KioskController extends BaseController
             $userId  = (int) ($tokenData['user_id'] ?? 0);
             $pending = $db->table('test_attempts')
                 ->where('user_id', $userId)
-                ->whereIn('status', [0, 1, 2])
+                ->whereIn('status', \App\Libraries\AttemptStatus::activeQueryValues())
                 ->countAllResults();
 
             if ($pending > 0) {

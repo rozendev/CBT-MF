@@ -375,7 +375,7 @@
                 data.forEach(attempt => {
                     const strikes = parseInt(attempt.cheat_strikes || 0);
                     const status = parseInt(attempt.status || 0);
-                    const canResetStrike = strikes > 0 || status === 2;
+                    const canResetStrike = strikes > 0 || status === 2 || status === 4;
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
                         <td class="fw-bold">${attempt.title}</td>

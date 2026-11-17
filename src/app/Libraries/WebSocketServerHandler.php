@@ -9,6 +9,8 @@ use function React\Promise\resolve;
 
 class WebSocketServerHandler implements MessageComponentInterface
 {
+    public const WS_PRESENCE_TTL_SECONDS = 120;
+
     /** @var \SplObjectStorage */
     protected $clients;
 
@@ -26,6 +28,8 @@ class WebSocketServerHandler implements MessageComponentInterface
 
     protected $asyncRedis;
 
+    protected bool $pubSubHealthy = true;
+
     /** @var callable():int */
     private $clock;
 
@@ -38,6 +42,25 @@ class WebSocketServerHandler implements MessageComponentInterface
         $this->testConnections        = [];
         $this->proctorRooms           = [];
         $this->proctorUserConnections = [];
+    }
+
+    public function setPubSubHealthy(bool $healthy): void
+    {
+        $changed             = $this->pubSubHealthy !== $healthy;
+        $this->pubSubHealthy = $healthy;
+
+        if ($changed) {
+            $this->broadcastToProctors([
+                'event'          => 'pubsub_status',
+                'pubsub_healthy' => $healthy,
+                'data'           => ['pubsub_healthy' => $healthy],
+            ], null);
+        }
+    }
+
+    public function isPubSubHealthy(): bool
+    {
+        return $this->pubSubHealthy;
     }
 
     public function onOpen(ConnectionInterface $conn)
@@ -91,7 +114,10 @@ class WebSocketServerHandler implements MessageComponentInterface
 
                     $conn->send(json_encode([
                         'event' => 'connected',
-                        'data'  => ['message' => 'Proctor WebSocket connected to test ' . $testId],
+                        'data'  => [
+                            'message'        => 'Proctor WebSocket connected to test ' . $testId,
+                            'pubsub_healthy' => $this->pubSubHealthy,
+                        ],
                     ]));
                 };
 
@@ -202,6 +228,8 @@ class WebSocketServerHandler implements MessageComponentInterface
                                             ],
                                         ]));
 
+                                        $this->touchWsPresence($testId, $userId, $this->now());
+
                                         $this->broadcastToProctors([
                                             'event'      => 'student_connected',
                                             'user_id'    => $userId,
@@ -241,6 +269,9 @@ class WebSocketServerHandler implements MessageComponentInterface
 
         if (($data['event'] ?? '') === 'pong') {
             $from->lastPong = $now;
+            if (($from->role ?? '') === 'student') {
+                $this->touchWsPresence((int) ($from->testId ?? 0), (int) ($from->userId ?? 0), $now);
+            }
             return;
         }
 
@@ -336,6 +367,12 @@ class WebSocketServerHandler implements MessageComponentInterface
                     continue;
                 }
                 $this->closeAndDetach($conn);
+            }
+
+            if ($targetLoginToken === '') {
+                foreach (array_values($this->proctorUserConnections[$targetUserId] ?? []) as $pConn) {
+                    $this->closeAndDetach($pConn);
+                }
             }
             return;
         }
@@ -463,7 +500,8 @@ class WebSocketServerHandler implements MessageComponentInterface
         $message = json_encode([
             'event' => 'heartbeat',
             'data'  => [
-                'time' => date('H:i:s', $this->now()),
+                'time'           => date('H:i:s', $this->now()),
+                'pubsub_healthy' => $this->pubSubHealthy,
             ],
         ]);
 
@@ -676,15 +714,70 @@ class WebSocketServerHandler implements MessageComponentInterface
             $this->removeFromIndex($this->userConnections, $userId, $conn);
             $this->removeFromIndex($this->testConnections, $testId, $conn);
 
-            if ($testId > 0 && empty($conn->disconnectedNotified)) {
-                $conn->disconnectedNotified = true;
-                $this->broadcastToProctors([
-                    'event'      => 'student_disconnected',
-                    'user_id'    => $userId,
-                    'attempt_id' => $attemptId,
-                    'test_id'    => $testId,
-                ], $testId);
+            $hasOtherSameTestConn = false;
+            foreach ($this->userConnections[$userId] ?? [] as $other) {
+                if ((int) ($other->testId ?? 0) === $testId && empty($other->closed)) {
+                    $hasOtherSameTestConn = true;
+                    break;
+                }
             }
+
+            if ($testId > 0 && !$hasOtherSameTestConn) {
+                $this->clearWsPresence($testId, $userId);
+                if (empty($conn->disconnectedNotified)) {
+                    $conn->disconnectedNotified = true;
+                    $this->broadcastToProctors([
+                        'event'      => 'student_disconnected',
+                        'user_id'    => $userId,
+                        'attempt_id' => $attemptId,
+                        'test_id'    => $testId,
+                    ], $testId);
+                }
+            }
+        }
+    }
+
+    public static function wsPresenceKey(int $testId): string
+    {
+        return "ws_presence:{$testId}";
+    }
+
+    private function touchWsPresence(int $testId, int $userId, int $now): void
+    {
+        if ($testId <= 0 || $userId <= 0 || !$this->asyncRedis) {
+            return;
+        }
+        if (!method_exists($this->asyncRedis, 'hset') && !method_exists($this->asyncRedis, '__call')) {
+            return;
+        }
+
+        $key     = self::wsPresenceKey($testId);
+        $promise = $this->asyncRedis->hset($key, (string) $userId, (string) $now);
+        if (is_object($promise) && method_exists($promise, 'then')) {
+            $promise->then(
+                function () use ($key) {
+                    if (method_exists($this->asyncRedis, 'expire') || method_exists($this->asyncRedis, '__call')) {
+                        return $this->asyncRedis->expire($key, self::WS_PRESENCE_TTL_SECONDS);
+                    }
+                    return null;
+                },
+                static fn (\Throwable $e) => null
+            );
+        }
+    }
+
+    private function clearWsPresence(int $testId, int $userId): void
+    {
+        if ($testId <= 0 || $userId <= 0 || !$this->asyncRedis) {
+            return;
+        }
+        if (!method_exists($this->asyncRedis, 'hdel') && !method_exists($this->asyncRedis, '__call')) {
+            return;
+        }
+
+        $promise = $this->asyncRedis->hdel(self::wsPresenceKey($testId), (string) $userId);
+        if (is_object($promise) && method_exists($promise, 'then')) {
+            $promise->then(null, static fn (\Throwable $e) => null);
         }
     }
 
