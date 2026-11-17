@@ -225,6 +225,7 @@
         };
 
         var ready = function (j) {
+            if (!j || typeof j !== 'object') { throw new Error('Gagal memuat soal'); }
             // Attempt yang sudah dikunci pengawas: tampilkan layar dikeluarkan,
             // bukan pesan error biasa -- dan jangan pernah menavigasi keluar bundle.
             if (j.status !== 'success' && j.reason === 'ejected') {
@@ -263,6 +264,8 @@
                 attemptId: j.attempt_id,
                 studentName: j.user ? (((j.user.firstname || '') + ' ' + (j.user.lastname || '')).trim()) : '',
                 beginTimeMs: j.test.begin_time_ms,
+                startedAtMs: j.test.started_at_ms || null,
+                endTimeMs: j.test.end_time_ms || null,
                 serverNowMs: j.test.server_now_ms,
                 // Dipakai modeDriftTarget() di exam-app.js: bundle merender mode
                 // normal maupun static, jadi ia hanya boleh memuat ulang halaman
@@ -279,11 +282,27 @@
                 attemptId: j.attempt_id,
                 studentName: window.EXAM_CONFIG.studentName,
                 beginTimeMs: j.test.begin_time_ms,
+                startedAtMs: j.test.started_at_ms || null,
+                endTimeMs: j.test.end_time_ms || null,
                 timeOffset: (j.test.server_now_ms || Date.now()) - Date.now(),
                 antiCheat: antiCheatCfg,
                 user: j.user || null,
                 wsToken: j.ws_token || null
             };
+            try {
+                sessionStorage.removeItem('cbt_kiosk_exam_finished');
+                if (j.ws_token) {
+                    sessionStorage.setItem('cbt_kiosk_ws_token', String(j.ws_token));
+                }
+            } catch (e) {}
+            try {
+                if (window.CommsBridge && typeof window.CommsBridge.startKiosk === 'function') {
+                    window.CommsBridge.startKiosk(String(j.test.id), j.ws_token || '');
+                }
+                if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+                    window.CommsBridge.setExamActive(true);
+                }
+            } catch (e) {}
             window.dispatchEvent(new Event('kiosk_config_ready'));
             var ls = document.getElementById('loading-screen');
             if (ls) ls.style.display = 'none';
@@ -307,14 +326,16 @@
             if (password) body += '&password=' + encodeURIComponent(password);
             var devId = readKioskDeviceId();
             if (devId) body += '&device_id=' + encodeURIComponent(devId);
+            var startHeaders = {
+                'Accept': 'application/json',
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'X-Requested-With': 'kiosk-bundle'
+            };
+            if (devId) startHeaders['X-Kiosk-Device-Id'] = devId;
             return fetch(base + '/api/exam/start', {
                 method: 'POST',
                 credentials: 'include',
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'X-Requested-With': 'kiosk-bundle'
-                },
+                headers: startHeaders,
                 body: body
             }).then(function (r) { return r.json(); });
         };
@@ -413,16 +434,26 @@
         };
 
         var init = function () {
-            return fetch(base + '/api/exam/init?test_id=' + encodeURIComponent(testId), { credentials: 'include', headers: { 'Accept': 'application/json' } })
+            var devId = readKioskDeviceId();
+            var initUrl = base + '/api/exam/init?test_id=' + encodeURIComponent(testId);
+            var initHeaders = {
+                'Accept': 'application/json',
+                'X-Requested-With': 'kiosk-bundle'
+            };
+            if (devId) {
+                initUrl += '&device_id=' + encodeURIComponent(devId);
+                initHeaders['X-Kiosk-Device-Id'] = devId;
+            }
+            return fetch(initUrl, { credentials: 'include', headers: initHeaders })
                 .then(function (r) { return r.json(); })
                 .then(function (j) {
-                    if (j.status === 'need_prepare') {
+                    if (j && j.status === 'need_prepare') {
                         // Layar persiapan SELALU tampil, bukan cuma untuk ujian
                         // bertoken: sebelumnya kiosk melompat langsung ke soal
                         // sehingga petunjuk ujian dari guru tidak pernah terbaca.
                         return showGate(j);
                     }
-                    if (j.status === 'error' && j.action === 'logout') { window.location.href = 'login.html'; return null; }
+                    if (j && j.status === 'error' && j.action === 'logout') { window.location.href = 'login.html'; return null; }
                     return ready(j);
                 });
         };

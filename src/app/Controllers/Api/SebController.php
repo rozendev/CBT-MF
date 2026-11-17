@@ -77,12 +77,25 @@ class SebController extends BaseController
         }
 
         if (!SebService::verifyPayloadOrHeader($this->request, null, $url, $hash)) {
+            $reason = SebService::denyAuditReason($this->request, null, $userId);
+            if (
+                $reason === 'seb_unverified'
+                && SebService::isSebRequest($this->request)
+                && $url !== ''
+                && $hash !== ''
+                && preg_match('/^[a-f0-9]{64}$/i', trim($hash)) === 1
+                && SebService::isUrlAllowedForVerification($url, $this->request)
+            ) {
+                $reason = 'seb_config_mismatch';
+            }
+
             return $this->response->setStatusCode(403)->setJSON([
-                'status'     => 'error',
-                'reason'     => SebService::denyAuditReason($this->request),
-                'message'    => SebService::messageForBlockedRequest($this->request),
-                'csrf_name'  => csrf_token(),
-                'csrf_token' => csrf_hash(),
+                'status'             => 'error',
+                'reason'             => $reason,
+                'message'            => SebService::messageForBlockedRequest($this->request, null, $reason),
+                'config_fingerprint' => SebService::getConfigKeyFingerprint(),
+                'csrf_name'          => csrf_token(),
+                'csrf_token'         => csrf_hash(),
             ]);
         }
 
@@ -94,10 +107,11 @@ class SebController extends BaseController
         );
 
         return $this->response->setJSON([
-            'status'     => 'success',
-            'verified'   => true,
-            'csrf_name'  => csrf_token(),
-            'csrf_token' => csrf_hash(),
+            'status'             => 'success',
+            'verified'           => true,
+            'config_fingerprint' => SebService::getConfigKeyFingerprint(),
+            'csrf_name'          => csrf_token(),
+            'csrf_token'         => csrf_hash(),
         ]);
     }
 

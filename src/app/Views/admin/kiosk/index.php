@@ -31,7 +31,21 @@ if (!function_exists('kioskSettingChecked')) {
 
 <?php if (session()->getFlashdata('success')): ?>
     <div class="alert alert-success alert-dismissible fade show shadow-sm border-0 mb-4" role="alert">
-        <i class="bi bi-check-circle-fill me-2"></i> <?= session()->getFlashdata('success') ?>
+        <i class="bi bi-check-circle-fill me-2"></i> <?= esc(session()->getFlashdata('success')) ?>
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+<?php endif; ?>
+
+<?php if (session()->getFlashdata('warning')): ?>
+    <div class="alert alert-warning alert-dismissible fade show shadow-sm border-0 mb-4" role="alert">
+        <i class="bi bi-exclamation-triangle-fill me-2"></i> <?= esc(session()->getFlashdata('warning')) ?>
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+<?php endif; ?>
+
+<?php if (session()->getFlashdata('error')): ?>
+    <div class="alert alert-danger alert-dismissible fade show shadow-sm border-0 mb-4" role="alert">
+        <i class="bi bi-x-octagon-fill me-2"></i> <?= esc(session()->getFlashdata('error')) ?>
         <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
 <?php endif; ?>
@@ -70,6 +84,12 @@ if (!function_exists('kioskSettingChecked')) {
                                 </div>
                             <?php endif; ?>
                             <div class="form-text mt-2">Password rahasia bagi pengawas/proctor untuk melepaskan Integrasi EXAMBRO pada HP siswa (wajib unik, tidak boleh 123456).</div>
+                            <?php if (!empty($sebEnabled)): ?>
+                            <div class="alert alert-warning py-2 px-3 mt-2 mb-0 small">
+                                <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                                Mengubah <code>kiosk_exit_password</code> akan merotasi <strong>ConfigKey SEB</strong> aktif. Klien SEB yang memakai file <code>.seb</code> lama akan ditolak dengan status <code>seb_config_mismatch</code> dan wajib mengunduh/membuka ulang konfigurasi SEB terbaru.
+                            </div>
+                            <?php endif; ?>
                         </div>
 
                         <div class="col-md-6">
@@ -287,6 +307,10 @@ if (!function_exists('kioskSettingChecked')) {
                                 <?php if (!empty($sebEnabled)): ?>
                                     <div class="small mb-1">Launch URI: <code class="user-select-all"><?= esc($sebLaunchUrl ?? '') ?></code></div>
                                     <div class="small mb-2">Config URL: <a href="<?= esc($sebConfigUrl ?? '') ?>" target="_blank" rel="noopener"><code><?= esc($sebConfigUrl ?? '') ?></code></a></div>
+                                    <div class="small text-muted mb-1">
+                                        Fingerprint ConfigKey Aktif:
+                                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle font-monospace user-select-all"><?= esc($sebConfigFingerprint ?? '') ?></span>
+                                    </div>
                                     <div class="small text-muted">ConfigKey (SHA-256): <code class="user-select-all"><?= esc(substr((string) ($sebConfigKey ?? ''), 0, 24)) ?>...</code></div>
                                 <?php else: ?>
                                     <div class="small text-warning-emphasis"><i class="bi bi-info-circle me-1"></i>Aktifkan dan simpan dukungan SEB untuk mengaktifkan endpoint konfigurasi.</div>

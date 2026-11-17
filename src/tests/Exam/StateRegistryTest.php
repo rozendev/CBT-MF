@@ -25,6 +25,9 @@ final class StateRegistryTest extends TestCase
         $this->assertArrayHasKey('proctor_connection_state', $defs);
         $this->assertArrayHasKey('proctor_participant_presence', $defs);
         $this->assertArrayHasKey('proctor_report_lifecycle', $defs);
+        $this->assertArrayHasKey('kiosk_live_monitoring_state', $defs);
+        $this->assertArrayHasKey('kiosk_presence_gate', $defs);
+        $this->assertArrayHasKey('seb_client_verification_state', $defs);
 
         foreach ($defs as $name => $machine) {
             $stateIds = array_keys($machine['states']);
@@ -47,8 +50,15 @@ final class StateRegistryTest extends TestCase
         $statusCodes = FrontendConfig::statusCodes();
         $this->assertSame(AttemptStatus::PAUSED->value, $statusCodes['banned']);
         $this->assertSame(AttemptStatus::COMPLETED->value, $statusCodes['finished']);
+        $this->assertSame(\App\Controllers\Admin\KioskLiveController::PRESENCE_STATES, $statusCodes['kiosk_presence']);
+        $this->assertSame(\App\Libraries\KioskPresence::MODES, $statusCodes['kiosk_modes']);
+        $this->assertSame(\App\Libraries\SebService::CLIENT_STATES, $statusCodes['seb_states']);
+        $this->assertSame(\App\Libraries\DeviceFlagService::ACCESS_MODES, $statusCodes['device_access_modes']);
 
         $defs = StateRegistry::definitions();
+        $attemptTriggers = array_column($defs['attempt_lifecycle']['transitions'], 'trigger');
+        $this->assertContains('kiosk_live_resume_kiosk', $attemptTriggers);
+        $this->assertContains('extend_time_reopen_expiry_cron_only', $attemptTriggers);
         $this->assertSame(
             AttemptStatus::valuesMap(),
             array_map(static fn (array $s): int => $s['code'], $defs['attempt_lifecycle']['states'])

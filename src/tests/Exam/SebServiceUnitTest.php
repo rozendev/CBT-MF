@@ -76,5 +76,19 @@ final class SebServiceUnitTest extends TestCase
         $this->assertFalse(SebService::verifyUrlConfigKeyHash('https://evil.example/login?x=1', hash('sha256', 'https://evil.example/login?x=1' . $ck), $ck));
         $this->assertFalse(SebService::verifyUrlConfigKeyHash($url, str_repeat('a', 64), $ck));
         $this->assertFalse(SebService::verifyUrlConfigKeyHash($url, 'not-a-hash', $ck));
+
+        $allowedUrl = rtrim(SebService::baseUrl(), '/') . '/login';
+        $this->assertTrue(SebService::isUrlAllowedForVerification($allowedUrl));
+        $this->assertFalse(SebService::isUrlAllowedForVerification('https://evil.example/login'));
+    }
+
+    public function testClientStatesAndFingerprintHelpers(): void
+    {
+        $this->assertContains('seb_config_mismatch', SebService::CLIENT_STATES);
+        $this->assertContains('seb_unverified', SebService::CLIENT_STATES);
+        $this->assertContains('iphone_safari_fallback', SebService::CLIENT_STATES);
+
+        $fp = SebService::getConfigKeyFingerprint(null);
+        $this->assertMatchesRegularExpression('/^[A-F0-9]{8}-[A-F0-9]{8}$/', $fp);
     }
 }

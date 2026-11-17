@@ -269,6 +269,7 @@
 <form id="extendTimeForm" method="POST" class="d-none">
     <?= csrf_field() ?>
     <input type="hidden" name="minutes" id="extendTimeMinutes">
+    <input type="hidden" name="reopen_expired_attempts" id="extendTimeReopenExpired" value="0">
 </form>
 <form id="resetAttemptsForm" method="POST" class="d-none">
     <?= csrf_field() ?>
@@ -386,16 +387,25 @@
     }
 
     function extendTime(id, name) {
+        const safeName = String(name || '').replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[c]);
         Swal.fire({
             title: 'Tambah Waktu Ujian',
-            html: `Tambahkan waktu ekstra untuk ujian <b>${name}</b>.<br><br>Pilih jumlah tambahan waktu:
+            html: `Tambahkan waktu ekstra untuk ujian <b>${safeName}</b>.<br><br>Pilih jumlah tambahan waktu:
                    <select id="swalExtendTime" class="form-select mt-3">
                        <option value="5">+5 Menit</option>
                        <option value="10" selected>+10 Menit</option>
                        <option value="15">+15 Menit</option>
                        <option value="30">+30 Menit</option>
                        <option value="60">+60 Menit</option>
-                   </select>`,
+                   </select>
+                   <div class="form-check text-start mt-3">
+                       <input class="form-check-input" type="checkbox" id="swalReopenExpired" value="1">
+                       <label class="form-check-label small" for="swalReopenExpired">
+                           Buka kembali peserta yang selesai otomatis karena waktu habis (<code>expiry_cron</code>)
+                       </label>
+                   </div>`,
             icon: 'question',
             showCancelButton: true,
             confirmButtonText: 'Tambahkan',
@@ -403,6 +413,7 @@
         }).then((result) => {
             if (result.isConfirmed) {
                 document.getElementById('extendTimeMinutes').value = document.getElementById('swalExtendTime').value;
+                document.getElementById('extendTimeReopenExpired').value = document.getElementById('swalReopenExpired')?.checked ? '1' : '0';
                 const form = document.getElementById('extendTimeForm');
                 form.action = '<?= base_url('/admin/tests/extend-time') ?>/' + id;
                 form.submit();

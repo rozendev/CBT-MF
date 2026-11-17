@@ -397,8 +397,12 @@ if (!$activeTest) {
             <button type="submit" id="btnSubmit" class="btn-submit">Masuk</button>
         </form>
 
-        <?php if (\App\Libraries\SebService::shouldOfferLaunch(service('request'))): ?>
-        <div style="margin-top: 16px; padding: 14px 16px; border-radius: 12px; background: #EFF6FF; border: 1px solid #BFDBFE; text-align: left;">
+        <?php
+            $sebOfferSsr = \App\Libraries\SebService::shouldOfferLaunch(service('request'));
+            $sebShowPossible = $sebOfferSsr || (\App\Libraries\SebService::isEnabled() && !\App\Libraries\SebService::isSebRequest(service('request')));
+        ?>
+        <?php if ($sebShowPossible): ?>
+        <div id="sebLaunchBanner" data-ipados-check="<?= $sebOfferSsr ? '0' : '1' ?>" style="<?= $sebOfferSsr ? '' : 'display: none; ' ?>margin-top: 16px; padding: 14px 16px; border-radius: 12px; background: #EFF6FF; border: 1px solid #BFDBFE; text-align: left;">
             <div style="font-size: 13.5px; font-weight: 700; color: #1E3A8A; margin-bottom: 4px;">
                 Pengguna iPhone / iPad
             </div>
@@ -416,6 +420,20 @@ if (!$activeTest) {
                 </a>
             </div>
         </div>
+        <?php if (!$sebOfferSsr): ?>
+        <script>
+        (function () {
+            var el = document.getElementById('sebLaunchBanner');
+            if (!el) return;
+            var ua = navigator.userAgent || '';
+            var isIpadDesktop = /Macintosh/i.test(ua) && Number(navigator.maxTouchPoints || 0) > 1;
+            var inLockedApp = !!(window.CommsBridge || window.SafeExamBrowser || /\bSEB\//i.test(ua));
+            if (isIpadDesktop && !inLockedApp) {
+                el.style.display = 'block';
+            }
+        })();
+        </script>
+        <?php endif; ?>
         <?php endif; ?>
 
         <!-- Help Section -->

@@ -29,6 +29,17 @@ final class SebService
     public const SESSION_CONFIG_KEY   = 'seb_config_key';
     public const SESSION_UA_HASH_KEY  = 'seb_ua_hash';
 
+    public const CLIENT_STATES = [
+        'disabled',
+        'kiosk_native',
+        'seb_required',
+        'seb_unverified',
+        'seb_config_mismatch',
+        'seb_verified',
+        'iphone_safari_fallback',
+        'non_ios_or_web',
+    ];
+
     public static function isEnabled(?SettingModel $settingModel = null): bool
     {
         return (bool) self::settings($settingModel)->getValue(self::SETTING_ENABLED, false);
@@ -196,6 +207,18 @@ final class SebService
         ));
     }
 
+    public static function getConfigKeyFingerprint(
+        ?SettingModel $settingModel = null,
+        ?string $configKeyOverride = null
+    ): string {
+        $ck = $configKeyOverride ?? self::getActiveConfigKey($settingModel);
+        if (strlen($ck) < 16) {
+            return strtoupper($ck);
+        }
+
+        return strtoupper(substr($ck, 0, 8) . '-' . substr($ck, -8));
+    }
+
     /**
      * Render kamus konfigurasi SEB menjadi berkas XML Property List 1.0 (`.seb`).
      *
@@ -265,6 +288,17 @@ final class SebService
         $expectedHash = hash('sha256', $cleanUrl . strtolower($expectedConfigKey));
 
         return hash_equals($expectedHash, $hash);
+    }
+
+    public static function isUrlAllowedForVerification(string $url, ?object $request = null): bool
+    {
+        $cleanUrl = explode('#', trim($url), 2)[0];
+        if ($cleanUrl === '' || !preg_match('#^https?://#i', $cleanUrl)) {
+            return false;
+        }
+
+        $urlHost = strtolower((string) (parse_url($cleanUrl, PHP_URL_HOST) ?? ''));
+        return $urlHost !== '' && self::isAllowedHost($urlHost, $request);
     }
 
     public static function verifyHeaderFromRequest(?object $request, string $expectedConfigKey): bool
@@ -514,10 +548,131 @@ final class SebService
         return DeviceFlagService::isIphoneUserAgent($ua) && !self::isSebUserAgent($ua);
     }
 
-    public static function denyAuditReason(?object $request = null, ?SettingModel $settingModel = null): string
-    {
+    public static function hasConfigKeyMismatch(
+        ?object $request = null,
+        int $userId = 0,
+        ?object $redis = null,
+        ?SettingModel $settingModel = null
+    ): bool {
+        $model = self::settings($settingModel);
+        if (!self::isEnabled($model)) {
+            return false;
+        }
+
+        $req = $request ?? self::resolveHttpRequest();
+        if ($req !== null && DeviceFlagService::isKioskAppContext($req)) {
+            return false;
+        }
+
+        $ua = self::extractUserAgent($req);
+        if (!self::isSebUserAgent($ua)) {
+            return false;
+        }
+
+        $configKey = self::getActiveConfigKey($model);
+        if (self::verifyHeaderFromRequest($req, $configKey)) {
+            return false;
+        }
+
+        if ($req !== null && method_exists($req, 'getHeaderLine')) {
+            $headerHash = strtolower(trim((string) $req->getHeaderLine('X-SafeExamBrowser-ConfigKeyHash')));
+            if (preg_match('/^[a-f0-9]{64}$/', $headerHash) === 1) {
+                return true;
+            }
+        }
+
+        $effectiveUserId = $userId > 0 ? $userId : self::resolveSessionUserId();
+        $uaHash          = hash('sha256', $ua);
+
+        if ($effectiveUserId > 0) {
+            $redisConn = $redis ?? self::resolveRedis();
+            if ($redisConn !== null) {
+                try {
+                    $raw = $redisConn->get(self::redisKey($effectiveUserId));
+                    if (is_string($raw) && $raw !== '') {
+                        $decoded = json_decode($raw, true);
+                        if (is_array($decoded)) {
+                            $storedCk = (string) ($decoded['config_key'] ?? '');
+                            $storedUa = (string) ($decoded['ua_hash'] ?? '');
+                            if (
+                                $storedCk !== ''
+                                && $storedUa !== ''
+                                && hash_equals($uaHash, $storedUa)
+                                && !hash_equals($configKey, $storedCk)
+                            ) {
+                                return true;
+                            }
+                        }
+                    }
+                } catch (\Throwable $e) {
+                }
+            }
+        }
+
+        try {
+            if (function_exists('session')) {
+                $sessionUid = (int) session()->get('user_id');
+                $sessionCk  = (string) (session()->get(self::SESSION_CONFIG_KEY) ?? '');
+                $sessionUa  = (string) (session()->get(self::SESSION_UA_HASH_KEY) ?? '');
+                if (
+                    $sessionCk !== ''
+                    && $sessionUa !== ''
+                    && ($effectiveUserId <= 0 || $sessionUid === $effectiveUserId)
+                    && hash_equals($uaHash, $sessionUa)
+                    && !hash_equals($configKey, $sessionCk)
+                ) {
+                    return true;
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+
+        return false;
+    }
+
+    public static function resolveSebClientState(
+        ?object $request = null,
+        int $userId = 0,
+        ?object $redis = null,
+        ?SettingModel $settingModel = null
+    ): string {
+        $model = self::settings($settingModel);
+        $req   = $request ?? self::resolveHttpRequest();
+        if ($req !== null && DeviceFlagService::isKioskAppContext($req)) {
+            return 'kiosk_native';
+        }
+        if (!self::isEnabled($model)) {
+            return 'disabled';
+        }
+
+        $effectiveUserId = $userId > 0 ? $userId : self::resolveSessionUserId();
+        if (self::isVerifiedRequest($req, $effectiveUserId, $redis, $model)) {
+            return 'seb_verified';
+        }
+        if (self::isSebRequest($req)) {
+            return self::hasConfigKeyMismatch($req, $effectiveUserId, $redis, $model)
+                ? 'seb_config_mismatch'
+                : 'seb_unverified';
+        }
+        if (DeviceFlagService::isIphoneBrowser($req)) {
+            return self::isSafariFallbackAllowed($model) ? 'iphone_safari_fallback' : 'seb_required';
+        }
+
+        return 'non_ios_or_web';
+    }
+
+    public static function denyAuditReason(
+        ?object $request = null,
+        ?SettingModel $settingModel = null,
+        int $userId = 0,
+        ?object $redis = null
+    ): string {
         $req = $request ?? self::resolveHttpRequest();
         if (self::isEnabled($settingModel) && self::isSebUserAgent(self::extractUserAgent($req))) {
+            $effectiveUserId = $userId > 0 ? $userId : self::resolveSessionUserId();
+            if (self::hasConfigKeyMismatch($req, $effectiveUserId, $redis, $settingModel)) {
+                return 'seb_config_mismatch';
+            }
             return 'seb_unverified';
         }
         if (self::shouldOfferLaunch($req, $settingModel)) {
@@ -527,19 +682,46 @@ final class SebService
         return 'web_entry';
     }
 
-    public static function messageForBlockedRequest(?object $request = null, ?SettingModel $settingModel = null): string
-    {
-        $req = $request ?? self::resolveHttpRequest();
-        if (self::isEnabled($settingModel) && self::isSebUserAgent(self::extractUserAgent($req))) {
+    public static function messageForBlockedRequest(
+        ?object $request = null,
+        ?SettingModel $settingModel = null,
+        ?string $reasonOverride = null
+    ): string {
+        $req             = $request ?? self::resolveHttpRequest();
+        $effectiveUserId = self::resolveSessionUserId();
+
+        if (
+            $reasonOverride === 'seb_config_mismatch'
+            || ($reasonOverride === null && self::hasConfigKeyMismatch($req, $effectiveUserId, null, $settingModel))
+        ) {
+            return 'Konfigurasi Safe Exam Browser (SEB) atau Password Keluar Pengawas di server telah berubah (ConfigKey mismatch). '
+                . 'Tutup SEB dan buka ulang tautan konfigurasi SEB terbaru untuk melanjutkan.';
+        }
+        if (
+            $reasonOverride === 'seb_unverified'
+            || (self::isEnabled($settingModel) && self::isSebUserAgent(self::extractUserAgent($req)))
+        ) {
             return 'Verifikasi Safe Exam Browser gagal atau konfigurasi SEB telah diperbarui. '
                 . 'Tutup dan buka ulang tautan konfigurasi SEB terbaru sebelum melanjutkan.';
         }
-        if (self::shouldOfferLaunch($req, $settingModel)) {
+        if ($reasonOverride === 'seb_required' || self::shouldOfferLaunch($req, $settingModel)) {
             return 'Ujian ini mewajibkan aplikasi Safe Exam Browser (SEB) di iPhone/iPad. '
                 . 'Tekan tombol "Buka di Safe Exam Browser" di atas untuk memulai.';
         }
 
         return KioskPresence::message();
+    }
+
+    private static function resolveSessionUserId(): int
+    {
+        try {
+            if (function_exists('session')) {
+                return (int) session()->get('user_id');
+            }
+        } catch (\Throwable $e) {
+        }
+
+        return 0;
     }
 
     /**

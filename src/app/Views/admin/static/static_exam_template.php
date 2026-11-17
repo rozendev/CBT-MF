@@ -69,7 +69,8 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                     });
                     var data = null;
                     try { data = await res.json(); } catch (parseErr) {}
-                    if (res.status === 403 && data && (data.reason === 'kiosk_required' || data.reason === 'seb_required')
+                    if (data && data.csrf_token) csrfToken = data.csrf_token;
+                    if (res.status === 403 && data && (data.reason === 'kiosk_required' || data.reason === 'seb_required' || data.reason === 'seb_unverified')
                         && window.SafeExamBrowser && window.SafeExamBrowser.security && typeof window.SafeExamBrowser.security.updateKeys === 'function') {
                         var sebOk = await new Promise(function (resolve) {
                             var settled = false;
@@ -89,11 +90,17 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                                         headers: {
                                             'Content-Type': 'application/x-www-form-urlencoded',
                                             'X-Requested-With': 'XMLHttpRequest',
+                                            'X-SafeExamBrowser-ConfigKeyHash': hash,
                                             'X-CSRF-TOKEN': csrfToken
                                         },
                                         body: sebBody.toString()
-                                    }).then(function (r) { settled = true; clearTimeout(timer); resolve(r.ok); })
-                                      .catch(function () { settled = true; clearTimeout(timer); resolve(false); });
+                                    }).then(async function (r) {
+                                        try {
+                                            var sebJson = await r.json();
+                                            if (sebJson && sebJson.csrf_token) csrfToken = sebJson.csrf_token;
+                                        } catch (e) {}
+                                        settled = true; clearTimeout(timer); resolve(r.ok);
+                                    }).catch(function () { settled = true; clearTimeout(timer); resolve(false); });
                                 });
                             } catch (err) { settled = true; clearTimeout(timer); resolve(false); }
                         });

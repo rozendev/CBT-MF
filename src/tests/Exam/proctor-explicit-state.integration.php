@@ -94,6 +94,7 @@ $redis = new class {
         return $out;
     }
     public function hSet($key, $field, $value) { $this->hashes[$key][(string) $field] = (string) $value; return 1; }
+    public function hGet($key, $field) { return $this->hashes[$key][(string) $field] ?? false; }
     public function hGetAll($key) { return $this->hashes[$key] ?? []; }
     public function scan(&$iterator, ...$args) { $iterator = 0; return false; }
     public function publish($channel, $value) {
@@ -232,8 +233,8 @@ $db->table('test_attempts')->insert(['id' => 9606, 'test_id' => 9501, 'user_id' 
 
 // Hydrate multi-signal Redis state
 $redis->hSet(App\Libraries\WebSocketServerHandler::wsPresenceKey(9501), '9201', (string) ($nowTs - 10));
-$redis->setex('kiosk_live:9501:9202', 60, (string) ($nowTs - 12)); // kiosk online (<=30s)
-$redis->setex('kiosk_live:9501:9204', 60, (string) ($nowTs - 200)); // kiosk expired (>90s)
+$redis->hSet('kiosk_live:9501:9202', 'ts', (string) ($nowTs - 12)); // kiosk online (<=30s)
+$redis->hSet('kiosk_live:9501:9204', 'ts', (string) ($nowTs - 200)); // kiosk expired (>90s)
 $redis->zAdd('active_sessions', $nowTs - 20, '9203');
 
 $liveCtrl = new App\Controllers\Proctor\LiveController();

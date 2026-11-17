@@ -16,6 +16,7 @@ class ExamApiController extends BaseController
     protected TestModel $testModel;
     protected TestAttemptModel $attemptModel;
     protected ActivityLogModel $activityLog;
+    private ?string $lastKioskGateReason = null;
 
     public function __construct()
     {
@@ -98,10 +99,18 @@ class ExamApiController extends BaseController
             ]);
         }
 
-        $gate = \App\Libraries\KioskPresence::check($test, $attempt, (int) $userId, $this->request);
+        $gate = \App\Libraries\KioskPresence::check(
+            $test,
+            $attempt,
+            (int) $userId,
+            $this->request,
+            null,
+            \App\Libraries\KioskPresence::PHASE_ENTRY
+        );
         if (!$gate['ok']) {
-            \App\Libraries\KioskPresence::audit((int) $test->id, (int) $userId, $gate['reason'], 'exam/init');
-            return $this->kioskRequiredJson();
+            $gateReason = (string) ($gate['reason'] ?? 'no_heartbeat');
+            \App\Libraries\KioskPresence::audit((int) $test->id, (int) $userId, $gateReason, 'exam/init');
+            return $this->kioskRequiredJson($gateReason);
         }
 
         if (empty($gate['kiosk_bypass']) && empty($gate['seb_verified'])) {
@@ -284,6 +293,8 @@ class ExamApiController extends BaseController
                 'started_at' => $attempt->started_at,
                 'started_at_ms' => strtotime($attempt->started_at) * 1000,
                 'begin_time_ms' => strtotime($test->begin_time) * 1000,
+                'end_time' => $test->end_time,
+                'end_time_ms' => !empty($test->end_time) ? strtotime((string) $test->end_time) * 1000 : null,
                 'server_now_ms' => time() * 1000,
                 'exam_mode' => $test->exam_mode,
                 'static_page_path' => $test->static_page_path,
@@ -349,8 +360,9 @@ class ExamApiController extends BaseController
             $kioskDenial = $this->verifyKioskStartContext($testId, $userId);
             if ($kioskDenial !== null) {
                 \App\Libraries\KioskPresence::audit($testId, $userId, $kioskDenial, 'exam/start');
-                return $this->kioskRequiredJson();
+                return $this->kioskRequiredJson($kioskDenial);
             }
+            \App\Libraries\KioskPresence::grantEntryGrace($testId, $userId);
         }
 
         $password = (string) ($this->request->getPost('password') ?? '');
@@ -912,14 +924,28 @@ class ExamApiController extends BaseController
 
 
 
-    private function kioskRequiredJson(): \CodeIgniter\HTTP\ResponseInterface
+    private function kioskRequiredJson(?string $gateReason = null): \CodeIgniter\HTTP\ResponseInterface
     {
-        $reason = \App\Libraries\SebService::shouldOfferLaunch($this->request) ? 'seb_required' : 'kiosk_required';
+        $effectiveReason = $gateReason ?? $this->lastKioskGateReason;
+        $userId          = (int) session('user_id');
+
+        if (in_array($effectiveReason, ['seb_config_mismatch', 'seb_unverified', 'seb_required'], true)) {
+            $reason = $effectiveReason;
+        } else {
+            $sebDeny = \App\Libraries\SebService::denyAuditReason($this->request, null, $userId);
+            $reason  = in_array($sebDeny, ['seb_config_mismatch', 'seb_unverified', 'seb_required'], true)
+                ? $sebDeny
+                : 'kiosk_required';
+        }
+        $kioskReason = ($effectiveReason !== null && $effectiveReason !== '') ? $effectiveReason : $reason;
 
         return $this->response->setStatusCode(403)->setJSON([
-            'status'  => 'error',
-            'reason'  => $reason,
-            'message' => \App\Libraries\SebService::messageForBlockedRequest($this->request),
+            'status'       => 'error',
+            'reason'       => $reason,
+            'kiosk_reason' => $kioskReason,
+            'message'      => \App\Libraries\SebService::messageForBlockedRequest($this->request, null, $kioskReason),
+            'csrf_name'    => csrf_token(),
+            'csrf_token'   => csrf_hash(),
         ]);
     }
 
@@ -1025,9 +1051,12 @@ class ExamApiController extends BaseController
 
         $gate = \App\Libraries\KioskPresence::check($test, $attempt, $userId, $this->request);
         if (!$gate['ok']) {
-            \App\Libraries\KioskPresence::audit((int) $attempt->test_id, $userId, $gate['reason'], $endpoint);
+            $gateReason                = (string) ($gate['reason'] ?? 'no_heartbeat');
+            $this->lastKioskGateReason = $gateReason;
+            \App\Libraries\KioskPresence::audit((int) $attempt->test_id, $userId, $gateReason, $endpoint);
             return false;
         }
+        $this->lastKioskGateReason = null;
         return true;
     }
 

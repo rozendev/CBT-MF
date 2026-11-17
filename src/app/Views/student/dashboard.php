@@ -140,8 +140,12 @@
     </div>
 <?php endif; ?>
 
-<?php if (\App\Libraries\SebService::shouldOfferLaunch(service('request'))): ?>
-    <div class="alert alert-primary border-primary-subtle shadow-sm rounded-4 mt-3 p-3">
+<?php
+    $sebOfferSsr = \App\Libraries\SebService::shouldOfferLaunch(service('request'));
+    $sebCanShowBanner = $sebOfferSsr || (\App\Libraries\SebService::isEnabled() && !\App\Libraries\SebService::isSebRequest(service('request')));
+?>
+<?php if ($sebCanShowBanner): ?>
+    <div id="sebLaunchBanner" data-ipados-check="<?= $sebOfferSsr ? '0' : '1' ?>" class="<?= $sebOfferSsr ? '' : 'd-none ' ?>alert alert-primary border-primary-subtle shadow-sm rounded-4 mt-3 p-3">
         <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
             <div>
                 <h6 class="fw-bold mb-1"><i class="bi bi-shield-lock-fill me-1"></i> Gunakan Safe Exam Browser (SEB) untuk iPhone/iPad</h6>
@@ -159,6 +163,20 @@
             </div>
         </div>
     </div>
+    <?php if (!$sebOfferSsr): ?>
+    <script>
+    (function () {
+        var el = document.getElementById('sebLaunchBanner');
+        if (!el) return;
+        var ua = navigator.userAgent || '';
+        var isIpadDesktop = /Macintosh/i.test(ua) && Number(navigator.maxTouchPoints || 0) > 1;
+        var inLockedApp = !!(window.CommsBridge || window.SafeExamBrowser || /\bSEB\//i.test(ua));
+        if (isIpadDesktop && !inLockedApp) {
+            el.classList.remove('d-none');
+        }
+    })();
+    </script>
+    <?php endif; ?>
 <?php elseif (\App\Libraries\SebService::isEnabled() && \App\Libraries\SebService::isSebRequest(service('request')) && !\App\Libraries\SebService::hasPendingAttempts((int) session('user_id'))): ?>
     <div class="alert alert-success border-success-subtle shadow-sm rounded-4 mt-3 p-3 d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2">
         <div class="small fw-medium text-dark">
