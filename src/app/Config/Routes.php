@@ -16,7 +16,9 @@ $routes->get('auth/access-request-status', 'Auth\AuthController::checkAccessRequ
 $routes->get('queue', 'Auth\QueueController::index');
 $routes->post('queue/ping', 'Auth\QueueController::ping');
 $routes->get('maintenance', 'Auth\AuthController::maintenance');
-$routes->get('seb/config.seb', 'Api\SebController::config');
+$routes->match(['get', 'head'], 'seb/config.seb', 'Api\SebController::config');
+$routes->match(['get', 'head'], 'safeexambrowser/SEBClientSettings.seb', 'Api\SebController::clientSettings');
+$routes->match(['get', 'head'], '.well-known/SEBClientSettings.seb', 'Api\SebController::clientSettings');
 $routes->get('seb/quit/(:segment)', 'Api\SebController::quit/$1');
 
 $routes->group('api', ['filter' => 'auth'], static function ($routes) {

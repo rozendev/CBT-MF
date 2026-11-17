@@ -282,6 +282,7 @@ test('Lightpanda CDP headless browser E2E suite (no Chrome/Playwright)', { skip:
                     .replace("<?= $sebOfferSsr ? '' : 'display: none; ' ?>", 'display: none; ')
                     .replace('<?= esc(\\App\\Libraries\\SebService::launchUrl()) ?>', 'sebs://example.test/seb/config.seb')
                     .replace('<?= esc(\\App\\Libraries\\SebService::configUrl()) ?>', `${baseHttpUrl}/seb/config.seb`)
+                    .replace('<?= esc(\\App\\Libraries\\SebService::institutionUrl()) ?>', 'example.test')
                     .replace(/<\?php[\s\S]*?\?>/g, '');
                 res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
                 return res.end(`<!doctype html><html><body>${fragment}</body></html>`);

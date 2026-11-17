@@ -150,7 +150,7 @@
             <div>
                 <h6 class="fw-bold mb-1"><i class="bi bi-shield-lock-fill me-1"></i> Gunakan Safe Exam Browser (SEB) untuk iPhone/iPad</h6>
                 <p class="small mb-0 text-dark">
-                    Untuk mengerjakan ujian yang mewajibkan aplikasi, buka konfigurasi sekolah langsung di aplikasi <strong>Safe Exam Browser</strong> (tersedia di App Store).
+                    Untuk mengerjakan ujian yang mewajibkan aplikasi, buka konfigurasi sekolah langsung di aplikasi <strong>Safe Exam Browser</strong> (tersedia di App Store). Jika membuka SEB langsung dan diminta <em>Institution URL</em>, cukup ketik <code class="user-select-all"><?= esc(\App\Libraries\SebService::institutionUrl()) ?></code>.
                 </p>
             </div>
             <div class="d-flex flex-wrap gap-2 flex-shrink-0">

@@ -441,3 +441,20 @@ test('auth/login.php and bundle views gate exit buttons strictly to SEB and Andr
     assert.match(bundleDash, /j\.has_pending_attempts === false/);
     assert.match(bundleDash, /\/api\/kiosk\/login-exit-token/);
 });
+
+test('nginx and views expose SEB Institution URL auto-config (.well-known & safeexambrowser) before dotfile deny rule', () => {
+    const nginxConf = readFileSync(resolve(__dirname, '../../../docker/nginx/default.conf'), 'utf8');
+    const wkMatch = nginxConf.match(/^\s*location = \/\.well-known\/SEBClientSettings\.seb\s*\{/m);
+    const dotMatch = nginxConf.match(/^\s*location ~ \/\\\.\s*\{/m);
+    assert.ok(wkMatch && wkMatch.index > 0, 'docker/nginx/default.conf must allow /.well-known/SEBClientSettings.seb');
+    assert.ok(dotMatch && dotMatch.index > wkMatch.index, 'location = /.well-known/SEBClientSettings.seb must precede location ~ /\\.');
+
+    const authLogin = readFileSync(resolve(__dirname, '../../app/Views/auth/login.php'), 'utf8');
+    const studentDash = readFileSync(resolve(__dirname, '../../app/Views/student/dashboard.php'), 'utf8');
+    const kioskIndex = readFileSync(resolve(__dirname, '../../app/Views/admin/kiosk/index.php'), 'utf8');
+
+    assert.match(authLogin, /SebService::institutionUrl\(\)/);
+    assert.match(studentDash, /SebService::institutionUrl\(\)/);
+    assert.match(kioskIndex, /\/safeexambrowser\/SEBClientSettings\.seb/);
+    assert.match(kioskIndex, /\/\.well-known\/SEBClientSettings\.seb/);
+});

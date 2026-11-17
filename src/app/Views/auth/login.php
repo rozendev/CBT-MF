@@ -419,6 +419,10 @@ if (!$activeTest) {
                     Unduh .seb
                 </a>
             </div>
+            <div style="margin-top: 8px; font-size: 12px; color: #1E40AF; line-height: 1.4;">
+                Buka aplikasi SEB langsung? Pada kolom <em>Institution URL</em> (tanpa path), cukup ketik:
+                <code style="background: #DBEAFE; color: #1E3A8A; padding: 1px 5px; border-radius: 4px;"><?= esc(\App\Libraries\SebService::institutionUrl()) ?></code>
+            </div>
         </div>
         <?php if (!$sebOfferSsr): ?>
         <script>

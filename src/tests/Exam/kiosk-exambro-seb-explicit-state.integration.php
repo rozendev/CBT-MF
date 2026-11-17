@@ -356,6 +356,7 @@ namespace {
         } else {
             $db->table('settings')->insert(['key' => $key, 'value' => $val, 'type' => $type, 'group' => $group, 'created_at' => $now, 'updated_at' => $now]);
         }
+        Config\Services::cache()->clean();
     };
 
     $buildRequest = static function (
@@ -946,6 +947,76 @@ namespace {
         $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $devCompleted])
     );
     $expect($doneDevExitRes->getStatusCode(), 200, 'loginExitToken allows device whose bound user only has COMPLETED (3) attempt');
+
+    // ─── Scenario H: SEB Institution URL / Automatic Client Configuration (SEBClientSettings.seb) ───
+    $expect(App\Libraries\SebService::institutionUrl('https://ujian.sekolah.sch.id/subpath'), 'ujian.sekolah.sch.id', 'institutionUrl returns clean domain without path');
+    $expect(App\Libraries\SebService::institutionUrl('https://ujian.sekolah.sch.id:8443/'), 'ujian.sekolah.sch.id:8443', 'institutionUrl preserves non-default port');
+    $expectContains(App\Libraries\SebService::clientSettingsUrl('https://ujian.sekolah.sch.id'), 'https://ujian.sekolah.sch.id/safeexambrowser/SEBClientSettings.seb', 'clientSettingsUrl points to /safeexambrowser/SEBClientSettings.seb');
+
+    // Verify routes match GET & HEAD for all SEB auto-config endpoints via CI4 Router
+    $routes = Config\Services::routes(false);
+    require APPPATH . 'Config/Routes.php';
+    foreach (['seb/config.seb', 'safeexambrowser/SEBClientSettings.seb', '.well-known/SEBClientSettings.seb'] as $sebPath) {
+        $expectedMethod = ($sebPath === 'seb/config.seb') ? 'config' : 'clientSettings';
+        foreach (['GET', 'HEAD'] as $httpMethod) {
+            $rReq   = $buildRequest($httpMethod, $sebPath);
+            $router = new CodeIgniter\Router\Router($routes, $rReq);
+            $ctrl   = $router->handle('/' . $sebPath);
+            $expect($ctrl, '\App\Controllers\Api\SebController', "Route {$httpMethod} /{$sebPath} resolves SebController");
+            $expect($router->methodName(), $expectedMethod, "Route {$httpMethod} /{$sebPath} method matches {$expectedMethod}");
+        }
+    }
+
+    $setSetting('seb_enabled', '0', 'boolean', 'kiosk');
+    $disabledClientRes = $dispatch(App\Controllers\Api\SebController::class, 'clientSettings', [], $buildRequest('GET', 'safeexambrowser/SEBClientSettings.seb'));
+    $expect($disabledClientRes->getStatusCode(), 404, 'SebController::clientSettings returns 404 when seb_enabled=0');
+
+    $setSetting('seb_enabled', '1', 'boolean', 'kiosk');
+    $examCfgRes = $dispatch(App\Controllers\Api\SebController::class, 'config', [], $buildRequest('GET', 'seb/config.seb'));
+    $expect($examCfgRes->getStatusCode(), 200, 'SebController::config returns 200');
+    $expectContains($examCfgRes->getHeaderLine('Content-Type'), 'application/seb', 'config returns application/seb MIME type');
+    $expect(preg_match('/<key>sebConfigPurpose<\/key>\s*<integer>0<\/integer>/', (string) $examCfgRes->getBody()) === 1, true, 'config sets sebConfigPurpose=0 (StartingExam)');
+
+    $clientCfgRes = $dispatch(App\Controllers\Api\SebController::class, 'clientSettings', [], $buildRequest('GET', 'safeexambrowser/SEBClientSettings.seb'));
+    $expect($clientCfgRes->getStatusCode(), 200, 'SebController::clientSettings returns 200');
+    $expectContains($clientCfgRes->getHeaderLine('Content-Type'), 'application/seb', 'clientSettings returns application/seb MIME type');
+    $expectContains($clientCfgRes->getHeaderLine('Content-Disposition'), 'SEBClientSettings.seb', 'clientSettings filename is SEBClientSettings.seb');
+    $expect(preg_match('/<key>sebConfigPurpose<\/key>\s*<integer>1<\/integer>/', (string) $clientCfgRes->getBody()) === 1, true, 'clientSettings sets sebConfigPurpose=1 (ConfiguringClient)');
+    $expectContains((string) $clientCfgRes->getBody(), '<key>startURL</key>', 'clientSettings includes startURL');
+
+    // ConfigKey verification when student provisioned SEB via Institution URL (purpose=1)
+    $activeKeys = App\Libraries\SebService::getActiveConfigKeys();
+    $expect(count($activeKeys), 2, 'getActiveConfigKeys returns purpose=0 and purpose=1 keys');
+    $expect($activeKeys[0] !== $activeKeys[1], true, 'purpose=0 and purpose=1 yield distinct ConfigKeys');
+
+    $purpose1Key = $activeKeys[1];
+    $purpose1Url = rtrim(App\Libraries\SebService::baseUrl(), '/') . '/student/exam/take/8501';
+    $purpose1Hash = hash('sha256', $purpose1Url . $purpose1Key);
+
+    $sessionStorage->set(['user_id' => '8206', 'role' => 'siswa', 'login_token' => 'tok-inst-8206', 'logged_in' => true]);
+    $verifyPurpose1Res = $dispatch(
+        App\Controllers\Api\SebController::class,
+        'verify',
+        [],
+        $buildRequest(
+            'POST',
+            'api/seb/verify',
+            ['User-Agent' => $sebUa],
+            ['url' => $purpose1Url, 'config_key_hash' => $purpose1Hash],
+            [],
+            true
+        )
+    );
+    $expect($verifyPurpose1Res->getStatusCode(), 200, 'SebController::verify accepts ConfigKey derived from SEBClientSettings.seb (purpose=1)');
+
+    $verifiedCheckReq = $buildRequest('GET', 'api/exam/init', ['User-Agent' => $sebUa]);
+    $expect(App\Libraries\SebService::isVerifiedRequest($verifiedCheckReq, 8206, $redis), true, 'isVerifiedRequest remains true after SEBClientSettings.seb verify');
+    $expect(App\Libraries\SebService::resolveSebClientState($verifiedCheckReq, 8206, $redis), 'seb_verified', 'resolveSebClientState reports seb_verified for purpose=1');
+
+    // Rotating exit password invalidates BOTH purpose=0 and purpose=1 -> seb_config_mismatch
+    $setSetting('kiosk_exit_password', 'SecondRotation#2026!', 'string', 'kiosk');
+    $expect(App\Libraries\SebService::isVerifiedRequest($verifiedCheckReq, 8206, $redis), false, 'Password rotation invalidates purpose=1 SEB session');
+    $expect(App\Libraries\SebService::denyAuditReason($verifiedCheckReq, null, 8206, $redis), 'seb_config_mismatch', 'Old purpose=1 session reports explicit seb_config_mismatch');
 
     // Clean exit summary
     $unitAssertions = PHPUnit\Framework\TestCase::$assertions;

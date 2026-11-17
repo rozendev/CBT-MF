@@ -305,8 +305,18 @@ if (!function_exists('kioskSettingChecked')) {
                                     Password keluar pengawas otomatis memakai <strong>Password Keluar EXAMBRO</strong> pada Panel 1 (plus tombol keluar otomatis setelah ujian selesai).
                                 </div>
                                 <?php if (!empty($sebEnabled)): ?>
+                                    <div class="small mb-1">
+                                        URL Institusi SEB (tanpa path):
+                                        <code class="user-select-all fw-bold"><?= esc($sebInstitutionUrl ?? '') ?></code>
+                                    </div>
                                     <div class="small mb-1">Launch URI: <code class="user-select-all"><?= esc($sebLaunchUrl ?? '') ?></code></div>
-                                    <div class="small mb-2">Config URL: <a href="<?= esc($sebConfigUrl ?? '') ?>" target="_blank" rel="noopener"><code><?= esc($sebConfigUrl ?? '') ?></code></a></div>
+                                    <div class="small mb-1">Config URL: <a href="<?= esc($sebConfigUrl ?? '') ?>" target="_blank" rel="noopener"><code><?= esc($sebConfigUrl ?? '') ?></code></a></div>
+                                    <div class="small mb-2">
+                                        Auto-Config Client:
+                                        <a href="<?= esc($sebClientSettingsUrl ?? '') ?>" target="_blank" rel="noopener"><code>/safeexambrowser/SEBClientSettings.seb</code></a>
+                                        &amp;
+                                        <a href="<?= esc(base_url('.well-known/SEBClientSettings.seb')) ?>" target="_blank" rel="noopener"><code>/.well-known/SEBClientSettings.seb</code></a>
+                                    </div>
                                     <div class="small text-muted mb-1">
                                         Fingerprint ConfigKey Aktif:
                                         <span class="badge bg-primary-subtle text-primary border border-primary-subtle font-monospace user-select-all"><?= esc($sebConfigFingerprint ?? '') ?></span>

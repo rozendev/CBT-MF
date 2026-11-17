@@ -11,21 +11,38 @@ class SebController extends BaseController
      * Unduh / luncurkan konfigurasi `.seb` global sekolah (publik agar aplikasi SEB
      * iOS/Desktop dapat mengambil berkas saat dibuka via skema `sebs://`).
      *
-     * GET /seb/config.seb
+     * GET|HEAD /seb/config.seb
      */
     public function config()
+    {
+        return $this->renderConfigResponse(0, 'cbt-exam.seb');
+    }
+
+    /**
+     * Automatic Client Configuration untuk Safe Exam Browser iPhone/iPad
+     * ketika siswa hanya bisa mengetik URL/domain institusi tanpa path.
+     *
+     * GET|HEAD /safeexambrowser/SEBClientSettings.seb
+     * GET|HEAD /.well-known/SEBClientSettings.seb
+     */
+    public function clientSettings()
+    {
+        return $this->renderConfigResponse(1, 'SEBClientSettings.seb');
+    }
+
+    private function renderConfigResponse(int $configPurpose, string $filename)
     {
         if (!SebService::isEnabled()) {
             return $this->response->setStatusCode(404)->setBody('Dukungan Safe Exam Browser belum diaktifkan.');
         }
 
-        $config = SebService::buildConfigArray();
+        $config = SebService::buildConfigArray(null, null, null, null, $configPurpose);
         $xml    = SebService::toPlistXml($config);
 
         return $this->response
             ->setStatusCode(200)
             ->setHeader('Content-Type', 'application/seb; charset=UTF-8')
-            ->setHeader('Content-Disposition', 'attachment; filename="cbt-exam.seb"')
+            ->setHeader('Content-Disposition', 'attachment; filename="' . $filename . '"')
             ->setHeader('Cache-Control', 'private, no-store, max-age=0')
             ->setHeader('X-Content-Type-Options', 'nosniff')
             ->setBody($xml);
@@ -99,11 +116,15 @@ class SebController extends BaseController
             ]);
         }
 
-        $loginToken = session('login_token');
+        $loginToken  = session('login_token');
+        $matchedKey  = SebService::resolveMatchingConfigKey($this->request, $url, $hash);
         SebService::markSessionVerified(
             $userId,
             is_string($loginToken) ? $loginToken : null,
-            $this->request
+            $this->request,
+            null,
+            null,
+            $matchedKey
         );
 
         return $this->response->setJSON([
