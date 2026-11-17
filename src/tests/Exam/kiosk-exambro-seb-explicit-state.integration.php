@@ -829,6 +829,124 @@ namespace {
     $expect($optRes->getHeaderLine('Access-Control-Allow-Origin'), 'https://appassets.androidplatform.net', 'CORS echoes kiosk origin');
     $expect((new App\Filters\KioskOriginCsrfFilter())->before($optReq), null, 'KioskOriginCsrfFilter skips CSRF check on OPTIONS');
 
+    // ─── Scenario G: Pre-Exam / Login Exit Paths (ONLY SEB & ONLY Android Kiosk APK) ───
+    $setSetting('seb_enabled', '1', 'boolean', 'kiosk');
+    $sessionStorage->destroy();
+
+    $chromeUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    $safariUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+
+    $loginSebRes  = $dispatch(App\Controllers\Auth\AuthController::class, 'login', [], $buildRequest('GET', 'login', ['User-Agent' => $sebUa]));
+    $loginSebHtml = (string) $loginSebRes->getBody();
+    $expectContains($loginSebHtml, 'id="sebLoginQuitLink"', 'auth/login renders SEB quit link inside SEB');
+    $expectContains($loginSebHtml, '/seb/quit/', 'auth/login SEB quit link targets /seb/quit/{token}');
+    $expectContains($loginSebHtml, 'id="webKioskExitWrap" style="display: none;', 'auth/login keeps Android WebView exit button hidden by default');
+
+    $loginSafariHtml = (string) $dispatch(App\Controllers\Auth\AuthController::class, 'login', [], $buildRequest('GET', 'login', ['User-Agent' => $safariUa]))->getBody();
+    $expect(!str_contains($loginSafariHtml, 'id="sebLoginQuitLink"'), true, 'auth/login hides SEB quit link on iPhone Safari');
+
+    $loginChromeHtml = (string) $dispatch(App\Controllers\Auth\AuthController::class, 'login', [], $buildRequest('GET', 'login', ['User-Agent' => $chromeUa]))->getBody();
+    $expect(!str_contains($loginChromeHtml, 'id="sebLoginQuitLink"'), true, 'auth/login hides SEB quit link on desktop Chrome');
+
+    // Seed user 8206 (clean, no active attempt) and user 8207 (only completed attempt)
+    $db->table('users')->insert(['id' => 8206, 'username' => 's8206', 'email' => 's8206@local', 'password' => $pw, 'role' => 'siswa', 'firstname' => 'Fajar', 'lastname' => 'Clean', 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now]);
+    $db->table('users')->insert(['id' => 8207, 'username' => 's8207', 'email' => 's8207@local', 'password' => $pw, 'role' => 'siswa', 'firstname' => 'Gita', 'lastname' => 'Done', 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now]);
+    $db->table('test_attempts')->insert([
+        'id' => 8607, 'test_id' => 8501, 'user_id' => 8207, 'attempt_number' => 1, 'status' => 3,
+        'completion_reason' => 'manual_submit', 'started_at' => $oldStarted, 'finished_at' => $now,
+        'created_at' => $oldStarted, 'updated_at' => $now,
+    ]);
+
+    // StudentApiController::exams exposes has_pending_attempts
+    $sessionStorage->set(['user_id' => '8201', 'role' => 'siswa', 'username' => 's8201', 'firstname' => 'Ali', 'lastname' => 'Online', 'logged_in' => true]);
+    $examsPendingJson = json_decode((string) $dispatch(App\Controllers\Api\StudentApiController::class, 'exams', [], $buildRequest('GET', 'api/student/exams'))->getBody(), true);
+    $expect($examsPendingJson['has_pending_attempts'] ?? null, true, 'StudentApiController::exams reports has_pending_attempts=true when active attempt exists');
+
+    $sessionStorage->set(['user_id' => '8206', 'role' => 'siswa', 'username' => 's8206', 'firstname' => 'Fajar', 'lastname' => 'Clean', 'logged_in' => true]);
+    $examsCleanJson = json_decode((string) $dispatch(App\Controllers\Api\StudentApiController::class, 'exams', [], $buildRequest('GET', 'api/student/exams'))->getBody(), true);
+    $expect($examsCleanJson['has_pending_attempts'] ?? null, false, 'StudentApiController::exams reports has_pending_attempts=false when no pending attempt');
+
+    // KioskController::loginExitToken rejects normal browser without kiosk context
+    $sessionStorage->destroy();
+    $devClean = 'clean-android-dev-8206';
+    $nonKioskExitRes = $dispatch(App\Controllers\Api\KioskController::class, 'loginExitToken', [], $buildRequest('POST', 'api/kiosk/login-exit-token', ['User-Agent' => $chromeUa], ['device_id' => $devClean]));
+    $expect($nonKioskExitRes->getStatusCode(), 403, 'loginExitToken rejects standard web browser with 403');
+
+    // Clean APK device at login gets 32-hex single-use token -> canExit allows -> replay rejected
+    $cleanTokenRes = $dispatch(
+        App\Controllers\Api\KioskController::class,
+        'loginExitToken',
+        [],
+        $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $devClean])
+    );
+    $cleanTokenJson = json_decode((string) $cleanTokenRes->getBody(), true);
+    $expect($cleanTokenRes->getStatusCode(), 200, 'loginExitToken issues token for clean APK device');
+    $exitTok = (string) ($cleanTokenJson['token'] ?? '');
+    $expect(preg_match('/^[a-f0-9]{32}$/i', $exitTok) === 1, true, 'loginExitToken returns 32-hex token');
+
+    $canExitReq = $buildRequest('POST', 'api/kiosk/can-exit', ['Content-Type' => 'application/json']);
+    $canExitReq->setBody((string) json_encode(['token' => $exitTok]));
+    $canExitRes  = $dispatch(App\Controllers\Api\KioskController::class, 'canExit', [], $canExitReq);
+    $canExitJson = json_decode((string) $canExitRes->getBody(), true);
+    $expect($canExitRes->getStatusCode(), 200, 'canExit approves clean login exit token');
+    $expect($canExitJson['allowed'] ?? null, true, 'canExit allowed=true');
+
+    $replayReq = $buildRequest('POST', 'api/kiosk/can-exit', ['Content-Type' => 'application/json']);
+    $replayReq->setBody((string) json_encode(['token' => $exitTok]));
+    $replayRes = $dispatch(App\Controllers\Api\KioskController::class, 'canExit', [], $replayReq);
+    $expect($replayRes->getStatusCode(), 403, 'login exit token is single-use (replay rejected)');
+
+    // Banned device cannot obtain login exit token
+    App\Libraries\DeviceBan::ban($devClean, 'Ban uji keluar login', 8100);
+    $bannedExitRes = $dispatch(
+        App\Controllers\Api\KioskController::class,
+        'loginExitToken',
+        [],
+        $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $devClean])
+    );
+    $expect($bannedExitRes->getStatusCode(), 403, 'loginExitToken refuses banned device');
+    App\Libraries\DeviceBan::unlock($devClean, 8100);
+
+    // Device bound to student 8201 with active attempt 8601 cannot obtain login exit token even if logged out
+    $redis->setex('kiosk_device_user:' . $dev8201, 28800, '8201');
+    $activeDevExitRes = $dispatch(
+        App\Controllers\Api\KioskController::class,
+        'loginExitToken',
+        [],
+        $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $dev8201])
+    );
+    $activeDevExitJson = json_decode((string) $activeDevExitRes->getBody(), true);
+    $expect($activeDevExitRes->getStatusCode(), 403, 'loginExitToken blocks device bound via Redis to active attempt 8601');
+    $expect($activeDevExitJson['reason'] ?? null, 'unfinished_attempt', 'loginExitToken refusal reason is unfinished_attempt');
+
+    // Device seen in exam_kiosk_events for student 8203 (paused attempt 8603) also blocked even without Redis user key
+    $devPausedEvent = 'paused-event-dev-8203';
+    $db->table('exam_kiosk_events')->insert([
+        'exam_session_id' => 8501,
+        'student_id'      => 8203,
+        'event_type'      => 'kiosk_online',
+        'event_details'   => json_encode(['device_id' => $devPausedEvent]),
+        'created_at'      => $now,
+    ]);
+    $pausedDevExitRes = $dispatch(
+        App\Controllers\Api\KioskController::class,
+        'loginExitToken',
+        [],
+        $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $devPausedEvent])
+    );
+    $expect($pausedDevExitRes->getStatusCode(), 403, 'loginExitToken blocks device linked via exam_kiosk_events to paused attempt 8603');
+
+    // Device whose previous student 8207 only has COMPLETED (3) attempt IS allowed to exit
+    $devCompleted = 'completed-android-dev-8207';
+    $redis->setex('kiosk_device_user:' . $devCompleted, 28800, '8207');
+    $doneDevExitRes = $dispatch(
+        App\Controllers\Api\KioskController::class,
+        'loginExitToken',
+        [],
+        $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $devCompleted])
+    );
+    $expect($doneDevExitRes->getStatusCode(), 200, 'loginExitToken allows device whose bound user only has COMPLETED (3) attempt');
+
     // Clean exit summary
     $unitAssertions = PHPUnit\Framework\TestCase::$assertions;
     $unitFailures   = PHPUnit\Framework\TestCase::$failures;

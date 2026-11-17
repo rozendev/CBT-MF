@@ -188,6 +188,85 @@
     </div>
 <?php endif; ?>
 
+<?php if (!\App\Libraries\SebService::hasPendingAttempts((int) session('user_id'))): ?>
+    <div id="webKioskDashExitWrap" class="d-none alert alert-light border shadow-sm rounded-4 mt-3 p-3">
+        <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2">
+            <div class="small fw-medium text-dark">
+                <i class="bi bi-door-open-fill text-danger me-1"></i> Tidak ada ujian aktif. Anda dapat keluar dari Aplikasi Kiosk sekarang.
+                <div id="webKioskDashExitErr" class="text-danger small mt-1 d-none"></div>
+            </div>
+            <button type="button" id="btnWebKioskDashExit" class="btn btn-outline-danger btn-sm rounded-pill fw-bold px-3 flex-shrink-0">
+                <i class="bi bi-box-arrow-right me-1"></i> Keluar dari Aplikasi Kiosk
+            </button>
+        </div>
+    </div>
+    <script>
+    (function () {
+        var wrap = document.getElementById('webKioskDashExitWrap');
+        var btn = document.getElementById('btnWebKioskDashExit');
+        var err = document.getElementById('webKioskDashExitErr');
+        if (!wrap || !btn || !window.CommsBridge || typeof window.CommsBridge.requestExit !== 'function') return;
+        wrap.classList.remove('d-none');
+        window.addEventListener('exit_denied', function () {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-box-arrow-right me-1"></i> Keluar dari Aplikasi Kiosk';
+            if (err) {
+                err.textContent = 'Kunci kiosk belum bisa dilepas. Hubungi pengawas.';
+                err.classList.remove('d-none');
+            }
+        });
+        btn.addEventListener('click', function () {
+            if (window.CBTKioskHasFinishedExam && window.CBTKioskHasFinishedExam() && window.CBTKioskRequestExit) {
+                if (window.CBTKioskRequestExit()) {
+                    btn.disabled = true;
+                    btn.textContent = 'Melepas kunci…';
+                }
+                return;
+            }
+            if (!confirm('Keluar dari aplikasi CBT Kiosk?')) return;
+            var devId = '';
+            try {
+                if (typeof window.CommsBridge.getDeviceId === 'function') devId = window.CommsBridge.getDeviceId() || '';
+            } catch (e) {}
+            btn.disabled = true;
+            btn.textContent = 'Memeriksa…';
+            if (err) err.classList.add('d-none');
+            fetch('<?= base_url('api/kiosk/login-exit-token') ?>', {
+                method: 'POST',
+                credentials: 'include',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'kiosk-bundle'
+                },
+                body: 'device_id=' + encodeURIComponent(devId)
+            }).then(function (r) {
+                return r.json().catch(function () { return null; }).then(function (j) { return { ok: r.ok, j: j }; });
+            }).then(function (res) {
+                if (res && res.ok && res.j && res.j.status === 'ok' && res.j.token) {
+                    btn.textContent = 'Melepas kunci…';
+                    window.CommsBridge.requestExit(res.j.token);
+                } else {
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-box-arrow-right me-1"></i> Keluar dari Aplikasi Kiosk';
+                    if (err) {
+                        err.textContent = (res && res.j && res.j.message) ? res.j.message : 'Kunci kiosk belum bisa dilepas.';
+                        err.classList.remove('d-none');
+                    }
+                }
+            }).catch(function () {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="bi bi-box-arrow-right me-1"></i> Keluar dari Aplikasi Kiosk';
+                if (err) {
+                    err.textContent = 'Gagal terhubung ke server.';
+                    err.classList.remove('d-none');
+                }
+            });
+        });
+    })();
+    </script>
+<?php endif; ?>
+
 <div class="greeting-card mt-3">
     <div class="greeting-name"><?= lang('App.hello') ?>, <?= esc(session('firstname')) ?>! 👋</div>
     <p class="greeting-subtitle"><?= lang('App.greeting_subtitle') ?></p>

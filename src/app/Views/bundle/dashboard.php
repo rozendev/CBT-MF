@@ -158,30 +158,87 @@
                 list.innerHTML = '';
                 if (!j.exams || !j.exams.length) {
                     list.appendChild(el('div', 'k-card k-empty', 'Belum ada ujian yang tersedia untuk Anda.'));
-                    return;
+                } else {
+                    j.exams.forEach(function (t) {
+                        list.appendChild(examCard(t));
+                    });
                 }
-                j.exams.forEach(function (t) {
-                    list.appendChild(examCard(t));
-                });
 
-                // Sesudah ujian selesai, kiosk sengaja TIDAK lepas sendiri. Siswa
-                // yang sudah balik ke beranda tetap butuh jalan keluar yang jelas.
-                if (window.CommsBridge && window.CBTKioskHasFinishedExam && window.CBTKioskHasFinishedExam()) {
+                // Tombol keluar APK Android hanya tampil di dalam CommsBridge ketika:
+                // 1) Ujian baru saja diselesaikan (CBTKioskHasFinishedExam), atau
+                // 2) Belum ada attempt aktif/terjeda/terkunci sama sekali (has_pending_attempts === false),
+                //    supaya pengguna di perangkat pinjaman tetap punya jalan keluar tanpa password pengawas.
+                var hasBridgeExit = !!(window.CommsBridge && typeof window.CommsBridge.requestExit === 'function');
+                var hasFinishedExam = !!(window.CBTKioskHasFinishedExam && window.CBTKioskHasFinishedExam());
+                var canPreExamExit = (j.has_pending_attempts === false);
+                if (hasBridgeExit && (hasFinishedExam || canPreExamExit)) {
                     var exitCard = el('div', 'k-card k-exit-card');
-                    exitCard.appendChild(el('h3', null, 'Selesai mengerjakan?'));
-                    exitCard.appendChild(el('p', 'k-muted', 'Keluar dari mode ujian dan kembalikan perangkat kepada pengawas.'));
+                    exitCard.appendChild(el('h3', null, hasFinishedExam ? 'Selesai mengerjakan?' : 'Keluar dari aplikasi kiosk?'));
+                    exitCard.appendChild(el('p', 'k-muted', hasFinishedExam
+                        ? 'Keluar dari mode ujian dan kembalikan perangkat kepada pengawas.'
+                        : 'Tidak ada sesi ujian aktif pada akun ini. Anda dapat melepas kunci kiosk sekarang.'));
                     var exitBtn = el('button', 'k-btn');
                     exitBtn.type = 'button';
-                    exitBtn.textContent = 'Keluar dari Ujian';
+                    exitBtn.textContent = hasFinishedExam ? 'Keluar dari Ujian' : 'Keluar dari Aplikasi Kiosk';
+                    var exitErrEl = null;
+                    function showExitErr(msg) {
+                        if (!exitErrEl) {
+                            exitErrEl = el('div', 'k-note k-error', msg);
+                            exitCard.appendChild(exitErrEl);
+                        } else {
+                            exitErrEl.textContent = msg;
+                            exitErrEl.style.display = 'block';
+                        }
+                    }
+                    function getDeviceId() {
+                        try {
+                            if (window.CommsBridge && typeof window.CommsBridge.getDeviceId === 'function') {
+                                return window.CommsBridge.getDeviceId() || '';
+                            }
+                        } catch (e) {}
+                        return '';
+                    }
+                    window.addEventListener('exit_denied', function () {
+                        exitBtn.disabled = false;
+                        exitBtn.textContent = hasFinishedExam ? 'Keluar dari Ujian' : 'Keluar dari Aplikasi Kiosk';
+                        showExitErr('Kunci ujian belum bisa dilepas. Minta bantuan pengawas.');
+                    });
                     exitBtn.onclick = function () {
-                        if (!window.CBTKioskRequestExit || !window.CBTKioskRequestExit()) return;
+                        if (hasFinishedExam && window.CBTKioskRequestExit) {
+                            if (!window.CBTKioskRequestExit()) return;
+                            exitBtn.disabled = true;
+                            exitBtn.textContent = 'Melepas kunci ujian…';
+                            if (exitErrEl) exitErrEl.style.display = 'none';
+                            return;
+                        }
+                        if (!confirm('Keluar dari aplikasi CBT Kiosk?')) return;
                         exitBtn.disabled = true;
-                        exitBtn.textContent = 'Melepas kunci ujian…';
-                        window.addEventListener('exit_denied', function onDenied() {
-                            window.removeEventListener('exit_denied', onDenied);
+                        exitBtn.textContent = 'Memeriksa status perangkat…';
+                        if (exitErrEl) exitErrEl.style.display = 'none';
+                        fetch(base + '/api/kiosk/login-exit-token', {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: {
+                                'Accept': 'application/json',
+                                'Content-Type': 'application/x-www-form-urlencoded',
+                                'X-Requested-With': 'kiosk-bundle'
+                            },
+                            body: 'device_id=' + encodeURIComponent(getDeviceId())
+                        }).then(function (r) {
+                            return r.json().catch(function () { return null; }).then(function (d) { return { ok: r.ok, d: d }; });
+                        }).then(function (res) {
+                            if (res && res.ok && res.d && res.d.status === 'ok' && res.d.token) {
+                                exitBtn.textContent = 'Melepas kunci kiosk…';
+                                window.CommsBridge.requestExit(res.d.token);
+                            } else {
+                                exitBtn.disabled = false;
+                                exitBtn.textContent = 'Keluar dari Aplikasi Kiosk';
+                                showExitErr((res && res.d && res.d.message) || 'Kunci kiosk belum bisa dilepas. Minta bantuan pengawas.');
+                            }
+                        }).catch(function () {
                             exitBtn.disabled = false;
-                            exitBtn.textContent = 'Keluar dari Ujian';
-                            exitCard.appendChild(el('div', 'k-note k-error', 'Kunci ujian belum bisa dilepas. Minta bantuan pengawas.'));
+                            exitBtn.textContent = 'Keluar dari Aplikasi Kiosk';
+                            showExitErr('Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.');
                         });
                     };
                     exitCard.appendChild(exitBtn);

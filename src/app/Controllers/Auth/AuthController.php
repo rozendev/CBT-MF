@@ -477,6 +477,11 @@ class AuthController extends BaseController
         try {
             if ($deviceId !== '') {
                 $redis->setex($deviceKey, $ttlSeconds, $deviceId);
+                // Rekam jejak perangkat -> user terakhir agar /api/kiosk/login-exit-token
+                // bisa mengecek attempt aktif sesudah siswa logout ke layar login.
+                if (\App\Libraries\DeviceBan::isValidDeviceId($deviceId)) {
+                    $redis->setex('kiosk_device_user:' . $deviceId, max($ttlSeconds, 28800), (string) $userId);
+                }
             } else {
                 $redis->del($deviceKey);
             }

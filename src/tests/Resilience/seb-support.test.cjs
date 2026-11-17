@@ -423,3 +423,21 @@ test('iPadOS Desktop Safari detection shows SEB launch banner only for Macintosh
         assert.equal(insideSeb.hasDNone, true, `${file}: inside SEB keeps d-none`);
     }
 });
+
+test('auth/login.php and bundle views gate exit buttons strictly to SEB and Android CommsBridge', () => {
+    const authLogin = readFileSync(resolve(__dirname, '../../app/Views/auth/login.php'), 'utf8');
+    const bundleLogin = readFileSync(resolve(__dirname, '../../app/Views/bundle/login.php'), 'utf8');
+    const bundleDash = readFileSync(resolve(__dirname, '../../app/Views/bundle/dashboard.php'), 'utf8');
+
+    assert.match(authLogin, /SebService::isEnabled\(\)\s*&&\s*\\?App\\Libraries\\SebService::isSebRequest/);
+    assert.match(authLogin, /id="sebLoginQuitLink"/);
+    assert.match(authLogin, /id="webKioskExitWrap" style="display: none;/);
+    assert.match(authLogin, /typeof window\.CommsBridge\.requestExit === 'function'/);
+
+    assert.match(bundleLogin, /id="kioskExitWrap" style="display:none;/);
+    assert.match(bundleLogin, /\/api\/kiosk\/login-exit-token/);
+    assert.match(bundleLogin, /window\.CommsBridge\.requestExit/);
+
+    assert.match(bundleDash, /j\.has_pending_attempts === false/);
+    assert.match(bundleDash, /\/api\/kiosk\/login-exit-token/);
+});

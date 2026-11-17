@@ -67,6 +67,15 @@
             </div>
         </div>
         <p class="k-form-help">Jaga kerahasiaan akun Anda selama ujian.</p>
+        <div id="kioskExitWrap" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid #E2E8F0;text-align:center">
+            <div id="kioskExitErr" class="k-note k-error" role="alert" style="display:none;margin-bottom:10px;text-align:left"></div>
+            <button type="button" id="btnKioskLoginExit" class="k-btn k-btn--ghost" style="width:100%;font-size:13.5px;padding:10px 14px;color:#B91C1C;border-color:#FECACA;background:#FEF2F2">
+                Keluar dari Aplikasi Kiosk
+            </button>
+            <p style="margin:6px 0 0;font-size:11.5px;color:#64748B">
+                Salah perangkat atau tidak jadi ujian? Lepas kunci kiosk bila tidak ada ujian berjalan.
+            </p>
+        </div>
     </section>
 </main>
 <script>
@@ -325,6 +334,59 @@
                 fail('Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.');
             });
         });
+
+        var kioskExitWrap = document.getElementById('kioskExitWrap');
+        var kioskExitBtn = document.getElementById('btnKioskLoginExit');
+        var kioskExitErr = document.getElementById('kioskExitErr');
+        if (kioskExitWrap && kioskExitBtn && window.CommsBridge && typeof window.CommsBridge.requestExit === 'function') {
+            kioskExitWrap.style.display = 'block';
+            window.addEventListener('exit_denied', function () {
+                kioskExitBtn.disabled = false;
+                kioskExitBtn.textContent = 'Keluar dari Aplikasi Kiosk';
+                if (kioskExitErr) {
+                    kioskExitErr.textContent = 'Kunci kiosk belum bisa dilepas. Periksa apakah masih ada ujian aktif atau hubungi pengawas.';
+                    kioskExitErr.style.display = 'block';
+                }
+            });
+            kioskExitBtn.addEventListener('click', function () {
+                if (!confirm('Keluar dari aplikasi CBT Kiosk?')) return;
+                kioskExitBtn.disabled = true;
+                kioskExitBtn.textContent = 'Memeriksa status perangkat…';
+                if (kioskExitErr) kioskExitErr.style.display = 'none';
+
+                fetch(base + '/api/kiosk/login-exit-token', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'X-Requested-With': 'kiosk-bundle'
+                    },
+                    body: 'device_id=' + encodeURIComponent(deviceId())
+                }).then(function (r) {
+                    return r.json().catch(function () { return null; }).then(function (j) { return { ok: r.ok, j: j }; });
+                }).then(function (res) {
+                    if (res && res.ok && res.j && res.j.status === 'ok' && res.j.token) {
+                        kioskExitBtn.textContent = 'Melepas kunci kiosk…';
+                        window.CommsBridge.requestExit(res.j.token);
+                    } else {
+                        kioskExitBtn.disabled = false;
+                        kioskExitBtn.textContent = 'Keluar dari Aplikasi Kiosk';
+                        if (kioskExitErr) {
+                            kioskExitErr.textContent = (res && res.j && res.j.message) || 'Kunci kiosk belum bisa dilepas. Minta bantuan pengawas.';
+                            kioskExitErr.style.display = 'block';
+                        }
+                    }
+                }).catch(function () {
+                    kioskExitBtn.disabled = false;
+                    kioskExitBtn.textContent = 'Keluar dari Aplikasi Kiosk';
+                    if (kioskExitErr) {
+                        kioskExitErr.textContent = 'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.';
+                        kioskExitErr.style.display = 'block';
+                    }
+                });
+            });
+        }
     })();
 </script>
 </body></html>

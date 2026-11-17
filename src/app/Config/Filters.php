@@ -98,6 +98,7 @@ class Filters extends BaseFilters
                 'api/exam/stream/*',
                 'api/intruder/report',
                 'api/kiosk/verify-exit',
+                'api/kiosk/login-exit-token',
                 'api/kiosk/can-exit',
                 'api/kiosk/offline-exit-log',
                 // Rute API kiosk: kioskcsrflogin (KioskOriginCsrfFilter) yang

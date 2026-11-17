@@ -194,9 +194,12 @@ test('Lightpanda CDP headless browser E2E suite (no Chrome/Playwright)', { skip:
         initRequests: [],
         sebVerifies: [],
         autosaves: [],
+        loginExitTokenCalls: [],
     };
     let liveDatasetMode = 'normal';
     let autosaveAttempts = 0;
+    let loginExitMode = 'allow';
+    let dashPendingMode = false;
     let baseHttpUrl = '';
 
     const server = http.createServer((req, res) => {
@@ -224,14 +227,49 @@ test('Lightpanda CDP headless browser E2E suite (no Chrome/Playwright)', { skip:
                 }
             }
 
-            if (path === '/ui-bundle/exam.html') {
-                let html = readFileSync(resolve(ROOT_SRC, 'public/ui-bundle/exam.html'), 'utf8');
+            if (path === '/ui-bundle/exam.html' || path === '/ui-bundle/login.html' || path === '/ui-bundle/dashboard.html') {
+                const fileName = path.replace('/ui-bundle/', '');
+                let html = readFileSync(resolve(ROOT_SRC, 'public/ui-bundle', fileName), 'utf8');
                 const escapedOrigin = baseHttpUrl.replace(/\//g, '\\/');
-                html = html.replace(/https:\\\/\\\/[^"']+/g, escapedOrigin)
+                html = html.replace(/window\.KIOSK_BASE_URL\s*=\s*"[^"]*"/, `window.KIOSK_BASE_URL = ${JSON.stringify(baseHttpUrl)}`)
+                    .replace(/https:\\\/\\\/[^"']+/g, escapedOrigin)
                     .replace(/wss:\\\/\\\/[^"']+/g, escapedOrigin.replace('http:', 'ws:') + '\\/ws')
                     .replace(/https:\/\/ujian\.min1pringsewu\.sch\.id/g, baseHttpUrl);
                 res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
                 return res.end(html);
+            }
+
+            if (path === '/api/kiosk/login-exit-token' && req.method === 'POST') {
+                const bodyParams = new URLSearchParams(rawBody);
+                recorded.loginExitTokenCalls.push({
+                    xRequestedWith: req.headers['x-requested-with'] || '',
+                    deviceId: bodyParams.get('device_id') || '',
+                });
+                if (loginExitMode === 'deny') {
+                    res.writeHead(403, { 'Content-Type': 'application/json' });
+                    return res.end(JSON.stringify({
+                        status: 'error',
+                        reason: 'unfinished_attempt',
+                        message: 'Masih ada ujian aktif pada perangkat ini.',
+                    }));
+                }
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({
+                    status: 'ok',
+                    token: 'abcdef0123456789abcdef0123456789',
+                }));
+            }
+
+            if (path === '/api/student/exams') {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({
+                    status: 'success',
+                    user: { id: 9, username: 'siswa09', firstname: 'Siti', lastname: 'Uji' },
+                    exams: [],
+                    active_attempt: null,
+                    has_pending_attempts: dashPendingMode,
+                    server_now_ms: Date.now(),
+                }));
             }
 
             if (path === '/login-ipados-e2e') {
@@ -671,6 +709,113 @@ test('Lightpanda CDP headless browser E2E suite (no Chrome/Playwright)', { skip:
                 assert.match(errUi, /Kembali ke Daftar Ujian/);
             } finally {
                 await lpOffline.close();
+            }
+        });
+
+        await t.test('ui-bundle login & dashboard show pre-exam Exit button ONLY inside Android CommsBridge and request login-exit-token cleanly', async () => {
+            // 1) Normal browser (no CommsBridge): button must stay hidden
+            const lpPlain = new LightpandaSession(cdpWs);
+            await lpPlain.connect();
+            try {
+                await lpPlain.navigateAndWait(`${baseHttpUrl}/ui-bundle/login.html`);
+                const hiddenDisplay = await lpPlain.evaluate(`getComputedStyle(document.getElementById('kioskExitWrap')).display`);
+                assert.equal(hiddenDisplay, 'none');
+            } finally {
+                await lpPlain.close();
+            }
+
+            // 2) Android Kiosk CommsBridge present (allow mode): revealed and triggers requestExit(token)
+            recorded.loginExitTokenCalls.length = 0;
+            loginExitMode = 'allow';
+            const lpKiosk = new LightpandaSession(cdpWs);
+            await lpKiosk.connect();
+            try {
+                await lpKiosk.addInitScript(`
+                    window.__exitRequestedTokens = [];
+                    window.confirm = () => true;
+                    window.CommsBridge = {
+                        getDeviceId: () => 'lp-android-dev-01',
+                        requestExit: (tok) => { window.__exitRequestedTokens.push(tok); },
+                    };
+                `);
+                await lpKiosk.navigateAndWait(`${baseHttpUrl}/ui-bundle/login.html`);
+                const visibleDisplay = await lpKiosk.evaluate(`getComputedStyle(document.getElementById('kioskExitWrap')).display`);
+                assert.equal(visibleDisplay, 'block');
+                await lpKiosk.evaluate(`document.getElementById('btnKioskLoginExit').click()`);
+                const tokCalled = await waitUntil(lpKiosk, `window.__exitRequestedTokens.length === 1 ? window.__exitRequestedTokens[0] : null`);
+                assert.equal(tokCalled, 'abcdef0123456789abcdef0123456789');
+                assert.equal(recorded.loginExitTokenCalls[0].xRequestedWith, 'kiosk-bundle');
+                assert.equal(recorded.loginExitTokenCalls[0].deviceId, 'lp-android-dev-01');
+            } finally {
+                await lpKiosk.close();
+            }
+
+            // 3) Android Kiosk CommsBridge (deny mode): shows server error and never calls requestExit
+            loginExitMode = 'deny';
+            const lpDenied = new LightpandaSession(cdpWs);
+            await lpDenied.connect();
+            try {
+                await lpDenied.addInitScript(`
+                    window.__exitRequestedTokens = [];
+                    window.confirm = () => true;
+                    window.CommsBridge = {
+                        getDeviceId: () => 'lp-android-dev-busy',
+                        requestExit: (tok) => { window.__exitRequestedTokens.push(tok); },
+                    };
+                `);
+                await lpDenied.navigateAndWait(`${baseHttpUrl}/ui-bundle/login.html`);
+                await lpDenied.evaluate(`document.getElementById('btnKioskLoginExit').click()`);
+                const errText = await waitUntil(lpDenied, `(() => {
+                    const e = document.getElementById('kioskExitErr');
+                    return (e && getComputedStyle(e).display !== 'none') ? e.textContent : null;
+                })()`);
+                assert.match(errText, /Masih ada ujian aktif/);
+                const calls = await lpDenied.evaluate(`window.__exitRequestedTokens.length`);
+                assert.equal(calls, 0);
+            } finally {
+                await lpDenied.close();
+            }
+
+            // 4) Android dashboard: pre-exam Exit card renders even with empty exams when has_pending_attempts=false
+            dashPendingMode = false;
+            const lpDashFree = new LightpandaSession(cdpWs);
+            await lpDashFree.connect();
+            try {
+                await lpDashFree.addInitScript(`
+                    window.CommsBridge = {
+                        getDeviceId: () => 'lp-android-dev-02',
+                        requestExit: () => {},
+                    };
+                `);
+                await lpDashFree.navigateAndWait(`${baseHttpUrl}/ui-bundle/dashboard.html`);
+                const cardText = await waitUntil(lpDashFree, `(() => {
+                    const c = document.querySelector('.k-exit-card');
+                    return c ? c.textContent : null;
+                })()`);
+                assert.match(cardText, /Keluar dari Aplikasi Kiosk/);
+            } finally {
+                await lpDashFree.close();
+            }
+
+            // 5) Android dashboard: Exit card hidden when has_pending_attempts=true
+            dashPendingMode = true;
+            const lpDashBusy = new LightpandaSession(cdpWs);
+            await lpDashBusy.connect();
+            try {
+                await lpDashBusy.addInitScript(`
+                    window.CommsBridge = {
+                        getDeviceId: () => 'lp-android-dev-03',
+                        requestExit: () => {},
+                    };
+                `);
+                await lpDashBusy.navigateAndWait(`${baseHttpUrl}/ui-bundle/dashboard.html`);
+                const renderedEmpty = await waitUntil(lpDashBusy, `(() => {
+                    const emp = document.querySelector('.k-empty');
+                    return emp ? { count: document.querySelectorAll('.k-exit-card').length } : null;
+                })()`);
+                assert.equal(renderedEmpty.count, 0);
+            } finally {
+                await lpDashBusy.close();
             }
         });
     } finally {
