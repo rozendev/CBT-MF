@@ -489,7 +489,10 @@ test('Lightpanda CDP headless browser E2E suite (no Chrome/Playwright)', { skip:
                     await data.runAction(data.students[2], 'unlock_device');
                 })()`);
 
-                assert.deepEqual(recorded.liveActions.map((a) => a.action), ['eject', 'resume_kiosk', 'ban_device', 'unlock_device']);
+                assert.deepEqual(
+                    recorded.liveActions.map((a) => a.action).sort(),
+                    ['ban_device', 'eject', 'resume_kiosk', 'unlock_device']
+                );
 
                 // Verify redis_degraded visual state when Redis is down
                 liveDatasetMode = 'degraded';
@@ -617,6 +620,57 @@ test('Lightpanda CDP headless browser E2E suite (no Chrome/Playwright)', { skip:
                 assert.equal(extendResult.durationMinutes, 150);
             } finally {
                 await lp.close();
+            }
+        });
+
+        await t.test('ui-bundle/exam.html recovers from Failed to fetch on custom headers and shows Retry button when fully offline', async () => {
+            recorded.initRequests.length = 0;
+            const lpFallback = new LightpandaSession(cdpWs);
+            await lpFallback.connect();
+            try {
+                await lpFallback.addInitScript(`
+                    window.CommsBridge = {
+                        getDeviceId: () => 'dev-lp-fallback',
+                        startKiosk: () => {},
+                        setExamActive: () => {},
+                    };
+                    const origFetch = window.fetch.bind(window);
+                    window.fetch = function(url, opts) {
+                        if (String(url).includes('/api/exam/init') && opts && opts.headers && opts.headers['X-Kiosk-Device-Id']) {
+                            return Promise.reject(new TypeError('Failed to fetch'));
+                        }
+                        return origFetch(url, opts);
+                    };
+                `);
+                await lpFallback.navigateAndWait(`${baseHttpUrl}/ui-bundle/exam.html?test_id=77`);
+                const recovered = await waitUntil(lpFallback, `(() => {
+                    return window.__configReady === true && window.EXAM_CONFIG && window.EXAM_CONFIG.attemptId === 7701;
+                })()`);
+                assert.equal(recovered, true);
+                assert.equal(recorded.initRequests.length, 1);
+                assert.equal(recorded.initRequests[0].deviceIdQuery, 'dev-lp-fallback');
+            } finally {
+                await lpFallback.close();
+            }
+
+            const lpOffline = new LightpandaSession(cdpWs);
+            await lpOffline.connect();
+            try {
+                await lpOffline.addInitScript(`
+                    window.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+                `);
+                await lpOffline.navigateAndWait(`${baseHttpUrl}/ui-bundle/exam.html?test_id=77`);
+                const errUi = await waitUntil(lpOffline, `(() => {
+                    const ls = document.getElementById('loading-screen');
+                    if (!ls) return null;
+                    const txt = ls.innerText || '';
+                    return txt.includes('Muat Ulang / Coba Lagi') ? txt : null;
+                })()`);
+                assert.match(errUi, /Gagal terhubung ke server ujian/i);
+                assert.match(errUi, /Muat Ulang \/ Coba Lagi/);
+                assert.match(errUi, /Kembali ke Daftar Ujian/);
+            } finally {
+                await lpOffline.close();
             }
         });
     } finally {

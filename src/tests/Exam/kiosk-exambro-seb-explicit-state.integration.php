@@ -812,6 +812,23 @@ namespace {
     }
     $expect($p8201['kiosk_heartbeat_state'] ?? null, 'online', 'Proctor\LiveController reads kiosk_live hash via hGet cleanly');
 
+    // ─── Scenario F: CorsApiFilter & KioskOriginCsrfFilter OPTIONS Preflight Verification ───
+    $corsFilter = new App\Filters\CorsApiFilter();
+    $optReq     = $buildRequest('OPTIONS', 'api/exam/init', [
+        'Origin'                         => 'https://appassets.androidplatform.net',
+        'Access-Control-Request-Method'  => 'GET',
+        'Access-Control-Request-Headers' => 'x-requested-with, x-kiosk-device-id',
+    ]);
+    $optRes = $corsFilter->before($optReq);
+    $expect($optRes instanceof CodeIgniter\HTTP\ResponseInterface, true, 'CorsApiFilter handles OPTIONS preflight directly');
+    $expect($optRes->getStatusCode(), 200, 'CorsApiFilter OPTIONS preflight returns 200');
+    $allowHdrs = $optRes->getHeaderLine('Access-Control-Allow-Headers');
+    $expectContains($allowHdrs, 'X-Kiosk-Device-Id', 'CORS allows X-Kiosk-Device-Id header');
+    $expectContains($allowHdrs, 'X-Requested-With', 'CORS allows X-Requested-With header');
+    $expectContains($allowHdrs, 'X-Idempotency-Key', 'CORS allows X-Idempotency-Key header');
+    $expect($optRes->getHeaderLine('Access-Control-Allow-Origin'), 'https://appassets.androidplatform.net', 'CORS echoes kiosk origin');
+    $expect((new App\Filters\KioskOriginCsrfFilter())->before($optReq), null, 'KioskOriginCsrfFilter skips CSRF check on OPTIONS');
+
     // Clean exit summary
     $unitAssertions = PHPUnit\Framework\TestCase::$assertions;
     $unitFailures   = PHPUnit\Framework\TestCase::$failures;

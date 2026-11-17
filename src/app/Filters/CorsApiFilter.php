@@ -55,7 +55,10 @@ class CorsApiFilter implements FilterInterface
         return $response
             ->setHeader('Access-Control-Allow-Origin', $origin)
             ->setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-            ->setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Requested-With, X-CSRF-TOKEN, Authorization')
+            ->setHeader(
+                'Access-Control-Allow-Headers',
+                'Accept, Content-Type, X-Requested-With, X-CSRF-TOKEN, Authorization, X-Kiosk-Device-Id, X-Idempotency-Key, X-SafeExamBrowser-ConfigKeyHash, X-SafeExamBrowser-RequestHash'
+            )
             ->setHeader('Access-Control-Allow-Credentials', 'true')
             ->setHeader('Access-Control-Expose-Headers', 'Retry-After, X-CSRF-TOKEN')
             ->setHeader('Vary', 'Origin');
@@ -66,7 +69,7 @@ class CorsApiFilter implements FilterInterface
         $origin = $request->getHeaderLine('Origin');
 
         // Handle preflight OPTIONS requests
-        if ($request->getMethod() === 'OPTIONS') {
+        if (strtoupper($request->getMethod()) === 'OPTIONS') {
             $response = service('response');
             if ($this->isOriginAllowed($origin)) {
                 $this->setCorsHeaders($response, $origin);
