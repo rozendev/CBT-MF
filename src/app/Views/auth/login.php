@@ -531,40 +531,60 @@ if (!$activeTest) {
         return win ? win.SafeExamBrowser : undefined;
     }
 
-    function populateSebKeys() {
+    function captureSebHash() {
         var seb = getSebApi();
-        if (!seb || !seb.security || typeof seb.security.updateKeys !== 'function') {
+        var hash = (seb && seb.security && seb.security.configKey) ? String(seb.security.configKey).trim() : '';
+        if (hash && sebUrlEl && typeof window !== 'undefined' && window.location) {
+            sebUrlEl.value = window.location.href.split('#')[0];
+        }
+        if (hash && sebHashEl) {
+            sebHashEl.value = hash;
+        }
+        return hash;
+    }
+
+    function populateSebKeys() {
+        var existing = captureSebHash();
+        if (existing) {
+            return Promise.resolve(true);
+        }
+        var seb = getSebApi();
+        if (!seb || !seb.security) {
             return Promise.resolve(false);
         }
-        if (sebHashEl && sebHashEl.value) {
-            return Promise.resolve(true);
+        if (typeof seb.security.updateKeys !== 'function') {
+            return Promise.resolve(!!captureSebHash());
         }
         if (sebKeysPromise) return sebKeysPromise;
         sebKeysPromise = new Promise(function(resolve) {
             var settled = false;
-            var timer = setTimeout(function() { if (!settled) { settled = true; resolve(false); } }, 1200);
-            try {
-                seb.security.updateKeys(function() {
-                    if (settled) return;
-                    settled = true;
-                    clearTimeout(timer);
-                    var hash = seb.security.configKey || '';
-                    if (sebUrlEl && typeof window !== 'undefined' && window.location) {
-                        sebUrlEl.value = window.location.href.split('#')[0];
-                    }
-                    if (sebHashEl && hash) sebHashEl.value = hash;
-                    resolve(!!hash);
-                });
-            } catch (err) {
+            function finishSeb() {
+                if (settled) return;
                 settled = true;
                 clearTimeout(timer);
-                resolve(false);
+                resolve(!!captureSebHash());
+            }
+            var timer = setTimeout(finishSeb, 2000);
+            try {
+                // Named global function wajib untuk SEB iOS/macOS WKWebView (callback.name)
+                window.__cbtSebLoginKeysReady = function __cbtSebLoginKeysReady() { finishSeb(); };
+                seb.security.updateKeys(window.__cbtSebLoginKeysReady);
+            } catch (err) {
+                finishSeb();
             }
         });
         return sebKeysPromise;
     }
 
     populateSebKeys();
+    if (typeof window !== 'undefined' && window.addEventListener) {
+        window.addEventListener('load', function() {
+            if (!sebHashEl || !sebHashEl.value) {
+                sebKeysPromise = null;
+                populateSebKeys();
+            }
+        });
+    }
 
     loginForm.addEventListener('submit', function(e) {
         var btn = document.getElementById('btnSubmit');

@@ -862,6 +862,52 @@ final class SebService
         return KioskPresence::message();
     }
 
+    /**
+     * Catat ringkasan diagnostik aman saat verifikasi SEB gagal (tanpa rahasia penuh)
+     * agar ketidaksesuaian ConfigKey vs payload kosong dapat langsung terlacak di log.
+     */
+    public static function logVerificationFailure(
+        string $context,
+        int $userId,
+        ?object $request = null,
+        string $url = '',
+        string $hash = ''
+    ): void {
+        try {
+            $req = $request ?? self::resolveHttpRequest();
+            if (!self::isEnabled() || !self::isSebRequest($req)) {
+                return;
+            }
+            $cleanUrl   = explode('#', trim($url), 2)[0];
+            $cleanHash  = strtolower(trim($hash));
+            $headerHash = ($req !== null && method_exists($req, 'getHeaderLine'))
+                ? strtolower(trim((string) $req->getHeaderLine('X-SafeExamBrowser-ConfigKeyHash')))
+                : '';
+            $activeKeys = self::getActiveConfigKeys();
+            $exp0       = $cleanUrl !== '' ? substr(hash('sha256', $cleanUrl . strtolower($activeKeys[0])), 0, 8) : '-';
+            $exp1       = ($cleanUrl !== '' && isset($activeKeys[1]))
+                ? substr(hash('sha256', $cleanUrl . strtolower($activeKeys[1])), 0, 8)
+                : '-';
+
+            log_message(
+                'warning',
+                sprintf(
+                    'SEB verify failed (%s) user=%d path=%s url_allowed=%d hdr_len=%d post_len=%d post_prefix=%s exp0=%s exp1=%s',
+                    $context,
+                    $userId,
+                    $cleanUrl !== '' ? (string) (parse_url($cleanUrl, PHP_URL_PATH) ?? '-') : '-',
+                    ($cleanUrl !== '' && self::isUrlAllowedForVerification($cleanUrl, $req)) ? 1 : 0,
+                    strlen($headerHash),
+                    strlen($cleanHash),
+                    $cleanHash !== '' ? substr($cleanHash, 0, 8) : '-',
+                    $exp0,
+                    $exp1
+                )
+            );
+        } catch (\Throwable $e) {
+        }
+    }
+
     private static function resolveSessionUserId(): int
     {
         try {

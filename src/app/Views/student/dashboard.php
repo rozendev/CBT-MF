@@ -188,6 +188,85 @@
     </div>
 <?php endif; ?>
 
+<?php if (\App\Libraries\SebService::isEnabled() && \App\Libraries\SebService::isSebRequest(service('request')) && !\App\Libraries\SebService::isVerifiedRequest(service('request'), (int) session('user_id'))): ?>
+    <div id="sebDashVerifyBanner" class="alert alert-warning border-warning-subtle shadow-sm rounded-4 mt-3 p-3 d-none">
+        <div class="small fw-medium text-dark" id="sebDashVerifyMsg"></div>
+    </div>
+    <script>
+    (function () {
+        var verifyUrl = '<?= base_url('api/seb/verify') ?>';
+        var csrfName = '<?= esc(csrf_token()) ?>';
+        var csrfToken = '<?= esc(csrf_hash()) ?>';
+        var banner = document.getElementById('sebDashVerifyBanner');
+        var msgEl = document.getElementById('sebDashVerifyMsg');
+
+        function updateCsrfInputs(tok) {
+            if (!tok) return;
+            csrfToken = tok;
+            var els = document.querySelectorAll('input[name="' + csrfName + '"]');
+            for (var i = 0; i < els.length; i++) els[i].value = tok;
+        }
+
+        function sendVerify(attempt) {
+            var seb = window.SafeExamBrowser;
+            if (!seb || !seb.security) {
+                if (attempt < 5) setTimeout(function () { sendVerify(attempt + 1); }, 350);
+                return;
+            }
+            var submitted = false;
+            function submitHash() {
+                if (submitted) return;
+                var hash = (seb.security && seb.security.configKey) ? String(seb.security.configKey).trim() : '';
+                if (!hash) return;
+                submitted = true;
+                var body = new URLSearchParams();
+                body.set('url', window.location.href.split('#')[0]);
+                body.set('config_key_hash', hash);
+                if (csrfName && csrfToken) body.set(csrfName, csrfToken);
+                fetch(verifyUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-SafeExamBrowser-ConfigKeyHash': hash,
+                        'X-CSRF-TOKEN': csrfToken
+                    },
+                    body: body.toString()
+                }).then(function (r) {
+                    return r.json().catch(function () { return null; }).then(function (j) { return { ok: r.ok, j: j }; });
+                }).then(function (res) {
+                    if (res && res.j && res.j.csrf_token) updateCsrfInputs(res.j.csrf_token);
+                    if (res && !res.ok && res.j && res.j.message && banner && msgEl) {
+                        msgEl.textContent = res.j.message;
+                        banner.classList.remove('d-none');
+                    }
+                }).catch(function () {});
+            }
+
+            if (typeof seb.security.updateKeys === 'function') {
+                // Named global function wajib untuk SEB iOS/macOS WKWebView
+                window.__cbtSebDashKeysReady = function __cbtSebDashKeysReady() {
+                    submitHash();
+                };
+                try {
+                    seb.security.updateKeys(window.__cbtSebDashKeysReady);
+                } catch (e) {}
+                setTimeout(submitHash, 1200);
+            } else {
+                submitHash();
+            }
+        }
+
+        if (document.readyState === 'complete') {
+            sendVerify(0);
+        } else {
+            window.addEventListener('load', function () { sendVerify(0); });
+        }
+    })();
+    </script>
+<?php endif; ?>
+
 <?php if (!\App\Libraries\SebService::hasPendingAttempts((int) session('user_id'))): ?>
     <div id="webKioskDashExitWrap" class="d-none alert alert-light border shadow-sm rounded-4 mt-3 p-3">
         <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2">

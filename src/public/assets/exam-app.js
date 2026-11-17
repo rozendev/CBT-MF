@@ -149,7 +149,7 @@
     }
 
     async function trySebSelfHeal(payload) {
-        if (typeof window === 'undefined' || !window.SafeExamBrowser || !window.SafeExamBrowser.security || typeof window.SafeExamBrowser.security.updateKeys !== 'function') {
+        if (typeof window === 'undefined' || !window.SafeExamBrowser || !window.SafeExamBrowser.security) {
             return false;
         }
         if (payload && payload.csrf_token && typeof updateCsrf === 'function') {
@@ -157,49 +157,52 @@
         }
         return await new Promise((resolve) => {
             let settled = false;
-            const timer = setTimeout(() => { if (!settled) { settled = true; resolve(false); } }, 1500);
-            try {
-                window.SafeExamBrowser.security.updateKeys(() => {
-                    if (settled) return;
-                    const hash = window.SafeExamBrowser.security.configKey || '';
-                    if (!hash) { settled = true; clearTimeout(timer); resolve(false); return; }
-                    const sebBody = new URLSearchParams();
-                    sebBody.set('url', window.location.href.split('#')[0]);
-                    sebBody.set('config_key_hash', hash);
-                    const csrfName = (typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.csrfName) || (typeof CSRF_NAME !== 'undefined' ? CSRF_NAME : '') || '';
-                    const csrfVal = (typeof CSRF_HASH !== 'undefined' && CSRF_HASH) ? CSRF_HASH : ((typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.csrfToken) || '');
-                    if (csrfName && csrfVal) sebBody.set(csrfName, csrfVal);
-                    const verifyHeaders = {
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                        'X-Requested-With': 'XMLHttpRequest',
-                        'X-SafeExamBrowser-ConfigKeyHash': hash,
-                    };
-                    if (csrfVal) verifyHeaders['X-CSRF-TOKEN'] = csrfVal;
-                    fetch(API + '/api/seb/verify', {
-                        method: 'POST',
-                        credentials: 'same-origin',
-                        headers: verifyHeaders,
-                        body: sebBody.toString(),
-                    }).then(async (r) => {
-                        let json = null;
-                        try { json = await r.json(); } catch (e) {}
-                        if (json && json.csrf_token && typeof updateCsrf === 'function') {
-                            updateCsrf(json);
-                            if (typeof EXAM_CONFIG !== 'undefined') EXAM_CONFIG.csrfToken = json.csrf_token;
-                        }
-                        settled = true;
-                        clearTimeout(timer);
-                        resolve(r.ok);
-                    }).catch(() => {
-                        settled = true;
-                        clearTimeout(timer);
-                        resolve(false);
-                    });
-                });
-            } catch (e) {
+            function finishSeb() {
+                if (settled) return;
                 settled = true;
                 clearTimeout(timer);
-                resolve(false);
+                const hash = (window.SafeExamBrowser.security && window.SafeExamBrowser.security.configKey) || '';
+                if (!hash) { resolve(false); return; }
+                const sebBody = new URLSearchParams();
+                sebBody.set('url', window.location.href.split('#')[0]);
+                sebBody.set('config_key_hash', hash);
+                const csrfName = (typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.csrfName) || (typeof CSRF_NAME !== 'undefined' ? CSRF_NAME : '') || '';
+                const csrfVal = (typeof CSRF_HASH !== 'undefined' && CSRF_HASH) ? CSRF_HASH : ((typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.csrfToken) || '');
+                if (csrfName && csrfVal) sebBody.set(csrfName, csrfVal);
+                const verifyHeaders = {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-SafeExamBrowser-ConfigKeyHash': hash,
+                };
+                if (csrfVal) verifyHeaders['X-CSRF-TOKEN'] = csrfVal;
+                fetch(API + '/api/seb/verify', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: verifyHeaders,
+                    body: sebBody.toString(),
+                }).then(async (r) => {
+                    let json = null;
+                    try { json = await r.json(); } catch (e) {}
+                    if (json && json.csrf_token && typeof updateCsrf === 'function') {
+                        updateCsrf(json);
+                        if (typeof EXAM_CONFIG !== 'undefined') EXAM_CONFIG.csrfToken = json.csrf_token;
+                    }
+                    resolve(r.ok);
+                }).catch(() => {
+                    resolve(false);
+                });
+            }
+            const timer = setTimeout(finishSeb, 1500);
+            try {
+                if (typeof window.SafeExamBrowser.security.updateKeys === 'function') {
+                    // Named global callback untuk SEB iOS/macOS WKWebView
+                    window.__cbtSebSelfHealReady = function __cbtSebSelfHealReady() { finishSeb(); };
+                    window.SafeExamBrowser.security.updateKeys(window.__cbtSebSelfHealReady);
+                } else {
+                    finishSeb();
+                }
+            } catch (e) {
+                finishSeb();
             }
         });
     }

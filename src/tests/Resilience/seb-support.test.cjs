@@ -194,7 +194,10 @@ test('static_exam_template.php: boot self-heals seb_unverified and adopts refres
         SafeExamBrowser: {
             security: {
                 configKey: 'c'.repeat(64),
-                updateKeys(cb) { cb(); },
+                updateKeys(cb) {
+                    assert.ok(cb && cb.name && typeof ctx.window[cb.name] === 'function', 'iOS WKWebView updateKeys requires named global callback');
+                    ctx.window[cb.name]();
+                },
             },
         },
         fetch: async (url, opts) => {
@@ -248,7 +251,15 @@ test('exam-app.js and take.php: trySebSelfHeal sends configKeyHash to /api/seb/v
             EXAM_CONFIG: { csrfName: 'csrf_test_name', csrfToken: 'tok-init' },
             $: { ajaxSetup: (cfg) => ajaxHeaders.push(cfg?.headers?.['X-CSRF-TOKEN']) },
             updateCsrf: (res) => { if (res?.csrf_token) ctx.CSRF_HASH = res.csrf_token; },
-            SafeExamBrowser: { security: { configKey: 'd'.repeat(64), updateKeys: (cb) => cb() } },
+            SafeExamBrowser: {
+                security: {
+                    configKey: 'd'.repeat(64),
+                    updateKeys(cb) {
+                        assert.ok(cb && cb.name && typeof ctx.window[cb.name] === 'function', `${file}: updateKeys requires named global callback`);
+                        ctx.window[cb.name]();
+                    },
+                },
+            },
             location: { href: 'https://cbt.example.test/student/exam/take/5#q2' },
             setTimeout, clearTimeout,
             fetch: async (url, opts) => {
@@ -457,4 +468,53 @@ test('nginx and views expose SEB Institution URL auto-config (.well-known & safe
     assert.match(studentDash, /SebService::institutionUrl\(\)/);
     assert.match(kioskIndex, /\/safeexambrowser\/SEBClientSettings\.seb/);
     assert.match(kioskIndex, /\/\.well-known\/SEBClientSettings\.seb/);
+});
+
+test('auth/login.php and student/dashboard.php use named global callbacks for iOS SEB WKWebView updateKeys and auto-verify on dashboard', async () => {
+    const authLogin = readFileSync(resolve(__dirname, '../../app/Views/auth/login.php'), 'utf8');
+    const studentDash = readFileSync(resolve(__dirname, '../../app/Views/student/dashboard.php'), 'utf8');
+
+    assert.match(authLogin, /window\.__cbtSebLoginKeysReady\s*=\s*function __cbtSebLoginKeysReady\(/);
+    assert.match(authLogin, /seb\.security\.updateKeys\(window\.__cbtSebLoginKeysReady\)/);
+    assert.match(studentDash, /id="sebDashVerifyBanner"/);
+    assert.match(studentDash, /window\.__cbtSebDashKeysReady\s*=\s*function __cbtSebDashKeysReady\(/);
+    assert.match(studentDash, /seb\.security\.updateKeys\(window\.__cbtSebDashKeysReady\)/);
+
+    const anchor = studentDash.indexOf('id="sebDashVerifyBanner"');
+    const sStart = studentDash.indexOf('<script>', anchor) + 8;
+    const sEnd = studentDash.indexOf('</script>', sStart);
+    let script = studentDash.slice(sStart, sEnd)
+        .replace("<?= base_url('api/seb/verify') ?>", 'https://cbt.example.test/api/seb/verify')
+        .replace(/<\?= esc\(csrf_token\(\)\) \?>/g, 'csrf_test_name')
+        .replace(/<\?= esc\(csrf_hash\(\)\) \?>/g, 'tok-dash-1');
+
+    const verifyCalls = [];
+    const csrfInput = { value: 'tok-dash-1' };
+    const ctx = {
+        URLSearchParams,
+        document: { readyState: 'complete', getElementById: () => null, querySelectorAll: () => [csrfInput] },
+        setTimeout, clearTimeout,
+        fetch: async (url, opts) => {
+            verifyCalls.push({ url, opts });
+            return { ok: true, status: 200, json: async () => ({ status: 'success', csrf_token: 'tok-dash-2' }) };
+        },
+        SafeExamBrowser: {
+            security: {
+                configKey: '',
+                updateKeys(cb) {
+                    assert.ok(cb && cb.name && typeof ctx.window[cb.name] === 'function');
+                    ctx.SafeExamBrowser.security.configKey = 'f'.repeat(64);
+                    ctx.window[cb.name]();
+                },
+            },
+        },
+    };
+    ctx.window = ctx;
+    ctx.location = { href: 'https://cbt.example.test/student/dashboard#top' };
+    vm.runInNewContext(script, ctx);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(verifyCalls.length, 1);
+    assert.equal(verifyCalls[0].url, 'https://cbt.example.test/api/seb/verify');
+    assert.equal(verifyCalls[0].opts.headers['X-SafeExamBrowser-ConfigKeyHash'], 'f'.repeat(64));
+    assert.equal(csrfInput.value, 'tok-dash-2');
 });

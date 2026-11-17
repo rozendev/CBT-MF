@@ -310,6 +310,14 @@ class AuthController extends BaseController
 
             if (\App\Libraries\SebService::verifyPayloadOrHeader($this->request)) {
                 \App\Libraries\SebService::markSessionVerified((int) $user->id, $loginToken, $this->request, $redis);
+            } else {
+                \App\Libraries\SebService::logVerificationFailure(
+                    'auth/login',
+                    (int) $user->id,
+                    $this->request,
+                    (string) ($this->request->getPost('seb_url') ?? ''),
+                    (string) ($this->request->getPost('seb_ck_hash') ?? '')
+                );
             }
         } catch (\Exception $e) {
             log_message('error', 'Login database/session record failed: ' . $e->getMessage());

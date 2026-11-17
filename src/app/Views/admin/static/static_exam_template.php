@@ -71,38 +71,46 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                     try { data = await res.json(); } catch (parseErr) {}
                     if (data && data.csrf_token) csrfToken = data.csrf_token;
                     if (res.status === 403 && data && (data.reason === 'kiosk_required' || data.reason === 'seb_required' || data.reason === 'seb_unverified')
-                        && window.SafeExamBrowser && window.SafeExamBrowser.security && typeof window.SafeExamBrowser.security.updateKeys === 'function') {
+                        && window.SafeExamBrowser && window.SafeExamBrowser.security) {
                         var sebOk = await new Promise(function (resolve) {
                             var settled = false;
-                            var timer = setTimeout(function () { if (!settled) { settled = true; resolve(false); } }, 1500);
+                            function finishSebBoot() {
+                                if (settled) return;
+                                settled = true;
+                                clearTimeout(timer);
+                                var hash = (window.SafeExamBrowser.security && window.SafeExamBrowser.security.configKey) || '';
+                                if (!hash) { resolve(false); return; }
+                                var sebBody = new URLSearchParams();
+                                sebBody.set('url', window.location.href.split('#')[0]);
+                                sebBody.set('config_key_hash', hash);
+                                if (csrfToken) sebBody.set(csrfName, csrfToken);
+                                fetch(API + '/api/seb/verify', {
+                                    method: 'POST',
+                                    credentials: 'same-origin',
+                                    headers: {
+                                        'Content-Type': 'application/x-www-form-urlencoded',
+                                        'X-Requested-With': 'XMLHttpRequest',
+                                        'X-SafeExamBrowser-ConfigKeyHash': hash,
+                                        'X-CSRF-TOKEN': csrfToken
+                                    },
+                                    body: sebBody.toString()
+                                }).then(async function (r) {
+                                    try {
+                                        var sebJson = await r.json();
+                                        if (sebJson && sebJson.csrf_token) csrfToken = sebJson.csrf_token;
+                                    } catch (e) {}
+                                    resolve(r.ok);
+                                }).catch(function () { resolve(false); });
+                            }
+                            var timer = setTimeout(finishSebBoot, 1500);
                             try {
-                                window.SafeExamBrowser.security.updateKeys(function () {
-                                    if (settled) return;
-                                    var hash = window.SafeExamBrowser.security.configKey || '';
-                                    if (!hash) { settled = true; clearTimeout(timer); resolve(false); return; }
-                                    var sebBody = new URLSearchParams();
-                                    sebBody.set('url', window.location.href.split('#')[0]);
-                                    sebBody.set('config_key_hash', hash);
-                                    if (csrfToken) sebBody.set(csrfName, csrfToken);
-                                    fetch(API + '/api/seb/verify', {
-                                        method: 'POST',
-                                        credentials: 'same-origin',
-                                        headers: {
-                                            'Content-Type': 'application/x-www-form-urlencoded',
-                                            'X-Requested-With': 'XMLHttpRequest',
-                                            'X-SafeExamBrowser-ConfigKeyHash': hash,
-                                            'X-CSRF-TOKEN': csrfToken
-                                        },
-                                        body: sebBody.toString()
-                                    }).then(async function (r) {
-                                        try {
-                                            var sebJson = await r.json();
-                                            if (sebJson && sebJson.csrf_token) csrfToken = sebJson.csrf_token;
-                                        } catch (e) {}
-                                        settled = true; clearTimeout(timer); resolve(r.ok);
-                                    }).catch(function () { settled = true; clearTimeout(timer); resolve(false); });
-                                });
-                            } catch (err) { settled = true; clearTimeout(timer); resolve(false); }
+                                if (typeof window.SafeExamBrowser.security.updateKeys === 'function') {
+                                    window.__cbtSebBootKeysReady = function __cbtSebBootKeysReady() { finishSebBoot(); };
+                                    window.SafeExamBrowser.security.updateKeys(window.__cbtSebBootKeysReady);
+                                } else {
+                                    finishSebBoot();
+                                }
+                            } catch (err) { finishSebBoot(); }
                         });
                         if (sebOk) {
                             res = await fetch(API + '/api/exam/init', {

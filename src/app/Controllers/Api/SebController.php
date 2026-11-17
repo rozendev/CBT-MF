@@ -94,6 +94,7 @@ class SebController extends BaseController
         }
 
         if (!SebService::verifyPayloadOrHeader($this->request, null, $url, $hash)) {
+            SebService::logVerificationFailure('api/seb/verify', $userId, $this->request, $url, $hash);
             $reason = SebService::denyAuditReason($this->request, null, $userId);
             if (
                 $reason === 'seb_unverified'

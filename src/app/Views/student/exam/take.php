@@ -894,50 +894,53 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         }
 
         async function trySebSelfHeal(payload) {
-            if (typeof window === 'undefined' || !window.SafeExamBrowser || !window.SafeExamBrowser.security || typeof window.SafeExamBrowser.security.updateKeys !== 'function') {
+            if (typeof window === 'undefined' || !window.SafeExamBrowser || !window.SafeExamBrowser.security) {
                 return false;
             }
             applyCsrfToken(null, payload);
             return await new Promise((resolve) => {
                 let settled = false;
-                const timer = setTimeout(() => { if (!settled) { settled = true; resolve(false); } }, 1500);
-                try {
-                    window.SafeExamBrowser.security.updateKeys(() => {
-                        if (settled) return;
-                        const hash = window.SafeExamBrowser.security.configKey || '';
-                        if (!hash) { settled = true; clearTimeout(timer); resolve(false); return; }
-                        const sebBody = new URLSearchParams();
-                        sebBody.set('url', window.location.href.split('#')[0]);
-                        sebBody.set('config_key_hash', hash);
-                        if (CSRF_TOKEN_NAME && currentCsrfToken) sebBody.set(CSRF_TOKEN_NAME, currentCsrfToken);
-                        const headers = {
-                            'Content-Type': 'application/x-www-form-urlencoded',
-                            'X-Requested-With': 'XMLHttpRequest',
-                            'X-SafeExamBrowser-ConfigKeyHash': hash,
-                        };
-                        if (currentCsrfToken) headers['X-CSRF-TOKEN'] = currentCsrfToken;
-                        fetch(SEB_VERIFY_URL, {
-                            method: 'POST',
-                            credentials: 'same-origin',
-                            headers: headers,
-                            body: sebBody.toString(),
-                        }).then(async (r) => {
-                            let json = null;
-                            try { json = await r.json(); } catch (e) {}
-                            applyCsrfToken(null, json);
-                            settled = true;
-                            clearTimeout(timer);
-                            resolve(r.ok);
-                        }).catch(() => {
-                            settled = true;
-                            clearTimeout(timer);
-                            resolve(false);
-                        });
-                    });
-                } catch (e) {
+                function finishSeb() {
+                    if (settled) return;
                     settled = true;
                     clearTimeout(timer);
-                    resolve(false);
+                    const hash = (window.SafeExamBrowser.security && window.SafeExamBrowser.security.configKey) || '';
+                    if (!hash) { resolve(false); return; }
+                    const sebBody = new URLSearchParams();
+                    sebBody.set('url', window.location.href.split('#')[0]);
+                    sebBody.set('config_key_hash', hash);
+                    if (CSRF_TOKEN_NAME && currentCsrfToken) sebBody.set(CSRF_TOKEN_NAME, currentCsrfToken);
+                    const headers = {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-SafeExamBrowser-ConfigKeyHash': hash,
+                    };
+                    if (currentCsrfToken) headers['X-CSRF-TOKEN'] = currentCsrfToken;
+                    fetch(SEB_VERIFY_URL, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: headers,
+                        body: sebBody.toString(),
+                    }).then(async (r) => {
+                        let json = null;
+                        try { json = await r.json(); } catch (e) {}
+                        applyCsrfToken(null, json);
+                        resolve(r.ok);
+                    }).catch(() => {
+                        resolve(false);
+                    });
+                }
+                const timer = setTimeout(finishSeb, 1500);
+                try {
+                    if (typeof window.SafeExamBrowser.security.updateKeys === 'function') {
+                        // Named global callback untuk SEB iOS/macOS WKWebView
+                        window.__cbtSebTakeHealReady = function __cbtSebTakeHealReady() { finishSeb(); };
+                        window.SafeExamBrowser.security.updateKeys(window.__cbtSebTakeHealReady);
+                    } else {
+                        finishSeb();
+                    }
+                } catch (e) {
+                    finishSeb();
                 }
             });
         }
