@@ -312,30 +312,171 @@ class TestController extends BaseController
             return redirect()->back()->with('error', 'Waktu tambahan tidak valid.');
         }
 
-        $newDuration = $test->duration_minutes + $extraMinutes;
-        $newEndTime = date('Y-m-d H:i:s', strtotime($test->begin_time . " + {$newDuration} minutes"));
+        $reopenExpired = in_array(
+            strtolower(trim((string) $this->request->getPost('reopen_expired_attempts'))),
+            ['1', 'true', 'on', 'yes'],
+            true
+        );
 
-        if ($this->testModel->skipValidation(true)->update($id, [
-            'duration_minutes' => $newDuration,
-            'end_time' => $newEndTime
-        ])) {
-            $this->activityLog->log('update', session('user_id'), 'test', $id, "Menambahkan waktu {$extraMinutes} menit ke ujian: {$test->name}");
+        $nowTs        = time();
+        $nowStr       = date('Y-m-d H:i:s', $nowTs);
+        $currentEndTs = !empty($test->end_time) ? strtotime((string) $test->end_time) : false;
+        $beginTs      = !empty($test->begin_time) ? strtotime((string) $test->begin_time) : false;
+        if ($currentEndTs === false && $beginTs !== false && (int) $test->duration_minutes > 0) {
+            $currentEndTs = $beginTs + ((int) $test->duration_minutes * 60);
+        }
 
-            // Notify clients via SSE if running
-            try {
-                $redis = \App\Libraries\RedisClient::getInstance();
-                if ($redis) {
-                    $redis->publish('exam_events', json_encode([
-                        'event' => 'extend_time',
-                        'test_id' => $id,
-                        'duration_minutes' => $newDuration
-                    ]));
-                }
-            } catch (\Exception $e) {
-                log_message('error', 'Redis publish error in TestController::extendTime: ' . $e->getMessage());
+        $baseEndTs   = ($currentEndTs !== false && $currentEndTs > 0) ? max($nowTs, $currentEndTs) : $nowTs;
+        $newEndTs    = $baseEndTs + ($extraMinutes * 60);
+        $newDuration = max(0, (int) $test->duration_minutes) + $extraMinutes;
+
+        if ($beginTs !== false) {
+            if ($currentEndTs !== false && $nowTs > $currentEndTs) {
+                $neededFromBegin = (int) ceil(($newEndTs - $beginTs) / 60);
+                $newDuration     = max($newDuration, $neededFromBegin);
             }
+            $newEndTs = max($newEndTs, $beginTs + ($newDuration * 60));
+        }
 
-            return redirect()->back()->with('success', "Berhasil menambahkan waktu {$extraMinutes} menit untuk semua peserta.");
+        $db            = \Config\Database::connect();
+        $hasReasonCols = \App\Libraries\AttemptReasonSchema::hasColumns($db);
+        $reopenRows    = [];
+        if ($reopenExpired && $hasReasonCols) {
+            $reopenRows = $db->table('test_attempts ta')
+                ->select('ta.id, ta.user_id, ta.started_at')
+                ->join('users u', 'u.id = ta.user_id')
+                ->where('ta.test_id', (int) $id)
+                ->where('ta.status', \App\Libraries\AttemptStatus::COMPLETED->value)
+                ->where('ta.completion_reason', 'expiry_cron')
+                ->where('u.is_active', 1)
+                ->where('u.deleted_at', null)
+                ->get()
+                ->getResultArray();
+        }
+
+        $minStartedTs = null;
+        foreach ($reopenRows as $row) {
+            $st = !empty($row['started_at']) ? strtotime((string) $row['started_at']) : false;
+            if ($st !== false && ($minStartedTs === null || $st < $minStartedTs)) {
+                $minStartedTs = $st;
+            }
+        }
+        $openRows = $db->table('test_attempts')
+            ->select('started_at')
+            ->where('test_id', (int) $id)
+            ->whereIn('status', [
+                \App\Libraries\AttemptStatus::CREATED->value,
+                \App\Libraries\AttemptStatus::ACTIVE->value,
+                \App\Libraries\AttemptStatus::PAUSED->value,
+            ])
+            ->get()
+            ->getResultArray();
+        foreach ($openRows as $row) {
+            $st = !empty($row['started_at']) ? strtotime((string) $row['started_at']) : false;
+            if ($st !== false && ($minStartedTs === null || $st < $minStartedTs)) {
+                $minStartedTs = $st;
+            }
+        }
+        if ($minStartedTs !== null) {
+            $targetAttemptEndTs = $nowTs + ($extraMinutes * 60);
+            if (($minStartedTs + ($newDuration * 60)) < $targetAttemptEndTs) {
+                $newDuration = max($newDuration, (int) ceil(($targetAttemptEndTs - $minStartedTs) / 60));
+            }
+        }
+
+        $newEndTime   = date('Y-m-d H:i:s', $newEndTs);
+        $attemptModel = new TestAttemptModel();
+
+        $txResult = \App\Libraries\AttemptTransition::runWithPostCommit(
+            $db,
+            function () use ($db, $id, $newDuration, $newEndTime, $reopenRows, $nowStr): array {
+                $this->testModel->skipValidation(true)->update($id, [
+                    'duration_minutes' => $newDuration,
+                    'end_time'         => $newEndTime,
+                ]);
+
+                $reopenedIds = [];
+                if ($reopenRows !== []) {
+                    $candidateIds = array_map(static fn (array $r): int => (int) $r['id'], $reopenRows);
+                    $db->table('test_attempts')
+                        ->whereIn('id', $candidateIds)
+                        ->where('test_id', (int) $id)
+                        ->where('status', \App\Libraries\AttemptStatus::COMPLETED->value)
+                        ->where('completion_reason', 'expiry_cron')
+                        ->update([
+                            'status'            => \App\Libraries\AttemptStatus::ACTIVE->value,
+                            'completion_reason' => 'none',
+                            'finished_at'       => null,
+                            'updated_at'        => $nowStr,
+                        ]);
+                    $reopenedIds = $candidateIds;
+                }
+
+                return ['reopened_rows' => $reopenRows, 'reopened_ids' => $reopenedIds];
+            },
+            function (array $payload) use ($id, $test, $extraMinutes, $newDuration, $newEndTime, $newEndTs, $nowTs, $attemptModel): void {
+                try {
+                    service('cache')->delete("test_details_{$id}");
+                } catch (\Throwable $e) {
+                }
+
+                $reopenedRows  = $payload['reopened_rows'] ?? [];
+                $reopenedCount = count($reopenedRows);
+                foreach ($reopenedRows as $row) {
+                    $attemptModel->clearCacheForAttempt((int) $row['id'], (int) $id, (int) $row['user_id']);
+                }
+
+                $suffix = $reopenedCount > 0 ? " dan membuka kembali {$reopenedCount} sesi kedaluwarsa" : '';
+                $this->activityLog->log('update', session('user_id'), 'test', $id, "Menambahkan waktu {$extraMinutes} menit ke ujian: {$test->name}{$suffix}");
+
+                try {
+                    $redis = \App\Libraries\RedisClient::getInstance();
+                    if ($redis) {
+                        foreach ($reopenedRows as $row) {
+                            $attId = (int) $row['id'];
+                            $uId   = (int) $row['user_id'];
+                            \App\Libraries\KioskPresence::grantEntryGrace(
+                                (int) $id,
+                                $uId,
+                                \App\Libraries\KioskPresence::ENTRY_GRACE_TTL_SECONDS,
+                                $redis
+                            );
+                            $redis->del("kiosk_hb_ctx:{$attId}");
+                            $redis->publish('exam_events', json_encode([
+                                'event'   => 'proctor_alert',
+                                'test_id' => (int) $id,
+                                'data'    => [
+                                    'event'             => 'attempt_released',
+                                    'sub_event'         => 'reopen_expired',
+                                    'user_id'           => $uId,
+                                    'attempt_id'        => $attId,
+                                    'test_id'           => (int) $id,
+                                    'status'            => \App\Libraries\AttemptStatus::ACTIVE->value,
+                                    'completion_reason' => 'none',
+                                ],
+                            ], JSON_UNESCAPED_UNICODE));
+                        }
+
+                        $redis->publish('exam_events', json_encode([
+                            'event'            => 'extend_time',
+                            'test_id'          => (int) $id,
+                            'duration_minutes' => $newDuration,
+                            'end_time'         => $newEndTime,
+                            'end_time_ms'      => $newEndTs * 1000,
+                            'server_time_ms'   => $nowTs * 1000,
+                            'reopened_count'   => $reopenedCount,
+                        ]));
+                    }
+                } catch (\Throwable $e) {
+                    log_message('error', 'Redis publish error in TestController::extendTime: ' . $e->getMessage());
+                }
+            }
+        );
+
+        if ($txResult['ok']) {
+            $reopenedCount = count($txResult['payload']['reopened_rows'] ?? []);
+            $extraMsg      = $reopenedCount > 0 ? " {$reopenedCount} sesi kedaluwarsa (expiry_cron) dibuka kembali." : '';
+            return redirect()->back()->with('success', "Berhasil menambahkan waktu {$extraMinutes} menit untuk semua peserta.{$extraMsg}");
         }
 
         return redirect()->back()->with('error', 'Gagal menambahkan waktu.');

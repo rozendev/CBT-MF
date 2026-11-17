@@ -68,18 +68,22 @@ class KioskSettingsController extends BaseController
         }
 
         return view('admin/kiosk/index', [
-            'kioskSettings'      => $kioskSettings,
-            'offlineCodes'       => $offlineCodes,
-            'passwordWeaknesses' => KioskOfflineCode::passwordWeaknesses($exitPassword),
-            'sebEnabled'         => SebService::isEnabled($this->settingModel),
-            'sebConfigUrl'       => SebService::configUrl(),
-            'sebLaunchUrl'       => SebService::launchUrl(),
-            'sebConfigKey'       => SebService::getActiveConfigKey($this->settingModel),
+            'kioskSettings'        => $kioskSettings,
+            'offlineCodes'         => $offlineCodes,
+            'passwordWeaknesses'   => KioskOfflineCode::passwordWeaknesses($exitPassword),
+            'sebEnabled'           => SebService::isEnabled($this->settingModel),
+            'sebConfigUrl'         => SebService::configUrl(),
+            'sebLaunchUrl'         => SebService::launchUrl(),
+            'sebConfigKey'         => SebService::getActiveConfigKey($this->settingModel),
+            'sebConfigFingerprint' => SebService::getConfigKeyFingerprint($this->settingModel),
         ]);
     }
 
     public function update()
     {
+        $prevSebEnabled = SebService::isEnabled($this->settingModel);
+        $prevConfigKey  = SebService::getActiveConfigKey($this->settingModel);
+
         $postedSettings = $this->request->getPost('settings') ?? [];
         $exitPassword   = trim((string) ($postedSettings['kiosk_exit_password'] ?? ''));
         $passwordError  = KioskOfflineCode::validateConfiguredPassword($exitPassword);
@@ -102,12 +106,24 @@ class KioskSettingsController extends BaseController
             }
         }
 
-        if (($postedSettings['seb_enabled'] ?? '0') === '1') {
+        $newSebEnabled = SebService::isEnabled($this->settingModel);
+        $newConfigKey  = SebService::getActiveConfigKey($this->settingModel);
+        if ($newSebEnabled) {
             SebService::getOrCreateQuitToken($this->settingModel);
         }
 
         $this->activityLog->log('update', session('user_id'), 'setting', 0, 'Memperbarui pengaturan Aplikasi Kiosk Android');
 
-        return redirect()->to('/admin/kiosk')->with('success', 'Pengaturan Integrasi EXAMBRO berhasil disimpan.');
+        $redirect = redirect()->to('/admin/kiosk')->with('success', 'Pengaturan Integrasi EXAMBRO berhasil disimpan.');
+        if ($newSebEnabled && $prevSebEnabled && $prevConfigKey !== '' && $prevConfigKey !== $newConfigKey) {
+            $fp = SebService::getConfigKeyFingerprint($this->settingModel);
+            $redirect = $redirect->with(
+                'warning',
+                'Password keluar / konfigurasi SEB berubah sehingga ConfigKey baru aktif (Fingerprint: ' . $fp . '). '
+                . 'Perangkat SEB yang sedang memakai konfigurasi lama akan ditolak (seb_config_mismatch) dan harus membuka ulang tautan /seb/config terbaru.'
+            );
+        }
+
+        return $redirect;
     }
 }

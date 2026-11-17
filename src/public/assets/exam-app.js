@@ -135,6 +135,76 @@
         throw lastError;
     }
 
+    let examClientPhase = 'booting'; // 'booting' | 'preparing' | 'active' | 'submitting' | 'post_submit_review' | 'terminated'
+    function setExamClientPhase(nextPhase) {
+        examClientPhase = nextPhase;
+        if (typeof window !== 'undefined') window.__examPhase = nextPhase;
+        if (typeof examStarted !== 'undefined') examStarted = (nextPhase === 'active');
+    }
+    if (typeof window !== 'undefined') window.__examPhase = examClientPhase;
+
+    function isSebRetryableReason(payload) {
+        const reason = payload && (payload.kiosk_reason || payload.reason);
+        return reason === 'seb_unverified' || reason === 'seb_required' || reason === 'kiosk_required';
+    }
+
+    async function trySebSelfHeal(payload) {
+        if (typeof window === 'undefined' || !window.SafeExamBrowser || !window.SafeExamBrowser.security || typeof window.SafeExamBrowser.security.updateKeys !== 'function') {
+            return false;
+        }
+        if (payload && payload.csrf_token && typeof updateCsrf === 'function') {
+            updateCsrf(payload);
+        }
+        return await new Promise((resolve) => {
+            let settled = false;
+            const timer = setTimeout(() => { if (!settled) { settled = true; resolve(false); } }, 1500);
+            try {
+                window.SafeExamBrowser.security.updateKeys(() => {
+                    if (settled) return;
+                    const hash = window.SafeExamBrowser.security.configKey || '';
+                    if (!hash) { settled = true; clearTimeout(timer); resolve(false); return; }
+                    const sebBody = new URLSearchParams();
+                    sebBody.set('url', window.location.href.split('#')[0]);
+                    sebBody.set('config_key_hash', hash);
+                    const csrfName = (typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.csrfName) || (typeof CSRF_NAME !== 'undefined' ? CSRF_NAME : '') || '';
+                    const csrfVal = (typeof CSRF_HASH !== 'undefined' && CSRF_HASH) ? CSRF_HASH : ((typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.csrfToken) || '');
+                    if (csrfName && csrfVal) sebBody.set(csrfName, csrfVal);
+                    const verifyHeaders = {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-SafeExamBrowser-ConfigKeyHash': hash,
+                    };
+                    if (csrfVal) verifyHeaders['X-CSRF-TOKEN'] = csrfVal;
+                    fetch(API + '/api/seb/verify', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: verifyHeaders,
+                        body: sebBody.toString(),
+                    }).then(async (r) => {
+                        let json = null;
+                        try { json = await r.json(); } catch (e) {}
+                        if (json && json.csrf_token && typeof updateCsrf === 'function') {
+                            updateCsrf(json);
+                            if (typeof EXAM_CONFIG !== 'undefined') EXAM_CONFIG.csrfToken = json.csrf_token;
+                        }
+                        settled = true;
+                        clearTimeout(timer);
+                        resolve(r.ok);
+                    }).catch(() => {
+                        settled = true;
+                        clearTimeout(timer);
+                        resolve(false);
+                    });
+                });
+            } catch (e) {
+                settled = true;
+                clearTimeout(timer);
+                resolve(false);
+            }
+        });
+    }
+    if (typeof window !== 'undefined') window.trySebSelfHeal = trySebSelfHeal;
+
     async function logoutAndRedirect(loginUrl) {
         try {
             const fd = buildFormData({});
@@ -251,14 +321,6 @@
             }
         }).then(() => logoutAndRedirect(loginUrl));
     }
-
-    let examClientPhase = 'booting'; // 'booting' | 'preparing' | 'active' | 'submitting' | 'post_submit_review' | 'terminated'
-    function setExamClientPhase(nextPhase) {
-        examClientPhase = nextPhase;
-        window.__examPhase = nextPhase;
-        examStarted = (nextPhase === 'active');
-    }
-    window.__examPhase = examClientPhase;
 
     function hydrateAntiCheatConfig(antiCheatCfg, testCfg) {
         if (!antiCheatCfg || typeof antiCheatCfg !== 'object') return;
@@ -444,6 +506,8 @@
                         ? Number(res.test.duration_minutes) || 0
                         : Number(EXAM_CONFIG.durationMinutes) || 0,
                     beginTimeMs: res.test.begin_time_ms,
+                    startedAtMs: res.test.started_at_ms || null,
+                    endTimeMs: res.test.end_time_ms || null,
                     timeOffset: timeOffset,
                     antiCheat: res.anti_cheat || null,
                     user: res.user || null,
@@ -692,11 +756,22 @@
                 });
             },
 
-            startTimer(beginTimeMs, timeOffset) {
+            startTimer(beginTimeMs, timeOffset, explicitEndTimeMs = null, startedAtMs = null) {
                 this.beginTimeMs = beginTimeMs;
                 this.serverTimeOffsetMs = timeOffset;
-                if (this.durationMinutes <= 0) return;
-                this.endTimeMs = beginTimeMs + (this.durationMinutes * 60 * 1000);
+                const hasExplicitEnd = Number.isFinite(Number(explicitEndTimeMs)) && Number(explicitEndTimeMs) > 0;
+                if (this.durationMinutes <= 0 && !hasExplicitEnd) return;
+                if (hasExplicitEnd && this.durationMinutes > 0) {
+                    const startAnchor = (Number.isFinite(Number(startedAtMs)) && Number(startedAtMs) > 0)
+                        ? Number(startedAtMs)
+                        : beginTimeMs;
+                    const attemptEndMs = startAnchor + (this.durationMinutes * 60 * 1000);
+                    this.endTimeMs = Math.min(Number(explicitEndTimeMs), attemptEndMs);
+                } else if (hasExplicitEnd) {
+                    this.endTimeMs = Number(explicitEndTimeMs);
+                } else {
+                    this.endTimeMs = beginTimeMs + (this.durationMinutes * 60 * 1000);
+                }
 
                 this.timerInterval = setInterval(() => {
                     const now = Date.now() + this.serverTimeOffsetMs;
@@ -779,7 +854,7 @@
 
                 this.initWebSocket();
 
-                this.startTimer(data.beginTimeMs || Date.now(), data.timeOffset || 0);
+                this.startTimer(data.beginTimeMs || Date.now(), data.timeOffset || 0, data.endTimeMs || null, data.startedAtMs || null);
             },
 
             /* Hentikan ujian dan tampilkan layar dikeluarkan. Sengaja TIDAK
@@ -935,10 +1010,17 @@
                     else if (eventName === 'extend_time') {
                         if (d.test_id == EXAM_CONFIG.testId) {
                             this.durationMinutes = Number(d.duration_minutes) || 0;
-                            const baseBeginMs = (Number.isFinite(this.beginTimeMs) && this.beginTimeMs > 0)
-                                ? this.beginTimeMs
-                                : (Number(window.__examData?.beginTimeMs) || (Date.now() + (this.serverTimeOffsetMs || 0)));
-                            this.endTimeMs = baseBeginMs + (this.durationMinutes * 60 * 1000);
+                            if (Number.isFinite(Number(d.server_time_ms)) && Number(d.server_time_ms) > 0) {
+                                this.serverTimeOffsetMs = Number(d.server_time_ms) - Date.now();
+                            }
+                            if (Number.isFinite(Number(d.end_time_ms)) && Number(d.end_time_ms) > 0) {
+                                this.endTimeMs = Number(d.end_time_ms);
+                            } else {
+                                const baseBeginMs = (Number.isFinite(this.beginTimeMs) && this.beginTimeMs > 0)
+                                    ? this.beginTimeMs
+                                    : (Number(window.__examData?.beginTimeMs) || (Date.now() + (this.serverTimeOffsetMs || 0)));
+                                this.endTimeMs = baseBeginMs + (this.durationMinutes * 60 * 1000);
+                            }
                             this.warningShown = false;
                             
                             Swal.fire({
@@ -1269,7 +1351,7 @@
                             contentType: false,
                             dataType: 'json',
                             timeout: FETCH_TIMEOUT_MS,
-                        }).always((res) => {
+                        }).always(async (res) => {
                             if (!res || res.status !== 'success') {
                                 if (res && res.status === 'kicked' && res.reason === 'locked') {
                                     this.syncRetryStopped = true;
@@ -1284,6 +1366,20 @@
                                     return;
                                 }
                                 const status = typeof res?.status === 'number' ? res.status : 400;
+                                const errPayload = (res && res.responseJSON) || res;
+                                const retry = params.retryAttempt || 0;
+                                if (status === 403 && !params.sebRetried && isSebRetryableReason(errPayload) && await trySebSelfHeal(errPayload)) {
+                                    this.performNetworkRequest('sync', { ...params, sebRetried: true }).then(resolve);
+                                    return;
+                                }
+                                if (status === 403 && window.__KIOSK_BUNDLE__) {
+                                    const kr = errPayload && (errPayload.kiosk_reason || errPayload.reason);
+                                    if ((kr === 'no_heartbeat' || kr === 'stale_heartbeat') && retry < MAX_RETRIES) {
+                                        const delay = retryDelay('sync', retry + 1, res);
+                                        setTimeout(() => this.performNetworkRequest('sync', { retryAttempt: retry + 1 }).then(resolve), delay);
+                                        return;
+                                    }
+                                }
                                 if (status === 401 || status === 403 || res?.action === 'logout') {
                                     this.syncRetryStopped = true;
                                     this.stopRealtime?.();
@@ -1298,7 +1394,6 @@
                                     resolve();
                                     return;
                                 }
-                                const retry = params.retryAttempt || 0;
                                 if (isRetryableStatus(status) && retry < MAX_RETRIES) {
                                     const delay = retryDelay('sync', retry + 1, res);
                                     setTimeout(() => this.performNetworkRequest('sync', { retryAttempt: retry + 1 }).then(resolve), delay);
@@ -1416,7 +1511,24 @@
                                 setTimeout(() => { this.showSavedToast = false; }, 2000);
                                 resolve();
                             },
-                            error: (err) => {
+                            error: async (err) => {
+                                const errPayload = (err && err.responseJSON) || err;
+                                if (err.status === 403 && !params.sebRetried && isSebRetryableReason(errPayload) && await trySebSelfHeal(errPayload)) {
+                                    this.performNetworkRequest('autosave', { ...params, sebRetried: true }).then(resolve);
+                                    return;
+                                }
+                                if (err.status === 403 && window.__KIOSK_BUNDLE__) {
+                                    const kr = errPayload && (errPayload.kiosk_reason || errPayload.reason);
+                                    if ((kr === 'no_heartbeat' || kr === 'stale_heartbeat') && retries > 0) {
+                                        const delay = retryDelay('autosave:' + logId, retryAttempt + 1, err);
+                                        setTimeout(() => {
+                                            this.performNetworkRequest('autosave', {
+                                                ...params, retries: retries - 1, retryAttempt: retryAttempt + 1
+                                            }).then(resolve);
+                                        }, delay);
+                                        return;
+                                    }
+                                }
                                 if (err.status === 401 || err.status === 403) {
                                      window.__antiCheat?.stop();
                                     this.isSaving = false;
@@ -1782,7 +1894,7 @@
                 }
             },
 
-            async submitFinish() {
+            async submitFinish(sebRetried = false) {
                 window.isSubmitting = true;
                 setExamClientPhase('submitting');
                 window.__fullscreenConsent?.exit?.();
@@ -1853,7 +1965,11 @@
                         window.location.href = API + '/student/results/view/' + EXAM_CONFIG.testId;
                     }
                 })
-                .fail((err) => {
+                .fail(async (err) => {
+                    const errPayload = (err && err.responseJSON) || err;
+                    if (err && err.status === 403 && !sebRetried && isSebRetryableReason(errPayload) && await trySebSelfHeal(errPayload)) {
+                        return this.submitFinish(true);
+                    }
                     this.isSaving = false;
                     window.isSubmitting = false;
                     setExamClientPhase('active');

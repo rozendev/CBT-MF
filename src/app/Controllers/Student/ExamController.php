@@ -17,6 +17,7 @@ class ExamController extends BaseController
     protected TestModel $testModel;
     protected TestAttemptModel $attemptModel;
     protected ActivityLogModel $activityLog;
+    private ?string $lastKioskGateReason = null;
 
     public function __construct()
     {
@@ -67,6 +68,11 @@ class ExamController extends BaseController
                     $activeAttempt ? (int) $activeAttempt->id : null,
                     $this->request
                 );
+            } elseif (
+                !(\App\Libraries\SebService::isEnabled() && \App\Libraries\SebService::isSebRequest($this->request))
+                && \App\Libraries\KioskPresence::hasVerifiedKioskEntryContext((int) $id, $userId, $this->request)
+            ) {
+                // Konteks APK Kiosk terikat sesi diizinkan masuk ke halaman persiapan.
             } else {
                 return $this->denyKioskRedirect((int) $id, $userId, 'student/exam/prepare');
             }
@@ -123,8 +129,11 @@ class ExamController extends BaseController
         $isKioskRequired = \App\Libraries\KioskPresence::isRequired($test);
         $isVerifiedSeb   = \App\Libraries\SebService::isVerifiedRequest($this->request, $userId);
         $isIphoneAllowed = !$isVerifiedSeb && \App\Libraries\DeviceFlagService::isIphoneBrowserAllowedForKiosk($this->request);
+        $isKioskEntryOk  = !$isVerifiedSeb && !$isIphoneAllowed
+            && !(\App\Libraries\SebService::isEnabled() && \App\Libraries\SebService::isSebRequest($this->request))
+            && \App\Libraries\KioskPresence::hasVerifiedKioskEntryContext((int) $id, $userId, $this->request);
 
-        if ($isKioskRequired && !$isVerifiedSeb && !$isIphoneAllowed) {
+        if ($isKioskRequired && !$isVerifiedSeb && !$isIphoneAllowed && !$isKioskEntryOk) {
             return $this->denyKioskRedirect((int) $id, $userId, 'student/exam/start');
         }
 
@@ -232,7 +241,14 @@ class ExamController extends BaseController
             return redirect()->to('/student/dashboard')->with('error', $auth['message']);
         }
 
-        $gate = \App\Libraries\KioskPresence::check($test, $attempt, (int) $userId, $this->request);
+        $gate = \App\Libraries\KioskPresence::check(
+            $test,
+            $attempt,
+            (int) $userId,
+            $this->request,
+            null,
+            \App\Libraries\KioskPresence::PHASE_ENTRY
+        );
         if (!$gate['ok']) {
             return $this->denyKioskRedirect((int) $id, (int) $userId, 'student/exam/take', (string) $gate['reason']);
         }
@@ -594,15 +610,17 @@ class ExamController extends BaseController
 
     private function denyKioskRedirect(int $testId, int $userId, string $endpoint, ?string $reasonOverride = null, bool $shouldAudit = true)
     {
+        $resolvedUserId  = $userId > 0 ? $userId : (int) session('user_id');
+        $effectiveReason = ($reasonOverride !== null && $reasonOverride !== '')
+            ? $reasonOverride
+            : \App\Libraries\SebService::denyAuditReason($this->request, null, $resolvedUserId);
+
         if ($shouldAudit) {
-            $reason = $reasonOverride !== null && $reasonOverride !== ''
-                ? $reasonOverride
-                : \App\Libraries\SebService::denyAuditReason($this->request);
-            \App\Libraries\KioskPresence::audit($testId, $userId, $reason, $endpoint);
+            \App\Libraries\KioskPresence::audit($testId, $userId, $effectiveReason, $endpoint);
         }
 
         $redirect = redirect()->to('/student/dashboard')
-            ->with('error', \App\Libraries\SebService::messageForBlockedRequest($this->request));
+            ->with('error', \App\Libraries\SebService::messageForBlockedRequest($this->request, null, $effectiveReason));
         if (\App\Libraries\SebService::shouldOfferLaunch($this->request)) {
             $redirect = $redirect->with('show_seb_launch', true);
         }
@@ -610,14 +628,28 @@ class ExamController extends BaseController
         return $redirect;
     }
 
-    private function kioskBlockedJson(): \CodeIgniter\HTTP\ResponseInterface
+    private function kioskBlockedJson(?string $gateReason = null): \CodeIgniter\HTTP\ResponseInterface
     {
-        $reason = \App\Libraries\SebService::shouldOfferLaunch($this->request) ? 'seb_required' : 'kiosk_required';
+        $effectiveReason = $gateReason ?? $this->lastKioskGateReason;
+        $userId          = (int) (session('user_id') ?? 0);
+
+        if (in_array($effectiveReason, ['seb_config_mismatch', 'seb_unverified', 'seb_required'], true)) {
+            $reason = $effectiveReason;
+        } else {
+            $sebDeny = \App\Libraries\SebService::denyAuditReason($this->request, null, $userId);
+            $reason  = in_array($sebDeny, ['seb_config_mismatch', 'seb_unverified', 'seb_required'], true)
+                ? $sebDeny
+                : 'kiosk_required';
+        }
+        $kioskReason = ($effectiveReason !== null && $effectiveReason !== '') ? $effectiveReason : $reason;
 
         return $this->response->setStatusCode(403)->setJSON([
-            'status'  => 'error',
-            'message' => \App\Libraries\SebService::messageForBlockedRequest($this->request),
-            'reason'  => $reason,
+            'status'       => 'error',
+            'message'      => \App\Libraries\SebService::messageForBlockedRequest($this->request, null, $kioskReason),
+            'reason'       => $reason,
+            'kiosk_reason' => $kioskReason,
+            'csrf_name'    => csrf_token(),
+            'csrf_token'   => csrf_hash(),
         ]);
     }
 
@@ -632,9 +664,12 @@ class ExamController extends BaseController
         $test = $this->testModel->findCached($testId);
         $gate = \App\Libraries\KioskPresence::check($test, $attempt, $userId, $this->request);
         if (!$gate['ok']) {
-            \App\Libraries\KioskPresence::audit($testId, $userId, $gate['reason'], $endpoint);
+            $gateReason                = (string) ($gate['reason'] ?? 'no_heartbeat');
+            $this->lastKioskGateReason = $gateReason;
+            \App\Libraries\KioskPresence::audit($testId, $userId, $gateReason, $endpoint);
             return false;
         }
+        $this->lastKioskGateReason = null;
         return true;
     }
 

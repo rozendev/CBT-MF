@@ -156,19 +156,25 @@ class LiveController extends BaseController
         $deviceFlags = DeviceFlagService::hydrateForTest($testId, $userIds, $redis, $db);
 
         if ($redisAvailable && $userIds !== []) {
-            $kioskKeys = array_map(static fn (int $uid): string => "kiosk_live:{$testId}:{$uid}", $userIds);
             try {
-                if (method_exists($redis, 'mGet')) {
-                    $values = $redis->mGet($kioskKeys);
-                    if (is_array($values)) {
-                        foreach ($userIds as $idx => $uid) {
-                            $kioskTsByUser[$uid] = $values[$idx] ?? null;
+                $hasHGet    = method_exists($redis, 'hGet');
+                $hasHGetAll = method_exists($redis, 'hGetAll');
+                foreach ($userIds as $uid) {
+                    $kioskKey = "kiosk_live:{$testId}:{$uid}";
+                    $ts       = null;
+                    if ($hasHGet) {
+                        $val = $redis->hGet($kioskKey, 'ts');
+                        if ($val !== false && $val !== null && $val !== '') {
+                            $ts = $val;
                         }
                     }
-                } elseif (method_exists($redis, 'get')) {
-                    foreach ($userIds as $uid) {
-                        $kioskTsByUser[$uid] = $redis->get("kiosk_live:{$testId}:{$uid}");
+                    if ($ts === null && $hasHGetAll) {
+                        $hash = $redis->hGetAll($kioskKey);
+                        if (is_array($hash) && isset($hash['ts']) && $hash['ts'] !== '') {
+                            $ts = $hash['ts'];
+                        }
                     }
+                    $kioskTsByUser[$uid] = $ts;
                 }
             } catch (\Throwable $e) {
                 log_message('warning', 'LiveController Redis kiosk_live read failed: ' . $e->getMessage());
@@ -236,6 +242,7 @@ class LiveController extends BaseController
 
             $flag                              = $deviceFlags[$uid] ?? null;
             $attempt['device_class']           = (string) ($flag['device_class'] ?? '');
+            $attempt['access_mode']            = (string) ($flag['access_mode'] ?? 'web_standard');
             $attempt['kiosk_bypass']           = !empty($flag['kiosk_bypass']);
             $attempt['fullscreen_status']      = (string) ($flag['fullscreen_status'] ?? '');
             $attempt['device_flag_updated_at'] = $flag['updated_at'] ?? null;

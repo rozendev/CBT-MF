@@ -57,8 +57,10 @@ final class StateRegistry
                     ['from' => 'created', 'to' => 'active',    'trigger' => 'student_take_or_autosave', 'actor' => 'student'],
                     ['from' => 'active',  'to' => 'paused',    'trigger' => 'proctor_eject_or_device_ban_eject', 'actor' => 'system_or_proctor'],
                     ['from' => 'created', 'to' => 'paused',    'trigger' => 'proctor_eject_or_device_ban_eject', 'actor' => 'system_or_proctor'],
-                    ['from' => 'paused',  'to' => 'active',    'trigger' => 'proctor_release_or_strikes_reset', 'actor' => 'admin_or_guru'],
-                    ['from' => 'locked',  'to' => 'active',    'trigger' => 'proctor_release_or_strikes_reset', 'actor' => 'admin_or_guru'],
+                    ['from' => 'paused',    'to' => 'active',    'trigger' => 'proctor_release_or_strikes_reset',    'actor' => 'admin_or_guru'],
+                    ['from' => 'paused',    'to' => 'active',    'trigger' => 'kiosk_live_resume_kiosk',             'actor' => 'admin'],
+                    ['from' => 'locked',    'to' => 'active',    'trigger' => 'proctor_release_or_strikes_reset',    'actor' => 'admin_or_guru'],
+                    ['from' => 'completed', 'to' => 'active',    'trigger' => 'extend_time_reopen_expiry_cron_only', 'actor' => 'admin_or_guru'],
                     ['from' => 'created', 'to' => 'completed', 'trigger' => 'manual_finish_or_cheat_autosubmit', 'actor' => 'student_or_system'],
                     ['from' => 'active',  'to' => 'completed', 'trigger' => 'finish_autosubmit_or_expiry_finalize', 'actor' => 'student_or_cron'],
                     ['from' => 'paused',  'to' => 'completed', 'trigger' => 'expiry_finalize_only', 'actor' => 'cron'],
@@ -266,6 +268,74 @@ final class StateRegistry
                     ['from' => 'delivered_to_admin', 'to' => 'dismissed_or_opened', 'trigger' => 'admin_action',                  'actor' => 'admin'],
                 ],
             ],
+            'kiosk_live_monitoring_state' => [
+                'table'           => 'test_attempts + users + kiosk_banned_devices + Redis kiosk_live:{testId}:{userId}',
+                'storage_truth'   => 'MariaDB test_attempts/users/kiosk_banned_devices (control plane) + Redis Hash kiosk_live (telemetry)',
+                'degraded_policy' => 'explicit_redis_degraded_never_fake_offline',
+                'actions'         => \App\Controllers\Admin\KioskLiveController::KIOSK_LIVE_ACTIONS,
+                'states'          => [
+                    'online'         => ['description' => 'Redis Hash kiosk_live ts age <= 75s.'],
+                    'stale'          => ['description' => 'Redis Hash kiosk_live ts age > 75s (stale heartbeat).'],
+                    'offline'        => ['description' => 'Redis healthy but no kiosk_live heartbeat recorded for participant.'],
+                    'redis_degraded' => ['description' => 'Redis unavailable or threw while reading kiosk_live hash.'],
+                ],
+                'transitions'     => [
+                    ['from' => 'offline',        'to' => 'online',         'trigger' => 'kiosk_heartbeat_received',    'actor' => 'kiosk_apk'],
+                    ['from' => 'online',         'to' => 'stale',          'trigger' => 'heartbeat_age_gt_75s',        'actor' => 'timer'],
+                    ['from' => 'stale',          'to' => 'online',         'trigger' => 'kiosk_heartbeat_received',    'actor' => 'kiosk_apk'],
+                    ['from' => 'stale',          'to' => 'offline',        'trigger' => 'heartbeat_ttl_or_eject',      'actor' => 'system_or_admin'],
+                    ['from' => 'online',         'to' => 'offline',        'trigger' => 'proctor_eject_or_ban_device', 'actor' => 'admin'],
+                    ['from' => 'online',         'to' => 'redis_degraded', 'trigger' => 'redis_outage',                'actor' => 'infra'],
+                    ['from' => 'redis_degraded', 'to' => 'offline',        'trigger' => 'redis_restored_no_heartbeat', 'actor' => 'infra'],
+                ],
+            ],
+            'kiosk_presence_gate' => [
+                'phases'          => [KioskPresence::PHASE_ENTRY, KioskPresence::PHASE_WORK],
+                'storage_truth'   => 'Redis Hash kiosk_live (work phase) + Redis key kiosk_entry_grace (entry phase)',
+                'degraded_policy' => 'explicit_redis_unavailable_reason_fail_open_work',
+                'states'          => [
+                    'not_required'           => ['description' => 'tests.require_kiosk != 1; gate bypassed.'],
+                    'seb_verified'           => ['description' => 'Cryptographic ConfigKeyHash / Session verified for iOS/macOS SEB.'],
+                    'iphone_safari_fallback' => ['description' => 'Explicitly allowed iPhone/iPad Safari fallback when enabled by admin.'],
+                    'kiosk_startup_grace'    => ['description' => 'Within GRACE_SECONDS (120s) of attempt started_at.'],
+                    'kiosk_entry_grace'      => ['description' => 'PHASE_ENTRY only: valid APK kiosk context or Redis entry grace window.'],
+                    'kiosk_native'           => ['description' => 'Fresh Redis kiosk_live hash heartbeat (<= 75s).'],
+                    'redis_unavailable'      => ['description' => 'Redis unreachable during check; fail-open with explicit reason.'],
+                    'blocked'                => ['description' => 'Denied with explicit kiosk_reason (no_heartbeat, stale_heartbeat, no_attempt, seb_unverified, seb_config_mismatch, seb_required).'],
+                ],
+                'transitions'     => [
+                    ['from' => 'kiosk_entry_grace',   'to' => 'kiosk_native',        'trigger' => 'first_kiosk_heartbeat_ok',  'actor' => 'kiosk_apk'],
+                    ['from' => 'kiosk_startup_grace', 'to' => 'kiosk_native',        'trigger' => 'first_kiosk_heartbeat_ok',  'actor' => 'kiosk_apk'],
+                    ['from' => 'kiosk_entry_grace',   'to' => 'blocked',             'trigger' => 'phase_work_no_heartbeat',   'actor' => 'server'],
+                    ['from' => 'kiosk_native',        'to' => 'blocked',             'trigger' => 'heartbeat_missing_or_stale', 'actor' => 'server'],
+                    ['from' => 'blocked',             'to' => 'kiosk_entry_grace',   'trigger' => 'resume_kiosk_or_reopen',    'actor' => 'admin'],
+                    ['from' => 'blocked',             'to' => 'seb_verified',        'trigger' => 'seb_verify_self_heal',      'actor' => 'client_seb'],
+                    ['from' => 'kiosk_native',        'to' => 'redis_unavailable',   'trigger' => 'redis_outage',              'actor' => 'infra'],
+                    ['from' => 'not_required',        'to' => 'blocked',             'trigger' => 'require_kiosk_enabled',     'actor' => 'admin'],
+                ],
+            ],
+            'seb_client_verification_state' => [
+                'table'         => 'settings (seb_enabled, kiosk_exit_password) + Redis seb_verified:{userId} + session',
+                'storage_truth' => 'SHA-256(url + SEB ConfigKey) verified against server ConfigKey derived from kiosk_exit_password',
+                'states'        => [
+                    'disabled'               => ['description' => 'seb_enabled != 1; SEB integration inactive.'],
+                    'kiosk_native'           => ['description' => 'Request originates from Android CBT Kiosk APK context.'],
+                    'seb_required'           => ['description' => 'iPhone/iPad Safari without SEB when Safari fallback disabled.'],
+                    'seb_unverified'         => ['description' => 'SEB User-Agent present without valid ConfigKey session/header verification.'],
+                    'seb_config_mismatch'    => ['description' => 'Client ConfigKey hash or stored config_key differs from active server ConfigKey (e.g. exit password rotated).'],
+                    'seb_verified'           => ['description' => 'SEB ConfigKey hash matches active server ConfigKey.'],
+                    'iphone_safari_fallback' => ['description' => 'iPhone/iPad Safari allowed when seb_allow_safari_fallback=1 or seb_enabled=0.'],
+                    'non_ios_or_web'         => ['description' => 'Standard desktop/non-iOS browser outside APK/SEB.'],
+                ],
+                'transitions'   => [
+                    ['from' => 'seb_required',        'to' => 'seb_verified',        'trigger' => 'open_in_seb_and_verify',       'actor' => 'student_seb'],
+                    ['from' => 'seb_unverified',      'to' => 'seb_verified',        'trigger' => 'post_api_seb_verify_self_heal', 'actor' => 'client_seb'],
+                    ['from' => 'seb_verified',        'to' => 'seb_config_mismatch', 'trigger' => 'exit_password_rotated',        'actor' => 'admin'],
+                    ['from' => 'seb_config_mismatch', 'to' => 'seb_verified',        'trigger' => 'redownload_seb_config_verify', 'actor' => 'student_seb'],
+                    ['from' => 'seb_required',        'to' => 'iphone_safari_fallback', 'trigger' => 'admin_enable_safari_fallback', 'actor' => 'admin'],
+                    ['from' => 'disabled',            'to' => 'seb_required',        'trigger' => 'admin_enable_seb',             'actor' => 'admin'],
+                ],
+            ],
         ];
     }
 
@@ -313,6 +383,28 @@ final class StateRegistry
         }
         if (($statusCodes['finished'] ?? null) !== AttemptStatus::COMPLETED->value) {
             $errors[] = 'FrontendConfig finished status code diverges from AttemptStatus::COMPLETED';
+        }
+        if (($statusCodes['kiosk_presence'] ?? null) !== \App\Controllers\Admin\KioskLiveController::PRESENCE_STATES) {
+            $errors[] = 'FrontendConfig kiosk_presence states diverge from KioskLiveController::PRESENCE_STATES';
+        }
+        if (($statusCodes['kiosk_modes'] ?? null) !== KioskPresence::MODES) {
+            $errors[] = 'FrontendConfig kiosk_modes diverge from KioskPresence::MODES';
+        }
+        if (($statusCodes['seb_states'] ?? null) !== SebService::CLIENT_STATES) {
+            $errors[] = 'FrontendConfig seb_states diverge from SebService::CLIENT_STATES';
+        }
+        if (($statusCodes['device_access_modes'] ?? null) !== DeviceFlagService::ACCESS_MODES) {
+            $errors[] = 'FrontendConfig device_access_modes diverge from DeviceFlagService::ACCESS_MODES';
+        }
+
+        if (array_keys($defs['kiosk_live_monitoring_state']['states']) !== \App\Controllers\Admin\KioskLiveController::PRESENCE_STATES) {
+            $errors[] = 'kiosk_live_monitoring_state keys diverge from KioskLiveController::PRESENCE_STATES';
+        }
+        if (array_keys($defs['kiosk_presence_gate']['states']) !== KioskPresence::MODES) {
+            $errors[] = 'kiosk_presence_gate keys diverge from KioskPresence::MODES';
+        }
+        if (array_keys($defs['seb_client_verification_state']['states']) !== SebService::CLIENT_STATES) {
+            $errors[] = 'seb_client_verification_state keys diverge from SebService::CLIENT_STATES';
         }
 
         $rolePolicyStates = $defs['proctor_role_policy']['states'] ?? [];
