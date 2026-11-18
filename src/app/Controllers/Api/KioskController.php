@@ -412,10 +412,22 @@ class KioskController extends BaseController
             // kedua sudah dibuat oleh exam/start tapi halamannya gagal memuat
             // sehingga token di sessionStorage belum tertimpa.
             $userId  = (int) ($tokenData['user_id'] ?? 0);
-            $pending = $db->table('test_attempts')
-                ->where('user_id', $userId)
-                ->whereIn('status', AttemptStatus::activeQueryValues())
-                ->countAllResults();
+            try {
+                $pending = $db->table('test_attempts ta')
+                    ->join('tests t', 't.id = ta.test_id', 'left')
+                    ->where('ta.user_id', $userId)
+                    ->whereIn('ta.status', AttemptStatus::activeQueryValues())
+                    ->groupStart()
+                        ->where('t.id IS NULL', null, false)
+                        ->orWhere('t.deleted_at IS NULL', null, false)
+                    ->groupEnd()
+                    ->countAllResults();
+            } catch (\Throwable $e) {
+                $pending = $db->table('test_attempts')
+                    ->where('user_id', $userId)
+                    ->whereIn('status', AttemptStatus::activeQueryValues())
+                    ->countAllResults();
+            }
 
             if ($pending > 0) {
                 try {

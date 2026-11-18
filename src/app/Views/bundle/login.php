@@ -82,6 +82,15 @@
     (function () {
         var base = window.KIOSK_BASE_URL;
         localStorage.setItem('kiosk_base_url', base);
+        // Bersihkan sisa status ujian selesai dari sesi WebView sebelumnya agar
+        // akun/sesi baru di dashboard tidak terjebak memakai ws_token yang sudah dicabut.
+        try {
+            if (window.CBTKioskClearExamState) window.CBTKioskClearExamState();
+            else if (window.sessionStorage) {
+                sessionStorage.removeItem('cbt_kiosk_exam_finished');
+                sessionStorage.removeItem('cbt_kiosk_ws_token');
+            }
+        } catch (e) {}
 
         // Tunjukkan server yang dituju: kalau perangkat salah diarahkan,
         // ini satu-satunya petunjuk yang siswa/pengawas punya sebelum login.

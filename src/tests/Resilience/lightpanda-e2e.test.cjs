@@ -818,6 +818,62 @@ test('Lightpanda CDP headless browser E2E suite (no Chrome/Playwright)', { skip:
             } finally {
                 await lpDashBusy.close();
             }
+
+            // 6) Android dashboard: stale finished-exam ws_token falls back to login-exit-token on exit_denied when has_pending_attempts=false,
+            //    and login.html clears any leftover finished-exam sessionStorage keys.
+            dashPendingMode = false;
+            loginExitMode = 'allow';
+            recorded.loginExitTokenCalls.length = 0;
+            const lpStaleFallback = new LightpandaSession(cdpWs);
+            await lpStaleFallback.connect();
+            try {
+                await lpStaleFallback.addInitScript(`
+                    window.__exitRequestedTokens = [];
+                    sessionStorage.setItem('cbt_kiosk_exam_finished', '1');
+                    sessionStorage.setItem('cbt_kiosk_ws_token', 'dead0000dead0000dead0000dead0000');
+                    window.CommsBridge = {
+                        getDeviceId: () => 'lp-android-dev-stale',
+                        requestExit: (tok) => {
+                            window.__exitRequestedTokens.push(tok);
+                            if (tok === 'dead0000dead0000dead0000dead0000') {
+                                setTimeout(() => window.dispatchEvent(new Event('exit_denied')), 0);
+                            }
+                        },
+                    };
+                `);
+                await lpStaleFallback.navigateAndWait(`${baseHttpUrl}/ui-bundle/dashboard.html`);
+                const exitBtnReady = await waitUntil(lpStaleFallback, `(() => {
+                    const b = document.querySelector('.k-exit-card button');
+                    return b ? b.textContent : null;
+                })()`);
+                assert.equal(exitBtnReady, 'Keluar dari Ujian');
+                await lpStaleFallback.evaluate(`document.querySelector('.k-exit-card button').click()`);
+                const fallbackTok = await waitUntil(lpStaleFallback, `window.__exitRequestedTokens.length >= 2 ? window.__exitRequestedTokens[1] : null`);
+                assert.equal(fallbackTok, 'abcdef0123456789abcdef0123456789');
+                assert.equal(recorded.loginExitTokenCalls.length, 1);
+                assert.equal(recorded.loginExitTokenCalls[0].deviceId, 'lp-android-dev-stale');
+                const cleared = await lpStaleFallback.evaluate(`({
+                    fin: sessionStorage.getItem('cbt_kiosk_exam_finished'),
+                    tok: sessionStorage.getItem('cbt_kiosk_ws_token'),
+                })`);
+                assert.equal(cleared.fin, null);
+                assert.equal(cleared.tok, null);
+
+                // Navigating to login.html also clears leftover finished-exam state
+                await lpStaleFallback.evaluate(`
+                    sessionStorage.setItem('cbt_kiosk_exam_finished', '1');
+                    sessionStorage.setItem('cbt_kiosk_ws_token', 'old1111old1111old1111old1111old1');
+                `);
+                await lpStaleFallback.navigateAndWait(`${baseHttpUrl}/ui-bundle/login.html`);
+                const clearedOnLogin = await lpStaleFallback.evaluate(`({
+                    fin: sessionStorage.getItem('cbt_kiosk_exam_finished'),
+                    tok: sessionStorage.getItem('cbt_kiosk_ws_token'),
+                })`);
+                assert.equal(clearedOnLogin.fin, null);
+                assert.equal(clearedOnLogin.tok, null);
+            } finally {
+                await lpStaleFallback.close();
+            }
         });
     } finally {
         try { lpProc.kill('SIGTERM'); } catch {}

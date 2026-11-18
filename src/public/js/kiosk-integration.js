@@ -12,6 +12,13 @@ document.addEventListener("DOMContentLoaded", function() {
         return sessionStorage.getItem("cbt_kiosk_exam_finished") === "1" && getKioskToken() !== "";
     }
 
+    function clearExamState() {
+        try {
+            sessionStorage.removeItem("cbt_kiosk_exam_finished");
+            sessionStorage.removeItem("cbt_kiosk_ws_token");
+        } catch (e) {}
+    }
+
     /**
      * Minta native melepas kiosk. Hanya dipanggil dari aksi eksplisit siswa
      * (tombol "Keluar dari Ujian") atau saat ujian memang sudah selesai.
@@ -28,6 +35,7 @@ document.addEventListener("DOMContentLoaded", function() {
     };
 
     window.CBTKioskHasFinishedExam = hasFinishedExam;
+    window.CBTKioskClearExamState = clearExamState;
 
     // If native CommsBridge is available
     if (window.CommsBridge) {

@@ -948,6 +948,24 @@ namespace {
     );
     $expect($doneDevExitRes->getStatusCode(), 200, 'loginExitToken allows device whose bound user only has COMPLETED (3) attempt');
 
+    // Pending attempt on a soft-deleted test (8502) must NOT block SebService::hasPendingAttempts() or canExit()
+    $db->table('test_attempts')->insert([
+        'id'             => 8699,
+        'test_id'        => 8502,
+        'user_id'        => 8207,
+        'attempt_number' => 1,
+        'status'         => 1,
+        'started_at'     => $now,
+        'created_at'     => $now,
+        'updated_at'     => $now,
+    ]);
+    $expect(App\Libraries\SebService::hasPendingAttempts(8207), false, 'SebService::hasPendingAttempts ignores attempt on soft-deleted test');
+    $wsDone8207 = App\Libraries\WebSocketToken::issueStudentToken(8207, 8607, 8501, 1, $redis);
+    $canExitDeletedTestReq = $buildRequest('POST', 'api/kiosk/can-exit', ['Content-Type' => 'application/json']);
+    $canExitDeletedTestReq->setBody((string) json_encode(['token' => $wsDone8207]));
+    $canExitDeletedTestRes = $dispatch(App\Controllers\Api\KioskController::class, 'canExit', [], $canExitDeletedTestReq);
+    $expect($canExitDeletedTestRes->getStatusCode(), 200, 'canExit ignores pending attempt on soft-deleted test');
+
     // ─── Scenario H: SEB Institution URL / Automatic Client Configuration (SEBClientSettings.seb) ───
     $expect(App\Libraries\SebService::institutionUrl('https://ujian.sekolah.sch.id/subpath'), 'ujian.sekolah.sch.id', 'institutionUrl returns clean domain without path');
     $expect(App\Libraries\SebService::institutionUrl('https://ujian.sekolah.sch.id:8443/'), 'ujian.sekolah.sch.id:8443', 'institutionUrl preserves non-default port');

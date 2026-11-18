@@ -215,6 +215,13 @@
         } catch (e) {
             console.warn('Logout request failed, redirecting anyway:', e);
         }
+        try {
+            if (window.CBTKioskClearExamState) window.CBTKioskClearExamState();
+            else if (window.sessionStorage) {
+                sessionStorage.removeItem('cbt_kiosk_exam_finished');
+                sessionStorage.removeItem('cbt_kiosk_ws_token');
+            }
+        } catch (e) {}
         redirectReplace(window.__KIOSK_BUNDLE__ ? 'login.html' : loginUrl);
     }
 
