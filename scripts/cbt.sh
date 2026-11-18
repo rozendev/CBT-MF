@@ -422,7 +422,7 @@ reg migrate status      do_migrate_status   0 "Daftar migrasi dan statusnya"
 reg migrate rollback    do_migrate_rollback 1 "Mundurkan batch migrasi terakhir"
 
 reg tune    show        do_tune_show        0 "Tampilkan setelan kapasitas yang berlaku"
-reg tune    set         do_tune_set         0 "Setel PHP_FPM_MAX_CHILDREN atau DB_BUFFER_POOL"
+reg tune    set         do_tune_set         0 "Setel parameter kapasitas PHP-FPM atau MariaDB"
 
 reg ""      build-app   do_android_build    0 "Build App Android — nama/icon sendiri, APK rilis"
 reg ""      backup      run_backup          0 "Backup database dan Redis"
@@ -1191,6 +1191,26 @@ do_migrate_status()   { local c; c=$(php_container); require_container "$c"; cbt
 do_migrate_rollback() { local c; c=$(php_container); require_container "$c"; cbt_ctl exec --user 33:33 "$c" php spark migrate:rollback; }
 
 # 4e. Tune
+validate_tune_kv() {
+    local key="$1" value="$2" ctx="${3:-}"
+    case "$key" in
+        PHP_FPM_MAX_CHILDREN|PHP_FPM_START_SERVERS|PHP_FPM_MIN_SPARE_SERVERS|PHP_FPM_MAX_SPARE_SERVERS|DB_MAX_CONNECTIONS)
+            [[ "$value" =~ ^[1-9][0-9]*$ ]] \
+                || die "${key}${ctx} harus berupa bilangan bulat positif." ;;
+        PHP_FPM_MAX_REQUESTS)
+            [[ "$value" =~ ^(0|[1-9][0-9]*)$ ]] \
+                || die "${key}${ctx} harus berupa bilangan bulat >= 0." ;;
+        PHP_FPM_REQUEST_TERMINATE_TIMEOUT)
+            [[ "$value" =~ ^(0|[1-9][0-9]*)[smhd]?$ ]] \
+                || die "${key}${ctx} harus berupa durasi seperti 60s atau 0." ;;
+        DB_BUFFER_POOL)
+            [[ "$value" =~ ^[1-9][0-9]*[KkMmGg]?$ ]] \
+                || die "${key}${ctx} harus berupa ukuran seperti 512M atau 2G." ;;
+        *)
+            return 1 ;;
+    esac
+}
+
 do_tune_show() {
     local p d
     p=$(php_container); d=$(db_container)
@@ -1198,42 +1218,41 @@ do_tune_show() {
 
     printf '%b\n' "${BOLD}Nilai yang benar-benar berlaku${NC}"
     printf 'Core CPU             : %s\n' "$(nproc)"
-    cbt_ctl exec "$p" sh -c 'php-fpm -tt 2>&1 | grep -E "pm\.(max_children|start_servers)" | sed "s/^.*NOTICE:[[:space:]]*/php-fpm : /"'
-    db_exec_root -N -B -e "SELECT CONCAT('buffer pool         : ', @@innodb_buffer_pool_size/1024/1024, ' MB')"
+    cbt_ctl exec "$p" sh -c 'php-fpm -tt 2>&1 | grep -E "pm\.(max_children|start_servers|min_spare_servers|max_spare_servers|max_requests)|request_terminate_timeout" | sed "s/^.*NOTICE:[[:space:]]*/php-fpm : /"'
+    db_exec_root -N -B -e "SELECT CONCAT('buffer pool          : ', ROUND(@@innodb_buffer_pool_size/1024/1024), ' MB'); SELECT CONCAT('max_connections      : ', @@max_connections);"
     # Tanpa 'sh -c': lapisan escaping ganda (bash lalu sh) meluruhkan '\$'
     # jadi '$' polos, dan grep -P membaca '$' sebagai jangkar akhir-baris
     # sehingga polanya tidak pernah cocok. Panggil grep langsung saja.
     printf 'Handler cache        : %s\n' "$(cbt_ctl exec "$p" grep -oP 'public string \$handler = .\K[a-z]+' app/Config/Cache.php)"
 
     printf '\n%b\n' "${BOLD}Nilai di .env${NC}"
-    printf 'PHP_FPM_MAX_CHILDREN : %s\n' "${PHP_FPM_MAX_CHILDREN:-(kosong, otomatis 4x core)}"
-    printf 'DB_BUFFER_POOL       : %s\n' "${DB_BUFFER_POOL:-(kosong, default 512M)}"
+    printf 'PHP_FPM_MAX_CHILDREN              : %s\n' "${PHP_FPM_MAX_CHILDREN:-(kosong, otomatis 4x core)}"
+    printf 'PHP_FPM_START_SERVERS             : %s\n' "${PHP_FPM_START_SERVERS:-(kosong, otomatis dari max_children)}"
+    printf 'PHP_FPM_MIN_SPARE_SERVERS         : %s\n' "${PHP_FPM_MIN_SPARE_SERVERS:-(kosong, otomatis 2-4)}"
+    printf 'PHP_FPM_MAX_SPARE_SERVERS         : %s\n' "${PHP_FPM_MAX_SPARE_SERVERS:-(kosong, otomatis 50% max_children)}"
+    printf 'PHP_FPM_MAX_REQUESTS              : %s\n' "${PHP_FPM_MAX_REQUESTS:-(kosong, default 500)}"
+    printf 'PHP_FPM_REQUEST_TERMINATE_TIMEOUT : %s\n' "${PHP_FPM_REQUEST_TERMINATE_TIMEOUT:-(kosong, default 0s)}"
+    printf 'DB_BUFFER_POOL                    : %s\n' "${DB_BUFFER_POOL:-(kosong, default 512M)}"
+    printf 'DB_MAX_CONNECTIONS                : %s\n' "${DB_MAX_CONNECTIONS:-(kosong, default 500)}"
 }
 
 do_tune_set() {
     local key="${1:-}" value="${2:-}"
     case "$key" in
-        PHP_FPM_MAX_CHILDREN|DB_BUFFER_POOL) ;;
-        *) die "Kunci yang didukung: PHP_FPM_MAX_CHILDREN, DB_BUFFER_POOL
+        PHP_FPM_MAX_CHILDREN|PHP_FPM_START_SERVERS|PHP_FPM_MIN_SPARE_SERVERS|PHP_FPM_MAX_SPARE_SERVERS|PHP_FPM_MAX_REQUESTS|PHP_FPM_REQUEST_TERMINATE_TIMEOUT|DB_BUFFER_POOL|DB_MAX_CONNECTIONS) ;;
+        *) die "Kunci yang didukung: PHP_FPM_MAX_CHILDREN, PHP_FPM_START_SERVERS, PHP_FPM_MIN_SPARE_SERVERS, PHP_FPM_MAX_SPARE_SERVERS, PHP_FPM_MAX_REQUESTS, PHP_FPM_REQUEST_TERMINATE_TIMEOUT, DB_BUFFER_POOL, DB_MAX_CONNECTIONS
 Contoh: ./scripts/cbt.sh tune set DB_BUFFER_POOL 1G" ;;
     esac
     [ -n "$value" ] || die "Nilai belum disebut. Contoh: tune set $key 1G"
-
-    case "$key" in
-        PHP_FPM_MAX_CHILDREN)
-            [[ "$value" =~ ^[1-9][0-9]*$ ]] \
-                || die "PHP_FPM_MAX_CHILDREN harus bilangan bulat positif." ;;
-        DB_BUFFER_POOL)
-            [[ "$value" =~ ^[1-9][0-9]*[KkMmGg]?$ ]] \
-                || die "DB_BUFFER_POOL harus berupa ukuran seperti 512M atau 2G." ;;
-    esac
+    validate_tune_kv "$key" "$value"
 
     env_set "$key" "$value"
     export "$key=$value"
     ok "$key=$value disimpan ke .env"
 
     # Sengaja tidak diterapkan sendiri: menyalakan ulang layanan di tengah
-    # ujian harus keputusan sadar.
+    # ujian harus keputusan sadar. Pakai 'cbt.sh docker up' agar named volume
+    # (vendor_data, static_data, ui_bundle_data) tetap terisi saat recreate.
     local compose_hint
     if detect_compose_cmd; then
         compose_hint="${COMPOSE_ARR[*]}"
@@ -1241,10 +1260,10 @@ Contoh: ./scripts/cbt.sh tune set DB_BUFFER_POOL 1G" ;;
         compose_hint="$CONTAINER_CLI compose"
     fi
     case "$key" in
-        PHP_FPM_MAX_CHILDREN)
-            info "Terapkan dengan:  cd $PROJECT_DIR && $compose_hint build php && $compose_hint up -d php" ;;
-        DB_BUFFER_POOL)
-            info "Terapkan dengan:  cd $PROJECT_DIR && $compose_hint up -d mariadb" ;;
+        PHP_FPM_*)
+            info "Terapkan dengan:  cd $PROJECT_DIR && ./scripts/cbt.sh docker up  (atau $compose_hint build php && $compose_hint up -d php)" ;;
+        DB_*)
+            info "Terapkan dengan:  cd $PROJECT_DIR && ./scripts/cbt.sh docker up  (atau $compose_hint up -d mariadb)" ;;
     esac
 }
 
@@ -1499,10 +1518,15 @@ run_install() {
     # Nilai yang tidak ditanyakan installer dibawa maju dari berkas yang ada,
     # supaya menjalankan ulang installer tidak menghapus setelan kapasitas
     # ('tune set') atau rahasia yang sudah dipasang sendiri oleh operator.
-    local buffer_pool max_conn fpm_children kiosk_secret cors_origins intruder_token mysql_root_pass
+    local buffer_pool max_conn fpm_children fpm_start fpm_min_spare fpm_max_spare fpm_max_req fpm_term_timeout kiosk_secret cors_origins intruder_token mysql_root_pass
     buffer_pool=$(env_get "$PROJECT_DIR/.env" DB_BUFFER_POOL)
     max_conn=$(env_get "$PROJECT_DIR/.env" DB_MAX_CONNECTIONS)
     fpm_children=$(env_get "$PROJECT_DIR/.env" PHP_FPM_MAX_CHILDREN)
+    fpm_start=$(env_get "$PROJECT_DIR/.env" PHP_FPM_START_SERVERS)
+    fpm_min_spare=$(env_get "$PROJECT_DIR/.env" PHP_FPM_MIN_SPARE_SERVERS)
+    fpm_max_spare=$(env_get "$PROJECT_DIR/.env" PHP_FPM_MAX_SPARE_SERVERS)
+    fpm_max_req=$(env_get "$PROJECT_DIR/.env" PHP_FPM_MAX_REQUESTS)
+    fpm_term_timeout=$(env_get "$PROJECT_DIR/.env" PHP_FPM_REQUEST_TERMINATE_TIMEOUT)
     if [ -z "$input_redispass" ]; then
         input_redispass=$(env_get "$PROJECT_DIR/.env" REDIS_PASSWORD)
         if [ -z "$input_redispass" ]; then
@@ -1525,20 +1549,20 @@ run_install() {
             mysql_root_pass="${mysql_root_pass}r"
         done
     fi
-    if [ -n "$buffer_pool" ] && [[ ! "$buffer_pool" =~ ^[1-9][0-9]*[KkMmGg]?$ ]]; then
-        die "DB_BUFFER_POOL lama tidak valid: gunakan ukuran seperti 512M atau 2G."
-    fi
-    if [ -n "$max_conn" ] && [[ ! "$max_conn" =~ ^[1-9][0-9]*$ ]]; then
-        die "DB_MAX_CONNECTIONS lama harus berupa bilangan bulat positif."
-    fi
-    if [ -n "$fpm_children" ] && [[ ! "$fpm_children" =~ ^[1-9][0-9]*$ ]]; then
-        die "PHP_FPM_MAX_CHILDREN lama harus berupa bilangan bulat positif."
-    fi
+    [ -z "$buffer_pool" ] || validate_tune_kv DB_BUFFER_POOL "$buffer_pool" " lama"
+    [ -z "$max_conn" ] || validate_tune_kv DB_MAX_CONNECTIONS "$max_conn" " lama"
+    [ -z "$fpm_children" ] || validate_tune_kv PHP_FPM_MAX_CHILDREN "$fpm_children" " lama"
+    [ -z "$fpm_start" ] || validate_tune_kv PHP_FPM_START_SERVERS "$fpm_start" " lama"
+    [ -z "$fpm_min_spare" ] || validate_tune_kv PHP_FPM_MIN_SPARE_SERVERS "$fpm_min_spare" " lama"
+    [ -z "$fpm_max_spare" ] || validate_tune_kv PHP_FPM_MAX_SPARE_SERVERS "$fpm_max_spare" " lama"
+    [ -z "$fpm_max_req" ] || validate_tune_kv PHP_FPM_MAX_REQUESTS "$fpm_max_req" " lama"
+    [ -z "$fpm_term_timeout" ] || validate_tune_kv PHP_FPM_REQUEST_TERMINATE_TIMEOUT "$fpm_term_timeout" " lama"
     kiosk_secret=$(env_get "$PROJECT_DIR/src/.env" KIOSK_APP_SECRET)
     cors_origins=$(env_get "$PROJECT_DIR/src/.env" CORS_ALLOWED_ORIGINS)
     cors_origins=${cors_origins:-https://appassets.androidplatform.net}
 
-    for nilai in "$buffer_pool" "$max_conn" "$fpm_children" \
+    for nilai in "$buffer_pool" "$max_conn" "$fpm_children" "$fpm_start" "$fpm_min_spare" \
+                 "$fpm_max_spare" "$fpm_max_req" "$fpm_term_timeout" \
                  "$kiosk_secret" "$cors_origins" "$mysql_root_pass" "$input_redispass"; do
         case "$nilai" in
             *\'*) die "Konfigurasi lama memuat kutip tunggal dan tidak dapat diserialisasi aman. Perbaiki berkas env lalu ulangi." ;;
@@ -1613,6 +1637,11 @@ REDIS_PASSWORD='$input_redispass'
 
 # Kosong = 4x jumlah core, dirender entrypoint saat container start.
 PHP_FPM_MAX_CHILDREN='$fpm_children'
+PHP_FPM_START_SERVERS='$fpm_start'
+PHP_FPM_MIN_SPARE_SERVERS='$fpm_min_spare'
+PHP_FPM_MAX_SPARE_SERVERS='$fpm_max_spare'
+PHP_FPM_MAX_REQUESTS='$fpm_max_req'
+PHP_FPM_REQUEST_TERMINATE_TIMEOUT='$fpm_term_timeout'
 
 # ── Cloudflare Tunnel (opsional) ────────────────────────────
 CF_TUNNEL_TOKEN='$input_cf_token'
