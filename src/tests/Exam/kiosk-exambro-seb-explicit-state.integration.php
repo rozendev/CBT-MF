@@ -356,6 +356,7 @@ namespace {
         } else {
             $db->table('settings')->insert(['key' => $key, 'value' => $val, 'type' => $type, 'group' => $group, 'created_at' => $now, 'updated_at' => $now]);
         }
+        Config\Services::cache()->clean();
     };
 
     $buildRequest = static function (
@@ -811,6 +812,211 @@ namespace {
         }
     }
     $expect($p8201['kiosk_heartbeat_state'] ?? null, 'online', 'Proctor\LiveController reads kiosk_live hash via hGet cleanly');
+
+    // ─── Scenario F: CorsApiFilter & KioskOriginCsrfFilter OPTIONS Preflight Verification ───
+    $corsFilter = new App\Filters\CorsApiFilter();
+    $optReq     = $buildRequest('OPTIONS', 'api/exam/init', [
+        'Origin'                         => 'https://appassets.androidplatform.net',
+        'Access-Control-Request-Method'  => 'GET',
+        'Access-Control-Request-Headers' => 'x-requested-with, x-kiosk-device-id',
+    ]);
+    $optRes = $corsFilter->before($optReq);
+    $expect($optRes instanceof CodeIgniter\HTTP\ResponseInterface, true, 'CorsApiFilter handles OPTIONS preflight directly');
+    $expect($optRes->getStatusCode(), 200, 'CorsApiFilter OPTIONS preflight returns 200');
+    $allowHdrs = $optRes->getHeaderLine('Access-Control-Allow-Headers');
+    $expectContains($allowHdrs, 'X-Kiosk-Device-Id', 'CORS allows X-Kiosk-Device-Id header');
+    $expectContains($allowHdrs, 'X-Requested-With', 'CORS allows X-Requested-With header');
+    $expectContains($allowHdrs, 'X-Idempotency-Key', 'CORS allows X-Idempotency-Key header');
+    $expect($optRes->getHeaderLine('Access-Control-Allow-Origin'), 'https://appassets.androidplatform.net', 'CORS echoes kiosk origin');
+    $expect((new App\Filters\KioskOriginCsrfFilter())->before($optReq), null, 'KioskOriginCsrfFilter skips CSRF check on OPTIONS');
+
+    // ─── Scenario G: Pre-Exam / Login Exit Paths (ONLY SEB & ONLY Android Kiosk APK) ───
+    $setSetting('seb_enabled', '1', 'boolean', 'kiosk');
+    $sessionStorage->destroy();
+
+    $chromeUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    $safariUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+
+    $loginSebRes  = $dispatch(App\Controllers\Auth\AuthController::class, 'login', [], $buildRequest('GET', 'login', ['User-Agent' => $sebUa]));
+    $loginSebHtml = (string) $loginSebRes->getBody();
+    $expectContains($loginSebHtml, 'id="sebLoginQuitLink"', 'auth/login renders SEB quit link inside SEB');
+    $expectContains($loginSebHtml, '/seb/quit/', 'auth/login SEB quit link targets /seb/quit/{token}');
+    $expectContains($loginSebHtml, 'id="webKioskExitWrap" style="display: none;', 'auth/login keeps Android WebView exit button hidden by default');
+
+    $loginSafariHtml = (string) $dispatch(App\Controllers\Auth\AuthController::class, 'login', [], $buildRequest('GET', 'login', ['User-Agent' => $safariUa]))->getBody();
+    $expect(!str_contains($loginSafariHtml, 'id="sebLoginQuitLink"'), true, 'auth/login hides SEB quit link on iPhone Safari');
+
+    $loginChromeHtml = (string) $dispatch(App\Controllers\Auth\AuthController::class, 'login', [], $buildRequest('GET', 'login', ['User-Agent' => $chromeUa]))->getBody();
+    $expect(!str_contains($loginChromeHtml, 'id="sebLoginQuitLink"'), true, 'auth/login hides SEB quit link on desktop Chrome');
+
+    // Seed user 8206 (clean, no active attempt) and user 8207 (only completed attempt)
+    $db->table('users')->insert(['id' => 8206, 'username' => 's8206', 'email' => 's8206@local', 'password' => $pw, 'role' => 'siswa', 'firstname' => 'Fajar', 'lastname' => 'Clean', 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now]);
+    $db->table('users')->insert(['id' => 8207, 'username' => 's8207', 'email' => 's8207@local', 'password' => $pw, 'role' => 'siswa', 'firstname' => 'Gita', 'lastname' => 'Done', 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now]);
+    $db->table('test_attempts')->insert([
+        'id' => 8607, 'test_id' => 8501, 'user_id' => 8207, 'attempt_number' => 1, 'status' => 3,
+        'completion_reason' => 'manual_submit', 'started_at' => $oldStarted, 'finished_at' => $now,
+        'created_at' => $oldStarted, 'updated_at' => $now,
+    ]);
+
+    // StudentApiController::exams exposes has_pending_attempts
+    $sessionStorage->set(['user_id' => '8201', 'role' => 'siswa', 'username' => 's8201', 'firstname' => 'Ali', 'lastname' => 'Online', 'logged_in' => true]);
+    $examsPendingJson = json_decode((string) $dispatch(App\Controllers\Api\StudentApiController::class, 'exams', [], $buildRequest('GET', 'api/student/exams'))->getBody(), true);
+    $expect($examsPendingJson['has_pending_attempts'] ?? null, true, 'StudentApiController::exams reports has_pending_attempts=true when active attempt exists');
+
+    $sessionStorage->set(['user_id' => '8206', 'role' => 'siswa', 'username' => 's8206', 'firstname' => 'Fajar', 'lastname' => 'Clean', 'logged_in' => true]);
+    $examsCleanJson = json_decode((string) $dispatch(App\Controllers\Api\StudentApiController::class, 'exams', [], $buildRequest('GET', 'api/student/exams'))->getBody(), true);
+    $expect($examsCleanJson['has_pending_attempts'] ?? null, false, 'StudentApiController::exams reports has_pending_attempts=false when no pending attempt');
+
+    // KioskController::loginExitToken rejects normal browser without kiosk context
+    $sessionStorage->destroy();
+    $devClean = 'clean-android-dev-8206';
+    $nonKioskExitRes = $dispatch(App\Controllers\Api\KioskController::class, 'loginExitToken', [], $buildRequest('POST', 'api/kiosk/login-exit-token', ['User-Agent' => $chromeUa], ['device_id' => $devClean]));
+    $expect($nonKioskExitRes->getStatusCode(), 403, 'loginExitToken rejects standard web browser with 403');
+
+    // Clean APK device at login gets 32-hex single-use token -> canExit allows -> replay rejected
+    $cleanTokenRes = $dispatch(
+        App\Controllers\Api\KioskController::class,
+        'loginExitToken',
+        [],
+        $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $devClean])
+    );
+    $cleanTokenJson = json_decode((string) $cleanTokenRes->getBody(), true);
+    $expect($cleanTokenRes->getStatusCode(), 200, 'loginExitToken issues token for clean APK device');
+    $exitTok = (string) ($cleanTokenJson['token'] ?? '');
+    $expect(preg_match('/^[a-f0-9]{32}$/i', $exitTok) === 1, true, 'loginExitToken returns 32-hex token');
+
+    $canExitReq = $buildRequest('POST', 'api/kiosk/can-exit', ['Content-Type' => 'application/json']);
+    $canExitReq->setBody((string) json_encode(['token' => $exitTok]));
+    $canExitRes  = $dispatch(App\Controllers\Api\KioskController::class, 'canExit', [], $canExitReq);
+    $canExitJson = json_decode((string) $canExitRes->getBody(), true);
+    $expect($canExitRes->getStatusCode(), 200, 'canExit approves clean login exit token');
+    $expect($canExitJson['allowed'] ?? null, true, 'canExit allowed=true');
+
+    $replayReq = $buildRequest('POST', 'api/kiosk/can-exit', ['Content-Type' => 'application/json']);
+    $replayReq->setBody((string) json_encode(['token' => $exitTok]));
+    $replayRes = $dispatch(App\Controllers\Api\KioskController::class, 'canExit', [], $replayReq);
+    $expect($replayRes->getStatusCode(), 403, 'login exit token is single-use (replay rejected)');
+
+    // Banned device cannot obtain login exit token
+    App\Libraries\DeviceBan::ban($devClean, 'Ban uji keluar login', 8100);
+    $bannedExitRes = $dispatch(
+        App\Controllers\Api\KioskController::class,
+        'loginExitToken',
+        [],
+        $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $devClean])
+    );
+    $expect($bannedExitRes->getStatusCode(), 403, 'loginExitToken refuses banned device');
+    App\Libraries\DeviceBan::unlock($devClean, 8100);
+
+    // Device bound to student 8201 with active attempt 8601 cannot obtain login exit token even if logged out
+    $redis->setex('kiosk_device_user:' . $dev8201, 28800, '8201');
+    $activeDevExitRes = $dispatch(
+        App\Controllers\Api\KioskController::class,
+        'loginExitToken',
+        [],
+        $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $dev8201])
+    );
+    $activeDevExitJson = json_decode((string) $activeDevExitRes->getBody(), true);
+    $expect($activeDevExitRes->getStatusCode(), 403, 'loginExitToken blocks device bound via Redis to active attempt 8601');
+    $expect($activeDevExitJson['reason'] ?? null, 'unfinished_attempt', 'loginExitToken refusal reason is unfinished_attempt');
+
+    // Device seen in exam_kiosk_events for student 8203 (paused attempt 8603) also blocked even without Redis user key
+    $devPausedEvent = 'paused-event-dev-8203';
+    $db->table('exam_kiosk_events')->insert([
+        'exam_session_id' => 8501,
+        'student_id'      => 8203,
+        'event_type'      => 'kiosk_online',
+        'event_details'   => json_encode(['device_id' => $devPausedEvent]),
+        'created_at'      => $now,
+    ]);
+    $pausedDevExitRes = $dispatch(
+        App\Controllers\Api\KioskController::class,
+        'loginExitToken',
+        [],
+        $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $devPausedEvent])
+    );
+    $expect($pausedDevExitRes->getStatusCode(), 403, 'loginExitToken blocks device linked via exam_kiosk_events to paused attempt 8603');
+
+    // Device whose previous student 8207 only has COMPLETED (3) attempt IS allowed to exit
+    $devCompleted = 'completed-android-dev-8207';
+    $redis->setex('kiosk_device_user:' . $devCompleted, 28800, '8207');
+    $doneDevExitRes = $dispatch(
+        App\Controllers\Api\KioskController::class,
+        'loginExitToken',
+        [],
+        $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $devCompleted])
+    );
+    $expect($doneDevExitRes->getStatusCode(), 200, 'loginExitToken allows device whose bound user only has COMPLETED (3) attempt');
+
+    // ─── Scenario H: SEB Institution URL / Automatic Client Configuration (SEBClientSettings.seb) ───
+    $expect(App\Libraries\SebService::institutionUrl('https://ujian.sekolah.sch.id/subpath'), 'ujian.sekolah.sch.id', 'institutionUrl returns clean domain without path');
+    $expect(App\Libraries\SebService::institutionUrl('https://ujian.sekolah.sch.id:8443/'), 'ujian.sekolah.sch.id:8443', 'institutionUrl preserves non-default port');
+    $expectContains(App\Libraries\SebService::clientSettingsUrl('https://ujian.sekolah.sch.id'), 'https://ujian.sekolah.sch.id/safeexambrowser/SEBClientSettings.seb', 'clientSettingsUrl points to /safeexambrowser/SEBClientSettings.seb');
+
+    // Verify routes match GET & HEAD for all SEB auto-config endpoints via CI4 Router
+    $routes = Config\Services::routes(false);
+    require APPPATH . 'Config/Routes.php';
+    foreach (['seb/config.seb', 'safeexambrowser/SEBClientSettings.seb', '.well-known/SEBClientSettings.seb'] as $sebPath) {
+        $expectedMethod = ($sebPath === 'seb/config.seb') ? 'config' : 'clientSettings';
+        foreach (['GET', 'HEAD'] as $httpMethod) {
+            $rReq   = $buildRequest($httpMethod, $sebPath);
+            $router = new CodeIgniter\Router\Router($routes, $rReq);
+            $ctrl   = $router->handle('/' . $sebPath);
+            $expect($ctrl, '\App\Controllers\Api\SebController', "Route {$httpMethod} /{$sebPath} resolves SebController");
+            $expect($router->methodName(), $expectedMethod, "Route {$httpMethod} /{$sebPath} method matches {$expectedMethod}");
+        }
+    }
+
+    $setSetting('seb_enabled', '0', 'boolean', 'kiosk');
+    $disabledClientRes = $dispatch(App\Controllers\Api\SebController::class, 'clientSettings', [], $buildRequest('GET', 'safeexambrowser/SEBClientSettings.seb'));
+    $expect($disabledClientRes->getStatusCode(), 404, 'SebController::clientSettings returns 404 when seb_enabled=0');
+
+    $setSetting('seb_enabled', '1', 'boolean', 'kiosk');
+    $examCfgRes = $dispatch(App\Controllers\Api\SebController::class, 'config', [], $buildRequest('GET', 'seb/config.seb'));
+    $expect($examCfgRes->getStatusCode(), 200, 'SebController::config returns 200');
+    $expectContains($examCfgRes->getHeaderLine('Content-Type'), 'application/seb', 'config returns application/seb MIME type');
+    $expect(preg_match('/<key>sebConfigPurpose<\/key>\s*<integer>0<\/integer>/', (string) $examCfgRes->getBody()) === 1, true, 'config sets sebConfigPurpose=0 (StartingExam)');
+
+    $clientCfgRes = $dispatch(App\Controllers\Api\SebController::class, 'clientSettings', [], $buildRequest('GET', 'safeexambrowser/SEBClientSettings.seb'));
+    $expect($clientCfgRes->getStatusCode(), 200, 'SebController::clientSettings returns 200');
+    $expectContains($clientCfgRes->getHeaderLine('Content-Type'), 'application/seb', 'clientSettings returns application/seb MIME type');
+    $expectContains($clientCfgRes->getHeaderLine('Content-Disposition'), 'SEBClientSettings.seb', 'clientSettings filename is SEBClientSettings.seb');
+    $expect(preg_match('/<key>sebConfigPurpose<\/key>\s*<integer>1<\/integer>/', (string) $clientCfgRes->getBody()) === 1, true, 'clientSettings sets sebConfigPurpose=1 (ConfiguringClient)');
+    $expectContains((string) $clientCfgRes->getBody(), '<key>startURL</key>', 'clientSettings includes startURL');
+
+    // ConfigKey verification when student provisioned SEB via Institution URL (purpose=1)
+    $activeKeys = App\Libraries\SebService::getActiveConfigKeys();
+    $expect(count($activeKeys), 2, 'getActiveConfigKeys returns purpose=0 and purpose=1 keys');
+    $expect($activeKeys[0] !== $activeKeys[1], true, 'purpose=0 and purpose=1 yield distinct ConfigKeys');
+
+    $purpose1Key = $activeKeys[1];
+    $purpose1Url = rtrim(App\Libraries\SebService::baseUrl(), '/') . '/student/exam/take/8501';
+    $purpose1Hash = hash('sha256', $purpose1Url . $purpose1Key);
+
+    $sessionStorage->set(['user_id' => '8206', 'role' => 'siswa', 'login_token' => 'tok-inst-8206', 'logged_in' => true]);
+    $verifyPurpose1Res = $dispatch(
+        App\Controllers\Api\SebController::class,
+        'verify',
+        [],
+        $buildRequest(
+            'POST',
+            'api/seb/verify',
+            ['User-Agent' => $sebUa],
+            ['url' => $purpose1Url, 'config_key_hash' => $purpose1Hash],
+            [],
+            true
+        )
+    );
+    $expect($verifyPurpose1Res->getStatusCode(), 200, 'SebController::verify accepts ConfigKey derived from SEBClientSettings.seb (purpose=1)');
+
+    $verifiedCheckReq = $buildRequest('GET', 'api/exam/init', ['User-Agent' => $sebUa]);
+    $expect(App\Libraries\SebService::isVerifiedRequest($verifiedCheckReq, 8206, $redis), true, 'isVerifiedRequest remains true after SEBClientSettings.seb verify');
+    $expect(App\Libraries\SebService::resolveSebClientState($verifiedCheckReq, 8206, $redis), 'seb_verified', 'resolveSebClientState reports seb_verified for purpose=1');
+
+    // Rotating exit password invalidates BOTH purpose=0 and purpose=1 -> seb_config_mismatch
+    $setSetting('kiosk_exit_password', 'SecondRotation#2026!', 'string', 'kiosk');
+    $expect(App\Libraries\SebService::isVerifiedRequest($verifiedCheckReq, 8206, $redis), false, 'Password rotation invalidates purpose=1 SEB session');
+    $expect(App\Libraries\SebService::denyAuditReason($verifiedCheckReq, null, 8206, $redis), 'seb_config_mismatch', 'Old purpose=1 session reports explicit seb_config_mismatch');
 
     // Clean exit summary
     $unitAssertions = PHPUnit\Framework\TestCase::$assertions;

@@ -321,6 +321,13 @@
             return '';
         };
 
+        var fetchJsonWithSimpleFallback = function (url, primaryOpts, fallbackOpts) {
+            return fetch(url, primaryOpts).catch(function (err) {
+                if (!fallbackOpts) throw err;
+                return fetch(url, fallbackOpts);
+            }).then(function (r) { return r.json(); });
+        };
+
         var startAttempt = function (password) {
             var body = 'test_id=' + encodeURIComponent(testId);
             if (password) body += '&password=' + encodeURIComponent(password);
@@ -332,12 +339,24 @@
                 'X-Requested-With': 'kiosk-bundle'
             };
             if (devId) startHeaders['X-Kiosk-Device-Id'] = devId;
-            return fetch(base + '/api/exam/start', {
-                method: 'POST',
-                credentials: 'include',
-                headers: startHeaders,
-                body: body
-            }).then(function (r) { return r.json(); });
+            return fetchJsonWithSimpleFallback(
+                base + '/api/exam/start',
+                {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: startHeaders,
+                    body: body
+                },
+                {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/x-www-form-urlencoded'
+                    },
+                    body: body
+                }
+            );
         };
 
         var fact = function (label, value) {
@@ -444,8 +463,11 @@
                 initUrl += '&device_id=' + encodeURIComponent(devId);
                 initHeaders['X-Kiosk-Device-Id'] = devId;
             }
-            return fetch(initUrl, { credentials: 'include', headers: initHeaders })
-                .then(function (r) { return r.json(); })
+            return fetchJsonWithSimpleFallback(
+                initUrl,
+                { credentials: 'include', headers: initHeaders },
+                { credentials: 'include', headers: { 'Accept': 'application/json' } }
+            )
                 .then(function (j) {
                     if (j && j.status === 'need_prepare') {
                         // Layar persiapan SELALU tampil, bukan cuma untuk ujian
@@ -468,10 +490,23 @@
         if (!ls) return;
         ls.innerHTML = '';
 
+        var rawMsg = (e && e.message) ? String(e.message) : '';
+        var displayMsg = /failed to fetch|networkerror|load failed/i.test(rawMsg)
+            ? 'Gagal terhubung ke server ujian (' + rawMsg + '). Periksa koneksi jaringan atau server lalu coba muat ulang.'
+            : (rawMsg || 'Gagal memuat soal.');
+
         var msg = document.createElement('p');
         msg.style.cssText = 'margin:0 24px 20px;text-align:center;font-size:16px;max-width:420px';
-        msg.textContent = (e && e.message) ? e.message : 'Gagal memuat soal.';
+        msg.textContent = displayMsg;
         ls.appendChild(msg);
+
+        var retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn btn-outline-primary';
+        retryBtn.style.cssText = 'min-width:220px;margin-bottom:10px';
+        retryBtn.textContent = 'Muat Ulang / Coba Lagi';
+        retryBtn.onclick = function () { window.location.reload(); };
+        ls.appendChild(retryBtn);
 
         var back = document.createElement('button');
         back.type = 'button';

@@ -21,6 +21,10 @@ class SessionGuardFilter implements FilterInterface
 {
     public function before(RequestInterface $request, $arguments = null)
     {
+        if (strtoupper($request->getMethod()) === 'OPTIONS') {
+            return;
+        }
+
         $session    = session();
         $isLoggedIn = (bool) $session->get('logged_in');
         $isQueued   = (bool) $session->get('is_queued');

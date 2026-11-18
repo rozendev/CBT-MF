@@ -73,6 +73,8 @@ class KioskSettingsController extends BaseController
             'passwordWeaknesses'   => KioskOfflineCode::passwordWeaknesses($exitPassword),
             'sebEnabled'           => SebService::isEnabled($this->settingModel),
             'sebConfigUrl'         => SebService::configUrl(),
+            'sebClientSettingsUrl' => SebService::clientSettingsUrl(),
+            'sebInstitutionUrl'    => SebService::institutionUrl(),
             'sebLaunchUrl'         => SebService::launchUrl(),
             'sebConfigKey'         => SebService::getActiveConfigKey($this->settingModel),
             'sebConfigFingerprint' => SebService::getConfigKeyFingerprint($this->settingModel),

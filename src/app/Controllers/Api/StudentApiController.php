@@ -116,6 +116,7 @@ class StudentApiController extends BaseController
             ],
             'exams' => $exams,
             'active_attempt' => $activeAttempt,
+            'has_pending_attempts' => \App\Libraries\SebService::hasPendingAttempts($userId),
             // Jam server dikirim supaya hitung mundur di kiosk tidak memakai
             // jam perangkat, yang bisa meleset jauh atau sengaja diubah.
             'server_now_ms' => (int) round(microtime(true) * 1000),

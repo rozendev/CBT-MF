@@ -73,6 +73,10 @@ class KioskOriginCsrfFilter implements FilterInterface
 
     public function before(RequestInterface $request, $arguments = null)
     {
+        if (strtoupper($request->getMethod()) === 'OPTIONS') {
+            return null;
+        }
+
         $origin = $request->getHeaderLine('Origin');
 
         if ($this->isKioskOrigin($origin)) {

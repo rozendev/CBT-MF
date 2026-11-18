@@ -14,6 +14,10 @@ class MultiLoginFilter implements FilterInterface
 {
     public function before(RequestInterface $request, $arguments = null)
     {
+        if (strtoupper($request->getMethod()) === 'OPTIONS') {
+            return;
+        }
+
         $session = session();
 
         if (!$session->get('logged_in')) {

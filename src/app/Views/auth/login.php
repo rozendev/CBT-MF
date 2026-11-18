@@ -419,6 +419,10 @@ if (!$activeTest) {
                     Unduh .seb
                 </a>
             </div>
+            <div style="margin-top: 8px; font-size: 12px; color: #1E40AF; line-height: 1.4;">
+                Buka aplikasi SEB langsung? Pada kolom <em>Institution URL</em> (tanpa path), cukup ketik:
+                <code style="background: #DBEAFE; color: #1E3A8A; padding: 1px 5px; border-radius: 4px;"><?= esc(\App\Libraries\SebService::institutionUrl()) ?></code>
+            </div>
         </div>
         <?php if (!$sebOfferSsr): ?>
         <script>
@@ -435,6 +439,34 @@ if (!$activeTest) {
         </script>
         <?php endif; ?>
         <?php endif; ?>
+
+        <?php
+            $sebInSession = \App\Libraries\SebService::isEnabled()
+                && \App\Libraries\SebService::isSebRequest(service('request'));
+        ?>
+        <?php if ($sebInSession): ?>
+        <div id="sebLoginQuitWrap" style="margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: #FEF2F2; border: 1px solid #FECACA; text-align: center;">
+            <div style="font-size: 12.5px; color: #7F1D1D; margin-bottom: 8px; line-height: 1.4;">
+                Salah perangkat atau tidak jadi ujian? Anda dapat menutup Safe Exam Browser sebelum memulai ujian.
+            </div>
+            <a id="sebLoginQuitLink"
+               href="<?= esc(\App\Libraries\SebService::quitUrl(\App\Libraries\SebService::getOrCreateQuitToken())) ?>"
+               style="display: block; padding: 9px 12px; border-radius: 8px; background: #DC2626; color: #FFFFFF; font-weight: 600; font-size: 13px; text-decoration: none;">
+                Keluar dari Safe Exam Browser
+            </a>
+        </div>
+        <?php endif; ?>
+
+        <div id="webKioskExitWrap" style="display: none; margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: #FEF2F2; border: 1px solid #FECACA; text-align: center;">
+            <div id="webKioskExitErr" style="display: none; margin-bottom: 8px; padding: 8px 10px; border-radius: 8px; background: #FEE2E2; color: #991B1B; font-size: 12.5px; text-align: left;"></div>
+            <button type="button" id="btnWebKioskExit"
+                    style="width: 100%; padding: 9px 12px; border-radius: 8px; border: 1px solid #DC2626; background: #DC2626; color: #FFFFFF; font-weight: 600; font-size: 13px; cursor: pointer;">
+                Keluar dari Aplikasi Kiosk
+            </button>
+            <div style="margin-top: 6px; font-size: 12px; color: #7F1D1D;">
+                Tersedia sebelum ujian berjalan atau setelah ujian selesai.
+            </div>
+        </div>
 
         <!-- Help Section -->
         <div class="help-link">
@@ -499,40 +531,60 @@ if (!$activeTest) {
         return win ? win.SafeExamBrowser : undefined;
     }
 
-    function populateSebKeys() {
+    function captureSebHash() {
         var seb = getSebApi();
-        if (!seb || !seb.security || typeof seb.security.updateKeys !== 'function') {
+        var hash = (seb && seb.security && seb.security.configKey) ? String(seb.security.configKey).trim() : '';
+        if (hash && sebUrlEl && typeof window !== 'undefined' && window.location) {
+            sebUrlEl.value = window.location.href.split('#')[0];
+        }
+        if (hash && sebHashEl) {
+            sebHashEl.value = hash;
+        }
+        return hash;
+    }
+
+    function populateSebKeys() {
+        var existing = captureSebHash();
+        if (existing) {
+            return Promise.resolve(true);
+        }
+        var seb = getSebApi();
+        if (!seb || !seb.security) {
             return Promise.resolve(false);
         }
-        if (sebHashEl && sebHashEl.value) {
-            return Promise.resolve(true);
+        if (typeof seb.security.updateKeys !== 'function') {
+            return Promise.resolve(!!captureSebHash());
         }
         if (sebKeysPromise) return sebKeysPromise;
         sebKeysPromise = new Promise(function(resolve) {
             var settled = false;
-            var timer = setTimeout(function() { if (!settled) { settled = true; resolve(false); } }, 1200);
-            try {
-                seb.security.updateKeys(function() {
-                    if (settled) return;
-                    settled = true;
-                    clearTimeout(timer);
-                    var hash = seb.security.configKey || '';
-                    if (sebUrlEl && typeof window !== 'undefined' && window.location) {
-                        sebUrlEl.value = window.location.href.split('#')[0];
-                    }
-                    if (sebHashEl && hash) sebHashEl.value = hash;
-                    resolve(!!hash);
-                });
-            } catch (err) {
+            function finishSeb() {
+                if (settled) return;
                 settled = true;
                 clearTimeout(timer);
-                resolve(false);
+                resolve(!!captureSebHash());
+            }
+            var timer = setTimeout(finishSeb, 2000);
+            try {
+                // Named global function wajib untuk SEB iOS/macOS WKWebView (callback.name)
+                window.__cbtSebLoginKeysReady = function __cbtSebLoginKeysReady() { finishSeb(); };
+                seb.security.updateKeys(window.__cbtSebLoginKeysReady);
+            } catch (err) {
+                finishSeb();
             }
         });
         return sebKeysPromise;
     }
 
     populateSebKeys();
+    if (typeof window !== 'undefined' && window.addEventListener) {
+        window.addEventListener('load', function() {
+            if (!sebHashEl || !sebHashEl.value) {
+                sebKeysPromise = null;
+                populateSebKeys();
+            }
+        });
+    }
 
     loginForm.addEventListener('submit', function(e) {
         var btn = document.getElementById('btnSubmit');
@@ -702,6 +754,67 @@ if (!$activeTest) {
                 });
             });
         });
+
+        var kioskWrap = document.getElementById('webKioskExitWrap');
+        var kioskBtn = document.getElementById('btnWebKioskExit');
+        var kioskErr = document.getElementById('webKioskExitErr');
+        if (kioskWrap && kioskBtn && window.CommsBridge && typeof window.CommsBridge.requestExit === 'function') {
+            kioskWrap.style.display = 'block';
+            window.addEventListener('exit_denied', function() {
+                kioskBtn.disabled = false;
+                kioskBtn.textContent = 'Keluar dari Aplikasi Kiosk';
+                if (kioskErr) {
+                    kioskErr.textContent = 'Kunci kiosk belum bisa dilepas. Periksa apakah masih ada ujian aktif atau hubungi pengawas.';
+                    kioskErr.style.display = 'block';
+                }
+            });
+            kioskBtn.addEventListener('click', function() {
+                if (!confirm('Keluar dari aplikasi CBT Kiosk?')) return;
+                var devId = '';
+                try {
+                    if (typeof window.CommsBridge.getDeviceId === 'function') {
+                        devId = window.CommsBridge.getDeviceId() || '';
+                    }
+                } catch (e) {}
+                kioskBtn.disabled = true;
+                kioskBtn.textContent = 'Memeriksa status perangkat…';
+                if (kioskErr) kioskErr.style.display = 'none';
+                fetch('<?= base_url('api/kiosk/login-exit-token') ?>', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'X-Requested-With': 'kiosk-bundle'
+                    },
+                    body: 'device_id=' + encodeURIComponent(devId)
+                })
+                .then(function(r) {
+                    return r.json().catch(function() { return null; }).then(function(j) { return { ok: r.ok, j: j }; });
+                })
+                .then(function(resp) {
+                    if (resp && resp.ok && resp.j && resp.j.status === 'ok' && resp.j.token) {
+                        kioskBtn.textContent = 'Melepas kunci kiosk…';
+                        window.CommsBridge.requestExit(resp.j.token);
+                    } else {
+                        kioskBtn.disabled = false;
+                        kioskBtn.textContent = 'Keluar dari Aplikasi Kiosk';
+                        if (kioskErr) {
+                            kioskErr.textContent = (resp && resp.j && resp.j.message) ? resp.j.message : 'Gagal melepaskan kunci kiosk.';
+                            kioskErr.style.display = 'block';
+                        }
+                    }
+                })
+                .catch(function() {
+                    kioskBtn.disabled = false;
+                    kioskBtn.textContent = 'Keluar dari Aplikasi Kiosk';
+                    if (kioskErr) {
+                        kioskErr.textContent = 'Tidak dapat terhubung ke server untuk verifikasi keluar.';
+                        kioskErr.style.display = 'block';
+                    }
+                });
+            });
+        }
     })();
     </script>
 
