@@ -1,3 +1,26 @@
+# Konsistensi UI/UX & Theme Customizer Halaman Proctor — disetujui 2026-11-19
+
+- **Tujuan**: menyelaraskan seluruh elemen UI/UX halaman Proctor (`/proctor`, `/proctor/live/{id}`) dengan sistem desain modern `layouts/admin.php` (Ink & Moss) sekaligus mengikatnya penuh ke seluruh setelan kustomisasi tampilan (`/admin/settings`) dan Dark/Light Mode, pada branch aktif `fix/exambro-seb-explicit-state` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-11-19)**:
+  1. **Navigasi Topbar Glass Konsisten (`views/layouts/proctor.php`)**:
+     - Ganti navbar Bootstrap lama berwarna ungu (`#4318ff`) dengan topbar glass sticky (`height: 72px`) setara `layouts/admin.php`: logo/ikon & nama aplikasi dinamis + sub-label `Live Proctor`, tautan cepat `Daftar Ujian`, pemilih bahasa (`Indonesia`/`English`), tombol toggle Dark/Light Mode (tersinkron `localStorage.getItem('theme')` + View Transition ripple + `prefers-reduced-motion`), tombol `Panel Admin` bagi role `admin`/`guru`, dan dropdown profil pengguna (avatar inisial, username/role, logout via POST CSRF).
+     - Footer konsisten memakai `site_author` / `app_name`, `app_description`, dan versi aplikasi.
+  2. **Sinkronisasi Penuh Theme Customizer (`SettingModel`) + Dark Mode Adaptif**:
+     - Baca dan sanitasi di server: `app_name`, `app_description`, `site_author`, `app_logo`, `app_favicon`, `primary_color` (validasi hex `#RRGGBB`), `secondary_color` (`#RRGGBB`), `text_color` (`#RRGGBB`), `font_family` (whitelist `Inter` | `Outfit`, muat CSS lokal), dan `border_radius` (clamp `0..24` px).
+     - Mode Light menerapkan warna utama (`--brand-color` + turunan `color-mix()` untuk `--brand-strong`, `--brand-soft`, `--brand-softer`, `--brand-ring`, serta teks kontras otomatis `--brand-on` berbasis luminansi), warna latar (`--bg-body`), warna teks (`--text-primary`), font, dan skala radius (`--radius-sm/md/lg`).
+     - Mode Dark (`[data-theme="dark"]`) memakai permukaan gelap kontras tinggi (`#0a0b0d`, `#121417`, `#eceef0`) dengan aksen `--brand-color` turunan `color-mix(in srgb, var(--brand-base) 74%, #ffffff)` agar identitas warna sekolah tetap hadir dan terbaca jelas.
+  3. **Penyelarasan Komponen `proctor/dashboard.php` & `proctor/live.php`**:
+     - Terapkan `.page-head` (`.eyebrow`, `h1`, `.sub`, `.actions`), `.empty` state, kartu ujian dengan radius & tipografi `.mono` konsisten, dan `.statgrid` 4-kolom hairline menggantikan 4 kartu gradien neon (kartu *Flag Perangkat/Layar* tetap tombol/keyboard filter interaktif).
+     - Terapkan tabel hairline + filter pill + modal `Lapor Admin` + highlight baris berbasis token (`--danger-soft`, `--warn-soft`, `--ok-soft`) agar terbaca di Light maupun Dark Mode tanpa mengubah logika Alpine.js, event WS/polling, label tombol RBAC (`Eject`, `Suspend Menu`, `Lapor Admin`), maupun aset lokal tanpa CDN.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Proctor\DashboardController::index()` (`views/proctor/dashboard.php`) dan `Proctor\LiveController::monitor()` (`views/proctor/live.php`), keduanya mewarisi `views/layouts/proctor.php` yang meng-include `_frontend_config.php` dan `_access_request_notifier.php`.
+  - *Shared state*: baca read-only dari `SettingModel` (`settings` table/cache) dan `localStorage['theme']` (shared dengan `layouts/admin.php`); tidak mengubah rute, skema DB, Redis, API JSON, atau perilaku role `proctor` vs `admin`/`guru`.
+- **Trade-off & Batasan Validasi**:
+  - `color-mix()` menuntut browser modern (Chromium 111+, Firefox 113+, Safari 16.2+); fallback warna dasar tetap dideklarasikan sebelum `color-mix()` agar browser lama tidak kehilangan warna.
+  - Uji otomatis memverifikasi HTML/CSS ter-render, sanitasi setting kustom, DOM Lightpanda, serta regresi PHP/Node proctor; inspeksi visual akhir di browser desktop/mobile tetap disarankan.
+
+---
+
 # Explicit State Live EXAMBRO, Integrasi EXAMBRO & Integrasi SEB — disetujui 2026-11-17
 
 - **Tujuan**: memisahkan state & aksi **Live EXAMBRO** (sesi kiosk & perangkat) dari **Keamanan / Suspend** (akun), memutus deadlock *"ujian selesai + tambah waktu (`extendTime`) -> error wajib EXAMBRO"*, menyingkirkan *implicit state* pada integrasi **EXAMBRO** & **SEB**, serta memperbaiki pembacaan Redis Hash `kiosk_live` di `Proctor\LiveController` pada **satu branch fitur baru dari `main` pasca-merge `feat/proctor-explicit-state`**, tanpa mengubah konfigurasi Railway.
