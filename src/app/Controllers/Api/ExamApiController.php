@@ -114,6 +114,11 @@ class ExamApiController extends BaseController
         }
 
         if (empty($gate['kiosk_bypass']) && empty($gate['seb_verified'])) {
+            if (\App\Libraries\KioskPresence::isRequired($test)
+                && \App\Libraries\DeviceFlagService::isKioskAppContext($this->request)
+            ) {
+                \App\Libraries\KioskPresence::grantWorkHeartbeatWarmup((int) $test->id, (int) $userId);
+            }
             \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
                 (int) $test->id,
                 (int) $userId,

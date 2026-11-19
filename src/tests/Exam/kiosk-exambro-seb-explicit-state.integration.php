@@ -252,6 +252,7 @@ namespace {
         public function setex($key, $ttl, $val) { $this->kv[$key] = (string) $val; return true; }
         public function incr($key) { $this->kv[$key] = ((int) ($this->kv[$key] ?? 0)) + 1; return $this->kv[$key]; }
         public function expire($key, $ttl) { return true; }
+        public function persist($key) { return true; }
         public function del(...$keys)
         {
             $count = 0;
@@ -725,7 +726,23 @@ namespace {
     $expect($initApiRes->getStatusCode(), 200, 'ExamApiController::init passes APK entry on resumed >120s attempt');
     $expect(isset($initApiJson['test']['end_time_ms']), true, 'ExamApiController::init emits test.end_time_ms');
 
-    // Autosave without heartbeat -> 403 with reason='kiosk_required' AND kiosk_reason='no_heartbeat'
+    // Autosave from verified APK context right after init() passes during 25s work heartbeat warmup
+    $apkAutosaveRes = $dispatch(
+        App\Controllers\Api\ExamApiController::class,
+        'autosave',
+        [],
+        $buildRequest(
+            'POST',
+            'api/exam/autosave',
+            ['X-Requested-With' => 'kiosk-bundle', 'X-Kiosk-Device-Id' => $dev8201],
+            ['attempt_id' => 8601, 'log_id' => 8801, 'question_type' => 3, 'answer_text' => 'x'],
+            [],
+            true
+        )
+    );
+    $expect($apkAutosaveRes->getStatusCode(), 200, 'ExamApiController::autosave from verified APK passes within 25s post-init warmup');
+
+    // Plain browser autosave (no APK context) STILL rejected even while warmup key exists
     $autoRes = $dispatch(
         App\Controllers\Api\ExamApiController::class,
         'autosave',
@@ -736,6 +753,25 @@ namespace {
     $expect($autoRes->getStatusCode(), 403, 'ExamApiController::autosave without heartbeat returns 403');
     $expect($autoJson['reason'] ?? null, 'kiosk_required', 'ExamApiController::autosave reason=kiosk_required');
     $expect($autoJson['kiosk_reason'] ?? null, 'no_heartbeat', 'ExamApiController::autosave exposes kiosk_reason=no_heartbeat');
+
+    // Once 25s warmup expires without a real heartbeat, APK autosave is blocked with 403 no_heartbeat
+    $redis->del(App\Libraries\KioskPresence::workWarmupKey(8501, 8201));
+    $apkExpiredAutosaveRes = $dispatch(
+        App\Controllers\Api\ExamApiController::class,
+        'autosave',
+        [],
+        $buildRequest(
+            'POST',
+            'api/exam/autosave',
+            ['X-Requested-With' => 'kiosk-bundle', 'X-Kiosk-Device-Id' => $dev8201],
+            ['attempt_id' => 8601, 'log_id' => 8801, 'question_type' => 3, 'answer_text' => 'y'],
+            [],
+            true
+        )
+    );
+    $apkExpiredAutosaveJson = json_decode((string) $apkExpiredAutosaveRes->getBody(), true);
+    $expect($apkExpiredAutosaveRes->getStatusCode(), 403, 'ExamApiController::autosave blocks APK after 25s warmup expires without heartbeat');
+    $expect($apkExpiredAutosaveJson['kiosk_reason'] ?? null, 'no_heartbeat', 'Expired warmup exposes kiosk_reason=no_heartbeat');
 
     // Student\ExamController::saveAnswer() with stale heartbeat -> 403 with kiosk_reason='stale_heartbeat'
     $redis->hMSet('kiosk_live:8501:8201', ['ts' => (string) ($nowTs - 200), 'device_id' => $dev8201]);
