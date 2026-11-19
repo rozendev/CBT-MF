@@ -263,16 +263,24 @@ fi
 
 # ── Step 4: Stage Clean src/ + vendor/ ────────────────────────────────────────
 log "Menyalin src/ bersih (tanpa .env, tanpa data runtime)..."
+# Anchored './...' excludes are mandatory so GNU tar does NOT strip
+# src/public/vendor/ (Bootstrap/Alpine/etc.) or src/app/Views/admin/tests/!
 tar -C "${ROOT_DIR}/src" \
-  --exclude='.env' \
-  --exclude='.env.*' \
-  --exclude='writable' \
-  --exclude='public/uploads' \
-  --exclude='public/static' \
-  --exclude='public/ui-bundle' \
-  --exclude='vendor' \
-  --exclude='tests' \
+  --exclude='./.env' \
+  --exclude='./.env.*' \
+  --exclude='./writable' \
+  --exclude='./public/uploads' \
+  --exclude='./public/static' \
+  --exclude='./public/ui-bundle' \
+  --exclude='./vendor' \
+  --exclude='./tests' \
   -cf - . | tar -C "${PKG_ROOT}/src" -xf -
+
+# Integrity assertions on staged src/
+[[ -d "${PKG_ROOT}/src/public/vendor/bootstrap" ]] || die "Aset frontend src/public/vendor/bootstrap hilang dari staging!"
+[[ -d "${PKG_ROOT}/src/public/vendor/alpinejs" ]] || die "Aset frontend src/public/vendor/alpinejs hilang dari staging!"
+[[ -f "${PKG_ROOT}/src/app/Views/admin/tests/index.php" ]] || die "View src/app/Views/admin/tests/index.php hilang dari staging!"
+[[ ! -e "${PKG_ROOT}/src/.env" ]] || die "File rahasia src/.env tidak boleh masuk ke paket rilis!"
 
 # Seed empty writable/ & public/uploads/ & static/ & ui-bundle/ skeletons
 mkdir -p \

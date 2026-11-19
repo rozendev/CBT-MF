@@ -500,7 +500,7 @@ func (m *Manager) startAppServices(parent context.Context, cfg *config.EnvConfig
 	wsAddr := fmt.Sprintf("127.0.0.1:%d", cfg.WSPort)
 	wsScript := filepath.Join(m.dataDir, "runtime-scripts", "ws-serve.php")
 	ws := newManagedProc("websocket", wsAddr, m.logs, m.assignJob, func(ctx context.Context) (*exec.Cmd, error) {
-		cmd := exec.CommandContext(ctx, phpBin, "-c", phpIniPath, "-d", "memory_limit=256M", wsScript)
+		cmd := exec.CommandContext(ctx, phpBin, "-c", phpIniPath, "-d", "display_errors=stderr", "-d", "memory_limit=256M", wsScript)
 		cmd.Dir = m.srcDir
 		cmd.Env = childEnv
 		return cmd, nil

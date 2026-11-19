@@ -173,6 +173,9 @@ chdir(FCPATH);
 
 require $srcRoot . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'Config' . DIRECTORY_SEPARATOR . 'Paths.php';
 $paths = new Paths();
+if (!defined('ENVIRONMENT')) {
+    define('ENVIRONMENT', getenv('CI_ENVIRONMENT') ?: 'production');
+}
 require $paths->systemDirectory . DIRECTORY_SEPARATOR . 'Boot.php';
 Boot::bootConsole($paths);
 
