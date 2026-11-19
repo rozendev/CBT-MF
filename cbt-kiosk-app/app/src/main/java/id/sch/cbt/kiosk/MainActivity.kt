@@ -75,9 +75,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvBatteryStatus: TextView
     private lateinit var tvNetworkStatus: TextView
     private lateinit var tvBundleStatus: TextView
+    private lateinit var btnFontDecrease: ImageButton
+    private lateinit var btnFontIncrease: ImageButton
+    private lateinit var btnToggleTheme: ImageButton
+    private lateinit var btnSetupThemeToggle: ImageButton
     private lateinit var btnReloadPage: ImageButton
     private lateinit var btnExitKiosk: ImageButton
     private lateinit var prefs: SharedPreferences
+    private var isDarkMode: Boolean = false
+    private var currentFontZoom: Int = KioskAccessibility.DEFAULT_FONT_ZOOM
     private var restoreHomeDialog: AlertDialog? = null
 
     private var batteryReceiver: BroadcastReceiver? = null
@@ -125,6 +131,15 @@ class MainActivity : AppCompatActivity() {
 
     fun getSafeWebView(): WebView? {
         return try { webView } catch (e: UninitializedPropertyAccessException) { null }
+    }
+
+    fun isDarkModeEnabled(): Boolean = isDarkMode
+
+    fun getCurrentFontZoom(): Int = currentFontZoom
+
+    private fun dialogBuilder(): AlertDialog.Builder {
+        val styleRes = if (isDarkMode) R.style.Theme_CBTKiosk_Dialog_Dark else R.style.Theme_CBTKiosk_Dialog
+        return AlertDialog.Builder(this, styleRes)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -219,9 +234,20 @@ class MainActivity : AppCompatActivity() {
             tvBatteryStatus = findViewById(R.id.tvBatteryStatus)
             tvNetworkStatus = findViewById(R.id.tvNetworkStatus)
             tvBundleStatus = findViewById(R.id.tvBundleStatus)
+            btnFontDecrease = findViewById(R.id.btnFontDecrease)
+            btnFontIncrease = findViewById(R.id.btnFontIncrease)
+            btnToggleTheme = findViewById(R.id.btnToggleTheme)
+            btnSetupThemeToggle = findViewById(R.id.btnSetupThemeToggle)
             btnReloadPage = findViewById(R.id.btnReloadPage)
             btnExitKiosk = findViewById(R.id.btnExitKiosk)
-            nativePresentation = NativeKioskPresentation(this).also { it.bind() }
+            isDarkMode = prefs.getBoolean(KioskAccessibility.PREF_DARK_MODE, false)
+            currentFontZoom = KioskAccessibility.clampZoom(
+                prefs.getInt(KioskAccessibility.PREF_FONT_ZOOM, KioskAccessibility.DEFAULT_FONT_ZOOM)
+            )
+            nativePresentation = NativeKioskPresentation(this).also {
+                it.bind()
+                it.applyTheme(isDarkMode)
+            }
 
             // AppCompatActivity modern menyalurkan back lewat dispatcher ini,
             // bukan lagi selalu ke onBackPressed().
@@ -319,7 +345,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showOverlayPermissionDialog() {
         try {
-            AlertDialog.Builder(this)
+            dialogBuilder()
                 .setTitle(getString(R.string.overlay_perm_title))
                 .setMessage(getString(R.string.overlay_perm_message))
                 .setCancelable(false)
@@ -362,7 +388,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showDndPermissionDialog() {
         try {
-            AlertDialog.Builder(this)
+            dialogBuilder()
                 .setTitle(getString(R.string.dnd_perm_title))
                 .setMessage(getString(R.string.dnd_perm_message))
                 .setCancelable(false)
@@ -445,7 +471,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showHomeLauncherDialog() {
         try {
-            AlertDialog.Builder(this)
+            dialogBuilder()
                 .setTitle(getString(R.string.home_launcher_title))
                 .setMessage(getString(R.string.home_launcher_message))
                 .setCancelable(false)
@@ -540,19 +566,100 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        btnFontDecrease.setOnClickListener {
+            updateFontZoom(KioskAccessibility.stepDown(currentFontZoom), resetToast = false)
+        }
+        btnFontDecrease.setOnLongClickListener {
+            updateFontZoom(KioskAccessibility.DEFAULT_FONT_ZOOM, resetToast = true)
+            true
+        }
+
+        btnFontIncrease.setOnClickListener {
+            updateFontZoom(KioskAccessibility.stepUp(currentFontZoom), resetToast = false)
+        }
+        btnFontIncrease.setOnLongClickListener {
+            updateFontZoom(KioskAccessibility.DEFAULT_FONT_ZOOM, resetToast = true)
+            true
+        }
+
+        val themeClick = View.OnClickListener { toggleDarkMode() }
+        btnToggleTheme.setOnClickListener(themeClick)
+        btnSetupThemeToggle.setOnClickListener(themeClick)
+
         btnExitKiosk.setOnClickListener {
             showExitPasswordDialog()
         }
     }
 
+    private fun updateFontZoom(targetZoom: Int, resetToast: Boolean) {
+        val next = KioskAccessibility.clampZoom(targetZoom)
+        currentFontZoom = next
+        if (::prefs.isInitialized) {
+            prefs.edit().putInt(KioskAccessibility.PREF_FONT_ZOOM, next).apply()
+        }
+        applyWebViewFontZoom(next)
+        val msg = if (resetToast) {
+            getString(R.string.toast_font_zoom_reset)
+        } else {
+            getString(R.string.toast_font_zoom, next)
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun applyWebViewFontZoom(zoom: Int) {
+        try {
+            getSafeWebView()?.settings?.textZoom = KioskAccessibility.clampZoom(zoom)
+        } catch (e: Throwable) {
+            Log.w("MainActivity", "Gagal menerapkan ukuran huruf WebView", e)
+        }
+    }
+
+    private fun toggleDarkMode() {
+        isDarkMode = !isDarkMode
+        if (::prefs.isInitialized) {
+            prefs.edit().putBoolean(KioskAccessibility.PREF_DARK_MODE, isDarkMode).apply()
+        }
+        nativePresentation?.applyTheme(isDarkMode)
+        applyWebViewTheme(getSafeWebView())
+        Toast.makeText(
+            this,
+            getString(if (isDarkMode) R.string.toast_theme_dark else R.string.toast_theme_light),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun applyWebViewTheme(targetWebView: WebView?) {
+        val view = targetWebView ?: return
+        try {
+            val bg = androidx.core.content.ContextCompat.getColor(
+                this,
+                if (isDarkMode) R.color.dark_surface_bg else R.color.surface_bg
+            )
+            view.setBackgroundColor(bg)
+            view.evaluateJavascript(KioskAccessibility.buildWebViewThemeScript(isDarkMode), null)
+        } catch (e: Throwable) {
+            Log.w("MainActivity", "Gagal menerapkan tema WebView", e)
+        }
+    }
+
     private fun showExitPasswordDialog() {
         try {
-            val builder = AlertDialog.Builder(this)
+            val builder = dialogBuilder()
             builder.setTitle(getString(R.string.exit_dialog_title))
             builder.setMessage(getString(R.string.exit_dialog_message))
 
             val content = layoutInflater.inflate(R.layout.dialog_exit_password, null)
             val input = content.findViewById<EditText>(R.id.exitCredential)
+            val labelView = content.findViewById<TextView>(R.id.exitCredentialLabel)
+            if (isDarkMode) {
+                val pColor = androidx.core.content.ContextCompat.getColor(this, R.color.dark_text_primary)
+                val sColor = androidx.core.content.ContextCompat.getColor(this, R.color.dark_text_secondary)
+                labelView.setTextColor(pColor)
+                content.findViewById<TextView>(R.id.exitCredentialHelp)?.setTextColor(sColor)
+                input.setBackgroundResource(R.drawable.bg_input_dark)
+                input.setTextColor(pColor)
+                input.setHintTextColor(sColor)
+            }
             // Beri tahu pengawas bahwa kolom ini juga menerima kode offline —
             // hanya saat amplopnya memang ada, supaya tidak menjanjikan jalur
             // yang server-nya tidak menyalakan.
@@ -561,7 +668,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 getString(R.string.exit_dialog_hint)
             }
-            content.findViewById<TextView>(R.id.exitCredentialLabel).text = credentialLabel
+            labelView.text = credentialLabel
             builder.setView(content)
 
             builder.setPositiveButton(getString(R.string.exit_dialog_confirm)) { dialog, _ ->
@@ -638,7 +745,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            AlertDialog.Builder(this)
+            dialogBuilder()
                 .setTitle(if (schoolName.isBlank()) getString(R.string.device_blocked_title) else schoolName)
                 .setMessage(pesan)
                 .setCancelable(false)
@@ -664,7 +771,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             activeBlockDialog?.dismiss()
-            val dialog = AlertDialog.Builder(this)
+            val dialog = dialogBuilder()
                 .setTitle(getString(R.string.session_blocked_title))
                 .setMessage(message)
                 .setCancelable(false)
@@ -913,6 +1020,8 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 Log.d("MainActivity", "WebView onPageFinished: $url")
+                applyWebViewFontZoom(currentFontZoom)
+                applyWebViewTheme(view)
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -973,7 +1082,7 @@ class MainActivity : AppCompatActivity() {
 
         if (!isFinal) {
             try {
-                AlertDialog.Builder(this)
+                dialogBuilder()
                     .setTitle(getString(R.string.pin_refused_title))
                     .setMessage(getString(R.string.pin_refused_retry_message))
                     .setCancelable(false)
@@ -993,7 +1102,7 @@ class MainActivity : AppCompatActivity() {
         CommsBridge.sendEventToJS(webView, "kiosk_failed", "{\"error\": \"LOCK_TASK_REFUSED\"}")
         kioskManager.stopKiosk()
         try {
-            AlertDialog.Builder(this)
+            dialogBuilder()
                 .setTitle(getString(R.string.pin_refused_title))
                 .setMessage(getString(R.string.pin_refused_final_message))
                 .setCancelable(false)
@@ -1389,7 +1498,7 @@ class MainActivity : AppCompatActivity() {
         if (restoreHomeDialog?.isShowing == true) return
 
         try {
-            restoreHomeDialog = AlertDialog.Builder(this)
+            restoreHomeDialog = dialogBuilder()
                 .setTitle(R.string.restore_home_title)
                 .setMessage(R.string.restore_home_message)
                 .setCancelable(false)
@@ -1440,6 +1549,8 @@ class MainActivity : AppCompatActivity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.setSupportMultipleWindows(false)
+            settings.textZoom = currentFontZoom
+            applyWebViewTheme(webView)
 
             webView.addJavascriptInterface(CommsBridge(this), "CommsBridge")
 
