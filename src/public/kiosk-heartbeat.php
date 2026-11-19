@@ -158,12 +158,25 @@ LUA;
         exit;
     }
 
-    $sessionRaw = $redis->get('ws_student_token:' . $token);
-    $session    = $sessionRaw !== false ? json_decode($sessionRaw, true) : null;
+    $ejectedGraceStop = false;
+    $sessionRaw       = $redis->get('ws_student_token:' . $token);
+    $session          = $sessionRaw !== false ? json_decode($sessionRaw, true) : null;
     if (!is_array($session) || !isset($session['user_id'], $session['attempt_id'], $session['test_id'])) {
-        http_response_code(401);
-        echo json_encode(['status' => 'invalid_token']);
-        exit;
+        // Token yang baru dicabut oleh proctor_eject (bukan ban akun/perangkat) boleh
+        // berhenti rapi dengan 200 post_submit_review agar APK tidak memicu 401
+        // "Sesi ujian diblokir" yang memutus alur request unban / resume.
+        $ejectedKey = 'kiosk_hb_ejected_token:' . $token;
+        $ejectedRaw = $redis->get($ejectedKey);
+        $ejected    = $ejectedRaw !== false ? json_decode((string) $ejectedRaw, true) : null;
+        if (is_array($ejected) && isset($ejected['user_id'], $ejected['attempt_id'], $ejected['test_id'])) {
+            $redis->del($ejectedKey);
+            $session          = $ejected;
+            $ejectedGraceStop = true;
+        } else {
+            http_response_code(401);
+            echo json_encode(['status' => 'invalid_token']);
+            exit;
+        }
     }
 
     $testId    = (int) $session['test_id'];
@@ -217,9 +230,9 @@ LUA;
 
     // Validasi attempt/user/test aktif atau fase post_submit_review (status=3) di MariaDB dengan micro-cache Redis 30s.
     $ctxKey   = "kiosk_hb_ctx:{$attemptId}";
-    $ctxRaw   = $redis->get($ctxKey);
-    $ctxOk    = null;
-    $ctxPhase = 'in_exam';
+    $ctxRaw   = $ejectedGraceStop ? false : $redis->get($ctxKey);
+    $ctxOk    = $ejectedGraceStop ? true : null;
+    $ctxPhase = $ejectedGraceStop ? 'post_submit_review' : 'in_exam';
     if (is_string($ctxRaw) && $ctxRaw !== '') {
         $ctxData = json_decode($ctxRaw, true);
         if (is_array($ctxData) && array_key_exists('ok', $ctxData)) {

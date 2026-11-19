@@ -150,6 +150,32 @@ final class ProctorAction
         try {
             $redis = RedisClient::getInstance();
             if ($redis) {
+                if ($normalizedPause === 'proctor_eject') {
+                    $prevToken = $redis->get(WebSocketToken::attemptTokenKey($attemptId));
+                    if (is_string($prevToken) && $prevToken !== '') {
+                        $prevSessionRaw = $redis->get(WebSocketToken::studentTokenKey($prevToken));
+                        $prevSession    = is_string($prevSessionRaw) ? json_decode($prevSessionRaw, true) : null;
+                        $prevAuthVer    = is_array($prevSession) ? max(1, (int) ($prevSession['auth_version'] ?? 1)) : 1;
+                        $ejectedMarker  = json_encode([
+                            'user_id'      => $userId,
+                            'attempt_id'   => $attemptId,
+                            'test_id'      => $testId,
+                            'auth_version' => $prevAuthVer,
+                            'pause_reason' => $normalizedPause,
+                        ]);
+                        if ($ejectedMarker !== false) {
+                            if (method_exists($redis, 'setex')) {
+                                $redis->setex('kiosk_hb_ejected_token:' . $prevToken, 180, $ejectedMarker);
+                            } elseif (method_exists($redis, 'set')) {
+                                $redis->set('kiosk_hb_ejected_token:' . $prevToken, $ejectedMarker);
+                                if (method_exists($redis, 'expire')) {
+                                    $redis->expire('kiosk_hb_ejected_token:' . $prevToken, 180);
+                                }
+                            }
+                        }
+                    }
+                }
+
                 WebSocketToken::revokeAttemptToken($attemptId, $redis, false);
 
                 $ejectPayload = self::buildEjectPayload($userId, $attemptId, $testId, $reason, $normalizedPause);

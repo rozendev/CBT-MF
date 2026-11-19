@@ -209,6 +209,9 @@
     if (typeof window !== 'undefined') window.trySebSelfHeal = trySebSelfHeal;
 
     async function logoutAndRedirect(loginUrl) {
+        if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+            try { window.CommsBridge.setExamActive(false); } catch (e) {}
+        }
         try {
             const fd = buildFormData({});
             await fetchWithRetry(API + '/logout', { method: 'POST', body: fd });
@@ -872,6 +875,9 @@
                kiosk, perangkat harus tetap terkunci sampai pengawas membuka
                dengan password. */
             showEjected(message, accessToken, attemptId) {
+                if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+                    try { window.CommsBridge.setExamActive(false); } catch (e) {}
+                }
                 if (accessToken) window.__lastAccessRequestToken = accessToken;
                 if (attemptId) window.__lastEjectedAttemptId = attemptId;
                 try { if (this.ws) this.ws.close(); } catch (e) {}

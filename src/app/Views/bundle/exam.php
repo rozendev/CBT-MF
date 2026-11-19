@@ -108,6 +108,9 @@
 
     window.__bundleConfigPromise = (function () {
         window.showKioskEjected = function (message, accessToken, attemptId) {
+            if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+                try { window.CommsBridge.setExamActive(false); } catch (e) {}
+            }
             if (accessToken) window.__lastAccessRequestToken = accessToken;
             if (attemptId) window.__lastEjectedAttemptId = attemptId;
             var ls = document.getElementById('loading-screen');

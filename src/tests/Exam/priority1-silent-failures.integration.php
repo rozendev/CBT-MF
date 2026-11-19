@@ -385,6 +385,26 @@ namespace {
             $ext->table('users')->where('id', $ids['siswa'])->update(['is_active' => 0]);
             [$c5] = $postHb(['token' => $wsTok, 'device_id' => $devId]);
             $expect($c5, 401, 'inactive user heartbeat returns 401');
+
+            // 3f. Token revoked by proctor_eject (recoverable pause) returns 200 post_submit_review once (no 401 block trap), then 401 on replay
+            $ext->table('users')->where('id', $ids['siswa'])->update(['is_active' => 1]);
+            $ext->table('test_attempts')->where('id', $ids['attempt'])->update(['status' => 2]);
+            $realRedis->setex('user_auth_state:' . $ids['siswa'], 60, (string) json_encode(['is_active' => 1, 'auth_version' => 1]));
+            $ejectedTok = bin2hex(random_bytes(16));
+            $realRedis->setex('kiosk_hb_ejected_token:' . $ejectedTok, 60, (string) json_encode([
+                'user_id'      => $ids['siswa'],
+                'attempt_id'   => $ids['attempt'],
+                'test_id'      => $ids['test'],
+                'auth_version' => 1,
+                'pause_reason' => 'proctor_eject',
+            ]));
+            $realRedis->hMSet($liveKey, ['ts' => (string) time()]);
+            [$c6, $b6] = $postHb(['token' => $ejectedTok, 'device_id' => $devId]);
+            $expect($c6, 200, 'proctor_eject revoked token heartbeat returns 200 (not 401 trap)');
+            $expect($b6['phase'] ?? null, 'post_submit_review', 'proctor_eject revoked token stops heartbeat cleanly');
+            $expect((int) $realRedis->exists($liveKey), 0, 'kiosk_live cleared on ejected token stop');
+            [$c7] = $postHb(['token' => $ejectedTok, 'device_id' => $devId]);
+            $expect($c7, 401, 'proctor_eject marker is single-use (replay returns 401)');
         } finally {
             if (is_resource($proc)) {
                 proc_terminate($proc);

@@ -80,6 +80,9 @@
 </main>
 <script>
     (function () {
+        if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+            try { window.CommsBridge.setExamActive(false); } catch (e) {}
+        }
         var base = window.KIOSK_BASE_URL;
         localStorage.setItem('kiosk_base_url', base);
         // Bersihkan sisa status ujian selesai dari sesi WebView sebelumnya agar

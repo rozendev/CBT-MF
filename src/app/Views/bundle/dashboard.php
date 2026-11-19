@@ -21,6 +21,9 @@
 
 <script>
     (function () {
+        if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+            try { window.CommsBridge.setExamActive(false); } catch (e) {}
+        }
         var base = window.KIOSK_BASE_URL;
         var list = document.getElementById('list');
 
