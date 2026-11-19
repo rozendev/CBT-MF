@@ -8,20 +8,20 @@
     .status-offline{ background: #9ca3af; }
     .status-redis_degraded { background: #dc3545; box-shadow: 0 0 0 4px rgba(220,53,69,.15); }
     .kiosk-outage-banner { border-left: 4px solid var(--danger, #dc3545); }
+    .kiosk-actions { display: inline-flex; flex-wrap: wrap; gap: 0.375rem; justify-content: flex-end; align-items: center; }
+    .kiosk-actions .btn { white-space: nowrap; }
 </style>
 <?= $this->endSection() ?>
 
 <?= $this->section('content') ?>
-<?php if (($bannedCount ?? 0) > 0): ?>
-    <div class="alert alert-warning d-flex justify-content-between align-items-center">
+<div x-data="kioskLive()" class="pb-5">
+    <div x-show="bannedCount > 0" class="alert alert-warning d-flex justify-content-between align-items-center"<?= (($bannedCount ?? 0) > 0) ? '' : ' style="display:none"' ?>>
         <span>
             <i class="bi bi-slash-circle me-2"></i>
-            <strong><?= (int) $bannedCount ?></strong> perangkat sedang terkunci dan tidak bisa menjalankan aplikasi ujian.
+            <strong x-text="bannedCount"><?= (int) ($bannedCount ?? 0) ?></strong> perangkat sedang terkunci dan tidak bisa menjalankan aplikasi ujian.
         </span>
         <a href="<?= base_url('/admin/kiosk/devices') ?>" class="btn btn-sm btn-outline-dark">Kelola</a>
     </div>
-<?php endif; ?>
-<div x-data="kioskLive()" class="pb-5">
     <div class="row mb-4 align-items-center">
         <div class="col-md-8">
             <h3 class="fw-bold mb-1"><i class="bi bi-phone me-2 text-primary"></i>Monitoring EXAMBRO Real-Time</h3>
@@ -145,54 +145,44 @@
                                 <td><span class="text-muted small" :title="s.device_id || ''" x-text="s.device_id ? s.device_id.substring(0, 8) + '…' : '—'"></span></td>
                                 <td><span class="text-muted small" x-text="s.last_seen || '—'"></span></td>
                                 <td class="text-end">
-                                    <div class="dropdown">
-                                        <button class="btn btn-sm btn-outline-danger dropdown-toggle"
-                                                type="button" data-bs-toggle="dropdown" aria-expanded="false"
-                                                :disabled="busyUser === s.user_id">
-                                            <span x-show="busyUser !== s.user_id">Aksi</span>
-                                            <span x-show="busyUser === s.user_id" style="display:none">Memproses…</span>
-                                        </button>
-                                        <ul class="dropdown-menu dropdown-menu-end">
-                                            <li>
-                                                <button class="dropdown-item" type="button"
-                                                        :disabled="!(Number(s.attempt_status) === 0 || Number(s.attempt_status) === 1)"
-                                                        @click="runAction(s, 'eject')">
-                                                    <i class="bi bi-box-arrow-right me-2"></i>Keluarkan dari ujian
-                                                </button>
-                                            </li>
-                                            <li>
-                                                <button class="dropdown-item text-success fw-semibold" type="button"
-                                                        :disabled="!(Number(s.attempt_status) === 2 && Number(s.user_is_active) === 1 && s.device_ban_state !== 'active')"
-                                                        @click="runAction(s, 'resume_kiosk')">
-                                                    <i class="bi bi-play-circle me-2"></i>Lanjutkan Sesi Ujian (Resume)
-                                                </button>
-                                            </li>
-                                            <li><hr class="dropdown-divider"></li>
-                                            <li>
-                                                <button class="dropdown-item text-danger fw-semibold" type="button"
-                                                        :disabled="!s.device_id || s.device_ban_state === 'active'"
-                                                        :title="s.device_id ? '' : 'Perangkat ini belum melaporkan ID — aplikasinya perlu diperbarui'"
-                                                        @click="runAction(s, 'ban_device')">
-                                                    <i class="bi bi-slash-circle me-2"></i>Blokir Perangkat
-                                                </button>
-                                            </li>
-                                            <li>
-                                                <button class="dropdown-item text-success" type="button"
-                                                        :disabled="!s.device_id || s.device_ban_state !== 'active'"
-                                                        @click="runAction(s, 'unlock_device')">
-                                                    <i class="bi bi-unlock me-2"></i>Buka Kunci Perangkat
-                                                </button>
-                                            </li>
-                                            <template x-if="s.account_banned || Number(s.user_is_active) === 0 || Number(s.attempt_status) === 4">
-                                                <li>
-                                                    <hr class="dropdown-divider">
-                                                    <a class="dropdown-item text-danger"
-                                                       :href="'<?= base_url('/admin/suspend') ?>?search=' + encodeURIComponent(s.username || '')">
-                                                        <i class="bi bi-shield-lock me-2"></i>Kelola Akun (/admin/suspend)
-                                                    </a>
-                                                </li>
-                                            </template>
-                                        </ul>
+                                    <div class="kiosk-actions">
+                                        <template x-if="Number(s.attempt_status) === 0 || Number(s.attempt_status) === 1">
+                                            <button class="btn btn-sm btn-outline-warning text-dark" type="button"
+                                                    :disabled="busyUser === s.user_id"
+                                                    @click="runAction(s, 'eject')">
+                                                <i class="bi bi-box-arrow-right me-1"></i><span x-text="busyUser === s.user_id ? 'Memproses…' : 'Keluarkan'"></span>
+                                            </button>
+                                        </template>
+                                        <template x-if="Number(s.attempt_status) === 2">
+                                            <button class="btn btn-sm btn-success" type="button"
+                                                    :disabled="!canResumeKiosk(s)"
+                                                    :title="resumeDisabledReason(s)"
+                                                    @click="runAction(s, 'resume_kiosk')">
+                                                <i class="bi bi-play-circle me-1"></i><span x-text="busyUser === s.user_id ? 'Memproses…' : 'Lanjutkan Sesi'"></span>
+                                            </button>
+                                        </template>
+                                        <template x-if="s.device_ban_state === 'active'">
+                                            <button class="btn btn-sm btn-outline-success" type="button"
+                                                    :disabled="busyUser === s.user_id || !s.device_id"
+                                                    :title="s.device_id ? 'Buka kunci perangkat ini agar dapat dipakai ujian kembali' : 'ID perangkat tidak tersedia'"
+                                                    @click="runAction(s, 'unlock_device')">
+                                                <i class="bi bi-unlock me-1"></i>Buka Kunci Perangkat
+                                            </button>
+                                        </template>
+                                        <template x-if="s.device_ban_state !== 'active'">
+                                            <button class="btn btn-sm btn-outline-danger" type="button"
+                                                    :disabled="busyUser === s.user_id || !s.device_id"
+                                                    :title="s.device_id ? 'Blokir perangkat ini dari aplikasi ujian' : 'Perangkat ini belum melaporkan ID — aplikasinya perlu diperbarui'"
+                                                    @click="runAction(s, 'ban_device')">
+                                                <i class="bi bi-slash-circle me-1"></i>Blokir Perangkat
+                                            </button>
+                                        </template>
+                                        <template x-if="s.account_banned || Number(s.user_is_active) === 0 || Number(s.attempt_status) === 4">
+                                            <a class="btn btn-sm btn-outline-secondary"
+                                               :href="'<?= base_url('/admin/suspend') ?>?search=' + encodeURIComponent(s.username || '')">
+                                                <i class="bi bi-shield-lock me-1"></i>Kelola Akun
+                                            </a>
+                                        </template>
                                     </div>
                                 </td>
                             </tr>
@@ -218,6 +208,8 @@
 function kioskLive() {
     return {
         tests: <?= json_encode($activeTests ?? [], JSON_UNESCAPED_UNICODE) ?>,
+        bannedCount: Number('<?= (int) ($bannedCount ?? 0) ?>') || 0,
+        csrfToken: '<?= csrf_hash() ?>',
         selectedTest: '',
         students: [],
         redisDegraded: false,
@@ -239,6 +231,22 @@ function kioskLive() {
                 immediate: true, run: signal => this.checkOutage(signal) }).start();
         },
         destroy() { this.timer?.stop(); this.outagePoll?.stop(); },
+        canResumeKiosk(s) {
+            if (!s || this.busyUser === s.user_id) return false;
+            if (Number(s.attempt_status) !== 2) return false;
+            if (s.account_banned || Number(s.user_is_active) !== 1) return false;
+            return !s.pause_reason || s.pause_reason === 'proctor_eject' || s.pause_reason === 'device_ban_eject';
+        },
+        resumeDisabledReason(s) {
+            if (!s) return '';
+            if (s.account_banned || Number(s.user_is_active) !== 1) {
+                return 'Akun siswa diblokir — buka blokir akun di Menu Keamanan terlebih dahulu';
+            }
+            if (s.pause_reason && s.pause_reason !== 'proctor_eject' && s.pause_reason !== 'device_ban_eject') {
+                return 'Sesi tidak dijeda oleh pengawas/perangkat — kelola melalui Menu Keamanan';
+            }
+            return 'Lanjutkan kembali sesi ujian siswa ini';
+        },
         presenceState(s) {
             return (s && (s.kiosk_presence_state || s.status)) || 'offline';
         },
@@ -256,6 +264,10 @@ function kioskLive() {
             if (st === 'redis_degraded') return 'Redis Terdegradasi';
             return 'Offline';
         },
+        captureCsrf(r) {
+            const next = r && r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
+            if (next) this.csrfToken = next;
+        },
         async loadData(signal) {
             if (!this.selectedTest || this.loading) return;
             const selectedTest = this.selectedTest;
@@ -263,14 +275,20 @@ function kioskLive() {
             try {
                 const headers = {
                     'X-Requested-With': 'XMLHttpRequest',
-                    'X-CSRF-TOKEN': '<?= csrf_hash() ?>'
+                    'X-CSRF-TOKEN': this.csrfToken
                 };
                 return await CbtPolling.request('<?= base_url('/admin/kiosk/live-data') ?>?test_id=' + encodeURIComponent(selectedTest), { signal, headers })
-                    .then(r => r.ok ? r.json() : Promise.reject(r.status))
+                    .then(r => {
+                        this.captureCsrf(r);
+                        return r.ok ? r.json() : Promise.reject(r.status);
+                    })
                     .then(d => {
                         if (this.selectedTest === selectedTest) {
                             this.students = d.students || [];
                             this.redisDegraded = d.redis_available === false;
+                            if (typeof d.banned_count === 'number') {
+                                this.bannedCount = d.banned_count;
+                            }
                         }
                     });
             } finally { this.loading = false; }
@@ -337,7 +355,7 @@ function kioskLive() {
                 headers: {
                     'Content-Type': 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
-                    'X-CSRF-TOKEN': '<?= csrf_hash() ?>'
+                    'X-CSRF-TOKEN': this.csrfToken
                 },
                 body: JSON.stringify({
                     test_id: this.selectedTest,
@@ -347,7 +365,10 @@ function kioskLive() {
                     reason: reason
                 })
             })
-                .then(r => r.json())
+                .then(r => {
+                    this.captureCsrf(r);
+                    return r.json();
+                })
                 .then(d => {
                     this.actionOk = d.status === 'success';
                     this.actionMessage = d.message || (this.actionOk ? 'Aksi berhasil.' : 'Aksi gagal.');

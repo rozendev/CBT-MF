@@ -510,24 +510,51 @@ test('Lightpanda CDP headless browser E2E suite (no Chrome/Playwright)', { skip:
                     const txt = document.body.innerText || '';
                     if (!txt.includes('Ali Online') || !txt.includes('Budi Stale') || !txt.includes('Citra Banned')) return null;
                     const suspendLinks = Array.from(document.querySelectorAll('a[href*="/admin/suspend"]')).map(a => a.getAttribute('href'));
-                    const btns = Array.from(document.querySelectorAll('button')).map(b => b.textContent.trim());
-                    return { txt, suspendLinks, btns, cdnScripts: Array.from(document.scripts).filter(s => /cdn\\.jsdelivr|unpkg/.test(s.src)).length };
+                    const btns = Array.from(document.querySelectorAll('button')).map(b => ({ text: b.textContent.trim(), disabled: b.disabled }));
+                    const dropdowns = document.querySelectorAll('.dropdown-menu, [data-bs-toggle="dropdown"]').length;
+                    return { txt, suspendLinks, btns, dropdowns, cdnScripts: Array.from(document.scripts).filter(s => /cdn\\.jsdelivr|unpkg/.test(s.src)).length };
                 })()`);
 
                 assert.equal(state.cdnScripts, 0);
+                assert.equal(state.dropdowns, 0, 'Live EXAMBRO uses direct action buttons without dropdown submenu');
                 assert.ok(state.suspendLinks.some((href) => href.includes('/admin/suspend')));
-                assert.ok(!state.btns.some((label) => /Kunci Akun|eject_lock/i.test(label)));
+                assert.ok(!state.btns.some((b) => /Kunci Akun|eject_lock/i.test(b.text)));
 
-                // Dispatch all 4 actions through Alpine component API in Lightpanda DOM
+                const btnMap = new Map(state.btns.map((b) => [b.text, b.disabled]));
+                assert.equal(btnMap.get('Keluarkan'), false, 'Keluarkan button is directly rendered and enabled');
+                assert.equal(btnMap.get('Lanjutkan Sesi'), false, 'Lanjutkan Sesi button is directly rendered and enabled');
+                assert.equal(btnMap.get('Blokir Perangkat'), false, 'Blokir Perangkat button is directly rendered and enabled');
+                assert.equal(btnMap.get('Buka Kunci Perangkat'), false, 'Buka Kunci Perangkat button is directly rendered and enabled');
+
+                // Also verify device_ban_eject paused student (attempt_status=2 + device_ban_state=active) CAN resume on another device
+                const canResumeDeviceBanned = await lp.evaluate(`(() => {
+                    const data = window.Alpine.$data(document.querySelector('[x-data]'));
+                    return data.canResumeKiosk({
+                        user_id: 999,
+                        attempt_status: 2,
+                        pause_reason: 'device_ban_eject',
+                        user_is_active: 1,
+                        account_banned: false,
+                        device_ban_state: 'active',
+                    });
+                })()`);
+                assert.equal(canResumeDeviceBanned, true, 'Lanjutkan Sesi stays clickable when paused by device_ban_eject');
+
+                // Click the real rendered DOM buttons directly (no dropdown)
                 await lp.evaluate(`(async () => {
-                    const el = document.querySelector('[x-data]');
-                    const data = window.Alpine.$data(el);
-                    await data.runAction(data.students[0], 'eject');
-                    await data.runAction(data.students[1], 'resume_kiosk');
-                    await data.runAction(data.students[0], 'ban_device');
-                    await data.runAction(data.students[2], 'unlock_device');
+                    const clickByText = async (label) => {
+                        const btn = Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === label && !b.disabled);
+                        if (!btn) throw new Error('Clickable button not found: ' + label);
+                        btn.click();
+                        await new Promise(r => setTimeout(r, 80));
+                    };
+                    await clickByText('Keluarkan');
+                    await clickByText('Lanjutkan Sesi');
+                    await clickByText('Blokir Perangkat');
+                    await clickByText('Buka Kunci Perangkat');
                 })()`);
 
+                await waitUntil(lp, `(() => true)()`);
                 assert.deepEqual(
                     recorded.liveActions.map((a) => a.action).sort(),
                     ['ban_device', 'eject', 'resume_kiosk', 'unlock_device']
