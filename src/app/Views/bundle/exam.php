@@ -333,7 +333,14 @@
             return fetch(url, primaryOpts).catch(function (err) {
                 if (!fallbackOpts) throw err;
                 return fetch(url, fallbackOpts);
-            }).then(function (r) { return r.json(); });
+            }).then(function (r) {
+                return r.json().then(function (j) {
+                    if (r && r.status === 401 && j && typeof j === 'object' && !j.action) {
+                        j.action = 'logout';
+                    }
+                    return j;
+                });
+            });
         };
 
         var startAttempt = function (password) {

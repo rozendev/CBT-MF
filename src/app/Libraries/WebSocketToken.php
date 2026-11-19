@@ -18,6 +18,7 @@ namespace App\Libraries;
 final class WebSocketToken
 {
     public const TTL_SECONDS = 14400; // 4 jam
+    public const HEARTBEAT_ROTATION_GRACE_SECONDS = 30; // Cegah 401 palsu pada heartbeat in-flight saat reload/exam/init
 
     public static function studentTokenKey(string $token): string
     {
@@ -135,8 +136,12 @@ final class WebSocketToken
         try {
             $attemptHbKey = self::attemptHeartbeatTokenKey($attemptId);
             $previous     = $client->get($attemptHbKey);
-            if (is_string($previous) && $previous !== '') {
-                $client->del(self::heartbeatTokenKey($previous));
+            if (is_string($previous) && $previous !== '' && $previous !== $token) {
+                if (method_exists($client, 'expire')) {
+                    $client->expire(self::heartbeatTokenKey($previous), self::HEARTBEAT_ROTATION_GRACE_SECONDS);
+                } else {
+                    $client->del(self::heartbeatTokenKey($previous));
+                }
             }
 
             $payloadArr = [

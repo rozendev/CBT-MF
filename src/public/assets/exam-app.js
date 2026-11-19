@@ -229,6 +229,9 @@
     }
 
     function promptUnbanOrRedirect(title, message, loginUrl, accessToken) {
+        if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+            try { window.CommsBridge.setExamActive(false); } catch (e) {}
+        }
         let pollTimer = null;
         if (accessToken) window.__lastAccessRequestToken = accessToken;
         const safeMsg = String(message || 'Ujian Anda dihentikan.').replace(/</g, '&lt;').replace(/>/g, '&gt;');

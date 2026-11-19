@@ -72,6 +72,13 @@ final class AttemptTransition
         $result = self::runWithPostCommit(
             $db,
             static function () use ($db, $userId, $now, $hasReasonCols, $pausedOrLocked): array {
+                $userBefore = $db->table('users')
+                    ->select('is_active')
+                    ->where('id', $userId)
+                    ->get()
+                    ->getRow();
+                $wasInactive = $userBefore && (int) ($userBefore->is_active ?? 1) !== 1;
+
                 $attempts = $db->table('test_attempts')
                     ->select('id, test_id, user_id')
                     ->where('user_id', $userId)
@@ -113,7 +120,10 @@ final class AttemptTransition
                         'updated_at'    => $now,
                     ]);
 
-                return ['attempts' => $attempts];
+                return [
+                    'attempts'     => $attempts,
+                    'was_inactive' => $wasInactive,
+                ];
             },
             static function (array $payload) use ($attemptModel, $userId): void {
                 UserAuthState::invalidateCache($userId);
@@ -125,22 +135,34 @@ final class AttemptTransition
                 try {
                     $redis = RedisClient::getInstance();
                     if ($redis) {
-                        $redis->del("user_login_token:{$userId}");
-                        $redis->del(SessionTakeover::deviceKey($userId));
+                        // Hanya hapus user_login_token & device binding jika akun memang
+                        // nonaktif (ban) atau berisi sentinel 'BANNED'. Bila siswa hanya
+                        // di-eject/paused dengan sesi login aktif (is_active=1), token sesi
+                        // harus dipertahankan agar heartbeat kiosk & WS langsung lanjut tanpa 401.
+                        $storedToken = $redis->get("user_login_token:{$userId}");
+                        if (!empty($payload['was_inactive']) || $storedToken === 'BANNED') {
+                            $redis->del("user_login_token:{$userId}");
+                            $redis->del(SessionTakeover::deviceKey($userId));
+                        }
                         $redis->del("ban_signal:{$userId}");
 
                         foreach ($payload['attempts'] ?? [] as $attempt) {
+                            $aId = (int) ($attempt->id ?? 0);
                             $tId = (int) ($attempt->test_id ?? 0);
+                            if ($aId > 0) {
+                                $redis->del("kiosk_hb_ctx:{$aId}");
+                            }
                             if ($tId <= 0) {
                                 continue;
                             }
+                            KioskPresence::grantEntryGrace($tId, $userId, KioskPresence::ENTRY_GRACE_TTL_SECONDS, $redis);
                             $redis->publish('exam_events', json_encode([
                                 'event'   => 'proctor_alert',
                                 'test_id' => $tId,
                                 'data'    => [
                                     'event'        => 'attempt_released',
                                     'user_id'      => $userId,
-                                    'attempt_id'   => (int) $attempt->id,
+                                    'attempt_id'   => $aId,
                                     'test_id'      => $tId,
                                     'status'       => AttemptStatus::ACTIVE->value,
                                     'pause_reason' => 'none',
@@ -227,6 +249,7 @@ final class AttemptTransition
                     $redis = RedisClient::getInstance();
                     if ($redis) {
                         foreach ($payload['attempts'] ?? [] as $attempt) {
+                            $aId = (int) ($attempt->id ?? 0);
                             $tId = (int) ($attempt->test_id ?? 0);
                             if ($tId <= 0) {
                                 continue;
@@ -235,13 +258,19 @@ final class AttemptTransition
                             $nextStatus = ($userIsActive && in_array($prevStatus, AttemptStatus::pausedOrLockedRawValues(), true))
                                 ? AttemptStatus::ACTIVE->value
                                 : $prevStatus;
+                            if ($nextStatus === AttemptStatus::ACTIVE->value && $prevStatus !== AttemptStatus::ACTIVE->value) {
+                                if ($aId > 0) {
+                                    $redis->del("kiosk_hb_ctx:{$aId}");
+                                }
+                                KioskPresence::grantEntryGrace($tId, $userId, KioskPresence::ENTRY_GRACE_TTL_SECONDS, $redis);
+                            }
                             $redis->publish('exam_events', json_encode([
                                 'event'   => 'proctor_alert',
                                 'test_id' => $tId,
                                 'data'    => [
                                     'event'        => 'strikes_reset',
                                     'user_id'      => $userId,
-                                    'attempt_id'   => (int) $attempt->id,
+                                    'attempt_id'   => $aId,
                                     'test_id'      => $tId,
                                     'status'       => $nextStatus,
                                     'pause_reason' => $nextStatus === AttemptStatus::ACTIVE->value ? 'none' : null,
@@ -323,6 +352,10 @@ final class AttemptTransition
                     $redis = RedisClient::getInstance();
                     if ($redis && (int) $row->test_id > 0) {
                         $nextStatus = (int) ($payload['next_status'] ?? $row->status);
+                        if ($nextStatus === AttemptStatus::ACTIVE->value && (int) $row->status !== AttemptStatus::ACTIVE->value) {
+                            $redis->del("kiosk_hb_ctx:" . (int) $row->id);
+                            KioskPresence::grantEntryGrace((int) $row->test_id, (int) $row->user_id, KioskPresence::ENTRY_GRACE_TTL_SECONDS, $redis);
+                        }
                         $redis->publish('exam_events', json_encode([
                             'event'   => 'proctor_alert',
                             'test_id' => (int) $row->test_id,
