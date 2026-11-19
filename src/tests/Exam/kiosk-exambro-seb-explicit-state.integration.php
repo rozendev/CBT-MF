@@ -874,16 +874,57 @@ namespace {
     $expect($nonKioskExitRes->getStatusCode(), 403, 'loginExitToken rejects standard web browser with 403');
 
     // Clean APK device at login gets 32-hex single-use token -> canExit allows -> replay rejected
+    // Simulasikan HTTP nyata: Content-Type application/x-www-form-urlencoded dengan raw body + $_POST
+    // (sebelumnya getJSON(true) melempar Syntax error 500 saat raw body berbentuk form-urlencoded).
+    $formExitReq = $buildRequest(
+        'POST',
+        'api/kiosk/login-exit-token',
+        [
+            'X-Requested-With' => 'kiosk-bundle',
+            'Content-Type'     => 'application/x-www-form-urlencoded',
+        ],
+        ['device_id' => $devClean]
+    );
+    $formExitReq->setBody('device_id=' . rawurlencode($devClean));
     $cleanTokenRes = $dispatch(
         App\Controllers\Api\KioskController::class,
         'loginExitToken',
         [],
-        $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $devClean])
+        $formExitReq
     );
     $cleanTokenJson = json_decode((string) $cleanTokenRes->getBody(), true);
-    $expect($cleanTokenRes->getStatusCode(), 200, 'loginExitToken issues token for clean APK device');
+    $expect($cleanTokenRes->getStatusCode(), 200, 'loginExitToken issues token for clean APK device with form-urlencoded raw body');
     $exitTok = (string) ($cleanTokenJson['token'] ?? '');
     $expect(preg_match('/^[a-f0-9]{32}$/i', $exitTok) === 1, true, 'loginExitToken returns 32-hex token');
+
+    // Empty form-urlencoded device_id must return 400 invalid_device_id, never 500 JSON Syntax error
+    $emptyFormExitReq = $buildRequest(
+        'POST',
+        'api/kiosk/login-exit-token',
+        [
+            'X-Requested-With' => 'kiosk-bundle',
+            'Content-Type'     => 'application/x-www-form-urlencoded',
+        ],
+        ['device_id' => '']
+    );
+    $emptyFormExitReq->setBody('device_id=');
+    $emptyFormExitRes  = $dispatch(App\Controllers\Api\KioskController::class, 'loginExitToken', [], $emptyFormExitReq);
+    $emptyFormExitJson = json_decode((string) $emptyFormExitRes->getBody(), true);
+    $expect($emptyFormExitRes->getStatusCode(), 400, 'loginExitToken returns 400 (not 500) on empty form-urlencoded body');
+    $expect($emptyFormExitJson['reason'] ?? null, 'invalid_device_id', 'loginExitToken empty form body reports invalid_device_id');
+
+    // JSON body remains supported too
+    $jsonExitReq = $buildRequest(
+        'POST',
+        'api/kiosk/login-exit-token',
+        [
+            'X-Requested-With' => 'kiosk-bundle',
+            'Content-Type'     => 'application/json',
+        ]
+    );
+    $jsonExitReq->setBody((string) json_encode(['device_id' => $devClean]));
+    $jsonExitRes = $dispatch(App\Controllers\Api\KioskController::class, 'loginExitToken', [], $jsonExitReq);
+    $expect($jsonExitRes->getStatusCode(), 200, 'loginExitToken still accepts application/json body');
 
     $canExitReq = $buildRequest('POST', 'api/kiosk/can-exit', ['Content-Type' => 'application/json']);
     $canExitReq->setBody((string) json_encode(['token' => $exitTok]));
