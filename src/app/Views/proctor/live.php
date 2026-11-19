@@ -44,13 +44,15 @@ $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['ru
         </div>
     </div>
 
-    <!-- Banner Degradasi Transport Eksplisit -->
-    <div x-show="connectionState === 'pubsub_degraded' || connectionState === 'polling_fallback'" x-cloak class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 px-3 mb-4" role="status">
-        <div>
-            <i class="bi bi-exclamation-triangle-fill me-2"></i>
-            <span x-text="connectionState === 'pubsub_degraded' ? 'Broker event Redis Pub/Sub sedang bermasalah. Dashboard otomatis menyinkronkan data via HTTP Polling agar event tidak hilang.' : 'Koneksi WebSocket tidak aktif — dashboard berjalan pada mode sinkronisasi HTTP Polling otomatis.'"></span>
+    <!-- Banner Degradasi Transport Eksplisit (x-show di wrapper luar agar tidak ditimpa .d-flex !important Bootstrap) -->
+    <div x-show="connectionState === 'pubsub_degraded' || connectionState === 'polling_fallback'" x-cloak class="mb-4">
+        <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 px-3 mb-0" role="status">
+            <div>
+                <i class="bi bi-exclamation-triangle-fill me-2"></i>
+                <span x-text="connectionState === 'pubsub_degraded' ? 'Broker event Redis Pub/Sub sedang bermasalah. Dashboard otomatis menyinkronkan data via HTTP Polling agar event tidak hilang.' : 'Koneksi WebSocket tidak aktif — dashboard berjalan pada mode sinkronisasi HTTP Polling otomatis.'"></span>
+            </div>
+            <button type="button" class="btn btn-sm btn-ghost" @click="retryRealtimeUpgrade()">Coba Hubungkan WS</button>
         </div>
-        <button type="button" class="btn btn-sm btn-ghost" @click="retryRealtimeUpgrade()">Coba Hubungkan WS</button>
     </div>
 
     <!-- Hairline Metric Grid (aligned with layouts/admin.php .statgrid) -->

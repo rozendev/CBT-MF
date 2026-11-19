@@ -15,12 +15,14 @@
 
 <?= $this->section('content') ?>
 <div x-data="kioskLive()" class="pb-5">
-    <div x-show="bannedCount > 0" class="alert alert-warning d-flex justify-content-between align-items-center"<?= (($bannedCount ?? 0) > 0) ? '' : ' style="display:none"' ?>>
-        <span>
-            <i class="bi bi-slash-circle me-2"></i>
-            <strong x-text="bannedCount"><?= (int) ($bannedCount ?? 0) ?></strong> perangkat sedang terkunci dan tidak bisa menjalankan aplikasi ujian.
-        </span>
-        <a href="<?= base_url('/admin/kiosk/devices') ?>" class="btn btn-sm btn-outline-dark">Kelola</a>
+    <div x-show="bannedCount > 0"<?= (($bannedCount ?? 0) > 0) ? '' : ' style="display:none"' ?> class="mb-3">
+        <div class="alert alert-warning d-flex justify-content-between align-items-center mb-0">
+            <span>
+                <i class="bi bi-slash-circle me-2"></i>
+                <strong x-text="bannedCount"><?= (int) ($bannedCount ?? 0) ?></strong> perangkat sedang terkunci dan tidak bisa menjalankan aplikasi ujian.
+            </span>
+            <a href="<?= base_url('/admin/kiosk/devices') ?>" class="btn btn-sm btn-outline-dark">Kelola</a>
+        </div>
     </div>
     <div class="row mb-4 align-items-center">
         <div class="col-md-8">
