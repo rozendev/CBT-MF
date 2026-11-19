@@ -1392,8 +1392,8 @@
                                     const kr = errPayload && (errPayload.kiosk_reason || errPayload.reason);
                                     const hbAttempt = params.hbRetryAttempt || 0;
                                     if ((kr === 'no_heartbeat' || kr === 'stale_heartbeat') && hbAttempt < 5) {
-                                        if (window.CommsBridge && typeof window.CommsBridge.startKiosk === 'function' && window.CBT_EXAM_CONFIG?.token) {
-                                            try { window.CommsBridge.startKiosk(String(window.CBT_EXAM_CONFIG.examId || '0'), String(window.CBT_EXAM_CONFIG.token)); } catch (e) {}
+                                        if (window.CommsBridge && typeof window.CommsBridge.startKiosk === 'function' && (window.CBT_EXAM_CONFIG?.hbToken || window.CBT_EXAM_CONFIG?.token)) {
+                                            try { window.CommsBridge.startKiosk(String(window.CBT_EXAM_CONFIG.examId || '0'), String(window.CBT_EXAM_CONFIG.hbToken || window.CBT_EXAM_CONFIG.token)); } catch (e) {}
                                         }
                                         const delay = Math.min(5000, retryDelay('sync-hb', hbAttempt + 1, res));
                                         setTimeout(() => this.performNetworkRequest('sync', { ...params, hbRetryAttempt: hbAttempt + 1 }).then(resolve), delay);
@@ -1541,8 +1541,8 @@
                                     const kr = errPayload && (errPayload.kiosk_reason || errPayload.reason);
                                     const hbAttempt = params.hbRetryAttempt || 0;
                                     if ((kr === 'no_heartbeat' || kr === 'stale_heartbeat') && hbAttempt < 5) {
-                                        if (window.CommsBridge && typeof window.CommsBridge.startKiosk === 'function' && window.CBT_EXAM_CONFIG?.token) {
-                                            try { window.CommsBridge.startKiosk(String(window.CBT_EXAM_CONFIG.examId || '0'), String(window.CBT_EXAM_CONFIG.token)); } catch (e) {}
+                                        if (window.CommsBridge && typeof window.CommsBridge.startKiosk === 'function' && (window.CBT_EXAM_CONFIG?.hbToken || window.CBT_EXAM_CONFIG?.token)) {
+                                            try { window.CommsBridge.startKiosk(String(window.CBT_EXAM_CONFIG.examId || '0'), String(window.CBT_EXAM_CONFIG.hbToken || window.CBT_EXAM_CONFIG.token)); } catch (e) {}
                                         }
                                         const delay = Math.min(5000, retryDelay('autosave-hb:' + logId, hbAttempt + 1, err));
                                         setTimeout(() => {

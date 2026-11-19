@@ -24,6 +24,16 @@ final class WebSocketToken
         return "ws_student_token:{$token}";
     }
 
+    public static function heartbeatTokenKey(string $token): string
+    {
+        return "kiosk_hb_token:{$token}";
+    }
+
+    public static function attemptHeartbeatTokenKey(int|string $attemptId): string
+    {
+        return "attempt_hb_token:{$attemptId}";
+    }
+
     public static function proctorTokenKey(string $token): string
     {
         return "ws_proctor_token:{$token}";
@@ -94,6 +104,58 @@ final class WebSocketToken
             self::ensureAuthStateInRedis($client, $userId);
         } catch (\Throwable $e) {
             log_message('error', 'WebSocketToken::issueStudentToken gagal menulis ke Redis: ' . $e->getMessage());
+        }
+
+        return $token;
+    }
+
+    /**
+     * Terbitkan token khusus heartbeat kiosk (`kiosk_hb_token:*`) yang terpisah
+     * dari `ws_student_token:*` sehingga pencabutan WebSocket saat `proctor_eject`
+     * tidak ikut memicu 401 pada `/kiosk-heartbeat.php`.
+     *
+     * Token ini tetap tunduk pada `auth_version`, `is_active`, `login_token`, dan `DeviceBan`.
+     */
+    public static function issueHeartbeatToken(
+        int $userId,
+        int $attemptId,
+        int $testId,
+        int $authVersion = 1,
+        ?object $redis = null,
+        bool $resolveRedis = true,
+        ?string $loginToken = null
+    ): string {
+        $token  = bin2hex(random_bytes(16));
+        $client = $redis ?? ($resolveRedis ? RedisClient::getInstance() : null);
+
+        if ($client === null) {
+            return $token;
+        }
+
+        try {
+            $attemptHbKey = self::attemptHeartbeatTokenKey($attemptId);
+            $previous     = $client->get($attemptHbKey);
+            if (is_string($previous) && $previous !== '') {
+                $client->del(self::heartbeatTokenKey($previous));
+            }
+
+            $payloadArr = [
+                'user_id'      => $userId,
+                'attempt_id'   => $attemptId,
+                'test_id'      => $testId,
+                'auth_version' => SessionInvalidation::normalizeVersion($authVersion),
+                'purpose'      => 'kiosk_heartbeat',
+            ];
+            if (is_string($loginToken) && $loginToken !== '') {
+                $payloadArr['login_token'] = $loginToken;
+            }
+            $payload = json_encode($payloadArr, JSON_UNESCAPED_UNICODE);
+
+            $client->setex(self::heartbeatTokenKey($token), self::TTL_SECONDS, (string) $payload);
+            $client->setex($attemptHbKey, self::TTL_SECONDS, $token);
+            self::ensureAuthStateInRedis($client, $userId);
+        } catch (\Throwable $e) {
+            log_message('error', 'WebSocketToken::issueHeartbeatToken gagal menulis ke Redis: ' . $e->getMessage());
         }
 
         return $token;

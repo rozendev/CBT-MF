@@ -405,6 +405,22 @@ namespace {
             $expect((int) $realRedis->exists($liveKey), 0, 'kiosk_live cleared on ejected token stop');
             [$c7] = $postHb(['token' => $ejectedTok, 'device_id' => $devId]);
             $expect($c7, 401, 'proctor_eject marker is single-use (replay returns 401)');
+            // 3g. Explicit kiosk_hb_token stays valid across proctor_eject (PAUSED=2), returns 200 phase=paused & clears kiosk_live without 401 trap
+            $hbTok = bin2hex(random_bytes(16));
+            $realRedis->setex('kiosk_hb_token:' . $hbTok, 60, (string) json_encode([
+                'user_id'      => $ids['siswa'],
+                'attempt_id'   => $ids['attempt'],
+                'test_id'      => $ids['test'],
+                'auth_version' => 1,
+                'purpose'      => 'kiosk_heartbeat',
+            ]));
+            $realRedis->del($ctxKey);
+            $realRedis->hMSet($liveKey, ['ts' => (string) time()]);
+            [$c8, $b8] = $postHb(['token' => $hbTok, 'device_id' => $devId]);
+            $expect($c8, 200, 'kiosk_hb_token on PAUSED attempt returns 200 (not 401)');
+            $expect($b8['phase'] ?? null, 'paused', 'kiosk_hb_token on PAUSED attempt returns explicit phase=paused');
+            $expect((int) $realRedis->exists($liveKey), 0, 'kiosk_live cleared on paused phase');
+            $realRedis->del('kiosk_hb_token:' . $hbTok);
         } finally {
             if (is_resource($proc)) {
                 proc_terminate($proc);

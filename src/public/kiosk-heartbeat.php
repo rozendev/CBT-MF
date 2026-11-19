@@ -159,12 +159,16 @@ LUA;
     }
 
     $ejectedGraceStop = false;
-    $sessionRaw       = $redis->get('ws_student_token:' . $token);
-    $session          = $sessionRaw !== false ? json_decode($sessionRaw, true) : null;
+    // Prioritaskan token khusus heartbeat (kiosk_hb_token:*); fallback ke
+    // ws_student_token:* agar APK lama tetap kompatibel 100% selama masa transisi.
+    $sessionRaw       = $redis->get('kiosk_hb_token:' . $token);
+    if ($sessionRaw === false || $sessionRaw === null || $sessionRaw === '') {
+        $sessionRaw = $redis->get('ws_student_token:' . $token);
+    }
+    $session          = $sessionRaw !== false ? json_decode((string) $sessionRaw, true) : null;
     if (!is_array($session) || !isset($session['user_id'], $session['attempt_id'], $session['test_id'])) {
-        // Token yang baru dicabut oleh proctor_eject (bukan ban akun/perangkat) boleh
-        // berhenti rapi dengan 200 post_submit_review agar APK tidak memicu 401
-        // "Sesi ujian diblokir" yang memutus alur request unban / resume.
+        // Fallback kompatibilitas APK lama: token ws_student_token yang baru dicabut
+        // oleh proctor_eject berhenti rapi (200) alih-alih 401 "Sesi ujian diblokir".
         $ejectedKey = 'kiosk_hb_ejected_token:' . $token;
         $ejectedRaw = $redis->get($ejectedKey);
         $ejected    = $ejectedRaw !== false ? json_decode((string) $ejectedRaw, true) : null;
@@ -241,7 +245,7 @@ LUA;
                 && (int) ($ctxData['test_id'] ?? 0) === $testId
                 && $tokenAuth >= max(1, (int) ($ctxData['auth_version'] ?? 1));
             $cachedPhase = (string) ($ctxData['phase'] ?? 'in_exam');
-            $ctxPhase    = in_array($cachedPhase, ['in_exam', 'post_submit_review'], true) ? $cachedPhase : 'in_exam';
+            $ctxPhase    = in_array($cachedPhase, ['in_exam', 'paused', 'post_submit_review'], true) ? $cachedPhase : 'in_exam';
         }
     }
 
@@ -268,9 +272,12 @@ LUA;
                 && $tokenAuth >= max(1, (int) ($ctxRow['auth_version'] ?? 1));
 
             $attemptStatus = is_array($ctxRow) ? (int) $ctxRow['status'] : -1;
-            if ($ownerAndAuthOk && in_array($attemptStatus, [0, 1, 2, 4], true)) {
+            if ($ownerAndAuthOk && in_array($attemptStatus, [0, 1], true)) {
                 $validRow = true;
                 $ctxPhase = 'in_exam';
+            } elseif ($ownerAndAuthOk && in_array($attemptStatus, [2, 4], true)) {
+                $validRow = true;
+                $ctxPhase = 'paused';
             } elseif ($ownerAndAuthOk && $attemptStatus === 3) {
                 $validRow = true;
                 $ctxPhase = 'post_submit_review';
@@ -439,10 +446,10 @@ LUA;
         }
     }
 
-    if ($ctxPhase === 'post_submit_review') {
+    if ($ctxPhase === 'post_submit_review' || $ctxPhase === 'paused') {
         $redis->del($key);
         http_response_code(200);
-        echo json_encode(['status' => 'ok', 'phase' => 'post_submit_review']);
+        echo json_encode(['status' => 'ok', 'phase' => $ctxPhase]);
         exit;
     }
 

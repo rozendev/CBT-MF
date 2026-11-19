@@ -177,6 +177,9 @@ final class ProctorAction
                 }
 
                 WebSocketToken::revokeAttemptToken($attemptId, $redis, false);
+                // Kosongkan micro-cache konteks heartbeat agar /kiosk-heartbeat.php
+                // segera melihat status PAUSED (phase=paused) tanpa menunggu 30 detik.
+                $redis->del("kiosk_hb_ctx:{$attemptId}");
 
                 $ejectPayload = self::buildEjectPayload($userId, $attemptId, $testId, $reason, $normalizedPause);
                 $ejectPayload['access_request_token'] = StudentAccessRequestService::issueAccessRequestToken($userId, $attemptId, $testId);

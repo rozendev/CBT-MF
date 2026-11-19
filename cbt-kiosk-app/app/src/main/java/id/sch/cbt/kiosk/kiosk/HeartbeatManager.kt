@@ -133,11 +133,11 @@ class HeartbeatManager(
                 200 -> {
                     backoff = false
                     val phase = response.body.optString("phase", "in_exam")
-                    if (phase == "post_submit_review") {
+                    if (phase == "post_submit_review" || phase == "paused") {
                         running = false
                         generation++
                         handler.removeCallbacksAndMessages(null)
-                        Log.d(TAG, "heartbeat stopped for post_submit_review phase")
+                        Log.d(TAG, "heartbeat stopped cleanly for phase=$phase")
                         return@thread
                     }
                 }
