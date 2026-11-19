@@ -110,33 +110,51 @@ func ShutdownRedis(addr, password string, timeout time.Duration) error {
 }
 
 // ShutdownMariaDB invokes mysqladmin/mariadb-admin shutdown using MYSQL_PWD in env
-// (never passing the root password on the command line).
+// (never passing the root password on the command line). If rootPassword is rejected
+// (e.g., MariaDB was stopped before initial provisioning set root's password), it
+// retries once without a password.
 func ShutdownMariaDB(ctx context.Context, adminBin, host string, port int, rootPassword string) error {
 	if adminBin == "" {
 		return errors.New("mariadb-admin binary not found")
 	}
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+	tryShutdown := func(pw string) error {
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
 
-	cmd := exec.CommandContext(
-		cctx,
-		adminBin,
-		"--protocol=TCP",
-		"--host="+host,
-		"--port="+strconv.Itoa(port),
-		"--user=root",
-		"shutdown",
-	)
-	winos.PrepareChildCmd(cmd)
-	env := append([]string{}, os.Environ()...)
-	if rootPassword != "" {
-		env = append(env, "MYSQL_PWD="+rootPassword)
-	}
-	cmd.Env = env
+		cmd := exec.CommandContext(
+			cctx,
+			adminBin,
+			"--protocol=TCP",
+			"--host="+host,
+			"--port="+strconv.Itoa(port),
+			"--user=root",
+			"shutdown",
+		)
+		winos.PrepareChildCmd(cmd)
+		env := make([]string, 0, len(os.Environ())+1)
+		for _, kv := range os.Environ() {
+			if strings.HasPrefix(strings.ToUpper(kv), "MYSQL_PWD=") {
+				continue
+			}
+			env = append(env, kv)
+		}
+		if pw != "" {
+			env = append(env, "MYSQL_PWD="+pw)
+		}
+		cmd.Env = env
 
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("mariadb shutdown failed: %w (%s)", err, strings.TrimSpace(string(out)))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("mariadb shutdown failed: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+		return nil
 	}
-	return nil
+
+	err := tryShutdown(rootPassword)
+	if err != nil && rootPassword != "" && strings.Contains(strings.ToLower(err.Error()), "access denied") {
+		if err2 := tryShutdown(""); err2 == nil {
+			return nil
+		}
+	}
+	return err
 }

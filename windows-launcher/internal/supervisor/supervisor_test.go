@@ -2,8 +2,11 @@ package supervisor
 
 import (
 	"bufio"
+	"context"
 	"net"
+	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -160,5 +163,44 @@ func TestValidateSetupParams(t *testing.T) {
 	}
 	if _, err := ValidateSetupParams(SetupParams{AdminPassword: "StrongPassword123", CFTunnelToken: "bad\ninjection"}); err == nil {
 		t.Fatalf("expected error for newline in CF_TUNNEL_TOKEN")
+	}
+}
+
+func TestManagedProcGracefulStopDoesNotRestart(t *testing.T) {
+	lb := NewLogBuffer(50, "")
+	var starts atomic.Int32
+	mp := newManagedProc("dummy", "127.0.0.1:0", lb, nil, func(ctx context.Context) (*exec.Cmd, error) {
+		starts.Add(1)
+		return exec.CommandContext(ctx, "sh", "-c", "trap 'exit 0' TERM; sleep 10"), nil
+	})
+	mp.Start(context.Background())
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if mp.Status().State == "running" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if mp.Status().State != "running" {
+		t.Fatalf("expected running, got %+v", mp.Status())
+	}
+
+	mp.Stop(func() error {
+		mp.mu.Lock()
+		c := mp.cmd
+		mp.mu.Unlock()
+		if c != nil && c.Process != nil {
+			return c.Process.Kill()
+		}
+		return nil
+	}, 2*time.Second)
+
+	time.Sleep(150 * time.Millisecond)
+	if got := starts.Load(); got != 1 {
+		t.Fatalf("expected process to start once (no spurious restart on graceful stop), got %d", got)
+	}
+	if st := mp.Status(); st.State != "stopped" || st.Restarts != 0 {
+		t.Fatalf("unexpected final status: %+v", st)
 	}
 }

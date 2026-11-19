@@ -1,13 +1,17 @@
 package fastcgi
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,6 +50,72 @@ type execWorker struct {
 	err  error
 }
 
+type cappedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	max int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rem := c.max - c.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			c.buf.Write(p[:rem])
+		} else {
+			c.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (c *cappedBuffer) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.TrimSpace(c.buf.String())
+}
+
+func prependPathEnv(env []string, dir string) []string {
+	if dir == "" {
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	found := false
+	for _, kv := range env {
+		eq := strings.IndexByte(kv, '=')
+		if eq > 0 && strings.EqualFold(kv[:eq], "PATH") {
+			out = append(out, kv[:eq+1]+dir+string(os.PathListSeparator)+kv[eq+1:])
+			found = true
+			continue
+		}
+		out = append(out, kv)
+	}
+	if !found {
+		out = append(out, "PATH="+dir)
+	}
+	return out
+}
+
+func formatExitHint(err error, output string) string {
+	var parts []string
+	if err != nil {
+		msg := err.Error()
+		parts = append(parts, msg)
+		lower := strings.ToLower(msg)
+		if strings.Contains(lower, "c0000135") || strings.Contains(lower, "3221225781") {
+			parts = append(parts, "kemungkinan Visual C++ Redistributable 2015-2022 (x64) belum terpasang (vcruntime140.dll tidak ditemukan: https://aka.ms/vs/17/release/vc_redist.x64.exe)")
+		}
+	}
+	if output != "" {
+		parts = append(parts, "output="+output)
+	}
+	if len(parts) == 0 {
+		return "no exit detail"
+	}
+	return strings.Join(parts, "; ")
+}
+
 func (f *PHPCGIFactory) Spawn(addr string, maxRequests int) (WorkerProcess, error) {
 	args := []string{"-b", addr}
 	if f.PHPIniPath != "" {
@@ -57,15 +127,19 @@ func (f *PHPCGIFactory) Spawn(addr string, maxRequests int) (WorkerProcess, erro
 	}
 	winos.PrepareChildCmd(cmd)
 
-	env := make([]string, 0, len(f.Env)+2)
-	env = append(env, f.Env...)
+	env := prependPathEnv(f.Env, filepath.Dir(f.BinaryPath))
 	env = append(env, "PHP_FCGI_MAX_REQUESTS="+strconv.Itoa(maxRequests))
 	env = append(env, "PHP_FCGI_CHILDREN=0")
 	cmd.Env = env
 
+	capture := &cappedBuffer{max: 2048}
 	if f.LogWriter != nil {
-		cmd.Stdout = f.LogWriter
-		cmd.Stderr = f.LogWriter
+		mw := io.MultiWriter(f.LogWriter, capture)
+		cmd.Stdout = mw
+		cmd.Stderr = mw
+	} else {
+		cmd.Stdout = capture
+		cmd.Stderr = capture
 	}
 
 	if err := cmd.Start(); err != nil {
@@ -90,7 +164,10 @@ func (f *PHPCGIFactory) Spawn(addr string, maxRequests int) (WorkerProcess, erro
 
 	if err := waitTCPReady(addr, 5*time.Second, w.done); err != nil {
 		_ = w.Kill()
-		return nil, fmt.Errorf("php-cgi on %s failed readiness probe: %w", addr, err)
+		w.mu.Lock()
+		exitErr := w.err
+		w.mu.Unlock()
+		return nil, fmt.Errorf("php-cgi on %s failed readiness probe: %w (%s)", addr, err, formatExitHint(exitErr, capture.String()))
 	}
 	return w, nil
 }

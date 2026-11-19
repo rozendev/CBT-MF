@@ -497,8 +497,31 @@ func (m *Manager) renderErrorTemplates(intruderToken string) {
 	}
 }
 
+// checkPHPRuntime runs a fast `php.exe -v` smoke check so missing Visual C++ Redistributable
+// (0xC0000135 / vcruntime140.dll) is reported immediately with an actionable message.
+func (m *Manager) checkPHPRuntime(ctx context.Context) error {
+	phpBin := m.findRuntimeBin("php", "php.exe", "php")
+	if phpBin == "" {
+		return errors.New("binary php.exe tidak ditemukan di runtime/php")
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, phpBin, "-v")
+	winos.PrepareChildCmd(cmd)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := err.Error()
+		lower := strings.ToLower(msg)
+		if strings.Contains(lower, "c0000135") || strings.Contains(lower, "3221225781") {
+			return fmt.Errorf("PHP gagal dijalankan (%s): Visual C++ Redistributable 2015-2022 (x64) belum terpasang di Windows (vcruntime140.dll). Unduh & pasang https://aka.ms/vs/17/release/vc_redist.x64.exe lalu coba lagi", msg)
+		}
+		return fmt.Errorf("PHP gagal dijalankan (%v): %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 // Setup runs the complete first-time initialization flow from the localhost Setup Wizard.
-func (m *Manager) Setup(ctx context.Context, raw SetupParams) error {
+func (m *Manager) Setup(ctx context.Context, raw SetupParams) (retErr error) {
 	p, err := ValidateSetupParams(raw)
 	if err != nil {
 		return err
@@ -512,28 +535,65 @@ func (m *Manager) Setup(ctx context.Context, raw SetupParams) error {
 	}
 
 	m.logs.Logf("[setup] memulai setup awal Windows Portable...")
+	defer func() {
+		if retErr != nil {
+			m.logs.Logf("[setup] ERROR: %v", retErr)
+		}
+	}()
+
+	if err := m.checkPHPRuntime(ctx); err != nil {
+		return err
+	}
 
 	if err := m.ensureDataLayout(); err != nil {
 		return err
 	}
 
-	dbPass, err := config.RandomHex(16)
+	envPath := filepath.Join(m.dataDir, ".env")
+	// If a previous incomplete setup wrote a provisional unlocked data/.env, reuse its
+	// generated credentials so retrying setup stays consistent with data/mariadb/.
+	var prev *config.EnvConfig
+	if existing, loadErr := config.LoadEnvFile(envPath); loadErr == nil && !existing.InstallerLocked {
+		prev = existing
+	}
+
+	pickSecret := func(existing string, n int) (string, error) {
+		if existing != "" {
+			return existing, nil
+		}
+		return config.RandomHex(n)
+	}
+
+	prevDBPass, prevRootPass, prevRedisPass, prevEncKey, prevIntruder := "", "", "", "", ""
+	if prev != nil {
+		prevDBPass = prev.DBPassword
+		prevRootPass = prev.DBRootPass
+		prevRedisPass = prev.RedisPassword
+		prevEncKey = prev.EncryptionKey
+		prevIntruder = prev.IntruderToken
+	}
+
+	dbPass, err := pickSecret(prevDBPass, 16)
 	if err != nil {
 		return err
 	}
-	rootPass, err := config.RandomHex(16)
+	rootPass, err := pickSecret(prevRootPass, 16)
 	if err != nil {
 		return err
 	}
-	redisPass, err := config.RandomHex(16)
+	redisPass, err := pickSecret(prevRedisPass, 16)
 	if err != nil {
 		return err
 	}
-	encHex, err := config.RandomHex(32)
-	if err != nil {
-		return err
+	encKey := prevEncKey
+	if encKey == "" {
+		encHex, err := config.RandomHex(32)
+		if err != nil {
+			return err
+		}
+		encKey = "hex2bin:" + encHex
 	}
-	intruderTok, err := config.RandomHex(32)
+	intruderTok, err := pickSecret(prevIntruder, 32)
 	if err != nil {
 		return err
 	}
@@ -558,13 +618,12 @@ func (m *Manager) Setup(ctx context.Context, raw SetupParams) error {
 		FCGIBasePort:    config.DefaultFCGIBasePort,
 		FCGIWorkers:     config.DefaultWorkerCount(runtime.NumCPU()),
 		FCGIMaxReqs:     config.DefaultFCGIMaxReqs,
-		EncryptionKey:   "hex2bin:" + encHex,
+		EncryptionKey:   encKey,
 		IntruderToken:   intruderTok,
 		CFTunnelToken:   p.CFTunnelToken,
 		InstallerLocked: false,
 	}
 
-	envPath := filepath.Join(m.dataDir, ".env")
 	setupOK := false
 	defer func() {
 		if !setupOK {
@@ -686,17 +745,36 @@ FLUSH PRIVILEGES;
 		esc(cfg.DBRootPass),
 	)
 
-	cmd := exec.CommandContext(
-		ctx,
-		mysqlBin,
-		"--protocol=TCP",
-		"--host="+cfg.DBHost,
-		"--port="+strconv.Itoa(cfg.DBPort),
-		"--user=root",
-	)
-	winos.PrepareChildCmd(cmd)
-	cmd.Stdin = strings.NewReader(sqlScript)
-	out, err := cmd.CombinedOutput()
+	execProvision := func(rootPwd string) ([]byte, error) {
+		cmd := exec.CommandContext(
+			ctx,
+			mysqlBin,
+			"--protocol=TCP",
+			"--host="+cfg.DBHost,
+			"--port="+strconv.Itoa(cfg.DBPort),
+			"--user=root",
+		)
+		winos.PrepareChildCmd(cmd)
+		env := make([]string, 0, len(os.Environ())+1)
+		for _, kv := range os.Environ() {
+			if strings.HasPrefix(strings.ToUpper(kv), "MYSQL_PWD=") {
+				continue
+			}
+			env = append(env, kv)
+		}
+		if rootPwd != "" {
+			env = append(env, "MYSQL_PWD="+rootPwd)
+		}
+		cmd.Env = env
+		cmd.Stdin = strings.NewReader(sqlScript)
+		return cmd.CombinedOutput()
+	}
+
+	out, err := execProvision("")
+	if err != nil && cfg.DBRootPass != "" && strings.Contains(strings.ToLower(string(out)), "access denied") {
+		// Retry with existing root password in case a previous setup attempt already set it.
+		out, err = execProvision(cfg.DBRootPass)
+	}
 	if err != nil {
 		return fmt.Errorf("provision MariaDB database/user gagal: %w (%s)", err, strings.TrimSpace(string(out)))
 	}

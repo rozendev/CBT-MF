@@ -57,6 +57,7 @@ type managedProc struct {
 	restarts  int
 	lastError string
 	updatedAt time.Time
+	stopping  bool
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -82,6 +83,7 @@ func (p *managedProc) Start(parent context.Context) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	p.cancel = cancel
+	p.stopping = false
 	p.state = "starting"
 	p.updatedAt = time.Now()
 	p.mu.Unlock()
@@ -90,12 +92,18 @@ func (p *managedProc) Start(parent context.Context) {
 	go p.supervise(ctx)
 }
 
+func (p *managedProc) isStopping() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stopping
+}
+
 func (p *managedProc) supervise(ctx context.Context) {
 	defer p.wg.Done()
 	backoff := time.Second
 
 	for {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || p.isStopping() {
 			p.setState("stopped", 0, "")
 			return
 		}
@@ -136,9 +144,10 @@ func (p *managedProc) supervise(ctx context.Context) {
 			p.mu.Lock()
 			p.cmd = nil
 			p.pid = 0
+			stopping := p.stopping
 			p.mu.Unlock()
 
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || stopping {
 				p.setState("stopped", 0, "")
 				return
 			}
@@ -189,6 +198,7 @@ func (p *managedProc) Stop(graceful func() error, waitTimeout time.Duration) {
 	cancel := p.cancel
 	cmd := p.cmd
 	p.cancel = nil
+	p.stopping = true
 	p.mu.Unlock()
 
 	if cancel != nil {
