@@ -32,15 +32,19 @@ var validAdminUserRe = regexp.MustCompile(`^[A-Za-z0-9._-]{3,50}$`)
 
 // RenderRedisConf generates data/redis.conf so the Redis password is stored strictly
 // in a restricted config file inside data/ and NEVER passed via CLI --requirepass.
-func RenderRedisConf(redisDataDir string, port int, password, maxMemory string) string {
+// Uses a relative POSIX dir ("./redis") because MSYS2 redis-server.exe treats
+// Windows drive paths like "C:/..." as relative POSIX paths.
+func RenderRedisConf(redisDir string, port int, password, maxMemory string) string {
 	if port <= 0 {
 		port = config.DefaultRedisPort
 	}
 	if maxMemory == "" {
 		maxMemory = config.DefaultRedisMaxMem
 	}
-	// Redis config parses forward slashes cleanly on Windows/MSYS2.
-	dirSlash := filepath.ToSlash(redisDataDir)
+	if redisDir == "" {
+		redisDir = "./redis"
+	}
+	dirSlash := filepath.ToSlash(redisDir)
 	var b strings.Builder
 	b.WriteString("# Dibuat otomatis oleh cbt-server.exe\n")
 	b.WriteString("bind 127.0.0.1\n")
@@ -434,8 +438,10 @@ func (m *Manager) writeRuntimeConfigs(cfg *config.EnvConfig) error {
 	}
 
 	redisConfPath := filepath.Join(m.dataDir, "redis.conf")
+	// Use relative "./redis" (with redis-server.exe cwd = data/) so MSYS2 POSIX
+	// path resolution works on every Windows drive letter and path with spaces.
 	redisConf := RenderRedisConf(
-		filepath.Join(m.dataDir, "redis"),
+		"./redis",
 		cfg.RedisPort,
 		cfg.RedisPassword,
 		cfg.RedisMaxMemory,
@@ -555,14 +561,24 @@ func (m *Manager) Setup(ctx context.Context, raw SetupParams) error {
 		EncryptionKey:   "hex2bin:" + encHex,
 		IntruderToken:   intruderTok,
 		CFTunnelToken:   p.CFTunnelToken,
-		InstallerLocked: true,
+		InstallerLocked: false,
 	}
 
 	envPath := filepath.Join(m.dataDir, ".env")
+	setupOK := false
+	defer func() {
+		if !setupOK {
+			m.logs.Logf("[setup] setup tidak selesai, membersihkan state layanan sementara...")
+			m.stopAllLocked()
+		}
+	}()
+
+	// Write provisional data/.env (INSTALLER_LOCKED=false) so spark commands can read it;
+	// INSTALLER_LOCKED=true is only committed atomically after migrate/seed/admin succeed.
 	if err := config.WriteEnvAtomic(envPath, cfg); err != nil {
 		return fmt.Errorf("gagal menulis data/.env: %w", err)
 	}
-	m.logs.Logf("[setup] data/.env ditulis dengan INSTALLER_LOCKED=true")
+	m.logs.Logf("[setup] data/.env sementara ditulis (menunggu bootstrap selesai)")
 
 	if err := m.writeRuntimeConfigs(cfg); err != nil {
 		return err
@@ -615,11 +631,20 @@ func (m *Manager) Setup(ctx context.Context, raw SetupParams) error {
 		m.logs.Logf("[setup] peringatan cbt:build-ui-bundle: %v", err)
 	}
 
+	// Lock installer atomically now that DB, migrations, seeder, and admin account are ready.
+	cfg.InstallerLocked = true
+	if err := config.WriteEnvAtomic(envPath, cfg); err != nil {
+		return fmt.Errorf("gagal mengunci data/.env (INSTALLER_LOCKED=true): %w", err)
+	}
+	m.setConfig(cfg)
+	m.logs.Logf("[setup] data/.env dikunci dengan INSTALLER_LOCKED=true")
+
 	// Start full application runtime (php-cgi pool, websocket, cloudflared, scheduler, HTTP proxy).
 	if err := m.startAppServices(ctx, cfg); err != nil {
 		return fmt.Errorf("gagal menjalankan layanan CBT pasca-setup: %w", err)
 	}
 
+	setupOK = true
 	m.logs.Logf("[setup] selesai! CBT siap diakses di %s", cfg.BaseURL)
 	return nil
 }

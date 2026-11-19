@@ -9,12 +9,15 @@ import (
 )
 
 func TestRedisConfContainsPasswordInFileNotCLI(t *testing.T) {
-	conf := RenderRedisConf(`C:\CBT\data\redis`, 16379, "superSecret123", "1gb")
+	conf := RenderRedisConf("./redis", 16379, "superSecret123", "1gb")
 	if !strings.Contains(conf, "bind 127.0.0.1") {
 		t.Fatalf("missing loopback bind")
 	}
 	if !strings.Contains(conf, "port 16379") {
 		t.Fatalf("missing port 16379")
+	}
+	if !strings.Contains(conf, `dir "./redis"`) {
+		t.Fatalf("expected relative POSIX dir for MSYS2 redis-server.exe, got:\n%s", conf)
 	}
 	if !strings.Contains(conf, `requirepass "superSecret123"`) {
 		t.Fatalf("missing requirepass in redis.conf")

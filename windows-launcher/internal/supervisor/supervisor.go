@@ -417,7 +417,6 @@ func (m *Manager) startDataStores(parent context.Context, cfg *config.EnvConfig)
 	}
 
 	myIniPath := filepath.Join(m.dataDir, "my.ini")
-	redisConfPath := filepath.Join(m.dataDir, "redis.conf")
 
 	dbAddr := fmt.Sprintf("%s:%d", cfg.DBHost, cfg.DBPort)
 	redisAddr := fmt.Sprintf("%s:%d", cfg.RedisHost, cfg.RedisPort)
@@ -425,10 +424,13 @@ func (m *Manager) startDataStores(parent context.Context, cfg *config.EnvConfig)
 	mysqld := newManagedProc("mariadb", dbAddr, m.logs, m.assignJob, func(ctx context.Context) (*exec.Cmd, error) {
 		return exec.CommandContext(ctx, mysqldBin, "--defaults-file="+myIniPath), nil
 	})
-	// CRITICAL: pass ONLY redis.conf path — NEVER pass --requirepass on CLI!
+	// CRITICAL:
+	// 1. Pass ONLY relative "redis.conf" with cmd.Dir = m.dataDir because MSYS2
+	//    redis-server.exe treats Windows drive paths ("C:\...") as relative POSIX paths.
+	// 2. NEVER pass --requirepass on CLI; password lives strictly inside data/redis.conf.
 	redis := newManagedProc("redis", redisAddr, m.logs, m.assignJob, func(ctx context.Context) (*exec.Cmd, error) {
-		cmd := exec.CommandContext(ctx, redisBin, redisConfPath)
-		cmd.Dir = filepath.Join(m.dataDir, "redis")
+		cmd := exec.CommandContext(ctx, redisBin, "redis.conf")
+		cmd.Dir = m.dataDir
 		return cmd, nil
 	})
 
