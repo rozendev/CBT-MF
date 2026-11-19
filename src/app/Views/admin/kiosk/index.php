@@ -19,7 +19,7 @@ if (!function_exists('kioskSettingChecked')) {
 
 <?= $this->section('content') ?>
 
-<div class="page-header d-flex align-items-center justify-content-between mb-4">
+<div class="page-header d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
     <div>
         <div class="pane-kicker text-primary fw-bold text-uppercase fs-7 tracking-wider mb-1">
             <i class="bi bi-phone me-1"></i> Client Encapsulation &amp; Anti-Cheat
@@ -27,6 +27,14 @@ if (!function_exists('kioskSettingChecked')) {
         <h3 class="mb-1 fw-extrabold text-dark">Integrasi EXAMBRO</h3>
         <p class="text-muted mb-0">Manajemen konfigurasi enkapsulasi, sirine alarm, dan kata sandi pengawas untuk aplikasi pengunci layar HP siswa (BYOD).</p>
     </div>
+    <?php if (!empty($apkInfo)): ?>
+        <div>
+            <a href="<?= base_url('/admin/kiosk/download-apk') ?>" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-2">
+                <i class="bi bi-download"></i>
+                <span>Unduh APK (<?= esc($apkInfo['filename']) ?>, <?= number_format(($apkInfo['size'] ?? 0) / 1048576, 2) ?> MB)</span>
+            </a>
+        </div>
+    <?php endif; ?>
 </div>
 
 <?php if (session()->getFlashdata('success')): ?>

@@ -106,6 +106,7 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         // Kiosk App Management (Independent Page)
         $routes->get('kiosk', 'Admin\KioskSettingsController::index');
         $routes->post('kiosk/update', 'Admin\KioskSettingsController::update');
+        $routes->get('kiosk/download-apk', 'Admin\KioskSettingsController::downloadApk');
 
         // Kiosk Live Monitoring
         $routes->get('kiosk/live', 'Admin\KioskLiveController::index');
