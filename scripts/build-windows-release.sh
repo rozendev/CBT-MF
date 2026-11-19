@@ -220,8 +220,7 @@ if [[ "$SKIP_RUNTIME" -eq 0 ]]; then
   rm -rf \
     "${PKG_ROOT}/runtime/mariadb/mysql-test" \
     "${PKG_ROOT}/runtime/mariadb/sql-bench" \
-    "${PKG_ROOT}/runtime/mariadb/include" \
-    "${PKG_ROOT}/runtime/mariadb/lib"
+    "${PKG_ROOT}/runtime/mariadb/include"
   find "${PKG_ROOT}/runtime/mariadb" -type f \( -name '*.pdb' -o -name '*.lib' \) -delete
 
   # Extract Redis 7.x MSYS2
