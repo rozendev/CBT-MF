@@ -24,6 +24,8 @@ import android.provider.Settings
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JsPromptResult
@@ -38,6 +40,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +50,9 @@ import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
 import id.sch.cbt.kiosk.bridge.CommsBridge
 import id.sch.cbt.kiosk.bundle.UiBundleManager
+import id.sch.cbt.kiosk.keyboard.InAppKeyboardView
+import id.sch.cbt.kiosk.keyboard.KioskKeyboardLayout
+import id.sch.cbt.kiosk.keyboard.KioskWebView
 import id.sch.cbt.kiosk.kiosk.HeartbeatManager
 import id.sch.cbt.kiosk.kiosk.HomeLauncherGuard
 import id.sch.cbt.kiosk.security.ExitVerifyRequest
@@ -76,6 +82,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var setupLayout: View
     private lateinit var examContainer: View
+    private lateinit var inAppKeyboard: InAppKeyboardView
     private lateinit var floatingWindowShield: View
     private lateinit var btnFloatingShieldReturn: Button
     private lateinit var etServerUrl: EditText
@@ -327,6 +334,7 @@ class MainActivity : AppCompatActivity() {
 
             setupLayout = findViewById(R.id.setupLayout)
             examContainer = findViewById(R.id.examContainer)
+            inAppKeyboard = findViewById(R.id.inAppKeyboard)
             floatingWindowShield = findViewById(R.id.floatingWindowShield)
             btnFloatingShieldReturn = findViewById(R.id.btnFloatingShieldReturn)
             etServerUrl = findViewById(R.id.etServerUrl)
@@ -352,6 +360,7 @@ class MainActivity : AppCompatActivity() {
                 it.bind()
                 it.applyTheme(isDarkMode)
             }
+            setupExamInAppKeyboard()
 
             btnFloatingShieldReturn.setOnClickListener {
                 isTouchObscuredBlocked = false
@@ -748,6 +757,9 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean(KioskAccessibility.PREF_DARK_MODE, isDarkMode).apply()
         }
         nativePresentation?.applyTheme(isDarkMode)
+        if (::inAppKeyboard.isInitialized) {
+            inAppKeyboard.applyTheme(isDarkMode)
+        }
         applyWebViewTheme(getSafeWebView())
         Toast.makeText(
             this,
@@ -779,6 +791,7 @@ class MainActivity : AppCompatActivity() {
             val content = layoutInflater.inflate(R.layout.dialog_exit_password, null)
             val input = content.findViewById<EditText>(R.id.exitCredential)
             val labelView = content.findViewById<TextView>(R.id.exitCredentialLabel)
+            val exitKeyboard = content.findViewById<InAppKeyboardView>(R.id.exitDialogKeyboard)
             if (isDarkMode) {
                 val pColor = androidx.core.content.ContextCompat.getColor(this, R.color.dark_text_primary)
                 val sColor = androidx.core.content.ContextCompat.getColor(this, R.color.dark_text_secondary)
@@ -787,6 +800,19 @@ class MainActivity : AppCompatActivity() {
                 input.setBackgroundResource(R.drawable.bg_input_dark)
                 input.setTextColor(pColor)
                 input.setHintTextColor(sColor)
+            }
+            if (isKioskLocked() || examContainer.visibility == View.VISIBLE) {
+                if (::inAppKeyboard.isInitialized) {
+                    inAppKeyboard.visibility = View.GONE
+                }
+                hideSystemIme()
+                exitKeyboard?.apply {
+                    visibility = View.VISIBLE
+                    setCompactMode(true)
+                    setShowHideButton(false)
+                    applyTheme(isDarkMode)
+                    attachToEditText(input)
+                }
             }
             // Beri tahu pengawas bahwa kolom ini juga menerima kode offline —
             // hanya saat amplopnya memang ada, supaya tidak menjanjikan jalur
@@ -825,7 +851,10 @@ class MainActivity : AppCompatActivity() {
                 dialog.cancel()
             }
 
-            showInAppDialog(builder)
+            val exitDialog = showInAppDialog(builder)
+            if (isKioskLocked() || examContainer.visibility == View.VISIBLE) {
+                exitDialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+            }
         } catch (e: Throwable) {
             Log.e("MainActivity", "Error showing exit dialog", e)
         }
@@ -1071,6 +1100,8 @@ class MainActivity : AppCompatActivity() {
 
             setupLayout.visibility = View.GONE
             examContainer.visibility = View.VISIBLE
+            (getSafeWebView() as? KioskWebView)?.suppressSystemIme = true
+            hideSystemIme()
 
             allowedHost = try { Uri.parse(finalUrl).host } catch (e: Throwable) { null }
             if (allowedHost.isNullOrBlank()) {
@@ -1151,6 +1182,11 @@ class MainActivity : AppCompatActivity() {
                 Log.d("MainActivity", "WebView onPageFinished: $url")
                 applyWebViewFontZoom(currentFontZoom)
                 applyWebViewTheme(view)
+                try {
+                    view?.evaluateJavascript(KioskKeyboardLayout.buildWebViewFocusHookScript(), null)
+                } catch (e: Throwable) {
+                    Log.w("MainActivity", "Gagal memasang hook in-app keyboard di WebView", e)
+                }
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -1266,10 +1302,26 @@ class MainActivity : AppCompatActivity() {
                 val input = EditText(this@MainActivity).apply {
                     setText(defaultValue ?: "")
                 }
+                val container = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    val pad = (16 * resources.displayMetrics.density).toInt()
+                    setPadding(pad, pad / 2, pad, 0)
+                    addView(input)
+                }
+                if (isKioskLocked() || examContainer.visibility == View.VISIBLE) {
+                    hideSystemIme()
+                    val promptKeyboard = InAppKeyboardView(this@MainActivity).apply {
+                        setCompactMode(true)
+                        setShowHideButton(false)
+                        applyTheme(isDarkMode)
+                        attachToEditText(input)
+                    }
+                    container.addView(promptKeyboard)
+                }
                 val dialog = dialogBuilder()
                     .setTitle(getString(R.string.js_dialog_title))
                     .setMessage(message ?: "")
-                    .setView(input)
+                    .setView(container)
                     .setPositiveButton(getString(R.string.js_dialog_ok)) { _, _ ->
                         if (!handled) {
                             handled = true
@@ -1294,6 +1346,9 @@ class MainActivity : AppCompatActivity() {
                         handled = true
                         result.cancel()
                     }
+                }
+                if (isKioskLocked() || examContainer.visibility == View.VISIBLE) {
+                    dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
                 }
                 true
             } catch (e: Throwable) {
@@ -1740,6 +1795,10 @@ class MainActivity : AppCompatActivity() {
                 pendingBundleBaseUrl = null
                 setupLayout.visibility = View.VISIBLE
                 examContainer.visibility = View.GONE
+                (getSafeWebView() as? KioskWebView)?.suppressSystemIme = false
+                if (::inAppKeyboard.isInitialized) {
+                    inAppKeyboard.visibility = View.GONE
+                }
                 webView.visibility = View.VISIBLE
                 webView.loadUrl("about:blank")
             } catch (e: Throwable) {
@@ -2129,8 +2188,55 @@ class MainActivity : AppCompatActivity() {
         )
         floatingWindowShield.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
+            if (::inAppKeyboard.isInitialized) {
+                inAppKeyboard.visibility = View.GONE
+            }
             floatingWindowShield.bringToFront()
         }
+    }
+
+    private fun setupExamInAppKeyboard() {
+        if (!::inAppKeyboard.isInitialized) return
+        inAppKeyboard.applyTheme(isDarkMode)
+        inAppKeyboard.keyListener = object : InAppKeyboardView.KeyListener {
+            override fun onInsertText(text: String) {
+                getSafeWebView()?.evaluateJavascript(KioskKeyboardLayout.buildInsertTextScript(text), null)
+            }
+
+            override fun onBackspace() {
+                getSafeWebView()?.evaluateJavascript(KioskKeyboardLayout.buildBackspaceScript(), null)
+            }
+
+            override fun onEnter() {
+                getSafeWebView()?.evaluateJavascript(KioskKeyboardLayout.buildEnterScript(), null)
+            }
+
+            override fun onHideRequested() {
+                inAppKeyboard.visibility = View.GONE
+            }
+        }
+    }
+
+    fun setExamInAppKeyboardVisible(visible: Boolean, inputType: String = "text") {
+        if (!::inAppKeyboard.isInitialized) return
+        if (!visible || !::examContainer.isInitialized || examContainer.visibility != View.VISIBLE) {
+            inAppKeyboard.visibility = View.GONE
+            return
+        }
+        (getSafeWebView() as? KioskWebView)?.suppressSystemIme = true
+        hideSystemIme()
+        inAppKeyboard.setInputTypeHint(inputType)
+        inAppKeyboard.visibility = View.VISIBLE
+    }
+
+    private fun hideSystemIme() {
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            val token = currentFocus?.windowToken ?: window?.decorView?.windowToken
+            if (token != null) {
+                imm?.hideSoftInputFromWindow(token, 0)
+            }
+        } catch (_: Throwable) {}
     }
 
     private fun clearFloatingWindowGuardState() {

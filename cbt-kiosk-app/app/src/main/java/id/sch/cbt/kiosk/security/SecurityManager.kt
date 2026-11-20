@@ -6,6 +6,7 @@ import android.content.Context
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import id.sch.cbt.kiosk.MainActivity
 import id.sch.cbt.kiosk.R
 import id.sch.cbt.kiosk.bridge.CommsBridge
@@ -77,6 +78,16 @@ class SecurityManager(private val activity: MainActivity) {
                     activity.findViewById<View>(R.id.kioskRoot),
                     activity.getSafeWebView()
                 )
+
+                // 4. Tutup paksa IME sistem (Gboard/OEM keyboard) bila masih terbuka
+                // sebelum sesi ujian menggunakan In-App Embedded Keyboard.
+                try {
+                    val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    val token = activity.currentFocus?.windowToken ?: activity.window?.decorView?.windowToken
+                    if (token != null) {
+                        imm?.hideSoftInputFromWindow(token, 0)
+                    }
+                } catch (_: Throwable) {}
 
                 if (!clipboardGuardEnabled) {
                     clipboardListener?.let { oldListener ->

@@ -121,4 +121,11 @@
     <string name="js_dialog_title">Pesan Ujian</string>
     <string name="js_dialog_ok">OK</string>
     <string name="js_dialog_cancel">Batal</string>
+
+    <!-- In-App Embedded Keyboard -->
+    <string name="kb_mode_latin">Keyboard Ujian · ID / EN</string>
+    <string name="kb_mode_arabic">لوحة المفاتيح · العربية</string>
+    <string name="kb_mode_symbols">Keyboard Ujian · Simbol</string>
+    <string name="kb_mode_numeric">Keyboard Ujian · Angka</string>
+    <string name="kb_hide">Sembunyikan keyboard</string>
 </resources>
