@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="cbt-csrf-token" content="__CSRF_TOKEN__">
+<title>CBT Server — Control Panel (Localhost)</title>
+<style>
+  :root {
+    --bg: #0c1017;
+    --panel: #141a24;
+    --panel-2: #1b2433;
+    --border: #273247;
+    --text: #e9eef7;
+    --muted: #93a3bd;
+    --brand: #10b981;
+    --brand-hover: #059669;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+    padding: 24px;
+  }
+  .wrap { max-width: 1020px; margin: 0 auto; }
+  header {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    padding-bottom: 18px; border-bottom: 1px solid var(--border); margin-bottom: 22px;
+  }
+  .title h1 { font-size: 20px; font-weight: 700; }
+  .title p { font-size: 13px; color: var(--muted); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--panel-2); border: 1px solid var(--border);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.running { background: var(--brand); }
+  .dot.error { background: var(--danger); }
+  .dot.starting { background: var(--warn); }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 20px; margin-bottom: 18px;
+  }
+  .card h2 { font-size: 15px; font-weight: 600; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .svc {
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+  }
+  .svc-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .svc-name { font-weight: 600; font-size: 14px; }
+  .svc-meta { font-family: var(--mono); font-size: 12px; color: var(--muted); word-break: break-all; }
+
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+  button, a.btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 9px 16px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text); font-size: 13px; font-weight: 600;
+    cursor: pointer; text-decoration: none;
+  }
+  button.primary, a.btn.primary { background: var(--brand); border-color: var(--brand); color: #052e16; }
+  button.primary:hover, a.btn.primary:hover { background: var(--brand-hover); color: #ecfdf5; }
+  button.danger { background: rgba(239,68,68,.15); border-color: rgba(239,68,68,.4); color: #fca5a5; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  input {
+    width: 100%; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: #0b0f16; color: var(--text); font-size: 14px;
+  }
+  input:focus { outline: 2px solid var(--brand); border-color: transparent; }
+
+  .banner {
+    padding: 10px 14px; border-radius: 8px; font-size: 13px; margin-bottom: 14px; display: none;
+  }
+  .banner.ok { display: block; background: rgba(16,185,129,.12); border: 1px solid rgba(16,185,129,.4); color: #6ee7b7; }
+  .banner.err { display: block; background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.4); color: #fca5a5; }
+
+  .logs {
+    background: #070a10; border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px; height: 280px; overflow-y: auto;
+    font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word;
+    color: #cbd5e1;
+  }
+  .hidden { display: none !important; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  .mono { font-family: var(--mono); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title">
+      <h1>CBT Windows Portable — Control Panel</h1>
+      <p>Khusus akses lokal (<code>127.0.0.1</code>) · Go HTTP/FastCGI Proxy + Supervisor</p>
+    </div>
+    <div class="pill">
+      <span id="overallDot" class="dot"></span>
+      <span id="overallText">Memuat status…</span>
+    </div>
+  </header>
+
+  <div id="banner" class="banner"></div>
+
+  <!-- Setup Wizard (First-Run) -->
+  <section id="setupCard" class="card hidden">
+    <h2>Setup Awal CBT Portable</h2>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:14px;">
+      Wizard ini akan menghasilkan <code>data/.env</code> (<code>INSTALLER_LOCKED=true</code>), membatasi ACL folder <code>data/</code>,
+      menginisialisasi MariaDB &amp; Redis loopback, menjalankan migrasi &amp; seeder, serta membangun Kiosk UI bundle.
+    </p>
+    <form id="setupForm">
+      <div class="form-grid">
+        <div>
+          <label for="http_port">Port HTTP Aplikasi</label>
+          <input id="http_port" name="http_port" type="number" min="1" max="65535" value="8080" required>
+        </div>
+        <div>
+          <label for="base_url">Base URL Aplikasi</label>
+          <input id="base_url" name="base_url" type="url" value="http://localhost:8080/" required>
+        </div>
+        <div>
+          <label for="admin_username">Username Admin CBT</label>
+          <input id="admin_username" name="admin_username" type="text" value="admin" minlength="3" required>
+        </div>
+        <div>
+          <label for="admin_email">Email Admin CBT</label>
+          <input id="admin_email" name="admin_email" type="email" value="admin@sekolah.sch.id" required>
+        </div>
+        <div>
+          <label for="admin_password">Password Admin CBT (min. 8 karakter)</label>
+          <input id="admin_password" name="admin_password" type="password" minlength="8" required autocomplete="new-password">
+        </div>
+        <div>
+          <label for="cf_tunnel_token">Cloudflare Tunnel Token (Opsional)</label>
+          <input id="cf_tunnel_token" name="cf_tunnel_token" type="password" placeholder="Kosongkan jika LAN saja" autocomplete="off">
+        </div>
+      </div>
+      <div class="actions">
+        <button id="setupSubmit" type="submit" class="primary">Inisialisasi &amp; Jalankan CBT</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Runtime Control Panel -->
+  <section id="runtimeCard" class="card hidden">
+    <h2>Kontrol Layanan</h2>
+    <div class="actions" style="margin-top:0;margin-bottom:16px;">
+      <a id="openAppBtn" class="btn primary" href="http://localhost:8080/" target="_blank" rel="noopener">Buka Aplikasi CBT</a>
+      <button id="btnStart" type="button">Start Semua</button>
+      <button id="btnRestart" type="button">Restart</button>
+      <button id="btnStop" type="button" class="danger">Stop Semua</button>
+      <button id="btnBackup" type="button">Backup Database (.sql)</button>
+    </div>
+
+    <div id="servicesGrid" class="grid"></div>
+
+    <div style="margin-top:16px;">
+      <h2 style="font-size:14px;">Scheduler Internal</h2>
+      <table>
+        <thead><tr><th>Job</th><th>Interval</th><th>Run</th><th>Error</th><th>Status Terakhir</th></tr></thead>
+        <tbody id="jobsBody"><tr><td colspan="5" style="color:var(--muted);">Belum berjalan</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Live Logs -->
+  <section class="card">
+    <h2>Log Live</h2>
+    <div id="logsBox" class="logs">Menunggu log…</div>
+  </section>
+</div>
+
+<script>
+(function () {
+  var csrf = document.querySelector('meta[name="cbt-csrf-token"]').getAttribute('content');
+  var lastSeq = 0;
+  var banner = document.getElementById('banner');
+  var logsBox = document.getElementById('logsBox');
+  var setupCard = document.getElementById('setupCard');
+  var runtimeCard = document.getElementById('runtimeCard');
+
+  function showBanner(msg, ok) {
+    banner.textContent = msg;
+    banner.className = 'banner ' + (ok ? 'ok' : 'err');
+  }
+
+  function postJSON(url, payload) {
+    return fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': csrf
+      },
+      body: JSON.stringify(payload || {})
+    }).then(function (r) {
+      return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; })
+        .then(function (d) {
+          if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+          return d;
+        });
+    });
+  }
+
+  function renderStatus(st) {
+    var dot = document.getElementById('overallDot');
+    var txt = document.getElementById('overallText');
+    if (!st.configured) {
+      dot.className = 'dot starting';
+      txt.textContent = 'Perlu Setup Awal';
+      setupCard.classList.remove('hidden');
+      runtimeCard.classList.add('hidden');
+    } else {
+      setupCard.classList.add('hidden');
+      runtimeCard.classList.remove('hidden');
+      dot.className = 'dot ' + (st.running ? 'running' : 'error');
+      txt.textContent = st.running ? ('Berjalan · Port ' + st.http_port) : 'Berhenti';
+      var openBtn = document.getElementById('openAppBtn');
+      openBtn.href = st.base_url || ('http://localhost:' + st.http_port + '/');
+    }
+
+    var grid = document.getElementById('servicesGrid');
+    grid.innerHTML = '';
+    (st.services || []).forEach(function (svc) {
+      var el = document.createElement('div');
+      el.className = 'svc';
+      el.innerHTML =
+        '<div class="svc-head">' +
+          '<span class="svc-name"></span>' +
+          '<span class="pill"><span class="dot ' + (svc.state || '') + '"></span><span></span></span>' +
+        '</div>' +
+        '<div class="svc-meta"></div>';
+      el.querySelector('.svc-name').textContent = svc.name;
+      el.querySelectorAll('.pill span')[1].textContent = svc.state;
+      var meta = svc.endpoint || '-';
+      if (svc.pid) meta += ' · PID ' + svc.pid;
+      if (svc.restarts) meta += ' · restarts=' + svc.restarts;
+      if (svc.last_error) meta += ' · ' + svc.last_error;
+      el.querySelector('.svc-meta').textContent = meta;
+      grid.appendChild(el);
+    });
+
+    var tbody = document.getElementById('jobsBody');
+    if (!st.jobs || !st.jobs.length) {
+      tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);">Belum berjalan</td></tr>';
+    } else {
+      tbody.innerHTML = '';
+      st.jobs.forEach(function (j) {
+        var tr = document.createElement('tr');
+        var cells = [
+          j.name,
+          Math.round((j.interval_ms || 0) / 1000) + 's',
+          String(j.run_count || 0),
+          String(j.error_count || 0),
+          j.running ? 'sedang berjalan' : (j.last_error || 'ok')
+        ];
+        cells.forEach(function (c, i) {
+          var td = document.createElement('td');
+          if (i === 0 || i === 1) td.className = 'mono';
+          td.textContent = c;
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+    }
+  }
+
+  function pollStatus() {
+    fetch('/api/status', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(renderStatus)
+      .catch(function () {});
+  }
+
+  function pollLogs() {
+    fetch('/api/logs?after=' + lastSeq, { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var entries = d.entries || [];
+        if (!entries.length) return;
+        if (lastSeq === 0) logsBox.textContent = '';
+        var frag = '';
+        entries.forEach(function (e) {
+          lastSeq = Math.max(lastSeq, e.seq);
+          frag += '[' + e.ts + '] ' + e.msg + '\n';
+        });
+        logsBox.textContent += frag;
+        logsBox.scrollTop = logsBox.scrollHeight;
+      })
+      .catch(function () {});
+  }
+
+  document.getElementById('http_port').addEventListener('input', function (e) {
+    var base = document.getElementById('base_url');
+    if (/^http:\/\/localhost:\d+\/?$/.test(base.value)) {
+      base.value = 'http://localhost:' + (e.target.value || '8080') + '/';
+    }
+  });
+
+  document.getElementById('setupForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var btn = document.getElementById('setupSubmit');
+    btn.disabled = true;
+    showBanner('Menjalankan setup awal (MariaDB, migrasi, seeder, UI bundle)...', true);
+    postJSON('/api/setup', {
+      http_port: parseInt(document.getElementById('http_port').value, 10) || 8080,
+      base_url: document.getElementById('base_url').value.trim(),
+      admin_username: document.getElementById('admin_username').value.trim(),
+      admin_email: document.getElementById('admin_email').value.trim(),
+      admin_password: document.getElementById('admin_password').value,
+      cf_tunnel_token: document.getElementById('cf_tunnel_token').value.trim()
+    }).then(function () {
+      showBanner('Setup berhasil! Layanan CBT sekarang aktif.', true);
+      pollStatus();
+      pollLogs();
+    }).catch(function (err) {
+      showBanner('Setup gagal: ' + err.message, false);
+    }).finally(function () {
+      btn.disabled = false;
+    });
+  });
+
+  function bindControl(id, path, label) {
+    document.getElementById(id).addEventListener('click', function () {
+      var btn = this;
+      btn.disabled = true;
+      showBanner(label + '...', true);
+      postJSON(path, {}).then(function (d) {
+        showBanner(d.message || (label + ' selesai.'), true);
+        pollStatus();
+        pollLogs();
+      }).catch(function (err) {
+        showBanner(label + ' gagal: ' + err.message, false);
+      }).finally(function () {
+        btn.disabled = false;
+      });
+    });
+  }
+
+  bindControl('btnStart', '/api/control/start', 'Menyalakan layanan');
+  bindControl('btnRestart', '/api/control/restart', 'Me-restart layanan');
+  bindControl('btnStop', '/api/control/stop', 'Menghentikan layanan');
+  bindControl('btnBackup', '/api/backup', 'Membuat backup database');
+
+  pollStatus();
+  pollLogs();
+  setInterval(pollStatus, 2500);
+  setInterval(pollLogs, 2000);
+})();
+</script>
+</body>
+</html>

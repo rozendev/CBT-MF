@@ -124,4 +124,5 @@ src/writable/maintenance*
 
 # Native Android build workspace, downloads, branding, and local signing material.
 .android-build/
+.windows-build/
 .worktrees/
