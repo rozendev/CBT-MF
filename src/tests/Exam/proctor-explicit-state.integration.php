@@ -94,6 +94,7 @@ $redis = new class {
         return $out;
     }
     public function hSet($key, $field, $value) { $this->hashes[$key][(string) $field] = (string) $value; return 1; }
+    public function hGet($key, $field) { return $this->hashes[$key][(string) $field] ?? false; }
     public function hGetAll($key) { return $this->hashes[$key] ?? []; }
     public function scan(&$iterator, ...$args) { $iterator = 0; return false; }
     public function publish($channel, $value) {
@@ -232,8 +233,8 @@ $db->table('test_attempts')->insert(['id' => 9606, 'test_id' => 9501, 'user_id' 
 
 // Hydrate multi-signal Redis state
 $redis->hSet(App\Libraries\WebSocketServerHandler::wsPresenceKey(9501), '9201', (string) ($nowTs - 10));
-$redis->setex('kiosk_live:9501:9202', 60, (string) ($nowTs - 12)); // kiosk online (<=30s)
-$redis->setex('kiosk_live:9501:9204', 60, (string) ($nowTs - 200)); // kiosk expired (>90s)
+$redis->hSet('kiosk_live:9501:9202', 'ts', (string) ($nowTs - 12)); // kiosk online (<=30s)
+$redis->hSet('kiosk_live:9501:9204', 'ts', (string) ($nowTs - 200)); // kiosk expired (>90s)
 $redis->zAdd('active_sessions', $nowTs - 20, '9203');
 
 $liveCtrl = new App\Controllers\Proctor\LiveController();
@@ -365,6 +366,53 @@ $expect(count($adminPollBody['reports'] ?? []), 1, 'NotificationController::proc
 $expect((int) ($adminPollBody['reports'][0]['id'] ?? 0), $rep2Id, 'Returned report id matches rep2Id');
 $expect((int) ($adminPollBody['last_report_id'] ?? 0), $rep2Id, 'last_report_id tracks latest seen id');
 $expect($adminPollBody['reports'][0]['student_username'] ?? null, 'siswa_http', 'report preserves DB username rather than spoofed input');
+
+// Theme Customizer + UI Consistency on Proctor Dashboard & Live Monitor
+$customSettings = [
+    ['key' => 'app_name',        'value' => 'Ujian Madrasah Custom',         'type' => 'string',  'group' => 'general'],
+    ['key' => 'app_description', 'value' => 'Portal CBT Terpadu',            'type' => 'string',  'group' => 'general'],
+    ['key' => 'site_author',     'value' => 'MIN 1 Pringsewu',               'type' => 'string',  'group' => 'general'],
+    ['key' => 'app_logo',        'value' => 'uploads/custom-logo.png',       'type' => 'string',  'group' => 'logo'],
+    ['key' => 'app_favicon',     'value' => 'uploads/custom-favicon.png',    'type' => 'string',  'group' => 'logo'],
+    ['key' => 'primary_color',   'value' => '#009912',                       'type' => 'string',  'group' => 'logo'],
+    ['key' => 'secondary_color', 'value' => '#f4f6f9',                       'type' => 'string',  'group' => 'logo'],
+    ['key' => 'text_color',      'value' => '#212529',                       'type' => 'string',  'group' => 'logo'],
+    ['key' => 'font_family',     'value' => 'Inter',                         'type' => 'string',  'group' => 'logo'],
+    ['key' => 'border_radius',   'value' => '10',                            'type' => 'integer', 'group' => 'logo'],
+];
+foreach ($customSettings as $row) {
+    $db->table('settings')->insert($row);
+}
+
+$customDashHtml = $dispatch(App\Controllers\Proctor\DashboardController::class, 'index', [], $buildRequest('GET', 'proctor'));
+$expectContains($customDashHtml, 'Ujian Madrasah Custom', 'proctor dashboard reflects custom app_name');
+$expectContains($customDashHtml, 'MIN 1 Pringsewu', 'proctor dashboard reflects custom site_author in footer');
+$expectContains($customDashHtml, 'Portal CBT Terpadu', 'proctor dashboard reflects custom app_description in footer');
+$expectContains($customDashHtml, 'uploads/custom-logo.png', 'proctor dashboard renders custom app_logo');
+$expectContains($customDashHtml, 'uploads/custom-favicon.png', 'proctor dashboard renders custom app_favicon');
+$expectContains($customDashHtml, '--brand-base: #009912', 'proctor layout binds custom primary_color');
+$expectContains($customDashHtml, '--bg-body: #f4f6f9', 'proctor layout binds custom secondary_color');
+$expectContains($customDashHtml, '--text-primary: #212529', 'proctor layout binds custom text_color');
+$expectContains($customDashHtml, 'assets/css/inter.css', 'proctor layout loads local Inter font CSS when customized');
+$expectContains($customDashHtml, "--font-sans: 'Inter'", 'proctor layout sets Inter font-family token');
+$expectContains($customDashHtml, '--custom-radius: 10px', 'proctor layout binds custom border_radius');
+$expectContains($customDashHtml, 'id="btnThemeToggle"', 'proctor layout includes dark/light theme toggle');
+$expectContains($customDashHtml, 'class="page-head rise"', 'proctor dashboard uses consistent page-head component');
+
+$customLiveHtml = $dispatch(App\Controllers\Proctor\LiveController::class, 'monitor', [9501], $buildRequest('GET', 'proctor/live/9501'));
+$expectContains($customLiveHtml, 'class="statgrid mb-4 rise"', 'proctor live monitor uses consistent hairline statgrid');
+$expectContains($customLiveHtml, 'class="filter-pills"', 'proctor live monitor uses consistent filter pills');
+
+// Sanitization guard: invalid CSS/font/radius settings fall back safely without injecting raw values
+$db->table('settings')->where('key', 'primary_color')->update(['value' => 'red; background:url(evil)']);
+$db->table('settings')->where('key', 'font_family')->update(['value' => 'ComicEvil']);
+$db->table('settings')->where('key', 'border_radius')->update(['value' => '999']);
+
+$sanitizedHtml = $dispatch(App\Controllers\Proctor\DashboardController::class, 'index', [], $buildRequest('GET', 'proctor'));
+$expectNotContains($sanitizedHtml, 'background:url(evil)', 'invalid primary_color is not injected into CSS');
+$expectContains($sanitizedHtml, '--brand-base: #0e8a6b', 'invalid primary_color falls back to safe hex default');
+$expectContains($sanitizedHtml, 'assets/css/outfit.css', 'invalid font_family falls back to local Outfit CSS');
+$expectContains($sanitizedHtml, '--custom-radius: 24px', 'out-of-range border_radius clamps to max 24px');
 
 if ($failures > 0) {
     fwrite(STDERR, "\nTotal failures: {$failures}\n");

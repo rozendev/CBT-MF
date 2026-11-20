@@ -108,6 +108,9 @@
 
     window.__bundleConfigPromise = (function () {
         window.showKioskEjected = function (message, accessToken, attemptId) {
+            if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+                try { window.CommsBridge.setExamActive(false); } catch (e) {}
+            }
             if (accessToken) window.__lastAccessRequestToken = accessToken;
             if (attemptId) window.__lastEjectedAttemptId = attemptId;
             var ls = document.getElementById('loading-screen');
@@ -225,6 +228,7 @@
         };
 
         var ready = function (j) {
+            if (!j || typeof j !== 'object') { throw new Error('Gagal memuat soal'); }
             // Attempt yang sudah dikunci pengawas: tampilkan layar dikeluarkan,
             // bukan pesan error biasa -- dan jangan pernah menavigasi keluar bundle.
             if (j.status !== 'success' && j.reason === 'ejected') {
@@ -263,6 +267,8 @@
                 attemptId: j.attempt_id,
                 studentName: j.user ? (((j.user.firstname || '') + ' ' + (j.user.lastname || '')).trim()) : '',
                 beginTimeMs: j.test.begin_time_ms,
+                startedAtMs: j.test.started_at_ms || null,
+                endTimeMs: j.test.end_time_ms || null,
                 serverNowMs: j.test.server_now_ms,
                 // Dipakai modeDriftTarget() di exam-app.js: bundle merender mode
                 // normal maupun static, jadi ia hanya boleh memuat ulang halaman
@@ -271,7 +277,11 @@
             };
             window.questionsData = window.EXAM_CONFIG.questionsData;
             window.answersData = window.EXAM_CONFIG.answersData;
-            window.CBT_EXAM_CONFIG = { examId: String(j.test.id), token: j.ws_token || '' };
+            window.CBT_EXAM_CONFIG = {
+                examId: String(j.test.id),
+                token: j.ws_token || '',
+                hbToken: j.hb_token || j.ws_token || ''
+            };
             window.__bundleCsrf = { csrf_name: j.csrf_name, csrf_token: j.csrf_token };
             window.__examData = {
                 questions: window.EXAM_CONFIG.questionsData,
@@ -279,11 +289,28 @@
                 attemptId: j.attempt_id,
                 studentName: window.EXAM_CONFIG.studentName,
                 beginTimeMs: j.test.begin_time_ms,
+                startedAtMs: j.test.started_at_ms || null,
+                endTimeMs: j.test.end_time_ms || null,
                 timeOffset: (j.test.server_now_ms || Date.now()) - Date.now(),
                 antiCheat: antiCheatCfg,
                 user: j.user || null,
-                wsToken: j.ws_token || null
+                wsToken: j.ws_token || null,
+                hbToken: j.hb_token || j.ws_token || null
             };
+            try {
+                sessionStorage.removeItem('cbt_kiosk_exam_finished');
+                if (j.ws_token) {
+                    sessionStorage.setItem('cbt_kiosk_ws_token', String(j.ws_token));
+                }
+            } catch (e) {}
+            try {
+                if (window.CommsBridge && typeof window.CommsBridge.startKiosk === 'function') {
+                    window.CommsBridge.startKiosk(String(j.test.id), j.hb_token || j.ws_token || '');
+                }
+                if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+                    window.CommsBridge.setExamActive(true);
+                }
+            } catch (e) {}
             window.dispatchEvent(new Event('kiosk_config_ready'));
             var ls = document.getElementById('loading-screen');
             if (ls) ls.style.display = 'none';
@@ -302,21 +329,49 @@
             return '';
         };
 
+        var fetchJsonWithSimpleFallback = function (url, primaryOpts, fallbackOpts) {
+            return fetch(url, primaryOpts).catch(function (err) {
+                if (!fallbackOpts) throw err;
+                return fetch(url, fallbackOpts);
+            }).then(function (r) {
+                return r.json().then(function (j) {
+                    if (r && r.status === 401 && j && typeof j === 'object' && !j.action) {
+                        j.action = 'logout';
+                    }
+                    return j;
+                });
+            });
+        };
+
         var startAttempt = function (password) {
             var body = 'test_id=' + encodeURIComponent(testId);
             if (password) body += '&password=' + encodeURIComponent(password);
             var devId = readKioskDeviceId();
             if (devId) body += '&device_id=' + encodeURIComponent(devId);
-            return fetch(base + '/api/exam/start', {
-                method: 'POST',
-                credentials: 'include',
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'X-Requested-With': 'kiosk-bundle'
+            var startHeaders = {
+                'Accept': 'application/json',
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'X-Requested-With': 'kiosk-bundle'
+            };
+            if (devId) startHeaders['X-Kiosk-Device-Id'] = devId;
+            return fetchJsonWithSimpleFallback(
+                base + '/api/exam/start',
+                {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: startHeaders,
+                    body: body
                 },
-                body: body
-            }).then(function (r) { return r.json(); });
+                {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/x-www-form-urlencoded'
+                    },
+                    body: body
+                }
+            );
         };
 
         var fact = function (label, value) {
@@ -413,16 +468,29 @@
         };
 
         var init = function () {
-            return fetch(base + '/api/exam/init?test_id=' + encodeURIComponent(testId), { credentials: 'include', headers: { 'Accept': 'application/json' } })
-                .then(function (r) { return r.json(); })
+            var devId = readKioskDeviceId();
+            var initUrl = base + '/api/exam/init?test_id=' + encodeURIComponent(testId);
+            var initHeaders = {
+                'Accept': 'application/json',
+                'X-Requested-With': 'kiosk-bundle'
+            };
+            if (devId) {
+                initUrl += '&device_id=' + encodeURIComponent(devId);
+                initHeaders['X-Kiosk-Device-Id'] = devId;
+            }
+            return fetchJsonWithSimpleFallback(
+                initUrl,
+                { credentials: 'include', headers: initHeaders },
+                { credentials: 'include', headers: { 'Accept': 'application/json' } }
+            )
                 .then(function (j) {
-                    if (j.status === 'need_prepare') {
+                    if (j && j.status === 'need_prepare') {
                         // Layar persiapan SELALU tampil, bukan cuma untuk ujian
                         // bertoken: sebelumnya kiosk melompat langsung ke soal
                         // sehingga petunjuk ujian dari guru tidak pernah terbaca.
                         return showGate(j);
                     }
-                    if (j.status === 'error' && j.action === 'logout') { window.location.href = 'login.html'; return null; }
+                    if (j && j.status === 'error' && j.action === 'logout') { window.location.href = 'login.html'; return null; }
                     return ready(j);
                 });
         };
@@ -437,10 +505,23 @@
         if (!ls) return;
         ls.innerHTML = '';
 
+        var rawMsg = (e && e.message) ? String(e.message) : '';
+        var displayMsg = /failed to fetch|networkerror|load failed/i.test(rawMsg)
+            ? 'Gagal terhubung ke server ujian (' + rawMsg + '). Periksa koneksi jaringan atau server lalu coba muat ulang.'
+            : (rawMsg || 'Gagal memuat soal.');
+
         var msg = document.createElement('p');
         msg.style.cssText = 'margin:0 24px 20px;text-align:center;font-size:16px;max-width:420px';
-        msg.textContent = (e && e.message) ? e.message : 'Gagal memuat soal.';
+        msg.textContent = displayMsg;
         ls.appendChild(msg);
+
+        var retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn btn-outline-primary';
+        retryBtn.style.cssText = 'min-width:220px;margin-bottom:10px';
+        retryBtn.textContent = 'Muat Ulang / Coba Lagi';
+        retryBtn.onclick = function () { window.location.reload(); };
+        ls.appendChild(retryBtn);
 
         var back = document.createElement('button');
         back.type = 'button';

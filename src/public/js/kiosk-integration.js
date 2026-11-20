@@ -12,6 +12,13 @@ document.addEventListener("DOMContentLoaded", function() {
         return sessionStorage.getItem("cbt_kiosk_exam_finished") === "1" && getKioskToken() !== "";
     }
 
+    function clearExamState() {
+        try {
+            sessionStorage.removeItem("cbt_kiosk_exam_finished");
+            sessionStorage.removeItem("cbt_kiosk_ws_token");
+        } catch (e) {}
+    }
+
     /**
      * Minta native melepas kiosk. Hanya dipanggil dari aksi eksplisit siswa
      * (tombol "Keluar dari Ujian") atau saat ujian memang sudah selesai.
@@ -28,14 +35,15 @@ document.addEventListener("DOMContentLoaded", function() {
     };
 
     window.CBTKioskHasFinishedExam = hasFinishedExam;
+    window.CBTKioskClearExamState = clearExamState;
 
     // If native CommsBridge is available
     if (window.CommsBridge) {
-        // If student is taking an exam, trigger startKiosk
+        // If student is taking an exam, trigger startKiosk (prefer explicit hbToken over ws_token)
         if (window.CBT_EXAM_CONFIG && !window.CBT_EXAM_FINISHED) {
             window.CommsBridge.startKiosk(
                 window.CBT_EXAM_CONFIG.examId || "0",
-                window.CBT_EXAM_CONFIG.token || ""
+                window.CBT_EXAM_CONFIG.hbToken || window.CBT_EXAM_CONFIG.token || ""
             );
         } else if (window.CBT_EXAM_FINISHED && hasFinishedExam()) {
             // Halaman lama (non-bundle) yang menandai ujian selesai sendiri.
@@ -48,7 +56,7 @@ document.addEventListener("DOMContentLoaded", function() {
         if (window.CommsBridge && window.CBT_EXAM_CONFIG && !window.CBT_EXAM_FINISHED) {
             window.CommsBridge.startKiosk(
                 window.CBT_EXAM_CONFIG.examId || "0",
-                window.CBT_EXAM_CONFIG.token || ""
+                window.CBT_EXAM_CONFIG.hbToken || window.CBT_EXAM_CONFIG.token || ""
             );
         }
     });

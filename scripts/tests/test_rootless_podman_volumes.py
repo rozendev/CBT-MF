@@ -572,6 +572,16 @@ exit 0
         self.assertEqual([], services['cron']['entrypoint'])
         self.assertEqual('33:33', services['cron']['user'])
         self.assertIn('healthcheck', services['php'])
+        php_env = '\n'.join(services['php']['environment'])
+        for env_key in (
+            'PHP_FPM_MAX_CHILDREN',
+            'PHP_FPM_START_SERVERS',
+            'PHP_FPM_MIN_SPARE_SERVERS',
+            'PHP_FPM_MAX_SPARE_SERVERS',
+            'PHP_FPM_MAX_REQUESTS',
+            'PHP_FPM_REQUEST_TERMINATE_TIMEOUT',
+        ):
+            self.assertIn(env_key, php_env)
         for dependent in ('nginx', 'import-worker', 'websocket', 'cron'):
             self.assertEqual('service_healthy', services[dependent]['depends_on']['php']['condition'])
 
@@ -585,6 +595,45 @@ exit 0
         self.assertIn('CBT_ENV_DIR', paths_php)
         self.assertIn('/var/www/cbt-config/.env', index_php)
         self.assertIn('CBT_ENV_DIR', index_php)
+
+    def test_tune_set_validates_and_writes_expanded_tuning_keys(self):
+        tmp, root, bindir = self._make_cli_workspace()
+        try:
+            _write_exec(bindir / 'docker', '#!/bin/bash\n[ "${1:-}" = "compose" ] && [ "${2:-}" = "version" ] && exit 0\nexit 0\n')
+            env_file = root / '.env'
+            env_file.chmod(0o600)
+
+            updates = [
+                ('PHP_FPM_MAX_CHILDREN', '24', 'docker up'),
+                ('PHP_FPM_START_SERVERS', '6', 'docker up'),
+                ('PHP_FPM_MIN_SPARE_SERVERS', '4', 'docker up'),
+                ('PHP_FPM_MAX_SPARE_SERVERS', '12', 'docker up'),
+                ('PHP_FPM_MAX_REQUESTS', '500', 'docker up'),
+                ('PHP_FPM_REQUEST_TERMINATE_TIMEOUT', '60s', 'docker up'),
+                ('DB_BUFFER_POOL', '1G', 'up -d mariadb'),
+                ('DB_MAX_CONNECTIONS', '600', 'up -d mariadb'),
+            ]
+            for key, value, hint in updates:
+                res = self._run_cli(root / 'scripts' / 'cbt.sh', bindir, ['tune', 'set', key, value])
+                self.assertEqual(0, res.returncode, res.stderr)
+                self.assertIn(hint, res.stdout)
+
+            text = env_file.read_text()
+            self.assertEqual(0o600, stat.S_IMODE(env_file.stat().st_mode))
+            for key, value, _ in updates:
+                self.assertIn(f"{key}='{value}'", text)
+
+            for key, bad_val in [
+                ('PHP_FPM_MAX_CHILDREN', '0'),
+                ('PHP_FPM_REQUEST_TERMINATE_TIMEOUT', '60ms'),
+                ('DB_BUFFER_POOL', 'bad'),
+                ('UNKNOWN_TUNE_KEY', '1'),
+            ]:
+                bad = self._run_cli(root / 'scripts' / 'cbt.sh', bindir, ['tune', 'set', key, bad_val])
+                self.assertNotEqual(0, bad.returncode)
+            self.assertEqual(text, env_file.read_text())
+        finally:
+            tmp.cleanup()
 
 
 if __name__ == '__main__':

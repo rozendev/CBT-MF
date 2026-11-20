@@ -29,6 +29,17 @@ final class SebService
     public const SESSION_CONFIG_KEY   = 'seb_config_key';
     public const SESSION_UA_HASH_KEY  = 'seb_ua_hash';
 
+    public const CLIENT_STATES = [
+        'disabled',
+        'kiosk_native',
+        'seb_required',
+        'seb_unverified',
+        'seb_config_mismatch',
+        'seb_verified',
+        'iphone_safari_fallback',
+        'non_ios_or_web',
+    ];
+
     public static function isEnabled(?SettingModel $settingModel = null): bool
     {
         return (bool) self::settings($settingModel)->getValue(self::SETTING_ENABLED, false);
@@ -81,6 +92,24 @@ final class SebService
         return self::baseUrl($baseUrlOverride) . '/seb/config.seb';
     }
 
+    public static function clientSettingsUrl(?string $baseUrlOverride = null): string
+    {
+        return self::baseUrl($baseUrlOverride) . '/safeexambrowser/SEBClientSettings.seb';
+    }
+
+    public static function institutionUrl(?string $baseUrlOverride = null): string
+    {
+        $base = self::baseUrl($baseUrlOverride);
+        $host = parse_url($base, PHP_URL_HOST);
+        $port = parse_url($base, PHP_URL_PORT);
+
+        if (is_string($host) && $host !== '') {
+            return $port ? ($host . ':' . $port) : $host;
+        }
+
+        return $base;
+    }
+
     public static function launchUrl(?string $baseUrlOverride = null): string
     {
         $url = self::configUrl($baseUrlOverride);
@@ -105,11 +134,23 @@ final class SebService
             return false;
         }
         try {
-            return \Config\Database::connect()
-                ->table('test_attempts')
-                ->where('user_id', $userId)
-                ->whereIn('status', AttemptStatus::activeQueryValues())
-                ->countAllResults() > 0;
+            $db = \Config\Database::connect();
+            try {
+                return $db->table('test_attempts ta')
+                    ->join('tests t', 't.id = ta.test_id', 'left')
+                    ->where('ta.user_id', $userId)
+                    ->whereIn('ta.status', AttemptStatus::activeQueryValues())
+                    ->groupStart()
+                        ->where('t.id IS NULL', null, false)
+                        ->orWhere('t.deleted_at IS NULL', null, false)
+                    ->groupEnd()
+                    ->countAllResults() > 0;
+            } catch (\Throwable $e) {
+                return $db->table('test_attempts')
+                    ->where('user_id', $userId)
+                    ->whereIn('status', AttemptStatus::activeQueryValues())
+                    ->countAllResults() > 0;
+            }
         } catch (\Throwable $e) {
             return true; // fail-closed: jangan tampilkan quitURL jika query gagal
         }
@@ -124,7 +165,8 @@ final class SebService
         ?SettingModel $settingModel = null,
         ?string $baseUrlOverride = null,
         ?string $quitTokenOverride = null,
-        ?string $exitPasswordOverride = null
+        ?string $exitPasswordOverride = null,
+        int $configPurpose = 0
     ): array {
         $model        = self::settings($settingModel);
         $base         = self::baseUrl($baseUrlOverride);
@@ -155,7 +197,7 @@ final class SebService
             'mobileShowSettingsInApp'               => false,
             'quitURL'                               => self::quitUrl($quitToken, $base),
             'quitURLConfirm'                        => false,
-            'sebConfigPurpose'                      => 0,
+            'sebConfigPurpose'                      => ($configPurpose === 1) ? 1 : 0,
             'sendBrowserExamKey'                    => true,
             'showNavigationButtons'                 => false,
             'showReloadButton'                      => true,
@@ -192,8 +234,53 @@ final class SebService
             $settingModel,
             $baseUrlOverride,
             $quitTokenOverride,
-            $exitPasswordOverride
+            $exitPasswordOverride,
+            0
         ));
+    }
+
+    /**
+     * Kembalikan seluruh ConfigKey aktif yang sah:
+     * - tujuan 0 (`sebConfigPurposeStartingExam` dari `/seb/config.seb`), dan
+     * - tujuan 1 (`sebConfigPurposeConfiguringClient` dari `SEBClientSettings.seb`
+     *   saat siswa membuka aplikasi SEB via URL Institusi tanpa path).
+     *
+     * @return list<string>
+     */
+    public static function getActiveConfigKeys(
+        ?SettingModel $settingModel = null,
+        ?string $baseUrlOverride = null,
+        ?string $quitTokenOverride = null,
+        ?string $exitPasswordOverride = null
+    ): array {
+        $startingKey = self::computeConfigKey(self::buildConfigArray(
+            $settingModel,
+            $baseUrlOverride,
+            $quitTokenOverride,
+            $exitPasswordOverride,
+            0
+        ));
+        $clientSettingsKey = self::computeConfigKey(self::buildConfigArray(
+            $settingModel,
+            $baseUrlOverride,
+            $quitTokenOverride,
+            $exitPasswordOverride,
+            1
+        ));
+
+        return array_values(array_unique([$startingKey, $clientSettingsKey]));
+    }
+
+    public static function getConfigKeyFingerprint(
+        ?SettingModel $settingModel = null,
+        ?string $configKeyOverride = null
+    ): string {
+        $ck = $configKeyOverride ?? self::getActiveConfigKey($settingModel);
+        if (strlen($ck) < 16) {
+            return strtoupper($ck);
+        }
+
+        return strtoupper(substr($ck, 0, 8) . '-' . substr($ck, -8));
     }
 
     /**
@@ -267,27 +354,132 @@ final class SebService
         return hash_equals($expectedHash, $hash);
     }
 
+    public static function isUrlAllowedForVerification(string $url, ?object $request = null): bool
+    {
+        $cleanUrl = explode('#', trim($url), 2)[0];
+        if ($cleanUrl === '' || !preg_match('#^https?://#i', $cleanUrl)) {
+            return false;
+        }
+
+        $urlHost = strtolower((string) (parse_url($cleanUrl, PHP_URL_HOST) ?? ''));
+        return $urlHost !== '' && self::isAllowedHost($urlHost, $request);
+    }
+
     public static function verifyHeaderFromRequest(?object $request, string $expectedConfigKey): bool
     {
+        return self::verifyHeaderAgainstKeys($request, [$expectedConfigKey]) !== null;
+    }
+
+    /**
+     * @param list<string> $expectedConfigKeys
+     */
+    private static function verifyHeaderAgainstKeys(?object $request, array $expectedConfigKeys): ?string
+    {
         if ($request === null || !method_exists($request, 'getHeaderLine')) {
-            return false;
+            return null;
         }
 
         $headerHash = strtolower(trim((string) $request->getHeaderLine('X-SafeExamBrowser-ConfigKeyHash')));
         if (!preg_match('/^[a-f0-9]{64}$/', $headerHash)) {
-            return false;
+            return null;
         }
 
         $candidates = self::candidateRequestUrls($request);
-        $ck         = strtolower($expectedConfigKey);
 
-        foreach ($candidates as $url) {
-            if (hash_equals(hash('sha256', $url . $ck), $headerHash)) {
+        foreach ($expectedConfigKeys as $expectedKey) {
+            $ck = strtolower((string) $expectedKey);
+            if (!preg_match('/^[a-f0-9]{64}$/', $ck)) {
+                continue;
+            }
+            foreach ($candidates as $url) {
+                if (hash_equals(hash('sha256', $url . $ck), $headerHash)) {
+                    return $ck;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param list<string> $expectedConfigKeys
+     */
+    private static function verifyUrlAgainstKeys(
+        string $url,
+        string $givenHash,
+        array $expectedConfigKeys,
+        ?object $request = null
+    ): ?string {
+        foreach ($expectedConfigKeys as $expectedKey) {
+            $ck = strtolower((string) $expectedKey);
+            if ($ck !== '' && self::verifyUrlConfigKeyHash($url, $givenHash, $ck, $request)) {
+                return $ck;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param list<string> $activeKeys
+     */
+    private static function matchesAnyConfigKey(string $candidateKey, array $activeKeys): bool
+    {
+        $cand = strtolower(trim($candidateKey));
+        if ($cand === '') {
+            return false;
+        }
+        foreach ($activeKeys as $active) {
+            if (hash_equals(strtolower((string) $active), $cand)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Temukan ConfigKey aktif (`purpose=0` atau `purpose=1`) yang cocok dengan request
+     * atau payload, sehingga status terverifikasi di sesi/Redis tetap memakai kunci
+     * milik profil SEB yang benar-benar dipakai siswa.
+     */
+    public static function resolveMatchingConfigKey(
+        ?object $request = null,
+        ?string $urlOverride = null,
+        ?string $hashOverride = null,
+        ?SettingModel $settingModel = null
+    ): string {
+        $model      = self::settings($settingModel);
+        $activeKeys = self::getActiveConfigKeys($model);
+        $defaultKey = $activeKeys[0];
+
+        $req = $request ?? self::resolveHttpRequest();
+        $byHeader = self::verifyHeaderAgainstKeys($req, $activeKeys);
+        if ($byHeader !== null) {
+            return $byHeader;
+        }
+
+        $url  = $urlOverride ?? '';
+        $hash = $hashOverride ?? '';
+        if (($url === '' || $hash === '') && $req !== null && method_exists($req, 'getPost')) {
+            $postUrl  = $req->getPost('seb_url') ?? $req->getPost('url');
+            $postHash = $req->getPost('seb_ck_hash') ?? $req->getPost('config_key_hash');
+            if ($url === '' && is_string($postUrl)) {
+                $url = $postUrl;
+            }
+            if ($hash === '' && is_string($postHash)) {
+                $hash = $postHash;
+            }
+        }
+
+        if ($url !== '' && $hash !== '') {
+            $byPayload = self::verifyUrlAgainstKeys($url, $hash, $activeKeys, $req);
+            if ($byPayload !== null) {
+                return $byPayload;
+            }
+        }
+
+        return $defaultKey;
     }
 
     /**
@@ -312,8 +504,8 @@ final class SebService
             return false;
         }
 
-        $configKey = self::getActiveConfigKey($model);
-        if (self::verifyHeaderFromRequest($req, $configKey)) {
+        $activeKeys = self::getActiveConfigKeys($model);
+        if (self::verifyHeaderAgainstKeys($req, $activeKeys) !== null) {
             return true;
         }
 
@@ -335,7 +527,7 @@ final class SebService
             return false;
         }
 
-        return self::verifyUrlConfigKeyHash($url, $hash, $configKey, $req);
+        return self::verifyUrlAgainstKeys($url, $hash, $activeKeys, $req) !== null;
     }
 
     public static function markSessionVerified(
@@ -343,11 +535,15 @@ final class SebService
         ?string $loginToken,
         ?object $request = null,
         ?object $redis = null,
-        ?SettingModel $settingModel = null
+        ?SettingModel $settingModel = null,
+        ?string $matchedConfigKeyOverride = null
     ): bool {
         $model     = self::settings($settingModel);
-        $configKey = self::getActiveConfigKey($model);
-        $uaHash    = hash('sha256', self::extractUserAgent($request ?? self::resolveHttpRequest()));
+        $req       = $request ?? self::resolveHttpRequest();
+        $configKey = $matchedConfigKeyOverride !== null && $matchedConfigKeyOverride !== ''
+            ? $matchedConfigKeyOverride
+            : self::resolveMatchingConfigKey($req, null, null, $model);
+        $uaHash    = hash('sha256', self::extractUserAgent($req));
 
         try {
             if (function_exists('session')) {
@@ -445,8 +641,8 @@ final class SebService
             return false;
         }
 
-        $configKey = self::getActiveConfigKey($model);
-        if (self::verifyHeaderFromRequest($req, $configKey)) {
+        $activeKeys = self::getActiveConfigKeys($model);
+        if (self::verifyHeaderAgainstKeys($req, $activeKeys) !== null) {
             return true;
         }
 
@@ -478,7 +674,7 @@ final class SebService
                             $storedUa    = (string) ($decoded['ua_hash'] ?? '');
                             $storedToken = (string) ($decoded['login_token'] ?? '');
 
-                            $ckOk    = $storedCk !== '' && hash_equals($configKey, $storedCk);
+                            $ckOk    = self::matchesAnyConfigKey($storedCk, $activeKeys);
                             $uaOk    = $storedUa !== '' && hash_equals($uaHash, $storedUa);
                             $tokenOk = ($sessionToken === '' || $storedToken === '' || hash_equals($sessionToken, $storedToken));
 
@@ -494,7 +690,7 @@ final class SebService
         }
 
         if ($sessionCk !== '' && $sessionUa !== '' && ($userId <= 0 || $sessionUid === $userId)) {
-            return hash_equals($configKey, $sessionCk) && hash_equals($uaHash, $sessionUa);
+            return self::matchesAnyConfigKey($sessionCk, $activeKeys) && hash_equals($uaHash, $sessionUa);
         }
 
         return false;
@@ -514,10 +710,131 @@ final class SebService
         return DeviceFlagService::isIphoneUserAgent($ua) && !self::isSebUserAgent($ua);
     }
 
-    public static function denyAuditReason(?object $request = null, ?SettingModel $settingModel = null): string
-    {
+    public static function hasConfigKeyMismatch(
+        ?object $request = null,
+        int $userId = 0,
+        ?object $redis = null,
+        ?SettingModel $settingModel = null
+    ): bool {
+        $model = self::settings($settingModel);
+        if (!self::isEnabled($model)) {
+            return false;
+        }
+
+        $req = $request ?? self::resolveHttpRequest();
+        if ($req !== null && DeviceFlagService::isKioskAppContext($req)) {
+            return false;
+        }
+
+        $ua = self::extractUserAgent($req);
+        if (!self::isSebUserAgent($ua)) {
+            return false;
+        }
+
+        $activeKeys = self::getActiveConfigKeys($model);
+        if (self::verifyHeaderAgainstKeys($req, $activeKeys) !== null) {
+            return false;
+        }
+
+        if ($req !== null && method_exists($req, 'getHeaderLine')) {
+            $headerHash = strtolower(trim((string) $req->getHeaderLine('X-SafeExamBrowser-ConfigKeyHash')));
+            if (preg_match('/^[a-f0-9]{64}$/', $headerHash) === 1) {
+                return true;
+            }
+        }
+
+        $effectiveUserId = $userId > 0 ? $userId : self::resolveSessionUserId();
+        $uaHash          = hash('sha256', $ua);
+
+        if ($effectiveUserId > 0) {
+            $redisConn = $redis ?? self::resolveRedis();
+            if ($redisConn !== null) {
+                try {
+                    $raw = $redisConn->get(self::redisKey($effectiveUserId));
+                    if (is_string($raw) && $raw !== '') {
+                        $decoded = json_decode($raw, true);
+                        if (is_array($decoded)) {
+                            $storedCk = (string) ($decoded['config_key'] ?? '');
+                            $storedUa = (string) ($decoded['ua_hash'] ?? '');
+                            if (
+                                $storedCk !== ''
+                                && $storedUa !== ''
+                                && hash_equals($uaHash, $storedUa)
+                                && !self::matchesAnyConfigKey($storedCk, $activeKeys)
+                            ) {
+                                return true;
+                            }
+                        }
+                    }
+                } catch (\Throwable $e) {
+                }
+            }
+        }
+
+        try {
+            if (function_exists('session')) {
+                $sessionUid = (int) session()->get('user_id');
+                $sessionCk  = (string) (session()->get(self::SESSION_CONFIG_KEY) ?? '');
+                $sessionUa  = (string) (session()->get(self::SESSION_UA_HASH_KEY) ?? '');
+                if (
+                    $sessionCk !== ''
+                    && $sessionUa !== ''
+                    && ($effectiveUserId <= 0 || $sessionUid === $effectiveUserId)
+                    && hash_equals($uaHash, $sessionUa)
+                    && !self::matchesAnyConfigKey($sessionCk, $activeKeys)
+                ) {
+                    return true;
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+
+        return false;
+    }
+
+    public static function resolveSebClientState(
+        ?object $request = null,
+        int $userId = 0,
+        ?object $redis = null,
+        ?SettingModel $settingModel = null
+    ): string {
+        $model = self::settings($settingModel);
+        $req   = $request ?? self::resolveHttpRequest();
+        if ($req !== null && DeviceFlagService::isKioskAppContext($req)) {
+            return 'kiosk_native';
+        }
+        if (!self::isEnabled($model)) {
+            return 'disabled';
+        }
+
+        $effectiveUserId = $userId > 0 ? $userId : self::resolveSessionUserId();
+        if (self::isVerifiedRequest($req, $effectiveUserId, $redis, $model)) {
+            return 'seb_verified';
+        }
+        if (self::isSebRequest($req)) {
+            return self::hasConfigKeyMismatch($req, $effectiveUserId, $redis, $model)
+                ? 'seb_config_mismatch'
+                : 'seb_unverified';
+        }
+        if (DeviceFlagService::isIphoneBrowser($req)) {
+            return self::isSafariFallbackAllowed($model) ? 'iphone_safari_fallback' : 'seb_required';
+        }
+
+        return 'non_ios_or_web';
+    }
+
+    public static function denyAuditReason(
+        ?object $request = null,
+        ?SettingModel $settingModel = null,
+        int $userId = 0,
+        ?object $redis = null
+    ): string {
         $req = $request ?? self::resolveHttpRequest();
         if (self::isEnabled($settingModel) && self::isSebUserAgent(self::extractUserAgent($req))) {
+            $effectiveUserId = $userId > 0 ? $userId : self::resolveSessionUserId();
+            if (self::hasConfigKeyMismatch($req, $effectiveUserId, $redis, $settingModel)) {
+                return 'seb_config_mismatch';
+            }
             return 'seb_unverified';
         }
         if (self::shouldOfferLaunch($req, $settingModel)) {
@@ -527,19 +844,92 @@ final class SebService
         return 'web_entry';
     }
 
-    public static function messageForBlockedRequest(?object $request = null, ?SettingModel $settingModel = null): string
-    {
-        $req = $request ?? self::resolveHttpRequest();
-        if (self::isEnabled($settingModel) && self::isSebUserAgent(self::extractUserAgent($req))) {
+    public static function messageForBlockedRequest(
+        ?object $request = null,
+        ?SettingModel $settingModel = null,
+        ?string $reasonOverride = null
+    ): string {
+        $req             = $request ?? self::resolveHttpRequest();
+        $effectiveUserId = self::resolveSessionUserId();
+
+        if (
+            $reasonOverride === 'seb_config_mismatch'
+            || ($reasonOverride === null && self::hasConfigKeyMismatch($req, $effectiveUserId, null, $settingModel))
+        ) {
+            return 'Konfigurasi Safe Exam Browser (SEB) atau Password Keluar Pengawas di server telah berubah (ConfigKey mismatch). '
+                . 'Tutup SEB dan buka ulang tautan konfigurasi SEB terbaru untuk melanjutkan.';
+        }
+        if (
+            $reasonOverride === 'seb_unverified'
+            || (self::isEnabled($settingModel) && self::isSebUserAgent(self::extractUserAgent($req)))
+        ) {
             return 'Verifikasi Safe Exam Browser gagal atau konfigurasi SEB telah diperbarui. '
                 . 'Tutup dan buka ulang tautan konfigurasi SEB terbaru sebelum melanjutkan.';
         }
-        if (self::shouldOfferLaunch($req, $settingModel)) {
+        if ($reasonOverride === 'seb_required' || self::shouldOfferLaunch($req, $settingModel)) {
             return 'Ujian ini mewajibkan aplikasi Safe Exam Browser (SEB) di iPhone/iPad. '
                 . 'Tekan tombol "Buka di Safe Exam Browser" di atas untuk memulai.';
         }
 
         return KioskPresence::message();
+    }
+
+    /**
+     * Catat ringkasan diagnostik aman saat verifikasi SEB gagal (tanpa rahasia penuh)
+     * agar ketidaksesuaian ConfigKey vs payload kosong dapat langsung terlacak di log.
+     */
+    public static function logVerificationFailure(
+        string $context,
+        int $userId,
+        ?object $request = null,
+        string $url = '',
+        string $hash = ''
+    ): void {
+        try {
+            $req = $request ?? self::resolveHttpRequest();
+            if (!self::isEnabled() || !self::isSebRequest($req)) {
+                return;
+            }
+            $cleanUrl   = explode('#', trim($url), 2)[0];
+            $cleanHash  = strtolower(trim($hash));
+            $headerHash = ($req !== null && method_exists($req, 'getHeaderLine'))
+                ? strtolower(trim((string) $req->getHeaderLine('X-SafeExamBrowser-ConfigKeyHash')))
+                : '';
+            $activeKeys = self::getActiveConfigKeys();
+            $exp0       = $cleanUrl !== '' ? substr(hash('sha256', $cleanUrl . strtolower($activeKeys[0])), 0, 8) : '-';
+            $exp1       = ($cleanUrl !== '' && isset($activeKeys[1]))
+                ? substr(hash('sha256', $cleanUrl . strtolower($activeKeys[1])), 0, 8)
+                : '-';
+
+            log_message(
+                'warning',
+                sprintf(
+                    'SEB verify failed (%s) user=%d path=%s url_allowed=%d hdr_len=%d post_len=%d post_prefix=%s exp0=%s exp1=%s',
+                    $context,
+                    $userId,
+                    $cleanUrl !== '' ? (string) (parse_url($cleanUrl, PHP_URL_PATH) ?? '-') : '-',
+                    ($cleanUrl !== '' && self::isUrlAllowedForVerification($cleanUrl, $req)) ? 1 : 0,
+                    strlen($headerHash),
+                    strlen($cleanHash),
+                    $cleanHash !== '' ? substr($cleanHash, 0, 8) : '-',
+                    $exp0,
+                    $exp1
+                )
+            );
+        } catch (\Throwable $e) {
+        }
+    }
+
+    private static function resolveSessionUserId(): int
+    {
+        try {
+            if (function_exists('session')) {
+                return (int) session()->get('user_id');
+            }
+        } catch (\Throwable $e) {
+        }
+
+        return 0;
     }
 
     /**

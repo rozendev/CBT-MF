@@ -156,7 +156,10 @@ class KioskManager(private val activity: Activity) {
                 } catch (e: Throwable) {
                     Log.e("KioskManager", "stopLockTask failed on UI thread", e)
                 }
-                (activity as? id.sch.cbt.kiosk.MainActivity)?.showSetupScreen(afterKioskExit = true)
+                (activity as? id.sch.cbt.kiosk.MainActivity)?.let { main ->
+                    main.uiBundleManager.examActive = false
+                    main.showSetupScreen(afterKioskExit = true)
+                }
             }
             heartbeatManager?.stop()
             

@@ -11,6 +11,14 @@
     <string name="network_checking">Memeriksa\u2026</string>
     <string name="btn_reload">Muat ulang halaman</string>
     <string name="btn_exit">Buka kunci oleh pengawas</string>
+    <string name="btn_font_decrease">Perkecil ukuran huruf</string>
+    <string name="btn_font_increase">Perbesar ukuran huruf</string>
+    <string name="btn_theme_dark">Aktifkan mode gelap</string>
+    <string name="btn_theme_light">Aktifkan mode terang</string>
+    <string name="toast_font_zoom">Ukuran huruf %1$d%%</string>
+    <string name="toast_font_zoom_reset">Ukuran huruf dikembalikan ke 100%%</string>
+    <string name="toast_theme_dark">Mode gelap aktif</string>
+    <string name="toast_theme_light">Mode terang aktif</string>
     <string name="exit_dialog_title">Buka kunci perangkat</string>
     <string name="exit_dialog_message">Khusus pengawas. Verifikasi diperlukan untuk mengakhiri mode ujian.</string>
     <string name="exit_dialog_hint">Password pengawas</string>

@@ -98,6 +98,7 @@ class Filters extends BaseFilters
                 'api/exam/stream/*',
                 'api/intruder/report',
                 'api/kiosk/verify-exit',
+                'api/kiosk/login-exit-token',
                 'api/kiosk/can-exit',
                 'api/kiosk/offline-exit-log',
                 // Rute API kiosk: kioskcsrflogin (KioskOriginCsrfFilter) yang
@@ -151,8 +152,8 @@ class Filters extends BaseFilters
      */
     public array $filters = [
         'corsapi'        => [
-            'before' => ['api/exam/*', 'api/student/*', 'login', 'logout', 'auth/access-request', 'auth/access-request-status'],
-            'after'  => ['api/exam/*', 'api/student/*', 'login', 'logout', 'auth/access-request', 'auth/access-request-status'],
+            'before' => ['api/exam/*', 'api/student/*', 'api/seb/verify', 'api/keep-alive', 'api/kiosk/*', 'login', 'logout', 'auth/access-request', 'auth/access-request-status'],
+            'after'  => ['api/exam/*', 'api/student/*', 'api/seb/verify', 'api/keep-alive', 'api/kiosk/*', 'login', 'logout', 'auth/access-request', 'auth/access-request-status'],
         ],
         'loginratelimit' => ['before' => ['login']],
         'apiratelimit'   => ['before' => ['api/*', 'auth/access-request', 'auth/access-request-status']],

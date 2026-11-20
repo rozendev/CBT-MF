@@ -22,6 +22,7 @@ final class DeviceFlagService
     public const REDIS_TTL_SECONDS     = 86400; // 24 jam
     public const EVENT_TYPE_AUDIT      = 'device_flag';
     public const FULLSCREEN_STATUSES   = ['active', 'denied', 'unsupported', 'exited'];
+    public const ACCESS_MODES          = ['kiosk_native', 'seb_verified', 'iphone_safari_fallback', 'web_standard'];
 
     /**
      * Cache in-process per request untuk mencegah penulisan berulang identik
@@ -89,11 +90,26 @@ final class DeviceFlagService
             return false;
         }
 
-        if (preg_match('/\blike\s+iPhone\b/i', $ua)) {
+        if (preg_match('/\blike\s+(?:iPhone|iPad)\b/i', $ua)) {
             return false;
         }
 
-        return (bool) preg_match('/\b(iPhone|iPod)\b/i', $ua);
+        return (bool) preg_match('/\b(iPhone|iPod|iPad)\b/i', $ua);
+    }
+
+    public static function resolveAccessMode(string $deviceClass, bool $kioskBypass = false): string
+    {
+        if ($deviceClass === 'kiosk') {
+            return 'kiosk_native';
+        }
+        if ($deviceClass === 'seb') {
+            return 'seb_verified';
+        }
+        if ($deviceClass === 'iphone' && $kioskBypass) {
+            return 'iphone_safari_fallback';
+        }
+
+        return 'web_standard';
     }
 
     /**
@@ -440,6 +456,7 @@ final class DeviceFlagService
                             'attempt_id'        => null,
                             'device_class'      => 'kiosk',
                             'kiosk_bypass'      => false,
+                            'access_mode'       => 'kiosk_native',
                             'fullscreen_status' => '',
                             'updated_at'        => (int) $hb['ts'],
                         ];
@@ -495,6 +512,7 @@ final class DeviceFlagService
             'attempt_id'        => $effectiveAttemptId,
             'device_class'      => $deviceClass,
             'kiosk_bypass'      => $effectiveKioskBypass,
+            'access_mode'       => self::resolveAccessMode($deviceClass, $effectiveKioskBypass),
             'fullscreen_status' => $effectiveFullscreen,
             'updated_at'        => $now,
         ];
@@ -572,12 +590,19 @@ final class DeviceFlagService
 
     private static function normalizeStoredRecord(array $raw, int $testId, int $userId): array
     {
+        $deviceClass = (string) ($raw['device_class'] ?? '');
+        $kioskBypass = !empty($raw['kiosk_bypass']);
+        $accessMode  = isset($raw['access_mode']) && in_array((string) $raw['access_mode'], self::ACCESS_MODES, true)
+            ? (string) $raw['access_mode']
+            : self::resolveAccessMode($deviceClass, $kioskBypass);
+
         return [
             'test_id'           => $testId,
             'user_id'           => $userId,
             'attempt_id'        => isset($raw['attempt_id']) && (int) $raw['attempt_id'] > 0 ? (int) $raw['attempt_id'] : null,
-            'device_class'      => (string) ($raw['device_class'] ?? ''),
-            'kiosk_bypass'      => !empty($raw['kiosk_bypass']),
+            'device_class'      => $deviceClass,
+            'kiosk_bypass'      => $kioskBypass,
+            'access_mode'       => $accessMode,
             'fullscreen_status' => (string) ($raw['fullscreen_status'] ?? ''),
             'updated_at'        => isset($raw['updated_at']) ? (int) $raw['updated_at'] : null,
         ];

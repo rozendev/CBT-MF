@@ -79,6 +79,12 @@ class CommsBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun getDeviceId(): String = DeviceIdentityStore.resolve(activity)
 
+    @JavascriptInterface
+    fun isDarkMode(): Boolean = activity.isDarkModeEnabled()
+
+    @JavascriptInterface
+    fun getFontZoom(): Int = activity.getCurrentFontZoom()
+
     companion object {
         fun sendEventToJS(webView: WebView, eventName: String, dataJson: String) {
             val script = "window.dispatchEvent(new CustomEvent('$eventName', { detail: $dataJson }));"

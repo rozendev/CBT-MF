@@ -67,19 +67,36 @@ class KioskSettingsController extends BaseController
             }
         }
 
+        $apkPath = $this->resolveApkPath();
+        $apkInfo = null;
+        if ($apkPath !== null) {
+            $apkInfo = [
+                'filename' => basename($apkPath),
+                'size'     => (int) @filesize($apkPath),
+                'mtime'    => (int) @filemtime($apkPath),
+            ];
+        }
+
         return view('admin/kiosk/index', [
-            'kioskSettings'      => $kioskSettings,
-            'offlineCodes'       => $offlineCodes,
-            'passwordWeaknesses' => KioskOfflineCode::passwordWeaknesses($exitPassword),
-            'sebEnabled'         => SebService::isEnabled($this->settingModel),
-            'sebConfigUrl'       => SebService::configUrl(),
-            'sebLaunchUrl'       => SebService::launchUrl(),
-            'sebConfigKey'       => SebService::getActiveConfigKey($this->settingModel),
+            'kioskSettings'        => $kioskSettings,
+            'offlineCodes'         => $offlineCodes,
+            'passwordWeaknesses'   => KioskOfflineCode::passwordWeaknesses($exitPassword),
+            'sebEnabled'           => SebService::isEnabled($this->settingModel),
+            'sebConfigUrl'         => SebService::configUrl(),
+            'sebClientSettingsUrl' => SebService::clientSettingsUrl(),
+            'sebInstitutionUrl'    => SebService::institutionUrl(),
+            'sebLaunchUrl'         => SebService::launchUrl(),
+            'sebConfigKey'         => SebService::getActiveConfigKey($this->settingModel),
+            'sebConfigFingerprint' => SebService::getConfigKeyFingerprint($this->settingModel),
+            'apkInfo'              => $apkInfo,
         ]);
     }
 
     public function update()
     {
+        $prevSebEnabled = SebService::isEnabled($this->settingModel);
+        $prevConfigKey  = SebService::getActiveConfigKey($this->settingModel);
+
         $postedSettings = $this->request->getPost('settings') ?? [];
         $exitPassword   = trim((string) ($postedSettings['kiosk_exit_password'] ?? ''));
         $passwordError  = KioskOfflineCode::validateConfiguredPassword($exitPassword);
@@ -102,12 +119,95 @@ class KioskSettingsController extends BaseController
             }
         }
 
-        if (($postedSettings['seb_enabled'] ?? '0') === '1') {
+        $newSebEnabled = SebService::isEnabled($this->settingModel);
+        $newConfigKey  = SebService::getActiveConfigKey($this->settingModel);
+        if ($newSebEnabled) {
             SebService::getOrCreateQuitToken($this->settingModel);
         }
 
         $this->activityLog->log('update', session('user_id'), 'setting', 0, 'Memperbarui pengaturan Aplikasi Kiosk Android');
 
-        return redirect()->to('/admin/kiosk')->with('success', 'Pengaturan Integrasi EXAMBRO berhasil disimpan.');
+        $redirect = redirect()->to('/admin/kiosk')->with('success', 'Pengaturan Integrasi EXAMBRO berhasil disimpan.');
+        if ($newSebEnabled && $prevSebEnabled && $prevConfigKey !== '' && $prevConfigKey !== $newConfigKey) {
+            $fp = SebService::getConfigKeyFingerprint($this->settingModel);
+            $redirect = $redirect->with(
+                'warning',
+                'Password keluar / konfigurasi SEB berubah sehingga ConfigKey baru aktif (Fingerprint: ' . $fp . '). '
+                . 'Perangkat SEB yang sedang memakai konfigurasi lama akan ditolak (seb_config_mismatch) dan harus membuka ulang tautan /seb/config terbaru.'
+            );
+        }
+
+        return $redirect;
+    }
+
+    /**
+     * Unduh berkas APK Kiosk Android khusus role admin (terlindung filter role:admin).
+     * Berkas disimpan di direktori privat WRITEPATH/apk/ (di luar webroot public/).
+     */
+    public function downloadApk()
+    {
+        if (session('role') !== 'admin') {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Hanya admin yang dapat mengunduh APK Kiosk.',
+            ]);
+        }
+
+        $apkPath = $this->resolveApkPath();
+        if ($apkPath === null) {
+            return redirect()->to('/admin/kiosk')->with('error', 'Berkas APK Kiosk belum tersedia di server.');
+        }
+
+        $filename = preg_replace('/[^A-Za-z0-9._-]/', '_', basename($apkPath)) ?: 'cbt-kiosk.apk';
+        $size     = @filesize($apkPath);
+        $bytes    = @file_get_contents($apkPath);
+        if ($bytes === false) {
+            return redirect()->to('/admin/kiosk')->with('error', 'Gagal membaca berkas APK Kiosk.');
+        }
+
+        try {
+            $this->activityLog->log('download_kiosk_apk', session('user_id'), 'setting', 0, "Admin mengunduh APK Kiosk ({$filename})");
+        } catch (\Throwable $e) {
+            log_message('warning', 'Gagal mencatat audit unduh APK: ' . $e->getMessage());
+        }
+
+        return $this->response
+            ->setStatusCode(200)
+            ->setHeader('Content-Type', 'application/vnd.android.package-archive')
+            ->setHeader('Content-Disposition', 'attachment; filename="' . $filename . '"')
+            ->setHeader('Content-Length', (string) ($size !== false ? $size : strlen($bytes)))
+            ->setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate')
+            ->setHeader('Pragma', 'no-cache')
+            ->setHeader('X-Content-Type-Options', 'nosniff')
+            ->setBody($bytes);
+    }
+
+    private function resolveApkPath(): ?string
+    {
+        $baseDir = realpath(rtrim(WRITEPATH, '/\\') . DIRECTORY_SEPARATOR . 'apk');
+        if ($baseDir === false || !is_dir($baseDir)) {
+            return null;
+        }
+
+        $candidates = glob($baseDir . DIRECTORY_SEPARATOR . '*.apk') ?: [];
+        $bestPath   = null;
+        $bestMtime  = -1;
+
+        foreach ($candidates as $candidate) {
+            $real = realpath($candidate);
+            if ($real === false || !is_file($real) || !is_readable($real)) {
+                continue;
+            }
+            if (!str_starts_with($real, $baseDir . DIRECTORY_SEPARATOR)) {
+                continue;
+            }
+            $mtime = (int) @filemtime($real);
+            if ($bestPath === null || $mtime >= $bestMtime) {
+                $bestPath  = $real;
+                $bestMtime = $mtime;
+            }
+        }
+
+        return $bestPath;
     }
 }

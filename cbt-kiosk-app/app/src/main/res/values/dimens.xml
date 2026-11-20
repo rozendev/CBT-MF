@@ -16,10 +16,11 @@
     <dimen name="input_radius">10dp</dimen>
     <dimen name="button_height">56dp</dimen>
     <dimen name="button_radius">12dp</dimen>
-    <dimen name="toolbar_height">56dp</dimen>
+    <dimen name="toolbar_height">40dp</dimen>
+    <dimen name="toolbar_action_size">36dp</dimen>
     <dimen name="icon_sm">20dp</dimen>
     <dimen name="icon_md">24dp</dimen>
-    <dimen name="icon_toolbar">22dp</dimen>
+    <dimen name="icon_toolbar">18dp</dimen>
     <dimen name="logo_size">48dp</dimen>
     <dimen name="setup_padding">20dp</dimen>
 </resources>

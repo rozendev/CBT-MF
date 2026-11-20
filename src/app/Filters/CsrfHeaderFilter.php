@@ -15,6 +15,10 @@ class CsrfHeaderFilter implements FilterInterface
 
     public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)
     {
+        if (strtoupper($request->getMethod()) === 'OPTIONS') {
+            return $response;
+        }
+
         // Set the custom CSRF token header
         $response->setHeader('X-CSRF-TOKEN', csrf_hash());
         return $response;

@@ -385,6 +385,103 @@ namespace {
             $ext->table('users')->where('id', $ids['siswa'])->update(['is_active' => 0]);
             [$c5] = $postHb(['token' => $wsTok, 'device_id' => $devId]);
             $expect($c5, 401, 'inactive user heartbeat returns 401');
+
+            // 3f. Token revoked by proctor_eject (recoverable pause) returns 200 post_submit_review once (no 401 block trap), then 401 on replay
+            $ext->table('users')->where('id', $ids['siswa'])->update(['is_active' => 1]);
+            $ext->table('test_attempts')->where('id', $ids['attempt'])->update(['status' => 2]);
+            $realRedis->setex('user_auth_state:' . $ids['siswa'], 60, (string) json_encode(['is_active' => 1, 'auth_version' => 1]));
+            $ejectedTok = bin2hex(random_bytes(16));
+            $realRedis->setex('kiosk_hb_ejected_token:' . $ejectedTok, 60, (string) json_encode([
+                'user_id'      => $ids['siswa'],
+                'attempt_id'   => $ids['attempt'],
+                'test_id'      => $ids['test'],
+                'auth_version' => 1,
+                'pause_reason' => 'proctor_eject',
+            ]));
+            $realRedis->hMSet($liveKey, ['ts' => (string) time()]);
+            [$c6, $b6] = $postHb(['token' => $ejectedTok, 'device_id' => $devId]);
+            $expect($c6, 200, 'proctor_eject revoked token heartbeat returns 200 (not 401 trap)');
+            $expect($b6['phase'] ?? null, 'post_submit_review', 'proctor_eject revoked token stops heartbeat cleanly');
+            $expect((int) $realRedis->exists($liveKey), 0, 'kiosk_live cleared on ejected token stop');
+            [$c7] = $postHb(['token' => $ejectedTok, 'device_id' => $devId]);
+            $expect($c7, 401, 'proctor_eject marker is single-use (replay returns 401)');
+            // 3g. Explicit kiosk_hb_token stays valid across proctor_eject (PAUSED=2), returns 200 phase=paused & clears kiosk_live without 401 trap
+            $hbTok = bin2hex(random_bytes(16));
+            $realRedis->setex('kiosk_hb_token:' . $hbTok, 60, (string) json_encode([
+                'user_id'      => $ids['siswa'],
+                'attempt_id'   => $ids['attempt'],
+                'test_id'      => $ids['test'],
+                'auth_version' => 1,
+                'purpose'      => 'kiosk_heartbeat',
+            ]));
+            $realRedis->del($ctxKey);
+            $realRedis->hMSet($liveKey, ['ts' => (string) time()]);
+            [$c8, $b8] = $postHb(['token' => $hbTok, 'device_id' => $devId]);
+            $expect($c8, 200, 'kiosk_hb_token on PAUSED attempt returns 200 (not 401)');
+            $expect($b8['phase'] ?? null, 'paused', 'kiosk_hb_token on PAUSED attempt returns explicit phase=paused');
+            $expect((int) $realRedis->exists($liveKey), 0, 'kiosk_live cleared on paused phase');
+            $realRedis->del('kiosk_hb_token:' . $hbTok);
+
+            // (9) Eject -> Request Unban approved -> AttemptTransition::releaseSuspendedUser():
+            //     user masih is_active=1 dengan login_token aktif. Release TIDAK boleh menghapus
+            //     user_login_token/device binding aktif, harus invalidasi kiosk_hb_ctx & beri entry grace,
+            //     lalu heartbeat pasca-reload wajib 200 phase=in_exam (bukan 401 invalid_token).
+            $activeLoginTok = 'active_login_tok_' . bin2hex(random_bytes(8));
+            $realRedis->setex("user_login_token:{$ids['siswa']}", 3600, $activeLoginTok);
+            $realRedis->setex(App\Libraries\SessionTakeover::deviceKey($ids['siswa']), 3600, $devId);
+            $realRedis->setex($ctxKey, 30, json_encode([
+                'ok'           => true,
+                'phase'        => 'paused',
+                'user_id'      => $ids['siswa'],
+                'test_id'      => $ids['test'],
+                'auth_version' => 1,
+            ]));
+            $prevSpy = App\Libraries\RedisClient::$spy;
+            App\Libraries\RedisClient::$spy = $realRedis;
+            try {
+                $relOk = App\Libraries\AttemptTransition::releaseSuspendedUser($ext, new App\Models\TestAttemptModel(), $ids['siswa']);
+                $expect($relOk, true, 'releaseSuspendedUser succeeds for ejected active user');
+                $expect($realRedis->get("user_login_token:{$ids['siswa']}"), $activeLoginTok, 'releaseSuspendedUser preserves active non-BANNED user_login_token');
+                $expect($realRedis->get(App\Libraries\SessionTakeover::deviceKey($ids['siswa'])), $devId, 'releaseSuspendedUser preserves active device binding');
+                $expect($realRedis->get($ctxKey), false, 'releaseSuspendedUser invalidates stale kiosk_hb_ctx');
+                $expect((int) $realRedis->exists(App\Libraries\KioskPresence::entryGraceKey($ids['test'], $ids['siswa'])), 1, 'releaseSuspendedUser grants kiosk entry grace');
+
+                // Rotasi hb_token saat reload memberi grace TTL singkat (<=30s) agar heartbeat in-flight tidak 401
+                $hbRot1 = App\Libraries\WebSocketToken::issueHeartbeatToken($ids['siswa'], $ids['attempt'], $ids['test'], 1, $realRedis, false, $activeLoginTok);
+                $hbRot2 = App\Libraries\WebSocketToken::issueHeartbeatToken($ids['siswa'], $ids['attempt'], $ids['test'], 1, $realRedis, false, $activeLoginTok);
+                $rot1Ttl = $realRedis->ttl('kiosk_hb_token:' . $hbRot1);
+                $assertTrue($rot1Ttl > 0 && $rot1Ttl <= App\Libraries\WebSocketToken::HEARTBEAT_ROTATION_GRACE_SECONDS, 'previous rotated kiosk_hb_token gets short grace TTL instead of instant 401');
+
+                [$c9, $b9] = $postHb(['token' => $hbRot2, 'device_id' => $devId]);
+                $expect($c9, 200, 'heartbeat immediately after eject->unban release returns 200 (not 401)');
+                $expect($b9['phase'] ?? null, 'in_exam', 'heartbeat after eject->unban release returns phase=in_exam');
+                $expect((int) $realRedis->exists($liveKey), 1, 'kiosk_live restored after eject->unban release');
+                $realRedis->del('kiosk_hb_token:' . $hbRot1, 'kiosk_hb_token:' . $hbRot2, App\Libraries\WebSocketToken::attemptHeartbeatTokenKey($ids['attempt']));
+
+                // (10) Account ban (is_active=0, user_login_token=BANNED) -> releaseSuspendedUser():
+                //      sentinel BANNED & device binding HARUS dihapus bersih.
+                $ext->table('users')->where('id', $ids['siswa'])->update(['is_active' => 0]);
+                $ext->table('test_attempts')->where('id', $ids['attempt'])->update(['status' => 4]);
+                $realRedis->setex("user_login_token:{$ids['siswa']}", 3600, 'BANNED');
+                $realRedis->setex(App\Libraries\SessionTakeover::deviceKey($ids['siswa']), 3600, $devId);
+                $realRedis->setex("ban_signal:{$ids['siswa']}", 120, '1');
+                $realRedis->setex($ctxKey, 15, json_encode(['ok' => false, 'phase' => 'invalid', 'user_id' => $ids['siswa'], 'test_id' => $ids['test'], 'auth_version' => 1]));
+
+                $relBanOk = App\Libraries\AttemptTransition::releaseSuspendedUser($ext, new App\Models\TestAttemptModel(), $ids['siswa']);
+                $expect($relBanOk, true, 'releaseSuspendedUser succeeds for banned user');
+                $expect($realRedis->get("user_login_token:{$ids['siswa']}"), false, 'releaseSuspendedUser clears BANNED user_login_token');
+                $expect($realRedis->get(App\Libraries\SessionTakeover::deviceKey($ids['siswa'])), false, 'releaseSuspendedUser clears device binding on banned release');
+                $expect($realRedis->get("ban_signal:{$ids['siswa']}"), false, 'releaseSuspendedUser clears ban_signal');
+                $expect($realRedis->get($ctxKey), false, 'releaseSuspendedUser clears invalid kiosk_hb_ctx after account unban');
+            } finally {
+                App\Libraries\RedisClient::$spy = $prevSpy;
+                $realRedis->del(
+                    "user_login_token:{$ids['siswa']}",
+                    App\Libraries\SessionTakeover::deviceKey($ids['siswa']),
+                    "ban_signal:{$ids['siswa']}",
+                    App\Libraries\KioskPresence::entryGraceKey($ids['test'], $ids['siswa'])
+                );
+            }
         } finally {
             if (is_resource($proc)) {
                 proc_terminate($proc);
@@ -854,9 +951,11 @@ namespace {
         $assertTrue(is_string($examApp) && str_contains($examApp, "setExamClientPhase('active')"), 'exam-app.js sets active phase');
         $assertTrue(str_contains($examApp, 'hydrateAntiCheatConfig('), 'exam-app.js hydrates antiCheat config');
         $assertTrue(str_contains($examApp, "res.status !== 'success'"), 'exam-app.js checks res.status === success in finish');
+        $assertTrue(preg_match('/function promptUnbanOrRedirect\([^)]*\)\s*\{[^}]*setExamActive\(false\)/s', $examApp) === 1, 'exam-app.js stops kiosk heartbeat inside promptUnbanOrRedirect');
 
         $bundleExam = file_get_contents('/var/www/html/app/Views/bundle/exam.php');
         $assertTrue(is_string($bundleExam) && str_contains($bundleExam, 'auto_submit_on_cheat'), 'bundle/exam.php propagates auto_submit_on_cheat');
+        $assertTrue(str_contains($bundleExam, 'r.status === 401'), 'bundle/exam.php maps 401 init response to login redirect');
 
         $resultsPhp = file_get_contents('/var/www/html/app/Views/bundle/results.php');
         $reviewPhp  = file_get_contents('/var/www/html/app/Views/bundle/review.php');

@@ -865,6 +865,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         let durationMin = <?= (int) $test->duration_minutes ?>;
         const beginTimeMs = <?= !empty($test->begin_time) ? (strtotime($test->begin_time) * 1000) : 0 ?>;
         const startTime = <?= !empty($attempt->started_at) ? (strtotime($attempt->started_at) * 1000) : 0 ?>;
+        const endTimeMs = <?= !empty($test->end_time) ? (strtotime($test->end_time) * 1000) : 0 ?>;
 
         $.ajaxSetup({
             headers: {
@@ -873,6 +874,77 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         });
 
         const APP_CFG = window.APP_CONFIG || {};
+
+        let currentCsrfToken = '<?= csrf_hash() ?>';
+        const SEB_VERIFY_URL = '<?= base_url('/api/seb/verify') ?>';
+        const CSRF_TOKEN_NAME = '<?= csrf_token() ?>';
+
+        function applyCsrfToken(nextToken, payload) {
+            const token = nextToken || (payload && (payload.csrf_token || payload.csrf_hash)) || '';
+            if (!token) return;
+            currentCsrfToken = token;
+            if (typeof $ !== 'undefined' && typeof $.ajaxSetup === 'function') {
+                try { $.ajaxSetup({ headers: { 'X-CSRF-TOKEN': currentCsrfToken } }); } catch (e) {}
+            }
+        }
+
+        function isSebRetryableReason(payload) {
+            const reason = payload && (payload.kiosk_reason || payload.reason);
+            return reason === 'seb_unverified' || reason === 'seb_required' || reason === 'kiosk_required';
+        }
+
+        async function trySebSelfHeal(payload) {
+            if (typeof window === 'undefined' || !window.SafeExamBrowser || !window.SafeExamBrowser.security) {
+                return false;
+            }
+            applyCsrfToken(null, payload);
+            return await new Promise((resolve) => {
+                let settled = false;
+                function finishSeb() {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    const hash = (window.SafeExamBrowser.security && window.SafeExamBrowser.security.configKey) || '';
+                    if (!hash) { resolve(false); return; }
+                    const sebBody = new URLSearchParams();
+                    sebBody.set('url', window.location.href.split('#')[0]);
+                    sebBody.set('config_key_hash', hash);
+                    if (CSRF_TOKEN_NAME && currentCsrfToken) sebBody.set(CSRF_TOKEN_NAME, currentCsrfToken);
+                    const headers = {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-SafeExamBrowser-ConfigKeyHash': hash,
+                    };
+                    if (currentCsrfToken) headers['X-CSRF-TOKEN'] = currentCsrfToken;
+                    fetch(SEB_VERIFY_URL, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: headers,
+                        body: sebBody.toString(),
+                    }).then(async (r) => {
+                        let json = null;
+                        try { json = await r.json(); } catch (e) {}
+                        applyCsrfToken(null, json);
+                        resolve(r.ok);
+                    }).catch(() => {
+                        resolve(false);
+                    });
+                }
+                const timer = setTimeout(finishSeb, 1500);
+                try {
+                    if (typeof window.SafeExamBrowser.security.updateKeys === 'function') {
+                        // Named global callback untuk SEB iOS/macOS WKWebView
+                        window.__cbtSebTakeHealReady = function __cbtSebTakeHealReady() { finishSeb(); };
+                        window.SafeExamBrowser.security.updateKeys(window.__cbtSebTakeHealReady);
+                    } else {
+                        finishSeb();
+                    }
+                } catch (e) {
+                    finishSeb();
+                }
+            });
+        }
+        if (typeof window !== 'undefined') window.trySebSelfHeal = trySebSelfHeal;
 
         const FETCH_TIMEOUT_MS = APP_CFG.fetch_timeout_ms || 15000;
         /* Penyelesaian ujian menyiram Redis ke MariaDB lalu menilai seluruh
@@ -1222,7 +1294,10 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
 
                     // ═══ Countdown Timer (if timed exam) ═══
                     if (durationMin > 0) {
-                        this.endTimeMs = (startTime || beginTimeMs) + (durationMin * 60 * 1000);
+                        const attemptDeadline = (startTime || beginTimeMs) + (durationMin * 60 * 1000);
+                        this.endTimeMs = (typeof endTimeMs !== 'undefined' && endTimeMs > 0)
+                            ? Math.min(endTimeMs, attemptDeadline)
+                            : attemptDeadline;
                         this.timerInterval = setInterval(() => {
                             const now = new Date().getTime();
                             const distance = this.endTimeMs - now;
@@ -1355,8 +1430,12 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         }
                         else if (eventName === 'extend_time') {
                             if (data.test_id == <?= (int) $test->id ?>) {
-                                durationMin = data.duration_minutes;
-                                this.endTimeMs = beginTimeMs + (durationMin * 60 * 1000);
+                                durationMin = Number(data.duration_minutes) || 0;
+                                if (Number.isFinite(Number(data.end_time_ms)) && Number(data.end_time_ms) > 0) {
+                                    this.endTimeMs = Number(data.end_time_ms);
+                                } else {
+                                    this.endTimeMs = (startTime || beginTimeMs || Date.now()) + (durationMin * 60 * 1000);
+                                }
                                 this.warningShown = false;
                                 
                                 Swal.fire({
@@ -1735,7 +1814,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                             if (!ATTEMPT_ID || !(this.syncRevision > this.syncedRevision)) return resolve();
                             const revision = this.syncRevision;
                             $.ajax({ url: '<?= base_url('/student/exam/auto-sync') ?>', type: 'POST', data: { attempt_id: ATTEMPT_ID }, timeout: FETCH_TIMEOUT_MS })
-                             .always((res) => {
+                             .always(async (res) => {
                                  if (!res || res.status !== 'success') {
                                      if (res && res.status === 'kicked' && res.reason === 'locked') {
                                          this.syncRetryStopped = true;
@@ -1748,6 +1827,11 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                                          return;
                                      }
                                      const status = typeof res?.status === 'number' ? res.status : 400;
+                                     const errPayload = (res && res.responseJSON) || res;
+                                     if (status === 403 && !params.sebRetried && isSebRetryableReason(errPayload) && await trySebSelfHeal(errPayload)) {
+                                         this.performNetworkRequest('sync', { ...params, sebRetried: true }).then(resolve);
+                                         return;
+                                     }
                                      if (status === 401 || status === 403 || res?.action === 'logout') {
                                          this.syncRetryStopped = true;
                                          this.stopRealtime?.();
@@ -1849,12 +1933,18 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                                  setTimeout(() => { this.showSavedToast = false; }, 2000);
                                  resolve();
                              })
-                             .fail((err) => {
+                             .fail(async (err) => {
+                                 const errPayload = (err && err.responseJSON) || err;
+                                 if (err.status === 403 && !params.sebRetried && isSebRetryableReason(errPayload) && await trySebSelfHeal(errPayload)) {
+                                     this.performNetworkRequest('autosave', { ...params, sebRetried: true }).then(resolve);
+                                     return;
+                                 }
                                  if (err.status === 401 || err.status === 403) {
                                      window.__antiCheat?.stop();
                                      this.isSaving = false;
                                      window.__fullscreenConsent?.exit?.();
-                                     Swal.fire('Sesi Berakhir', 'Sesi Anda telah habis atau dihentikan.', 'error').then(() => {
+                                     const msg = (errPayload && errPayload.message) || 'Sesi Anda telah habis atau dihentikan.';
+                                     Swal.fire('Sesi Berakhir', msg, 'error').then(() => {
                                          redirectReplace(LOGIN_URL);
                                      });
                                      resolve();
@@ -1987,7 +2077,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     }
                 },
 
-                async submitFinish() {
+                async submitFinish(sebRetried = false) {
                     window.isSubmitting = true;
                     window.__fullscreenConsent?.exit?.();
 
@@ -2019,7 +2109,11 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                              window.location.href = "<?= base_url('/student/results/view/' . $test->id) ?>";
                          }
                      })
-                     .fail((err) => {
+                     .fail(async (err) => {
+                         const errPayload = (err && err.responseJSON) || err;
+                         if (err && err.status === 403 && !sebRetried && isSebRetryableReason(errPayload) && await trySebSelfHeal(errPayload)) {
+                             return this.submitFinish(true);
+                         }
                          window.isSubmitting = false;
                          const errMsg = (err && err.responseJSON && err.responseJSON.message)
                              ? err.responseJSON.message

@@ -72,6 +72,13 @@ final class AttemptTransition
         $result = self::runWithPostCommit(
             $db,
             static function () use ($db, $userId, $now, $hasReasonCols, $pausedOrLocked): array {
+                $userBefore = $db->table('users')
+                    ->select('is_active')
+                    ->where('id', $userId)
+                    ->get()
+                    ->getRow();
+                $wasInactive = $userBefore && (int) ($userBefore->is_active ?? 1) !== 1;
+
                 $attempts = $db->table('test_attempts')
                     ->select('id, test_id, user_id')
                     ->where('user_id', $userId)
@@ -113,7 +120,10 @@ final class AttemptTransition
                         'updated_at'    => $now,
                     ]);
 
-                return ['attempts' => $attempts];
+                return [
+                    'attempts'     => $attempts,
+                    'was_inactive' => $wasInactive,
+                ];
             },
             static function (array $payload) use ($attemptModel, $userId): void {
                 UserAuthState::invalidateCache($userId);
@@ -125,22 +135,34 @@ final class AttemptTransition
                 try {
                     $redis = RedisClient::getInstance();
                     if ($redis) {
-                        $redis->del("user_login_token:{$userId}");
-                        $redis->del(SessionTakeover::deviceKey($userId));
+                        // Hanya hapus user_login_token & device binding jika akun memang
+                        // nonaktif (ban) atau berisi sentinel 'BANNED'. Bila siswa hanya
+                        // di-eject/paused dengan sesi login aktif (is_active=1), token sesi
+                        // harus dipertahankan agar heartbeat kiosk & WS langsung lanjut tanpa 401.
+                        $storedToken = $redis->get("user_login_token:{$userId}");
+                        if (!empty($payload['was_inactive']) || $storedToken === 'BANNED') {
+                            $redis->del("user_login_token:{$userId}");
+                            $redis->del(SessionTakeover::deviceKey($userId));
+                        }
                         $redis->del("ban_signal:{$userId}");
 
                         foreach ($payload['attempts'] ?? [] as $attempt) {
+                            $aId = (int) ($attempt->id ?? 0);
                             $tId = (int) ($attempt->test_id ?? 0);
+                            if ($aId > 0) {
+                                $redis->del("kiosk_hb_ctx:{$aId}");
+                            }
                             if ($tId <= 0) {
                                 continue;
                             }
+                            KioskPresence::grantEntryGrace($tId, $userId, KioskPresence::ENTRY_GRACE_TTL_SECONDS, $redis);
                             $redis->publish('exam_events', json_encode([
                                 'event'   => 'proctor_alert',
                                 'test_id' => $tId,
                                 'data'    => [
                                     'event'        => 'attempt_released',
                                     'user_id'      => $userId,
-                                    'attempt_id'   => (int) $attempt->id,
+                                    'attempt_id'   => $aId,
                                     'test_id'      => $tId,
                                     'status'       => AttemptStatus::ACTIVE->value,
                                     'pause_reason' => 'none',
@@ -227,6 +249,7 @@ final class AttemptTransition
                     $redis = RedisClient::getInstance();
                     if ($redis) {
                         foreach ($payload['attempts'] ?? [] as $attempt) {
+                            $aId = (int) ($attempt->id ?? 0);
                             $tId = (int) ($attempt->test_id ?? 0);
                             if ($tId <= 0) {
                                 continue;
@@ -235,13 +258,19 @@ final class AttemptTransition
                             $nextStatus = ($userIsActive && in_array($prevStatus, AttemptStatus::pausedOrLockedRawValues(), true))
                                 ? AttemptStatus::ACTIVE->value
                                 : $prevStatus;
+                            if ($nextStatus === AttemptStatus::ACTIVE->value && $prevStatus !== AttemptStatus::ACTIVE->value) {
+                                if ($aId > 0) {
+                                    $redis->del("kiosk_hb_ctx:{$aId}");
+                                }
+                                KioskPresence::grantEntryGrace($tId, $userId, KioskPresence::ENTRY_GRACE_TTL_SECONDS, $redis);
+                            }
                             $redis->publish('exam_events', json_encode([
                                 'event'   => 'proctor_alert',
                                 'test_id' => $tId,
                                 'data'    => [
                                     'event'        => 'strikes_reset',
                                     'user_id'      => $userId,
-                                    'attempt_id'   => (int) $attempt->id,
+                                    'attempt_id'   => $aId,
                                     'test_id'      => $tId,
                                     'status'       => $nextStatus,
                                     'pause_reason' => $nextStatus === AttemptStatus::ACTIVE->value ? 'none' : null,
@@ -323,6 +352,10 @@ final class AttemptTransition
                     $redis = RedisClient::getInstance();
                     if ($redis && (int) $row->test_id > 0) {
                         $nextStatus = (int) ($payload['next_status'] ?? $row->status);
+                        if ($nextStatus === AttemptStatus::ACTIVE->value && (int) $row->status !== AttemptStatus::ACTIVE->value) {
+                            $redis->del("kiosk_hb_ctx:" . (int) $row->id);
+                            KioskPresence::grantEntryGrace((int) $row->test_id, (int) $row->user_id, KioskPresence::ENTRY_GRACE_TTL_SECONDS, $redis);
+                        }
                         $redis->publish('exam_events', json_encode([
                             'event'   => 'proctor_alert',
                             'test_id' => (int) $row->test_id,
@@ -365,6 +398,174 @@ final class AttemptTransition
             'found'   => true,
             'user_id' => (int) $attempt->user_id,
             'message' => 'Strike ujian berhasil di-reset.',
+        ];
+    }
+
+    /**
+     * Memulihkan sesi `PAUSED (2)` akibat `proctor_eject` atau `device_ban_eject`
+     * kembali menjadi `ACTIVE (1)` khusus untuk jalur Live EXAMBRO, hanya bila
+     * akun siswa aktif (`users.is_active = 1`). Tidak pernah membuka blokir akun
+     * dan tidak pernah mereset `cheat_strikes`.
+     *
+     * @return array{ok: bool, code: string, message: string, attempt_id?: int}
+     */
+    public static function resumeKioskPausedAttempt(
+        object $db,
+        TestAttemptModel $attemptModel,
+        int $testId,
+        int $userId,
+        int $actorId
+    ): array {
+        $attempt = $db->table('test_attempts')
+            ->where('test_id', $testId)
+            ->where('user_id', $userId)
+            ->orderBy('id', 'DESC')
+            ->get()
+            ->getRow();
+
+        if (!$attempt) {
+            return [
+                'ok'      => false,
+                'code'    => 'not_found',
+                'message' => 'Sesi ujian peserta tidak ditemukan.',
+            ];
+        }
+
+        $user = $db->table('users')
+            ->select('id, is_active')
+            ->where('id', $userId)
+            ->where('deleted_at', null)
+            ->get()
+            ->getRow();
+
+        if (!$user || (int) ($user->is_active ?? 0) !== 1) {
+            return [
+                'ok'      => false,
+                'code'    => 'account_banned',
+                'message' => 'Akun siswa sedang dinonaktifkan (ban). Buka blokir akun melalui menu Keamanan (/admin/suspend) terlebih dahulu.',
+            ];
+        }
+
+        $status         = AttemptStatus::fromRaw($attempt->status ?? null);
+        $hasReasonCols  = AttemptReasonSchema::hasColumns($db);
+        $storedPause    = $hasReasonCols ? ($attempt->pause_reason ?? null) : null;
+        $effectivePause = AttemptStatus::resolveEffectivePauseReason(
+            $attempt->status ?? null,
+            true,
+            (int) ($attempt->cheat_strikes ?? 0),
+            $storedPause
+        );
+
+        if ($status === AttemptStatus::LOCKED || in_array($effectivePause, ['cheat_ban', 'account_ban'], true)) {
+            return [
+                'ok'      => false,
+                'code'    => 'locked_cheat_or_account',
+                'message' => 'Sesi ini dikunci karena pelanggaran/ban akun. Gunakan menu Keamanan (/admin/suspend) untuk mereset strike atau membuka blokir.',
+            ];
+        }
+
+        if ($status !== AttemptStatus::PAUSED || !in_array($effectivePause, ['proctor_eject', 'device_ban_eject'], true)) {
+            return [
+                'ok'      => false,
+                'code'    => 'not_kiosk_paused',
+                'message' => 'Sesi siswa tidak sedang dijeda oleh pengawas/perangkat.',
+            ];
+        }
+
+        $now       = date('Y-m-d H:i:s');
+        $attemptId = (int) $attempt->id;
+        $strikes   = (int) ($attempt->cheat_strikes ?? 0);
+
+        $updateData = [
+            'status'     => AttemptStatus::ACTIVE->value,
+            'updated_at' => $now,
+        ];
+        if ($hasReasonCols) {
+            $updateData['pause_reason'] = 'none';
+        }
+
+        $result = self::runWithPostCommit(
+            $db,
+            static function () use ($db, $attemptId, $updateData): array {
+                $db->table('test_attempts')
+                    ->where('id', $attemptId)
+                    ->where('status', AttemptStatus::PAUSED->value)
+                    ->update($updateData);
+
+                return ['attempt_id' => $attemptId];
+            },
+            static function () use ($db, $attemptModel, $attemptId, $testId, $userId, $actorId, $strikes, $now, $effectivePause): void {
+                $attemptModel->clearCacheForAttempt($attemptId, $testId, $userId);
+                $attemptModel->clearCacheWhereIn('user_id', $userId);
+
+                try {
+                    $redis = RedisClient::getInstance();
+                    if ($redis) {
+                        KioskPresence::grantEntryGrace($testId, $userId, KioskPresence::ENTRY_GRACE_TTL_SECONDS, $redis);
+                        $redis->del("kiosk_hb_ctx:{$attemptId}");
+                        $redis->publish('exam_events', json_encode([
+                            'event'   => 'proctor_alert',
+                            'test_id' => $testId,
+                            'data'    => [
+                                'event'        => 'attempt_released',
+                                'sub_event'    => 'resume_kiosk',
+                                'user_id'      => $userId,
+                                'attempt_id'   => $attemptId,
+                                'test_id'      => $testId,
+                                'status'       => AttemptStatus::ACTIVE->value,
+                                'pause_reason' => 'none',
+                                'is_active'    => 1,
+                                'strikes'      => $strikes,
+                            ],
+                        ], JSON_UNESCAPED_UNICODE));
+                    }
+                } catch (\Throwable $e) {
+                    log_message('warning', 'Redis error on resumeKioskPausedAttempt: ' . $e->getMessage());
+                }
+
+                try {
+                    (new ActivityLogModel())->log(
+                        'proctor_resume_kiosk',
+                        $actorId,
+                        'test',
+                        $testId,
+                        "Melanjutkan sesi kiosk user #{$userId} (attempt #{$attemptId}, prev_pause={$effectivePause})"
+                    );
+                } catch (\Throwable $e) {
+                    log_message('error', 'Audit error on resumeKioskPausedAttempt ActivityLog: ' . $e->getMessage());
+                }
+
+                try {
+                    $db->table('exam_kiosk_events')->insert([
+                        'exam_session_id' => $testId,
+                        'student_id'      => $userId,
+                        'event_type'      => 'proctor_resume_kiosk',
+                        'event_details'   => json_encode([
+                            'actor_id'   => $actorId,
+                            'attempt_id' => $attemptId,
+                            'prev_pause' => $effectivePause,
+                        ], JSON_UNESCAPED_UNICODE),
+                        'created_at'      => $now,
+                    ]);
+                } catch (\Throwable $e) {
+                    log_message('error', 'Audit error on resumeKioskPausedAttempt exam_kiosk_events: ' . $e->getMessage());
+                }
+            }
+        );
+
+        if (!$result['ok']) {
+            return [
+                'ok'      => false,
+                'code'    => 'db_error',
+                'message' => 'Gagal melanjutkan sesi ujian di database.',
+            ];
+        }
+
+        return [
+            'ok'         => true,
+            'code'       => 'resumed',
+            'attempt_id' => $attemptId,
+            'message'    => 'Sesi ujian siswa berhasil dilanjutkan kembali.',
         ];
     }
 }

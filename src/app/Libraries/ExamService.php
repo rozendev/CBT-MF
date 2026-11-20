@@ -322,148 +322,236 @@ class ExamService
         return true;
     }
 
+    private const GENERATE_MAX_RETRIES = 6;
+
     /**
      * Generate Exam Attempt for a user.
-     * Pessimistic locks prevent race conditions, and questions are shuffled in PHP.
+     * Avoids empty-range `SELECT ... FOR UPDATE` gap locks (which deadlock across
+     * concurrent students on the same test) while preserving single-attempt
+     * guarantees via PK row locks on retake, unique key `user_test_attempt_unique`,
+     * and jittered retries on transient lock/deadlock errors.
      */
     public function generateAttempt(int $testId, int $userId, string $ipAddress, int $retryDepth = 0): ?object
     {
-        $db = Database::connect();
-        $db->transStart();
-
-        // 1. Fetch test details & enforce unified exam authorization gate (enable, time window, group, ip_range)
+        $db   = Database::connect();
         $test = $this->testModel->find($testId);
         $auth = $this->authorizeTestAccess($test, $userId, $ipAddress, null, false, false);
         if (!$auth['ok']) {
-            $db->transRollback();
             return null;
         }
 
-        // 2. Lock and check if an active / paused / locked attempt exists
-        $activeStatusesSql = implode(', ', AttemptStatus::activeQueryValues());
-        $active = $db->query(
-            "SELECT id FROM test_attempts WHERE user_id = ? AND test_id = ? AND status IN ({$activeStatusesSql}) LIMIT 1 FOR UPDATE",
-            [$userId, $testId]
-        )->getRow();
+        for ($attemptIdx = $retryDepth; $attemptIdx <= self::GENERATE_MAX_RETRIES; $attemptIdx++) {
+            $active = $this->findActiveAttemptRow($db, $testId, $userId);
+            if ($active) {
+                return $active;
+            }
 
-        if ($active) {
-            $db->transRollback();
-            return $this->attemptModel->find($active->id);
-        }
+            $existing = $db->table('test_attempts')
+                ->select('id')
+                ->where('user_id', $userId)
+                ->where('test_id', $testId)
+                ->where('status', AttemptStatus::COMPLETED->value)
+                ->orderBy('id', 'DESC')
+                ->limit(1)
+                ->get()
+                ->getRow();
 
-        // 3. Lock and check if an existing completed attempt exists
-        $existing = $db->query(
-            "SELECT id FROM test_attempts WHERE user_id = ? AND test_id = ? AND status = ? ORDER BY id DESC LIMIT 1 FOR UPDATE",
-            [$userId, $testId, AttemptStatus::COMPLETED->value]
-        )->getRow();
-
-        if ($existing) {
-            if (empty($test->is_repeatable)) {
-                // If not repeatable and already finished, reject
-                $db->transRollback();
+            if ($existing && empty($test->is_repeatable)) {
                 return null;
             }
 
-            // REUSE & RESET the existing attempt record on retake instead of inserting stacked new attempt rows
-            $attemptId = (int)$existing->id;
-            $retakeUpdate = [
-                'status'        => 1, // reset to active
-                'started_at'    => date('Y-m-d H:i:s'),
-                'finished_at'   => null,
-                'score'         => null,
-                'cheat_strikes' => 0,
-            ];
-            if (AttemptReasonSchema::hasColumns($db)) {
-                $retakeUpdate['pause_reason']      = 'none';
-                $retakeUpdate['completion_reason'] = 'none';
+            $nextAttemptNumber = 1;
+            if (!$existing) {
+                $lastAttempt = $this->attemptModel->where('test_id', $testId)
+                    ->where('user_id', $userId)
+                    ->selectMax('attempt_number')
+                    ->first();
+                $nextAttemptNumber = ($lastAttempt && !empty($lastAttempt->attempt_number))
+                    ? (int) $lastAttempt->attempt_number + 1
+                    : 1;
             }
 
-            $db->table('test_attempts')
-               ->where('id', $attemptId)
-               ->update($retakeUpdate);
+            $attemptId = 0;
+            $txErr     = null;
+            $completed = false;
 
-            // Clean up old test_log_answers & test_logs for this attempt
-            $existingLogIds = $db->table('test_logs')->select('id')->where('test_attempt_id', $attemptId)->get()->getResultArray();
-            if (!empty($existingLogIds)) {
-                $logIdList = array_column($existingLogIds, 'id');
-                $db->table('test_log_answers')->whereIn('test_log_id', $logIdList)->delete();
-                $db->table('test_logs')->where('test_attempt_id', $attemptId)->delete();
-            }
-
-            // Invalidate caches via model helper
-            $this->attemptModel->clearCacheForAttempt($attemptId, $testId, $userId);
-
-        } else {
-            // No previous attempt exists: Create new Test Attempt
-            $lastAttempt = $this->attemptModel->where('test_id', $testId)
-                                              ->where('user_id', $userId)
-                                              ->selectMax('attempt_number')
-                                              ->first();
-            
-            $attemptNumber = ($lastAttempt && !empty($lastAttempt->attempt_number)) ? (int)$lastAttempt->attempt_number + 1 : 1;
-
-            $attemptData = [
-                'test_id'        => $testId,
-                'user_id'        => $userId,
-                'attempt_number' => $attemptNumber,
-                'status'         => 1, // active
-                'started_at'     => date('Y-m-d H:i:s'),
-            ];
-
-            $inserted = false;
-            $insertErr = null;
+            $db->transStart();
             try {
-                $inserted = (bool) $this->attemptModel->insert($attemptData);
-            } catch (\Throwable $e) {
-                $insertErr = $e;
-            }
+                if ($existing) {
+                    $lockedRow = $db->query(
+                        'SELECT id, status FROM test_attempts WHERE id = ? LIMIT 1 FOR UPDATE',
+                        [(int) $existing->id]
+                    )->getRow();
 
-            if (!$inserted) {
-                $dbErr     = $db->error();
-                $errCode   = (int) ($insertErr ? $insertErr->getCode() : ($dbErr['code'] ?? 0));
-                $errMsg    = $insertErr ? $insertErr->getMessage() : (string) ($dbErr['message'] ?? '');
-                $isDupRace = in_array($errCode, [1062, 1213, 1205], true)
-                    || str_contains($errMsg, '1062')
-                    || str_contains($errMsg, '1213')
-                    || str_contains($errMsg, '1205')
-                    || str_contains($errMsg, 'Deadlock')
-                    || str_contains($errMsg, 'Lock wait timeout')
-                    || str_contains($errMsg, 'user_test_attempt_unique');
-
-                if ($isDupRace) {
-                    $db->transRollback();
-                    $db->resetTransStatus();
-
-                    $concurrentActive = $this->attemptModel
-                        ->where('user_id', $userId)
-                        ->where('test_id', $testId)
-                        ->whereIn('status', AttemptStatus::activeQueryValues())
-                        ->orderBy('id', 'DESC')
-                        ->first();
-                    if ($concurrentActive) {
-                        return $concurrentActive;
+                    if (!$lockedRow) {
+                        $db->transRollback();
+                        $db->resetTransStatus();
+                        if ($attemptIdx < self::GENERATE_MAX_RETRIES) {
+                            $this->sleepRetryJitter($attemptIdx);
+                            continue;
+                        }
+                        return null;
                     }
 
-                    if ($retryDepth < 2) {
-                        usleep(10000);
-                        return $this->generateAttempt($testId, $userId, $ipAddress, $retryDepth + 1);
+                    $lockedStatus = (int) $lockedRow->status;
+                    if (in_array($lockedStatus, AttemptStatus::activeQueryValues(), true)) {
+                        $db->transRollback();
+                        $db->resetTransStatus();
+                        return $this->attemptModel->find((int) $lockedRow->id);
+                    }
+                    if ($lockedStatus !== AttemptStatus::COMPLETED->value) {
+                        $db->transRollback();
+                        $db->resetTransStatus();
+                        return null;
+                    }
+
+                    $attemptId    = (int) $lockedRow->id;
+                    $retakeUpdate = [
+                        'status'        => 1,
+                        'started_at'    => date('Y-m-d H:i:s'),
+                        'finished_at'   => null,
+                        'score'         => null,
+                        'cheat_strikes' => 0,
+                    ];
+                    if (AttemptReasonSchema::hasColumns($db)) {
+                        $retakeUpdate['pause_reason']      = 'none';
+                        $retakeUpdate['completion_reason'] = 'none';
+                    }
+
+                    $db->table('test_attempts')
+                        ->where('id', $attemptId)
+                        ->update($retakeUpdate);
+
+                    $existingLogIds = $db->table('test_logs')->select('id')->where('test_attempt_id', $attemptId)->get()->getResultArray();
+                    if (!empty($existingLogIds)) {
+                        $logIdList = array_column($existingLogIds, 'id');
+                        $db->table('test_log_answers')->whereIn('test_log_id', $logIdList)->delete();
+                        $db->table('test_logs')->where('test_attempt_id', $attemptId)->delete();
+                    }
+
+                    $this->attemptModel->clearCacheForAttempt($attemptId, $testId, $userId);
+                } else {
+                    $attemptData = [
+                        'test_id'        => $testId,
+                        'user_id'        => $userId,
+                        'attempt_number' => $nextAttemptNumber,
+                        'status'         => 1,
+                        'started_at'     => date('Y-m-d H:i:s'),
+                    ];
+
+                    $inserted = (bool) $this->attemptModel->insert($attemptData);
+                    if (!$inserted) {
+                        $dbErr = $db->error();
+                        if ($this->isTransientAttemptRace($dbErr, null)) {
+                            $db->transRollback();
+                            $db->resetTransStatus();
+                            $concurrent = $this->findActiveAttemptRow($db, $testId, $userId);
+                            if ($concurrent) {
+                                return $concurrent;
+                            }
+                            if ($attemptIdx < self::GENERATE_MAX_RETRIES) {
+                                $this->sleepRetryJitter($attemptIdx);
+                                continue;
+                            }
+                            return null;
+                        }
+                        $db->transRollback();
+                        $db->resetTransStatus();
+                        return null;
+                    }
+
+                    $attemptId = (int) $this->attemptModel->getInsertID();
+                    if ($attemptId <= 0) {
+                        $db->transRollback();
+                        $db->resetTransStatus();
+                        return null;
+                    }
+                }
+
+                $this->populateAttemptQuestions($db, $test, $attemptId, $ipAddress);
+                $db->transComplete();
+                $completed = $db->transStatus() !== false;
+                if (!$completed) {
+                    $dbErr = $db->error();
+                    if ($this->isTransientAttemptRace($dbErr, null)) {
+                        $db->resetTransStatus();
+                        $concurrent = $this->findActiveAttemptRow($db, $testId, $userId);
+                        if ($concurrent) {
+                            return $concurrent;
+                        }
+                        if ($attemptIdx < self::GENERATE_MAX_RETRIES) {
+                            $this->sleepRetryJitter($attemptIdx);
+                            continue;
+                        }
+                    }
+                    return null;
+                }
+            } catch (\Throwable $e) {
+                $txErr = $e;
+                $dbErr = $db->error();
+                try {
+                    $db->transRollback();
+                    $db->resetTransStatus();
+                } catch (\Throwable $rollbackEx) {
+                    log_message('warning', 'ExamService::generateAttempt rollback error: ' . $rollbackEx->getMessage());
+                }
+
+                if ($this->isTransientAttemptRace($dbErr, $txErr)) {
+                    $concurrent = $this->findActiveAttemptRow($db, $testId, $userId);
+                    if ($concurrent) {
+                        return $concurrent;
+                    }
+                    if ($attemptIdx < self::GENERATE_MAX_RETRIES) {
+                        $this->sleepRetryJitter($attemptIdx);
+                        continue;
                     }
                     return null;
                 }
 
-                if ($insertErr !== null) {
-                    $db->transRollback();
-                    $db->resetTransStatus();
-                    throw $insertErr;
-                }
+                throw $txErr;
             }
 
-            $attemptId = (int) $this->attemptModel->getInsertID();
-            if ($attemptId <= 0) {
-                $db->transRollback();
-                return null;
+            if ($completed && $attemptId > 0) {
+                return $this->finalizeCreatedAttempt($db, $test, $testId, $userId, $attemptId);
             }
         }
+
+        return null;
+    }
+
+    private function findActiveAttemptRow(object $db, int $testId, int $userId): ?object
+    {
+        return $this->attemptModel
+            ->where('user_id', $userId)
+            ->where('test_id', $testId)
+            ->whereIn('status', AttemptStatus::activeQueryValues())
+            ->orderBy('id', 'DESC')
+            ->first() ?: null;
+    }
+
+    private function isTransientAttemptRace(array $dbErr, ?\Throwable $e): bool
+    {
+        $errCode = (int) ($e ? $e->getCode() : ($dbErr['code'] ?? 0));
+        $errMsg  = $e ? $e->getMessage() : (string) ($dbErr['message'] ?? '');
+
+        return in_array($errCode, [1062, 1213, 1205], true)
+            || str_contains($errMsg, '1062')
+            || str_contains($errMsg, '1213')
+            || str_contains($errMsg, '1205')
+            || str_contains($errMsg, 'Deadlock')
+            || str_contains($errMsg, 'Lock wait timeout')
+            || str_contains($errMsg, 'user_test_attempt_unique');
+    }
+
+    private function sleepRetryJitter(int $attemptIdx): void
+    {
+        $factor = min(4, $attemptIdx + 1);
+        usleep(random_int(15000, 45000) * $factor);
+    }
+
+    private function populateAttemptQuestions(object $db, object $test, int $attemptId, string $ipAddress): void
+    {
+        $testId = (int) $test->id;
 
         // 2. Generate Questions from Subject Sets
         $sets = $db->table('test_subject_sets')->where('test_id', $testId)->get()->getResult();
@@ -606,13 +694,10 @@ class ExamService
                 $newOrder++;
             }
         }
+    }
 
-        $db->transComplete();
-
-        if ($db->transStatus() === false) {
-            return null;
-        }
-
+    private function finalizeCreatedAttempt(object $db, object $test, int $testId, int $userId, int $attemptId): ?object
+    {
         $this->activityLog->log('start_test', $userId, 'test', $testId, "Memulai ujian: {$test->name}");
         $createdAttempt = $this->attemptModel->find($attemptId);
 

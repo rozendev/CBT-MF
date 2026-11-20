@@ -53,21 +53,26 @@ class FrontendConfig
     }
 
     /**
-     * Pure status codes exposed to frontend JS (`APP_CONFIG.status`).
+     * Status codes & explicit state vocabularies exposed to frontend JS (`APP_CONFIG.status`).
      *
-     * @return array{created: int, active: int, paused: int, completed: int, locked: int, banned: int, finished: int}
+     * @return array<string, mixed>
      */
     public static function statusCodes(): array
     {
         return [
-            'created'   => AttemptStatus::CREATED->value,
-            'active'    => AttemptStatus::ACTIVE->value,
-            'paused'    => AttemptStatus::PAUSED->value,
-            'completed' => AttemptStatus::COMPLETED->value,
-            'locked'    => AttemptStatus::LOCKED->value,
+            'created'             => AttemptStatus::CREATED->value,
+            'active'              => AttemptStatus::ACTIVE->value,
+            'paused'              => AttemptStatus::PAUSED->value,
+            'completed'           => AttemptStatus::COMPLETED->value,
+            'locked'              => AttemptStatus::LOCKED->value,
             // Legacy aliases retained for static HTML / existing JS compatibility
-            'banned'    => AttemptStatus::PAUSED->value,
-            'finished'  => AttemptStatus::COMPLETED->value,
+            'banned'              => AttemptStatus::PAUSED->value,
+            'finished'            => AttemptStatus::COMPLETED->value,
+            // Explicit states for Live EXAMBRO, KioskPresence & SEB integration
+            'kiosk_presence'      => \App\Controllers\Admin\KioskLiveController::PRESENCE_STATES,
+            'kiosk_modes'         => KioskPresence::MODES,
+            'seb_states'          => SebService::CLIENT_STATES,
+            'device_access_modes' => DeviceFlagService::ACCESS_MODES,
         ];
     }
 

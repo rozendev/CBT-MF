@@ -204,37 +204,81 @@ class NativeKioskPresentationTest {
         activity.findViewById<TextView>(R.id.tvBatteryStatus).text = "100%"
         activity.findViewById<TextView>(R.id.tvNetworkStatus).text = "Terhubung"
         layout(root, 320, 480)
-        for (id in intArrayOf(R.id.btnReloadPage, R.id.btnExitKiosk)) {
+        for (id in intArrayOf(R.id.btnFontDecrease, R.id.btnFontIncrease, R.id.btnToggleTheme, R.id.btnReloadPage, R.id.btnExitKiosk)) {
             val action = activity.findViewById<ImageButton>(id)
-            assertTrue(action.width >= 48 && action.height >= 48)
+            assertTrue("Compact toolbar action $id too small: ${action.width}x${action.height}", action.width >= 36 && action.height >= 36)
             assertFalse(action.contentDescription.isNullOrBlank())
         }
         val questionHeight = slot.height
         val toolbarHeight = activity.findViewById<View>(R.id.kioskToolbar).height
-        assertEquals(root.height - root.paddingTop - root.paddingBottom - toolbarHeight, questionHeight)
+        val dividerHeight = activity.findViewById<View>(R.id.kioskToolbarDivider).height
+        assertTrue("Compact toolbar should stay slim (<= 48dp), was $toolbarHeight", toolbarHeight <= 48)
+        assertEquals(root.height - root.paddingTop - root.paddingBottom - toolbarHeight - dividerHeight, questionHeight)
         assertTrue(questionHeight > root.height / 2)
         assertFitsHorizontally(root)
         snapshot(root, "exam-toolbar")
     }
 
+    @Test fun darkThemeSwitchPreservesWebViewAndServerInput() {
+        val activity = host()
+        val root = activity.findViewById<ViewGroup>(R.id.kioskRoot)
+        val webView = activity.findViewById<View>(R.id.webView)
+        val input = activity.findViewById<EditText>(R.id.etServerUrl)
+        input.setText("https://ujian.min1pringsewu.sch.id")
+        layout(root, 360, 800)
+
+        activity.presentation.applyTheme(true)
+        assertTrue(activity.presentation.isDarkMode)
+        assertEquals(
+            ContextCompat.getColor(activity, R.color.dark_text_primary),
+            activity.findViewById<TextView>(R.id.setupTitleText).currentTextColor
+        )
+        assertEquals("https://ujian.min1pringsewu.sch.id", input.text.toString())
+        assertSame(webView, activity.findViewById<View>(R.id.webView))
+        assertFitsHorizontally(root)
+        snapshot(root, "setup-phone-dark")
+
+        activity.presentation.applyTheme(false)
+        assertFalse(activity.presentation.isDarkMode)
+        assertEquals(
+            ContextCompat.getColor(activity, R.color.text_primary),
+            activity.findViewById<TextView>(R.id.setupTitleText).currentTextColor
+        )
+    }
+
     @Test fun toolbarIconsHaveVisibleContrastAgainstToolbar() {
         val activity = host()
-        val background = ContextCompat.getColor(activity, R.color.surface_dark)
-        for (id in intArrayOf(R.drawable.ic_exit, R.drawable.ic_refresh, R.drawable.ic_battery, R.drawable.ic_wifi)) {
-            val drawable = requireNotNull(ContextCompat.getDrawable(activity, id))
-            val bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
-            drawable.setBounds(0, 0, 48, 48)
-            drawable.draw(Canvas(bitmap))
-            var opaquePixels = 0
-            for (x in 0 until 48) for (y in 0 until 48) {
-                val pixel = bitmap.getPixel(x, y)
-                if (Color.alpha(pixel) == 255) {
-                    opaquePixels++
-                    assertTrue("Toolbar icon contrast below 3:1", ColorUtils.calculateContrast(pixel, background) >= 3.0)
+        val backgrounds = intArrayOf(
+            ContextCompat.getColor(activity, R.color.surface_dark),
+            ContextCompat.getColor(activity, R.color.dark_surface_toolbar)
+        )
+        val icons = intArrayOf(
+            R.drawable.ic_text_decrease,
+            R.drawable.ic_text_increase,
+            R.drawable.ic_dark_mode,
+            R.drawable.ic_light_mode,
+            R.drawable.ic_exit,
+            R.drawable.ic_refresh,
+            R.drawable.ic_battery,
+            R.drawable.ic_wifi
+        )
+        for (background in backgrounds) {
+            for (id in icons) {
+                val drawable = requireNotNull(ContextCompat.getDrawable(activity, id))
+                val bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+                drawable.setBounds(0, 0, 48, 48)
+                drawable.draw(Canvas(bitmap))
+                var opaquePixels = 0
+                for (x in 0 until 48) for (y in 0 until 48) {
+                    val pixel = bitmap.getPixel(x, y)
+                    if (Color.alpha(pixel) == 255) {
+                        opaquePixels++
+                        assertTrue("Toolbar icon contrast below 3:1", ColorUtils.calculateContrast(pixel, background) >= 3.0)
+                    }
                 }
+                assertTrue(opaquePixels > 0)
+                bitmap.recycle()
             }
-            assertTrue(opaquePixels > 0)
-            bitmap.recycle()
         }
     }
 

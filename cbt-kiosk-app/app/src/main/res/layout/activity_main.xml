@@ -42,6 +42,7 @@
                         android:layout_weight="1"
                         android:orientation="vertical">
                         <TextView
+                            android:id="@+id/setupTitleText"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:text="@string/setup_title"
@@ -49,6 +50,7 @@
                             android:fontFamily="sans-serif-medium"
                             android:textSize="18sp" />
                         <TextView
+                            android:id="@+id/setupBrandNote"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
@@ -56,6 +58,17 @@
                             android:textColor="@color/text_secondary"
                             android:textSize="12sp" />
                     </LinearLayout>
+                    <ImageButton
+                        android:id="@+id/btnSetupThemeToggle"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_toolbar_action"
+                        android:contentDescription="@string/btn_theme_dark"
+                        android:tooltipText="@string/btn_theme_dark"
+                        android:padding="9dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_dark_mode" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -77,6 +90,7 @@
                             android:orientation="horizontal"
                             android:gravity="center_vertical">
                             <TextView
+                                android:id="@+id/setupHeadline"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
@@ -95,6 +109,7 @@
                                 android:src="@drawable/ic_exam_paper" />
                         </LinearLayout>
                         <TextView
+                            android:id="@+id/setupSubtitle"
                             style="@style/Kiosk.Body"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -132,6 +147,7 @@
                         android:orientation="vertical"
                         android:padding="24dp">
                         <TextView
+                            android:id="@+id/setupFormTitle"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:text="@string/setup_form_title"
@@ -140,6 +156,7 @@
                             android:textColor="@color/text_primary"
                             android:accessibilityHeading="true" />
                         <TextView
+                            android:id="@+id/setupFormHelp"
                             style="@style/Kiosk.Body"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -147,6 +164,7 @@
                             android:textSize="14sp"
                             android:text="@string/setup_form_help" />
                         <TextView
+                            android:id="@+id/setupServerUrlLabel"
                             style="@style/Kiosk.Label"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -191,11 +209,13 @@
                             android:accessibilityLiveRegion="polite" />
 
                         <View
+                            android:id="@+id/setupFormDivider"
                             android:layout_width="match_parent"
                             android:layout_height="1dp"
                             android:layout_marginVertical="20dp"
                             android:background="@color/border_light" />
                         <TextView
+                            android:id="@+id/setupToolsTitle"
                             style="@style/Kiosk.Label"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -233,6 +253,7 @@
                     android:textSize="14sp"
                     android:text="@string/info_body" />
                 <TextView
+                    android:id="@+id/setupFooter"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="20dp"
@@ -259,27 +280,28 @@
             android:background="@color/surface_dark"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="8dp"
-            android:paddingVertical="4dp">
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="2dp">
             <ImageView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:layout_marginStart="8dp"
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:layout_marginStart="4dp"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_battery" />
             <TextView
                 android:id="@+id/tvBatteryStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="3dp"
                 android:text="@string/battery_placeholder"
                 android:textColor="@color/text_on_dark"
-                android:textSize="12sp"
+                android:textSize="11sp"
+                android:maxLines="1"
                 android:fontFamily="sans-serif-medium" />
             <ImageView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:layout_marginStart="16dp"
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:layout_marginStart="10dp"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_wifi" />
             <TextView
@@ -287,36 +309,74 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="8dp"
+                android:layout_marginStart="3dp"
+                android:layout_marginEnd="4dp"
                 android:text="@string/network_checking"
                 android:textColor="@color/text_on_dark"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:fontFamily="sans-serif-medium"
-                android:maxLines="2"
+                android:maxLines="1"
                 android:ellipsize="end" />
             <ImageButton
+                android:id="@+id/btnFontDecrease"
+                android:layout_width="@dimen/toolbar_action_size"
+                android:layout_height="@dimen/toolbar_action_size"
+                android:background="@drawable/bg_toolbar_action"
+                android:contentDescription="@string/btn_font_decrease"
+                android:tooltipText="@string/btn_font_decrease"
+                android:padding="8dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_text_decrease" />
+            <ImageButton
+                android:id="@+id/btnFontIncrease"
+                android:layout_width="@dimen/toolbar_action_size"
+                android:layout_height="@dimen/toolbar_action_size"
+                android:layout_marginStart="2dp"
+                android:background="@drawable/bg_toolbar_action"
+                android:contentDescription="@string/btn_font_increase"
+                android:tooltipText="@string/btn_font_increase"
+                android:padding="8dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_text_increase" />
+            <ImageButton
+                android:id="@+id/btnToggleTheme"
+                android:layout_width="@dimen/toolbar_action_size"
+                android:layout_height="@dimen/toolbar_action_size"
+                android:layout_marginStart="2dp"
+                android:background="@drawable/bg_toolbar_action"
+                android:contentDescription="@string/btn_theme_dark"
+                android:tooltipText="@string/btn_theme_dark"
+                android:padding="8dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_dark_mode" />
+            <ImageButton
                 android:id="@+id/btnReloadPage"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="@dimen/toolbar_action_size"
+                android:layout_height="@dimen/toolbar_action_size"
+                android:layout_marginStart="2dp"
                 android:background="@drawable/bg_toolbar_action"
                 android:contentDescription="@string/btn_reload"
                 android:tooltipText="@string/btn_reload"
-                android:padding="13dp"
+                android:padding="8dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_refresh" />
             <ImageButton
                 android:id="@+id/btnExitKiosk"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginStart="4dp"
+                android:layout_width="@dimen/toolbar_action_size"
+                android:layout_height="@dimen/toolbar_action_size"
+                android:layout_marginStart="2dp"
                 android:background="@drawable/bg_toolbar_action"
                 android:contentDescription="@string/btn_exit"
                 android:tooltipText="@string/btn_exit"
-                android:padding="13dp"
+                android:padding="8dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_exit" />
         </LinearLayout>
+        <View
+            android:id="@+id/kioskToolbarDivider"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/toolbar_divider_light" />
         <WebView
             android:id="@+id/webView"
             android:layout_width="match_parent"
