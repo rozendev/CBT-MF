@@ -10,17 +10,24 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -49,9 +56,11 @@ import id.sch.cbt.kiosk.kiosk.KioskGuardService
 import id.sch.cbt.kiosk.kiosk.KioskManager
 import id.sch.cbt.kiosk.kiosk.KioskOverlay
 import id.sch.cbt.kiosk.security.DndGuard
+import id.sch.cbt.kiosk.security.FloatingWindowGuard
 import id.sch.cbt.kiosk.security.RootDetector
 import id.sch.cbt.kiosk.security.SecurityManager
 import id.sch.cbt.kiosk.security.SirenAlarmManager
+import id.sch.cbt.kiosk.security.SirenAudioPolicy
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.OutputStreamWriter
@@ -67,6 +76,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var setupLayout: View
     private lateinit var examContainer: View
+    private lateinit var floatingWindowShield: View
+    private lateinit var btnFloatingShieldReturn: Button
     private lateinit var etServerUrl: EditText
     private lateinit var btnStartExam: Button
     private lateinit var btnImportBundle: Button
@@ -101,9 +112,63 @@ class MainActivity : AppCompatActivity() {
     private var activeBlockDialog: AlertDialog? = null
     private var nativePresentation: NativeKioskPresentation? = null
 
+    private val inAppModalTracker = FloatingWindowGuard.InAppModalTracker()
+    private val floatingGuardHandler = Handler(Looper.getMainLooper())
+    private var isForeignFocusLost = false
+    private var isTouchObscuredBlocked = false
+    private var isFreeformOrSplitBlocked = false
+    private var focusLostSinceMs = 0L
+    private var focusLossReportedForIncident = false
+    private var lastObscuredAlertAtMs = 0L
+    private var lastGeometryAlertAtMs = 0L
+    private var lastVolumeLockToastAtMs = 0L
+
+    private val focusWatchRunnable = object : Runnable {
+        override fun run() {
+            if (!isKioskLocked() || hasWindowFocus()) {
+                isForeignFocusLost = false
+                focusLossReportedForIncident = false
+                syncFloatingWindowShield()
+                return
+            }
+            val now = SystemClock.elapsedRealtime()
+            val action = FloatingWindowGuard.evaluateSustainedFocusLoss(
+                elapsedMs = now - focusLostSinceMs,
+                isSessionActive = isKioskLocked(),
+                isLockRequestPending = kioskManager.state == KioskManager.State.LOCK_REQUESTED,
+                hasActiveInAppModal = inAppModalTracker.hasActiveModal(now),
+                hasFocus = hasWindowFocus()
+            )
+            when (action) {
+                FloatingWindowGuard.FocusLossAction.IGNORE -> {
+                    isForeignFocusLost = false
+                    focusLossReportedForIncident = false
+                    syncFloatingWindowShield()
+                    return
+                }
+                FloatingWindowGuard.FocusLossAction.SHIELD_AND_WARN -> {
+                    syncFloatingWindowShield()
+                }
+                FloatingWindowGuard.FocusLossAction.ESCALATE_RECLAIM -> {
+                    syncFloatingWindowShield()
+                    reclaimFocusFromForeignWindow()
+                }
+                FloatingWindowGuard.FocusLossAction.ESCALATE_SIREN -> {
+                    syncFloatingWindowShield()
+                    reclaimFocusFromForeignWindow()
+                    SirenAlarmManager.startSiren(this@MainActivity)
+                }
+            }
+            floatingGuardHandler.postDelayed(this, 500L)
+        }
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        window.decorView.post { nativePresentation?.updateLayout() }
+        window.decorView.post {
+            nativePresentation?.updateLayout()
+            evaluateWindowGeometry(reportIfBlocked = true)
+        }
     }
 
     private val policySettingsLauncher = registerForActivityResult(
@@ -142,6 +207,42 @@ class MainActivity : AppCompatActivity() {
         return AlertDialog.Builder(this, styleRes)
     }
 
+    /**
+     * Satu-satunya pintu untuk menampilkan in-app modal [AlertDialog].
+     * Mendaftarkan modal ke [inAppModalTracker] agar hilangnya fokus MainActivity
+     * akibat modal milik aplikasi sendiri tidak dianggap floating window asing,
+     * sekaligus memasang FLAG_SECURE + HIDE_OVERLAY_WINDOWS pada window dialog.
+     */
+    private fun showInAppDialog(builder: AlertDialog.Builder): AlertDialog {
+        return showInAppDialog(builder.create())
+    }
+
+    private fun showInAppDialog(
+        dialog: AlertDialog,
+        onExtraDismiss: (() -> Unit)? = null
+    ): AlertDialog {
+        val token = System.identityHashCode(dialog)
+        inAppModalTracker.register(token)
+        dialog.setOnDismissListener {
+            inAppModalTracker.unregister(token, SystemClock.elapsedRealtime())
+            onExtraDismiss?.invoke()
+            window.decorView.post {
+                if (isKioskLocked() && hasWindowFocus()) {
+                    isForeignFocusLost = false
+                    syncFloatingWindowShield()
+                }
+            }
+        }
+        try {
+            dialog.show()
+            FloatingWindowGuard.applyInAppDialogProtection(dialog, isKioskLocked())
+        } catch (e: Throwable) {
+            inAppModalTracker.unregister(token, SystemClock.elapsedRealtime())
+            throw e
+        }
+        return dialog
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Global Uncaught Exception Handler to prevent silent app crashes
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
@@ -149,6 +250,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         try {
             setContentView(R.layout.activity_main)
 
@@ -225,6 +327,8 @@ class MainActivity : AppCompatActivity() {
 
             setupLayout = findViewById(R.id.setupLayout)
             examContainer = findViewById(R.id.examContainer)
+            floatingWindowShield = findViewById(R.id.floatingWindowShield)
+            btnFloatingShieldReturn = findViewById(R.id.btnFloatingShieldReturn)
             etServerUrl = findViewById(R.id.etServerUrl)
             btnStartExam = findViewById(R.id.btnStartExam)
             btnImportBundle = findViewById(R.id.btnImportBundle)
@@ -247,6 +351,27 @@ class MainActivity : AppCompatActivity() {
             nativePresentation = NativeKioskPresentation(this).also {
                 it.bind()
                 it.applyTheme(isDarkMode)
+            }
+
+            btnFloatingShieldReturn.setOnClickListener {
+                isTouchObscuredBlocked = false
+                if (hasWindowFocus()) {
+                    isForeignFocusLost = false
+                }
+                evaluateWindowGeometry(reportIfBlocked = false)
+                if (!isFreeformOrSplitBlocked && hasWindowFocus()) {
+                    SirenAlarmManager.stopSiren()
+                }
+                syncFloatingWindowShield()
+                if (isKioskLocked()) {
+                    kioskManager.ensureLockTask()
+                }
+            }
+
+            findViewById<View>(R.id.kioskRoot).addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                if (isKioskLocked()) {
+                    evaluateWindowGeometry(reportIfBlocked = true)
+                }
             }
 
             // AppCompatActivity modern menyalurkan back lewat dispatcher ini,
@@ -345,19 +470,20 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showOverlayPermissionDialog() {
         try {
-            dialogBuilder()
-                .setTitle(getString(R.string.overlay_perm_title))
-                .setMessage(getString(R.string.overlay_perm_message))
-                .setCancelable(false)
-                .setPositiveButton(getString(R.string.overlay_perm_open)) { _, _ ->
-                    openOverlaySettings()
-                }
-                .setNegativeButton(getString(R.string.overlay_perm_skip)) { _, _ ->
-                    overlayWaivedForCurrentSession = true
-                    Toast.makeText(this, getString(R.string.overlay_perm_skipped), Toast.LENGTH_LONG).show()
-                    continueExamAfterResolvedPolicies()
-                }
-                .show()
+            showInAppDialog(
+                dialogBuilder()
+                    .setTitle(getString(R.string.overlay_perm_title))
+                    .setMessage(getString(R.string.overlay_perm_message))
+                    .setCancelable(false)
+                    .setPositiveButton(getString(R.string.overlay_perm_open)) { _, _ ->
+                        openOverlaySettings()
+                    }
+                    .setNegativeButton(getString(R.string.overlay_perm_skip)) { _, _ ->
+                        overlayWaivedForCurrentSession = true
+                        Toast.makeText(this, getString(R.string.overlay_perm_skipped), Toast.LENGTH_LONG).show()
+                        continueExamAfterResolvedPolicies()
+                    }
+            )
         } catch (e: Throwable) {
             Log.e("MainActivity", "Gagal menampilkan dialog izin overlay", e)
             showSetupScreen()
@@ -388,19 +514,20 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showDndPermissionDialog() {
         try {
-            dialogBuilder()
-                .setTitle(getString(R.string.dnd_perm_title))
-                .setMessage(getString(R.string.dnd_perm_message))
-                .setCancelable(false)
-                .setPositiveButton(getString(R.string.dnd_perm_open)) { _, _ ->
-                    openDndSettings()
-                }
-                .setNegativeButton(getString(R.string.dnd_perm_skip)) { _, _ ->
-                    dndWaivedForCurrentSession = true
-                    Toast.makeText(this, getString(R.string.dnd_perm_skipped), Toast.LENGTH_LONG).show()
-                    continueExamAfterResolvedPolicies()
-                }
-                .show()
+            showInAppDialog(
+                dialogBuilder()
+                    .setTitle(getString(R.string.dnd_perm_title))
+                    .setMessage(getString(R.string.dnd_perm_message))
+                    .setCancelable(false)
+                    .setPositiveButton(getString(R.string.dnd_perm_open)) { _, _ ->
+                        openDndSettings()
+                    }
+                    .setNegativeButton(getString(R.string.dnd_perm_skip)) { _, _ ->
+                        dndWaivedForCurrentSession = true
+                        Toast.makeText(this, getString(R.string.dnd_perm_skipped), Toast.LENGTH_LONG).show()
+                        continueExamAfterResolvedPolicies()
+                    }
+            )
         } catch (e: Throwable) {
             Log.e("MainActivity", "Gagal menampilkan dialog izin DND", e)
             showSetupScreen()
@@ -471,17 +598,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun showHomeLauncherDialog() {
         try {
-            dialogBuilder()
-                .setTitle(getString(R.string.home_launcher_title))
-                .setMessage(getString(R.string.home_launcher_message))
-                .setCancelable(false)
-                .setPositiveButton(getString(R.string.home_launcher_open)) { _, _ ->
-                    openHomeLauncherSettings()
-                }
-                .setNegativeButton(getString(R.string.exit_dialog_cancel)) { _, _ ->
-                    showSetupScreen()
-                }
-                .show()
+            showInAppDialog(
+                dialogBuilder()
+                    .setTitle(getString(R.string.home_launcher_title))
+                    .setMessage(getString(R.string.home_launcher_message))
+                    .setCancelable(false)
+                    .setPositiveButton(getString(R.string.home_launcher_open)) { _, _ ->
+                        openHomeLauncherSettings()
+                    }
+                    .setNegativeButton(getString(R.string.exit_dialog_cancel)) { _, _ ->
+                        showSetupScreen()
+                    }
+            )
         } catch (e: Throwable) {
             Log.e("MainActivity", "Gagal menampilkan dialog HOME launcher", e)
             showSetupScreen()
@@ -697,7 +825,7 @@ class MainActivity : AppCompatActivity() {
                 dialog.cancel()
             }
 
-            builder.show()
+            showInAppDialog(builder)
         } catch (e: Throwable) {
             Log.e("MainActivity", "Error showing exit dialog", e)
         }
@@ -745,12 +873,13 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            dialogBuilder()
-                .setTitle(if (schoolName.isBlank()) getString(R.string.device_blocked_title) else schoolName)
-                .setMessage(pesan)
-                .setCancelable(false)
-                .setPositiveButton(R.string.device_blocked_close) { _, _ -> finishAffinity() }
-                .show()
+            showInAppDialog(
+                dialogBuilder()
+                    .setTitle(if (schoolName.isBlank()) getString(R.string.device_blocked_title) else schoolName)
+                    .setMessage(pesan)
+                    .setCancelable(false)
+                    .setPositiveButton(R.string.device_blocked_close) { _, _ -> finishAffinity() }
+            )
         }
     }
 
@@ -783,7 +912,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             activeBlockDialog = dialog
-            dialog.show()
+            showInAppDialog(dialog)
         }
     }
 
@@ -1032,13 +1161,147 @@ class MainActivity : AppCompatActivity() {
                 Log.e("MainActivity", "WebView onReceivedHttpError: url=${request?.url} status=${errorResponse?.statusCode}")
             }
         }
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                Log.d("WebViewConsole", "${consoleMessage?.messageLevel()} ${consoleMessage?.message()} [${consoleMessage?.sourceId()}:${consoleMessage?.lineNumber()}]")
-                return true
+        webView.webChromeClient = buildKioskWebChromeClient()
+        webView.loadUrl("https://appassets.androidplatform.net/login.html?server=" + Uri.encode(baseUrl))
+    }
+
+    /**
+     * In-app modal JS (alert/confirm/prompt) tetap diizinkan dan dilayani melalui
+     * [showInAppDialog] agar terdaftar sebagai in-app modal sah sekaligus dilindungi
+     * FLAG_SECURE dan HIDE_OVERLAY_WINDOWS.
+     */
+    private fun buildKioskWebChromeClient(): WebChromeClient = object : WebChromeClient() {
+        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+            Log.d(
+                "WebViewConsole",
+                "${consoleMessage?.messageLevel()} ${consoleMessage?.message()} [${consoleMessage?.sourceId()}:${consoleMessage?.lineNumber()}]"
+            )
+            return true
+        }
+
+        override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+            if (result == null || isFinishing || isDestroyed) return false
+            var handled = false
+            return try {
+                val dialog = dialogBuilder()
+                    .setTitle(getString(R.string.js_dialog_title))
+                    .setMessage(message ?: "")
+                    .setPositiveButton(getString(R.string.js_dialog_ok)) { _, _ ->
+                        if (!handled) {
+                            handled = true
+                            result.confirm()
+                        }
+                    }
+                    .setOnCancelListener {
+                        if (!handled) {
+                            handled = true
+                            result.cancel()
+                        }
+                    }
+                    .create()
+                showInAppDialog(dialog) {
+                    if (!handled) {
+                        handled = true
+                        result.cancel()
+                    }
+                }
+                true
+            } catch (e: Throwable) {
+                Log.w("MainActivity", "Gagal menampilkan in-app JS alert", e)
+                if (!handled) result.cancel()
+                true
             }
         }
-        webView.loadUrl("https://appassets.androidplatform.net/login.html?server=" + Uri.encode(baseUrl))
+
+        override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+            if (result == null || isFinishing || isDestroyed) return false
+            var handled = false
+            return try {
+                val dialog = dialogBuilder()
+                    .setTitle(getString(R.string.js_dialog_title))
+                    .setMessage(message ?: "")
+                    .setPositiveButton(getString(R.string.js_dialog_ok)) { _, _ ->
+                        if (!handled) {
+                            handled = true
+                            result.confirm()
+                        }
+                    }
+                    .setNegativeButton(getString(R.string.js_dialog_cancel)) { _, _ ->
+                        if (!handled) {
+                            handled = true
+                            result.cancel()
+                        }
+                    }
+                    .setOnCancelListener {
+                        if (!handled) {
+                            handled = true
+                            result.cancel()
+                        }
+                    }
+                    .create()
+                showInAppDialog(dialog) {
+                    if (!handled) {
+                        handled = true
+                        result.cancel()
+                    }
+                }
+                true
+            } catch (e: Throwable) {
+                Log.w("MainActivity", "Gagal menampilkan in-app JS confirm", e)
+                if (!handled) result.cancel()
+                true
+            }
+        }
+
+        override fun onJsPrompt(
+            view: WebView?,
+            url: String?,
+            message: String?,
+            defaultValue: String?,
+            result: JsPromptResult?
+        ): Boolean {
+            if (result == null || isFinishing || isDestroyed) return false
+            var handled = false
+            return try {
+                val input = EditText(this@MainActivity).apply {
+                    setText(defaultValue ?: "")
+                }
+                val dialog = dialogBuilder()
+                    .setTitle(getString(R.string.js_dialog_title))
+                    .setMessage(message ?: "")
+                    .setView(input)
+                    .setPositiveButton(getString(R.string.js_dialog_ok)) { _, _ ->
+                        if (!handled) {
+                            handled = true
+                            result.confirm(input.text?.toString() ?: "")
+                        }
+                    }
+                    .setNegativeButton(getString(R.string.js_dialog_cancel)) { _, _ ->
+                        if (!handled) {
+                            handled = true
+                            result.cancel()
+                        }
+                    }
+                    .setOnCancelListener {
+                        if (!handled) {
+                            handled = true
+                            result.cancel()
+                        }
+                    }
+                    .create()
+                showInAppDialog(dialog) {
+                    if (!handled) {
+                        handled = true
+                        result.cancel()
+                    }
+                }
+                true
+            } catch (e: Throwable) {
+                Log.w("MainActivity", "Gagal menampilkan in-app JS prompt", e)
+                if (!handled) result.cancel()
+                true
+            }
+        }
     }
 
     private fun lockKioskSession() {
@@ -1082,14 +1345,15 @@ class MainActivity : AppCompatActivity() {
 
         if (!isFinal) {
             try {
-                dialogBuilder()
-                    .setTitle(getString(R.string.pin_refused_title))
-                    .setMessage(getString(R.string.pin_refused_retry_message))
-                    .setCancelable(false)
-                    .setPositiveButton(getString(R.string.pin_refused_retry)) { _, _ ->
-                        kioskManager.requestLockTask()
-                    }
-                    .show()
+                showInAppDialog(
+                    dialogBuilder()
+                        .setTitle(getString(R.string.pin_refused_title))
+                        .setMessage(getString(R.string.pin_refused_retry_message))
+                        .setCancelable(false)
+                        .setPositiveButton(getString(R.string.pin_refused_retry)) { _, _ ->
+                            kioskManager.requestLockTask()
+                        }
+                )
             } catch (e: Throwable) {
                 Log.e("MainActivity", "Gagal menampilkan dialog coba-lagi pin", e)
                 kioskManager.requestLockTask()
@@ -1102,12 +1366,13 @@ class MainActivity : AppCompatActivity() {
         CommsBridge.sendEventToJS(webView, "kiosk_failed", "{\"error\": \"LOCK_TASK_REFUSED\"}")
         kioskManager.stopKiosk()
         try {
-            dialogBuilder()
-                .setTitle(getString(R.string.pin_refused_title))
-                .setMessage(getString(R.string.pin_refused_final_message))
-                .setCancelable(false)
-                .setPositiveButton(getString(R.string.pin_refused_close)) { d, _ -> d.dismiss() }
-                .show()
+            showInAppDialog(
+                dialogBuilder()
+                    .setTitle(getString(R.string.pin_refused_title))
+                    .setMessage(getString(R.string.pin_refused_final_message))
+                    .setCancelable(false)
+                    .setPositiveButton(getString(R.string.pin_refused_close)) { d, _ -> d.dismiss() }
+            )
         } catch (e: Throwable) {
             Log.e("MainActivity", "Gagal menampilkan dialog pin final", e)
             Toast.makeText(this, getString(R.string.pin_refused_final_message), Toast.LENGTH_LONG).show()
@@ -1466,6 +1731,7 @@ class MainActivity : AppCompatActivity() {
                 activeBlockDialog?.dismiss()
                 activeBlockDialog = null
                 SirenAlarmManager.stopSiren()
+                clearFloatingWindowGuardState()
                 examFlowRequested = false
                 bundleFlowStarted = false
                 serverPolicyResolved = false
@@ -1498,18 +1764,19 @@ class MainActivity : AppCompatActivity() {
         if (restoreHomeDialog?.isShowing == true) return
 
         try {
-            restoreHomeDialog = dialogBuilder()
-                .setTitle(R.string.restore_home_title)
-                .setMessage(R.string.restore_home_message)
-                .setCancelable(false)
-                .setPositiveButton(R.string.restore_home_open) { d, _ ->
-                    d.dismiss()
-                    if (!HomeLauncherGuard.openHomeSettings(this)) {
-                        Toast.makeText(this, R.string.restore_home_manual, Toast.LENGTH_LONG).show()
+            restoreHomeDialog = showInAppDialog(
+                dialogBuilder()
+                    .setTitle(R.string.restore_home_title)
+                    .setMessage(R.string.restore_home_message)
+                    .setCancelable(false)
+                    .setPositiveButton(R.string.restore_home_open) { d, _ ->
+                        d.dismiss()
+                        if (!HomeLauncherGuard.openHomeSettings(this)) {
+                            Toast.makeText(this, R.string.restore_home_manual, Toast.LENGTH_LONG).show()
+                        }
                     }
-                }
-                .setNegativeButton(R.string.restore_home_later) { d, _ -> d.dismiss() }
-                .show()
+                    .setNegativeButton(R.string.restore_home_later) { d, _ -> d.dismiss() }
+            )
         } catch (e: Throwable) {
             Log.e("MainActivity", "Gagal menampilkan prompt pemulihan launcher", e)
         }
@@ -1549,9 +1816,11 @@ class MainActivity : AppCompatActivity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.setSupportMultipleWindows(false)
+            settings.javaScriptCanOpenWindowsAutomatically = false
             settings.textZoom = currentFontZoom
             applyWebViewTheme(webView)
 
+            webView.webChromeClient = buildKioskWebChromeClient()
             webView.addJavascriptInterface(CommsBridge(this), "CommsBridge")
 
             webView.webViewClient = object : WebViewClient() {
@@ -1682,10 +1951,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Rute paling awal: event back mentah, sebelum WebView atau dispatcher mana
-     * pun sempat menelannya.
+     * Rute paling awal: cegat tombol volume fisik (agar alarm/suara kiosk tidak
+     * dapat diturunkan atau dibisukan) serta tombol back mentah sebelum WebView
+     * atau dispatcher mana pun sempat menelannya.
      */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (SirenAudioPolicy.shouldInterceptVolumeKey(
+                isKioskActive = isKioskLocked(),
+                isSoundActive = SirenAlarmManager.isAnyAudioActive,
+                keyCode = event.keyCode
+            )
+        ) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastVolumeLockToastAtMs >= 2500L) {
+                    lastVolumeLockToastAtMs = now
+                    Toast.makeText(this, getString(R.string.toast_volume_locked), Toast.LENGTH_SHORT).show()
+                }
+            }
+            return true
+        }
         if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK &&
             event.action == android.view.KeyEvent.ACTION_UP &&
             isKioskLocked()
@@ -1696,15 +1981,182 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /**
+     * Menolak sentuhan ketika ada floating window / overlay asing yang menutupi
+     * sebagian atau seluruh layar ujian (API 28-36, melengkapi HIDE_OVERLAY_WINDOWS).
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (isKioskLocked() && FloatingWindowGuard.isTouchObscured(ev.flags)) {
+            isTouchObscuredBlocked = true
+            syncFloatingWindowShield()
+            SirenAlarmManager.playWarningBeep(this)
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastObscuredAlertAtMs >= 2000L) {
+                lastObscuredAlertAtMs = now
+                if (::securityManager.isInitialized) {
+                    securityManager.reportSecurityAlert("FLOATING_WINDOW_OBSCURED", "touch_obscured")
+                }
+                Toast.makeText(this, getString(R.string.toast_floating_window_blocked), Toast.LENGTH_SHORT).show()
+            }
+            return true
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    /**
+     * Android 10+ (multi-resume) mengizinkan floating window / pop-up view OEM
+     * mengambil fokus tanpa selalu memanggil onPause(). Hilangnya window focus
+     * ketika TIDAK ada in-app modal milik kita yang aktif langsung menutup layar
+     * ujian, membunyikan peringatan, dan eskalasi ke reclaim + sirene.
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!isKioskLocked()) {
+            isForeignFocusLost = false
+            floatingGuardHandler.removeCallbacks(focusWatchRunnable)
+            return
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        val action = FloatingWindowGuard.evaluateFocusLoss(
+            isSessionActive = true,
+            isLockRequestPending = kioskManager.state == KioskManager.State.LOCK_REQUESTED,
+            hasActiveInAppModal = inAppModalTracker.hasActiveModal(now),
+            hasFocus = hasFocus
+        )
+
+        if (hasFocus) {
+            isForeignFocusLost = false
+            focusLossReportedForIncident = false
+            floatingGuardHandler.removeCallbacks(focusWatchRunnable)
+            evaluateWindowGeometry(reportIfBlocked = false)
+            if (!isFreeformOrSplitBlocked && !isTouchObscuredBlocked) {
+                SirenAlarmManager.stopSiren()
+            }
+            syncFloatingWindowShield()
+            return
+        }
+
+        if (action == FloatingWindowGuard.FocusLossAction.SHIELD_AND_WARN) {
+            isForeignFocusLost = true
+            focusLostSinceMs = now
+            focusLossReportedForIncident = false
+            syncFloatingWindowShield()
+            SirenAlarmManager.playWarningBeep(this)
+            floatingGuardHandler.removeCallbacks(focusWatchRunnable)
+            floatingGuardHandler.postDelayed(focusWatchRunnable, 500L)
+        }
+    }
+
+    private fun reclaimFocusFromForeignWindow() {
+        if (!focusLossReportedForIncident) {
+            focusLossReportedForIncident = true
+            if (::securityManager.isInitialized) {
+                securityManager.reportSecurityAlert("FLOATING_WINDOW_DETECTED", "window_focus_stolen")
+            }
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            try {
+                @Suppress("DEPRECATION")
+                sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
+            } catch (_: Throwable) {}
+        }
+        try {
+            KioskOverlay.show(this)
+        } catch (e: Throwable) {
+            Log.w("MainActivity", "Gagal menampilkan overlay saat reclaim floating window", e)
+        }
+        try {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            startActivity(intent)
+        } catch (e: Throwable) {
+            Log.w("MainActivity", "Gagal menarik MainActivity ke depan", e)
+        }
+        if (::kioskManager.isInitialized) {
+            kioskManager.ensureLockTask()
+        }
+    }
+
+    private fun evaluateWindowGeometry(reportIfBlocked: Boolean) {
+        if (!isKioskLocked()) {
+            isFreeformOrSplitBlocked = false
+            syncFloatingWindowShield()
+            return
+        }
+        val bounds = FloatingWindowGuard.readWindowAndScreenBounds(this)
+        val shrunkToFloating = FloatingWindowGuard.isWindowShrunkToFloating(
+            windowWidthPx = bounds.windowWidth,
+            windowHeightPx = bounds.windowHeight,
+            screenWidthPx = bounds.screenWidth,
+            screenHeightPx = bounds.screenHeight
+        )
+        val blocked = isInMultiWindowMode || isInPictureInPictureMode || shrunkToFloating
+        isFreeformOrSplitBlocked = blocked
+        syncFloatingWindowShield()
+        if (blocked && reportIfBlocked) {
+            SirenAlarmManager.playWarningBeep(this)
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastGeometryAlertAtMs >= 2000L) {
+                lastGeometryAlertAtMs = now
+                val reason = when {
+                    isInPictureInPictureMode -> "picture_in_picture"
+                    isInMultiWindowMode -> "multi_window"
+                    else -> "freeform_window_bounds"
+                }
+                val alertType = if (isInMultiWindowMode || isInPictureInPictureMode) {
+                    "SPLIT_SCREEN_DETECTED"
+                } else {
+                    "FLOATING_WINDOW_DETECTED"
+                }
+                if (::securityManager.isInitialized) {
+                    securityManager.reportSecurityAlert(alertType, reason)
+                }
+            }
+        }
+    }
+
+    private fun syncFloatingWindowShield() {
+        if (!::floatingWindowShield.isInitialized) return
+        val show = FloatingWindowGuard.shouldShowBlockingShield(
+            isSessionActive = isKioskLocked(),
+            isMultiWindow = isInMultiWindowMode,
+            isPictureInPicture = isInPictureInPictureMode,
+            isFreeformBounds = isFreeformOrSplitBlocked,
+            isForeignFocusLost = isForeignFocusLost,
+            isTouchObscuredBlocked = isTouchObscuredBlocked
+        )
+        floatingWindowShield.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            floatingWindowShield.bringToFront()
+        }
+    }
+
+    private fun clearFloatingWindowGuardState() {
+        floatingGuardHandler.removeCallbacks(focusWatchRunnable)
+        isForeignFocusLost = false
+        isTouchObscuredBlocked = false
+        isFreeformOrSplitBlocked = false
+        focusLossReportedForIncident = false
+        inAppModalTracker.clear()
+        if (::floatingWindowShield.isInitialized) {
+            floatingWindowShield.visibility = View.GONE
+        }
+    }
+
 
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean) {
         super.onMultiWindowModeChanged(isInMultiWindowMode)
         if (::kioskManager.isInitialized && kioskManager.isSessionActive) {
-            SirenAlarmManager.playWarningBeep(this)
-            if (::securityManager.isInitialized) {
-                securityManager.handleMultiWindow(isInMultiWindowMode, isInPictureInPictureMode)
-            } else if (isInMultiWindowMode && ::webView.isInitialized) {
-                CommsBridge.sendEventToJS(webView, "security_alert", "{\"type\": \"SPLIT_SCREEN_DETECTED\"}")
+            evaluateWindowGeometry(reportIfBlocked = false)
+            if (isInMultiWindowMode) {
+                SirenAlarmManager.playWarningBeep(this)
+                if (::securityManager.isInitialized) {
+                    securityManager.handleMultiWindow(isInMultiWindowMode = true, isInPictureInPictureMode = isInPictureInPictureMode)
+                } else if (::webView.isInitialized) {
+                    CommsBridge.sendEventToJS(webView, "security_alert", "{\"type\": \"SPLIT_SCREEN_DETECTED\"}")
+                }
             }
         }
     }
@@ -1713,11 +2165,14 @@ class MainActivity : AppCompatActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode)
         if (::kioskManager.isInitialized && kioskManager.isSessionActive) {
-            SirenAlarmManager.playWarningBeep(this)
-            if (::securityManager.isInitialized) {
-                securityManager.handleMultiWindow(isInMultiWindowMode = false, isInPictureInPictureMode = isInPictureInPictureMode)
-            } else if (isInPictureInPictureMode && ::webView.isInitialized) {
-                CommsBridge.sendEventToJS(webView, "security_alert", "{\"type\": \"SPLIT_SCREEN_DETECTED\"}")
+            evaluateWindowGeometry(reportIfBlocked = false)
+            if (isInPictureInPictureMode) {
+                SirenAlarmManager.playWarningBeep(this)
+                if (::securityManager.isInitialized) {
+                    securityManager.handleMultiWindow(isInMultiWindowMode = false, isInPictureInPictureMode = true)
+                } else if (::webView.isInitialized) {
+                    CommsBridge.sendEventToJS(webView, "security_alert", "{\"type\": \"SPLIT_SCREEN_DETECTED\"}")
+                }
             }
         }
     }
@@ -1753,6 +2208,8 @@ class MainActivity : AppCompatActivity() {
                     } catch (e: Throwable) {
                         Log.e("MainActivity", "Gagal menegaskan ulang DND", e)
                     }
+                    FloatingWindowGuard.applyWindowOverlayProtection(window, hideOverlays = true)
+                    evaluateWindowGeometry(reportIfBlocked = true)
                 }
             }
         }
@@ -1775,6 +2232,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         try {
+            clearFloatingWindowGuardState()
             activeBlockDialog?.dismiss()
             activeBlockDialog = null
             // Bersihkan sebelum super.onDestroy(); sesudah itu Activity tidak lagi

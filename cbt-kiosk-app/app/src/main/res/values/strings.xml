@@ -111,4 +111,14 @@
     <string name="exit_dialog_help">Perangkat tetap dalam mode ujian sampai verifikasi berhasil.</string>
     <string name="battery_accessibility">Baterai %1$d persen</string>
     <string name="network_accessibility">Jaringan: %1$s</string>
+
+    <!-- In-app blocking shield saat floating window / overlay / split-screen terdeteksi -->
+    <string name="floating_shield_title">Jendela mengambang diblokir</string>
+    <string name="floating_shield_body">Jendela mengambang, layar terbagi, atau aplikasi lain terdeteksi di atas layar ujian. Tutup jendela tersebut untuk melanjutkan ujian.</string>
+    <string name="floating_shield_return">Kembali ke ujian</string>
+    <string name="toast_floating_window_blocked">Jendela mengambang tidak diizinkan selama ujian.</string>
+    <string name="toast_volume_locked">Tombol volume dikunci selama ujian.</string>
+    <string name="js_dialog_title">Pesan Ujian</string>
+    <string name="js_dialog_ok">OK</string>
+    <string name="js_dialog_cancel">Batal</string>
 </resources>

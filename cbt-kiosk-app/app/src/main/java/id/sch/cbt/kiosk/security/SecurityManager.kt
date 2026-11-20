@@ -4,9 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.util.Log
+import android.view.View
 import android.view.WindowManager
 import id.sch.cbt.kiosk.MainActivity
+import id.sch.cbt.kiosk.R
 import id.sch.cbt.kiosk.bridge.CommsBridge
+import org.json.JSONObject
 
 class SecurityManager(private val activity: MainActivity) {
 
@@ -63,6 +66,17 @@ class SecurityManager(private val activity: MainActivity) {
                 // Tanpa WakeLock: flag ini hanya berlaku selama window terlihat,
                 // jadi otomatis lepas saat aplikasi tidak di depan.
                 activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+                // 3. Sembunyikan seluruh overlay pihak ketiga (API 31+) & tolak sentuhan
+                // yang tertutup jendela asing (API 28+). In-app modal milik aplikasi
+                // tetap tampil normal karena memakai TYPE_APPLICATION.
+                FloatingWindowGuard.applyWindowOverlayProtection(activity.window, hideOverlays = true)
+                FloatingWindowGuard.setTouchFiltering(
+                    enabled = true,
+                    activity.window?.decorView,
+                    activity.findViewById<View>(R.id.kioskRoot),
+                    activity.getSafeWebView()
+                )
 
                 if (!clipboardGuardEnabled) {
                     clipboardListener?.let { oldListener ->
@@ -126,6 +140,13 @@ class SecurityManager(private val activity: MainActivity) {
                 activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 // Kiosk selesai: layar boleh mati lagi mengikuti setelan perangkat.
                 activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                FloatingWindowGuard.applyWindowOverlayProtection(activity.window, hideOverlays = false)
+                FloatingWindowGuard.setTouchFiltering(
+                    enabled = false,
+                    activity.window?.decorView,
+                    activity.findViewById<View>(R.id.kioskRoot),
+                    activity.getSafeWebView()
+                )
                 val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 clipboardListener?.let { listener ->
                     try { clipboard?.removePrimaryClipChangedListener(listener) } catch (e: Throwable) {}
@@ -139,9 +160,20 @@ class SecurityManager(private val activity: MainActivity) {
 
     fun handleMultiWindow(isInMultiWindowMode: Boolean, isInPictureInPictureMode: Boolean = false) {
         if (isInMultiWindowMode || isInPictureInPictureMode) {
-            activity.getSafeWebView()?.let { safeWebView ->
-                CommsBridge.sendEventToJS(safeWebView, "security_alert", "{\"type\": \"SPLIT_SCREEN_DETECTED\"}")
+            reportSecurityAlert(
+                type = "SPLIT_SCREEN_DETECTED",
+                reason = if (isInPictureInPictureMode) "picture_in_picture" else "multi_window"
+            )
+        }
+    }
+
+    fun reportSecurityAlert(type: String, reason: String? = null) {
+        activity.getSafeWebView()?.let { safeWebView ->
+            val payload = JSONObject().put("type", type)
+            if (!reason.isNullOrBlank()) {
+                payload.put("reason", reason)
             }
+            CommsBridge.sendEventToJS(safeWebView, "security_alert", payload.toString())
         }
     }
 }
