@@ -44,8 +44,8 @@ func TestMyINIAndPHPIniAndWSServe(t *testing.T) {
 	}
 
 	ws := RenderWSServePHP(`C:\CBT\src`)
-	if !strings.Contains(ws, "127.0.0.1:18060") || !strings.Contains(ws, "WebSocketServerHandler") || !strings.Contains(ws, "define('ENVIRONMENT'") {
-		t.Fatalf("ws-serve.php missing expected loopback bind, ENVIRONMENT define, or handler")
+	if !strings.Contains(ws, "127.0.0.1:18060") || !strings.Contains(ws, "WebSocketServerHandler") || !strings.Contains(ws, "define('ENVIRONMENT'") || !strings.Contains(ws, "'dns' => false") {
+		t.Fatalf("ws-serve.php missing expected loopback bind, ENVIRONMENT define, dns=false connector, or handler")
 	}
 }
 

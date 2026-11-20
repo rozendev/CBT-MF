@@ -165,6 +165,7 @@ use Config\Paths;
 use Ratchet\Http\HttpServer;
 use Ratchet\Server\IoServer;
 use React\EventLoop\Loop;
+use React\Socket\Connector;
 use React\Socket\SocketServer;
 
 $srcRoot = '%s';
@@ -196,7 +197,9 @@ $loop = Loop::get();
 fwrite(STDOUT, "Starting CBT Windows WebSocket on {$bind} (loop=" . get_class($loop) . ")\n");
 
 $redisUrl = RedisConnectionConfig::fromEnvironment()->uri();
-$factory = new Factory($loop);
+// Disable ReactPHP DNS auto-discovery (which calls shell_exec("wmic ...") on Windows
+// and crashes when shell_exec is disabled in php.ini); Redis always binds 127.0.0.1.
+$factory = new Factory($loop, new Connector(['dns' => false], $loop));
 
 $asyncRedis = $factory->createLazyClient($redisUrl);
 $asyncRedis->on('error', static function (\Throwable $e): void {
