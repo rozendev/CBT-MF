@@ -758,6 +758,13 @@ if (!$activeTest) {
         var kioskWrap = document.getElementById('webKioskExitWrap');
         var kioskBtn = document.getElementById('btnWebKioskExit');
         var kioskErr = document.getElementById('webKioskExitErr');
+        try {
+            if (window.CBTKioskClearExamState) window.CBTKioskClearExamState();
+            else if (window.sessionStorage) {
+                sessionStorage.removeItem('cbt_kiosk_exam_finished');
+                sessionStorage.removeItem('cbt_kiosk_ws_token');
+            }
+        } catch (e) {}
         if (kioskWrap && kioskBtn && window.CommsBridge && typeof window.CommsBridge.requestExit === 'function') {
             kioskWrap.style.display = 'block';
             window.addEventListener('exit_denied', function() {

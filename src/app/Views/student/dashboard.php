@@ -286,23 +286,19 @@
         var err = document.getElementById('webKioskDashExitErr');
         if (!wrap || !btn || !window.CommsBridge || typeof window.CommsBridge.requestExit !== 'function') return;
         wrap.classList.remove('d-none');
-        window.addEventListener('exit_denied', function () {
-            btn.disabled = false;
-            btn.innerHTML = '<i class="bi bi-box-arrow-right me-1"></i> Keluar dari Aplikasi Kiosk';
-            if (err) {
-                err.textContent = 'Kunci kiosk belum bisa dilepas. Hubungi pengawas.';
-                err.classList.remove('d-none');
-            }
-        });
-        btn.addEventListener('click', function () {
-            if (window.CBTKioskHasFinishedExam && window.CBTKioskHasFinishedExam() && window.CBTKioskRequestExit) {
-                if (window.CBTKioskRequestExit()) {
-                    btn.disabled = true;
-                    btn.textContent = 'Melepas kunci…';
+        var usedFinishedExit = false;
+        var fallbackTried = false;
+        function clearStaleFinishedState() {
+            try {
+                if (window.CBTKioskClearExamState) window.CBTKioskClearExamState();
+                else if (window.sessionStorage) {
+                    sessionStorage.removeItem('cbt_kiosk_exam_finished');
+                    sessionStorage.removeItem('cbt_kiosk_ws_token');
                 }
-                return;
-            }
-            if (!confirm('Keluar dari aplikasi CBT Kiosk?')) return;
+            } catch (e) {}
+            usedFinishedExit = false;
+        }
+        function requestLoginExitToken() {
             var devId = '';
             try {
                 if (typeof window.CommsBridge.getDeviceId === 'function') devId = window.CommsBridge.getDeviceId() || '';
@@ -341,6 +337,32 @@
                     err.classList.remove('d-none');
                 }
             });
+        }
+        window.addEventListener('exit_denied', function () {
+            if (usedFinishedExit && !fallbackTried) {
+                fallbackTried = true;
+                clearStaleFinishedState();
+                requestLoginExitToken();
+                return;
+            }
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-box-arrow-right me-1"></i> Keluar dari Aplikasi Kiosk';
+            if (err) {
+                err.textContent = 'Kunci kiosk belum bisa dilepas. Hubungi pengawas.';
+                err.classList.remove('d-none');
+            }
+        });
+        btn.addEventListener('click', function () {
+            if (window.CBTKioskHasFinishedExam && window.CBTKioskHasFinishedExam() && window.CBTKioskRequestExit) {
+                if (window.CBTKioskRequestExit()) {
+                    usedFinishedExit = true;
+                    btn.disabled = true;
+                    btn.textContent = 'Melepas kunci…';
+                }
+                return;
+            }
+            if (!confirm('Keluar dari aplikasi CBT Kiosk?')) return;
+            requestLoginExitToken();
         });
     })();
     </script>

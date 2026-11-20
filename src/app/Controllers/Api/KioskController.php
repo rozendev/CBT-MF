@@ -264,13 +264,28 @@ class KioskController extends BaseController
                 ]);
             }
 
-            $body = $this->request->getJSON(true);
-            $rawDevice = '';
-            if (is_array($body) && isset($body['device_id'])) {
-                $rawDevice = (string) $body['device_id'];
+            $rawDevice = (string) ($this->request->getPost('device_id') ?? '');
+            if ($rawDevice === '') {
+                $contentType = strtolower($this->request->getHeaderLine('Content-Type'));
+                $rawBody     = (string) $this->request->getBody();
+                if ($rawBody !== '' && str_contains($contentType, 'application/x-www-form-urlencoded')) {
+                    $form = [];
+                    parse_str($rawBody, $form);
+                    if (isset($form['device_id']) && is_scalar($form['device_id'])) {
+                        $rawDevice = (string) $form['device_id'];
+                    }
+                }
             }
             if ($rawDevice === '') {
-                $rawDevice = (string) ($this->request->getPost('device_id') ?? '');
+                $body = null;
+                try {
+                    $body = $this->request->getJSON(true);
+                } catch (\Throwable $e) {
+                    $body = null;
+                }
+                if (is_array($body) && isset($body['device_id'])) {
+                    $rawDevice = (string) $body['device_id'];
+                }
             }
             if ($rawDevice === '') {
                 $rawDevice = (string) $this->request->getHeaderLine('X-Kiosk-Device-Id');
@@ -412,10 +427,22 @@ class KioskController extends BaseController
             // kedua sudah dibuat oleh exam/start tapi halamannya gagal memuat
             // sehingga token di sessionStorage belum tertimpa.
             $userId  = (int) ($tokenData['user_id'] ?? 0);
-            $pending = $db->table('test_attempts')
-                ->where('user_id', $userId)
-                ->whereIn('status', AttemptStatus::activeQueryValues())
-                ->countAllResults();
+            try {
+                $pending = $db->table('test_attempts ta')
+                    ->join('tests t', 't.id = ta.test_id', 'left')
+                    ->where('ta.user_id', $userId)
+                    ->whereIn('ta.status', AttemptStatus::activeQueryValues())
+                    ->groupStart()
+                        ->where('t.id IS NULL', null, false)
+                        ->orWhere('t.deleted_at IS NULL', null, false)
+                    ->groupEnd()
+                    ->countAllResults();
+            } catch (\Throwable $e) {
+                $pending = $db->table('test_attempts')
+                    ->where('user_id', $userId)
+                    ->whereIn('status', AttemptStatus::activeQueryValues())
+                    ->countAllResults();
+            }
 
             if ($pending > 0) {
                 try {

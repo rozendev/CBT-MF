@@ -389,6 +389,7 @@ test('views/admin/kiosk/live.php and devices.php use local Alpine asset and sepa
     assert.match(live, /unlock_device/);
     assert.match(live, /redis_degraded/);
     assert.match(live, /\/admin\/suspend/);
+    assert.doesNotMatch(live, /data-bs-toggle="dropdown"|dropdown-menu/);
     assert.doesNotMatch(live, /sendAction\([^)]*'(?:lock|eject_lock)'/);
 });
 

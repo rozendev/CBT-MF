@@ -21,6 +21,9 @@
 
 <script>
     (function () {
+        if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+            try { window.CommsBridge.setExamActive(false); } catch (e) {}
+        }
         var base = window.KIOSK_BASE_URL;
         var list = document.getElementById('list');
 
@@ -198,20 +201,18 @@
                         } catch (e) {}
                         return '';
                     }
-                    window.addEventListener('exit_denied', function () {
-                        exitBtn.disabled = false;
-                        exitBtn.textContent = hasFinishedExam ? 'Keluar dari Ujian' : 'Keluar dari Aplikasi Kiosk';
-                        showExitErr('Kunci ujian belum bisa dilepas. Minta bantuan pengawas.');
-                    });
-                    exitBtn.onclick = function () {
-                        if (hasFinishedExam && window.CBTKioskRequestExit) {
-                            if (!window.CBTKioskRequestExit()) return;
-                            exitBtn.disabled = true;
-                            exitBtn.textContent = 'Melepas kunci ujian…';
-                            if (exitErrEl) exitErrEl.style.display = 'none';
-                            return;
-                        }
-                        if (!confirm('Keluar dari aplikasi CBT Kiosk?')) return;
+                    function clearStaleFinishedState() {
+                        try {
+                            if (window.CBTKioskClearExamState) window.CBTKioskClearExamState();
+                            else if (window.sessionStorage) {
+                                sessionStorage.removeItem('cbt_kiosk_exam_finished');
+                                sessionStorage.removeItem('cbt_kiosk_ws_token');
+                            }
+                        } catch (e) {}
+                        hasFinishedExam = false;
+                    }
+                    var fallbackTried = false;
+                    function requestLoginExitToken() {
                         exitBtn.disabled = true;
                         exitBtn.textContent = 'Memeriksa status perangkat…';
                         if (exitErrEl) exitErrEl.style.display = 'none';
@@ -240,6 +241,28 @@
                             exitBtn.textContent = 'Keluar dari Aplikasi Kiosk';
                             showExitErr('Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.');
                         });
+                    }
+                    window.addEventListener('exit_denied', function () {
+                        if (hasFinishedExam && canPreExamExit && !fallbackTried) {
+                            fallbackTried = true;
+                            clearStaleFinishedState();
+                            requestLoginExitToken();
+                            return;
+                        }
+                        exitBtn.disabled = false;
+                        exitBtn.textContent = hasFinishedExam ? 'Keluar dari Ujian' : 'Keluar dari Aplikasi Kiosk';
+                        showExitErr('Kunci ujian belum bisa dilepas. Minta bantuan pengawas.');
+                    });
+                    exitBtn.onclick = function () {
+                        if (hasFinishedExam && window.CBTKioskRequestExit) {
+                            if (!window.CBTKioskRequestExit()) return;
+                            exitBtn.disabled = true;
+                            exitBtn.textContent = 'Melepas kunci ujian…';
+                            if (exitErrEl) exitErrEl.style.display = 'none';
+                            return;
+                        }
+                        if (!confirm('Keluar dari aplikasi CBT Kiosk?')) return;
+                        requestLoginExitToken();
                     };
                     exitCard.appendChild(exitBtn);
                     list.appendChild(exitCard);
@@ -254,15 +277,23 @@
             var btn = this;
             btn.disabled = true;
             btn.textContent = 'Keluar…';
+            function clearAndGoLogin() {
+                try {
+                    if (window.CBTKioskClearExamState) window.CBTKioskClearExamState();
+                    else if (window.sessionStorage) {
+                        sessionStorage.removeItem('cbt_kiosk_exam_finished');
+                        sessionStorage.removeItem('cbt_kiosk_ws_token');
+                    }
+                } catch (e) {}
+                location.href = 'login.html';
+            }
             fetch(base + '/logout', {
                 method: 'POST',
                 credentials: 'include',
                 headers: { 'Accept': 'application/json', 'X-Requested-With': 'kiosk-bundle' }
-            }).then(function () {
-                location.href = 'login.html';
-            }).catch(function () {
+            }).then(clearAndGoLogin).catch(function () {
                 // Sesi server mungkin sudah hilang; tetap kembalikan ke login.
-                location.href = 'login.html';
+                clearAndGoLogin();
             });
         });
     })();

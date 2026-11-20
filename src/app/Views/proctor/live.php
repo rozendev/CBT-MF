@@ -5,32 +5,36 @@
 <?= $this->section('content') ?>
 <?php
 $scheduleBadges = [
-    'scheduled'    => ['label' => 'Terjadwal', 'class' => 'bg-info text-dark'],
+    'scheduled'    => ['label' => 'Terjadwal', 'class' => 'bg-info'],
     'running'      => ['label' => 'Sedang Berlangsung', 'class' => 'bg-success'],
-    'ended_recent' => ['label' => 'Baru Berakhir', 'class' => 'bg-warning text-dark'],
+    'ended_recent' => ['label' => 'Baru Berakhir', 'class' => 'bg-warning'],
     'ended'        => ['label' => 'Jadwal Berakhir', 'class' => 'bg-secondary'],
 ];
 $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['running'];
 ?>
-<div x-data="proctorLiveDashboard()" x-init="initDashboard()" class="pb-5">
-    
-    <div class="row mb-4 align-items-center g-2">
-        <div class="col-md-7">
-            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                <h3 class="fw-bold mb-0"><i class="bi bi-broadcast text-danger me-2"></i>Live Monitoring: <?= esc($test->name) ?></h3>
+<div x-data="proctorLiveDashboard()" x-init="initDashboard()" class="pb-4">
+
+    <div class="page-head rise">
+        <div>
+            <div class="eyebrow">Live Monitoring · Proctor</div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <h1><?= esc($test->name) ?></h1>
                 <span class="badge <?= esc($schedMeta['class']) ?>" data-schedule-state="<?= esc($scheduleState ?? 'running') ?>">
                     <?= esc($schedMeta['label']) ?>
                 </span>
             </div>
-            <p class="text-muted mb-0">Pantau kehadiran multi-sinyal, flag perangkat, pelanggaran, dan status attempt secara eksplisit.</p>
+            <p class="sub">Pantau kehadiran multi-sinyal, flag perangkat, pelanggaran, dan status attempt secara eksplisit.</p>
         </div>
-        <div class="col-md-5 text-md-end d-flex flex-wrap justify-content-md-end align-items-center gap-2">
-            <button type="button" @click="syncSnapshot({ manual: true })" class="btn btn-sm btn-outline-secondary" :disabled="isSyncingSnapshot" title="Sinkronkan ulang snapshot peserta dari server">
-                <i class="bi bi-arrow-clockwise" :class="isSyncingSnapshot ? 'spin' : ''"></i>
+        <div class="actions">
+            <a href="<?= base_url('proctor') ?>" class="btn btn-sm btn-ghost">
+                <i class="bi bi-arrow-left me-1"></i>Daftar Ujian
+            </a>
+            <button type="button" @click="syncSnapshot({ manual: true })" class="btn btn-sm btn-ghost" :disabled="isSyncingSnapshot" title="Sinkronkan ulang snapshot peserta dari server">
+                <i class="bi bi-arrow-clockwise me-1" :class="isSyncingSnapshot ? 'spin' : ''"></i>
                 <span x-text="isSyncingSnapshot ? 'Menyinkronkan...' : 'Refresh'"></span>
             </button>
-            <button type="button" @click="toggleAudio()" class="btn btn-sm" :class="audioEnabled ? 'btn-outline-primary' : 'btn-outline-secondary'" :aria-pressed="audioEnabled ? 'true' : 'false'" title="Nyalakan suara alarm">
-                <i class="bi" :class="audioEnabled ? 'bi-volume-up-fill' : 'bi-volume-mute-fill'"></i>
+            <button type="button" @click="toggleAudio()" class="btn btn-sm" :class="audioEnabled ? 'btn-primary' : 'btn-ghost'" :aria-pressed="audioEnabled ? 'true' : 'false'" title="Nyalakan suara alarm">
+                <i class="bi me-1" :class="audioEnabled ? 'bi-volume-up-fill' : 'bi-volume-mute-fill'"></i>
                 <span x-text="audioEnabled ? 'Sound On' : 'Sound Off'"></span>
             </button>
             <span class="badge" :class="connectionBadgeClass" :title="connectionBadgeTitle">
@@ -40,121 +44,95 @@ $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['ru
         </div>
     </div>
 
-    <!-- Banner Degradasi Transport Eksplisit -->
-    <div x-show="connectionState === 'pubsub_degraded' || connectionState === 'polling_fallback'" x-cloak class="alert alert-warning border-0 shadow-sm d-flex align-items-center justify-content-between py-2 px-3 mb-4" role="status">
-        <div>
-            <i class="bi bi-exclamation-triangle-fill me-2"></i>
-            <span x-text="connectionState === 'pubsub_degraded' ? 'Broker event Redis Pub/Sub sedang bermasalah. Dashboard otomatis menyinkronkan data via HTTP Polling agar event tidak hilang.' : 'Koneksi WebSocket tidak aktif — dashboard berjalan pada mode sinkronisasi HTTP Polling otomatis.'"></span>
+    <!-- Banner Degradasi Transport Eksplisit (x-show di wrapper luar agar tidak ditimpa .d-flex !important Bootstrap) -->
+    <div x-show="connectionState === 'pubsub_degraded' || connectionState === 'polling_fallback'" x-cloak class="mb-4">
+        <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 px-3 mb-0" role="status">
+            <div>
+                <i class="bi bi-exclamation-triangle-fill me-2"></i>
+                <span x-text="connectionState === 'pubsub_degraded' ? 'Broker event Redis Pub/Sub sedang bermasalah. Dashboard otomatis menyinkronkan data via HTTP Polling agar event tidak hilang.' : 'Koneksi WebSocket tidak aktif — dashboard berjalan pada mode sinkronisasi HTTP Polling otomatis.'"></span>
+            </div>
+            <button type="button" class="btn btn-sm btn-ghost" @click="retryRealtimeUpgrade()">Coba Hubungkan WS</button>
         </div>
-        <button type="button" class="btn btn-sm btn-outline-dark ms-3" @click="retryRealtimeUpgrade()">Coba Hubungkan WS</button>
     </div>
 
-    <!-- Stats -->
-    <div class="row mb-4 g-3">
-        <div class="col-md-3 col-sm-6">
-            <div class="card h-100 border-0" style="background: linear-gradient(135deg, var(--brand-color), #2b1299); color: white;">
-                <div class="card-body d-flex align-items-center p-4">
-                    <div class="me-3 bg-white bg-opacity-25 rounded-3 d-flex align-items-center justify-content-center" style="width: 56px; height: 56px;">
-                        <i class="bi bi-people fs-4"></i>
-                    </div>
-                    <div>
-                        <h6 class="text-white-50 mb-1 fw-medium">Peserta Aktif</h6>
-                        <h2 class="mb-0 fw-bold" x-text="onlineCount">0</h2>
-                    </div>
-                </div>
-            </div>
+    <!-- Hairline Metric Grid (aligned with layouts/admin.php .statgrid) -->
+    <div class="statgrid mb-4 rise">
+        <div class="stat">
+            <div class="stat-label"><i class="bi bi-people text-primary"></i>Peserta Aktif</div>
+            <div class="stat-value" x-text="onlineCount">0</div>
+            <div class="stat-meta">Terhubung / aktif mengerjakan</div>
         </div>
-        <div class="col-md-3 col-sm-6">
-            <div class="card h-100 border-0" style="background: linear-gradient(135deg, #f59e0b, #d97706); color: white;">
-                <div class="card-body d-flex align-items-center p-4">
-                    <div class="me-3 bg-white bg-opacity-25 rounded-3 d-flex align-items-center justify-content-center" style="width: 56px; height: 56px;">
-                        <i class="bi bi-exclamation-triangle fs-4"></i>
-                    </div>
-                    <div>
-                        <h6 class="text-white-50 mb-1 fw-medium">Peringatan (Strikes)</h6>
-                        <h2 class="mb-0 fw-bold" x-text="cheatAlertCount">0</h2>
-                    </div>
-                </div>
-            </div>
+        <div class="stat">
+            <div class="stat-label"><i class="bi bi-exclamation-triangle text-warning"></i>Peringatan (Strikes)</div>
+            <div class="stat-value text-warning" x-text="cheatAlertCount">0</div>
+            <div class="stat-meta">Peserta dengan catatan strike</div>
         </div>
-        <div class="col-md-3 col-sm-6">
-            <div class="card h-100 border-0" style="background: linear-gradient(135deg, #ef4444, #b91c1c); color: white;">
-                <div class="card-body d-flex align-items-center p-4">
-                    <div class="me-3 bg-white bg-opacity-25 rounded-3 d-flex align-items-center justify-content-center" style="width: 56px; height: 56px;">
-                        <i class="bi bi-shield-lock fs-4"></i>
-                    </div>
-                    <div>
-                        <h6 class="text-white-50 mb-1 fw-medium">Ditangguhkan / Terkunci</h6>
-                        <h2 class="mb-0 fw-bold" x-text="bannedCount">0</h2>
-                    </div>
-                </div>
-            </div>
+        <div class="stat">
+            <div class="stat-label"><i class="bi bi-shield-lock text-danger"></i>Ditangguhkan / Terkunci</div>
+            <div class="stat-value text-danger" x-text="bannedCount">0</div>
+            <div class="stat-meta">Akun diblokir atau sesi terkunci</div>
         </div>
-        <div class="col-md-3 col-sm-6">
-            <div class="card h-100 border-0" role="button" tabindex="0"
-                 :aria-pressed="deviceFilter === 'flagged' ? 'true' : 'false'"
-                 @click="deviceFilter = (deviceFilter === 'flagged' ? 'all' : 'flagged')"
-                 @keydown.enter.prevent="deviceFilter = (deviceFilter === 'flagged' ? 'all' : 'flagged')"
-                 @keydown.space.prevent="deviceFilter = (deviceFilter === 'flagged' ? 'all' : 'flagged')"
-                 style="background: linear-gradient(135deg, #be185d, #831843); color: white;"
-                 title="Klik untuk filter peserta ber-flag">
-                <div class="card-body d-flex align-items-center p-4">
-                    <div class="me-3 bg-white bg-opacity-25 rounded-3 d-flex align-items-center justify-content-center" style="width: 56px; height: 56px;">
-                        <i class="bi bi-phone-vibrate fs-4"></i>
-                    </div>
-                    <div>
-                        <h6 class="text-white-50 mb-1 fw-medium">Flag Perangkat/Layar</h6>
-                        <h2 class="mb-0 fw-bold" x-text="flaggedCount">0</h2>
-                        <div class="small text-white-50" style="font-size: 0.72rem;" x-text="'iPhone Non-Kiosk: ' + iphoneBypassCount + ' • Tanpa FS: ' + noFullscreenCount"></div>
-                    </div>
-                </div>
-            </div>
+        <div class="stat stat-interactive"
+             role="button"
+             tabindex="0"
+             :class="deviceFilter === 'flagged' ? 'is-active' : ''"
+             :aria-pressed="deviceFilter === 'flagged' ? 'true' : 'false'"
+             @click="deviceFilter = (deviceFilter === 'flagged' ? 'all' : 'flagged')"
+             @keydown.enter.prevent="deviceFilter = (deviceFilter === 'flagged' ? 'all' : 'flagged')"
+             @keydown.space.prevent="deviceFilter = (deviceFilter === 'flagged' ? 'all' : 'flagged')"
+             title="Klik untuk filter peserta ber-flag">
+            <div class="stat-label"><i class="bi bi-phone-vibrate text-danger"></i>Flag Perangkat/Layar</div>
+            <div class="stat-value" x-text="flaggedCount">0</div>
+            <div class="stat-meta" x-text="'iPhone Non-Kiosk: ' + iphoneBypassCount + ' · Tanpa FS: ' + noFullscreenCount"></div>
         </div>
     </div>
 
     <!-- Student Grid -->
-    <div class="card border-0 shadow-sm mb-4">
-        <div class="card-header bg-transparent py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
-            <h5 class="mb-0 fw-bold"><i class="bi bi-people-fill text-primary me-2"></i>Daftar Peserta Ujian</h5>
-            <div class="btn-group btn-group-sm flex-wrap" role="group" aria-label="Filter perangkat">
-                <button type="button" class="btn" :class="deviceFilter === 'all' ? 'btn-primary' : 'btn-outline-secondary'" :aria-pressed="deviceFilter === 'all' ? 'true' : 'false'" @click="deviceFilter = 'all'">
-                    Semua (<span x-text="students.length"></span>)
+    <div class="card mb-4 rise">
+        <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <h5 class="mb-0 fw-bold d-flex align-items-center gap-2">
+                <i class="bi bi-people-fill text-primary"></i>
+                <span>Daftar Peserta Ujian</span>
+            </h5>
+            <div class="filter-pills" role="group" aria-label="Filter perangkat">
+                <button type="button" class="btn btn-sm" :class="deviceFilter === 'all' ? 'btn-primary' : 'btn-ghost'" :aria-pressed="deviceFilter === 'all' ? 'true' : 'false'" @click="deviceFilter = 'all'">
+                    Semua (<span class="mono" x-text="students.length"></span>)
                 </button>
-                <button type="button" class="btn" :class="deviceFilter === 'flagged' ? 'btn-danger' : 'btn-outline-danger'" :aria-pressed="deviceFilter === 'flagged' ? 'true' : 'false'" @click="deviceFilter = 'flagged'">
-                    Perlu Perhatian (<span x-text="flaggedCount"></span>)
+                <button type="button" class="btn btn-sm" :class="deviceFilter === 'flagged' ? 'btn-danger' : 'btn-outline-danger'" :aria-pressed="deviceFilter === 'flagged' ? 'true' : 'false'" @click="deviceFilter = 'flagged'">
+                    Perlu Perhatian (<span class="mono" x-text="flaggedCount"></span>)
                 </button>
-                <button type="button" class="btn" :class="deviceFilter === 'iphone_bypass' ? 'btn-warning text-dark' : 'btn-outline-warning text-dark'" :aria-pressed="deviceFilter === 'iphone_bypass' ? 'true' : 'false'" @click="deviceFilter = 'iphone_bypass'">
-                    iPhone (Non-Kiosk) (<span x-text="iphoneBypassCount"></span>)
+                <button type="button" class="btn btn-sm" :class="deviceFilter === 'iphone_bypass' ? 'btn-warning' : 'btn-outline-warning'" :aria-pressed="deviceFilter === 'iphone_bypass' ? 'true' : 'false'" @click="deviceFilter = 'iphone_bypass'">
+                    iPhone (Non-Kiosk) (<span class="mono" x-text="iphoneBypassCount"></span>)
                 </button>
-                <button type="button" class="btn" :class="deviceFilter === 'no_fullscreen' ? 'btn-warning text-dark' : 'btn-outline-secondary'" :aria-pressed="deviceFilter === 'no_fullscreen' ? 'true' : 'false'" @click="deviceFilter = 'no_fullscreen'">
-                    Tanpa Fullscreen (<span x-text="noFullscreenCount"></span>)
+                <button type="button" class="btn btn-sm" :class="deviceFilter === 'no_fullscreen' ? 'btn-warning' : 'btn-ghost'" :aria-pressed="deviceFilter === 'no_fullscreen' ? 'true' : 'false'" @click="deviceFilter = 'no_fullscreen'">
+                    Tanpa Fullscreen (<span class="mono" x-text="noFullscreenCount"></span>)
                 </button>
-                <button type="button" class="btn" :class="deviceFilter === 'kiosk' ? 'btn-info text-white' : 'btn-outline-secondary'" :aria-pressed="deviceFilter === 'kiosk' ? 'true' : 'false'" @click="deviceFilter = 'kiosk'">
-                    Kiosk (<span x-text="kioskCount"></span>)
+                <button type="button" class="btn btn-sm" :class="deviceFilter === 'kiosk' ? 'btn-info' : 'btn-ghost'" :aria-pressed="deviceFilter === 'kiosk' ? 'true' : 'false'" @click="deviceFilter = 'kiosk'">
+                    Kiosk (<span class="mono" x-text="kioskCount"></span>)
                 </button>
-                <button type="button" class="btn" :class="deviceFilter === 'seb' ? 'btn-success text-white' : 'btn-outline-secondary'" :aria-pressed="deviceFilter === 'seb' ? 'true' : 'false'" @click="deviceFilter = 'seb'">
-                    SEB (<span x-text="sebCount"></span>)
+                <button type="button" class="btn btn-sm" :class="deviceFilter === 'seb' ? 'btn-success' : 'btn-ghost'" :aria-pressed="deviceFilter === 'seb' ? 'true' : 'false'" @click="deviceFilter = 'seb'">
+                    SEB (<span class="mono" x-text="sebCount"></span>)
                 </button>
             </div>
         </div>
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0 border-top-0">
-                    <thead style="background: rgba(0,0,0,0.02);">
+                <table class="table table-hover align-middle mb-0">
+                    <thead>
                         <tr>
-                            <th class="ps-4 border-0 text-secondary fw-medium py-3">Siswa</th>
-                            <th class="border-0 text-secondary fw-medium py-3">Status &amp; Kehadiran</th>
-                            <th class="border-0 text-secondary fw-medium py-3">Perangkat &amp; Layar</th>
-                            <th class="border-0 text-secondary fw-medium py-3">Peringatan (Strikes)</th>
-                            <th class="text-end pe-4 border-0 text-secondary fw-medium py-3">Aksi</th>
+                            <th class="ps-4">Siswa</th>
+                            <th>Status &amp; Kehadiran</th>
+                            <th>Perangkat &amp; Layar</th>
+                            <th>Peringatan (Strikes)</th>
+                            <th class="text-end pe-4">Aksi</th>
                         </tr>
                     </thead>
-                    <tbody class="border-top-0">
+                    <tbody>
                         <template x-for="student in filteredStudents" :key="student.user_id">
                             <tr :class="{ 'table-danger': student.flashing, 'table-warning': !student.flashing && (student.banned || isStudentFlagged(student)), 'table-success': student.status === STATUS_COMPLETED && !student.flashing }">
                                 <td class="ps-4">
-                                    <div class="fw-bold" x-text="student.name"></div>
-                                    <div class="text-muted small" x-text="student.username"></div>
+                                    <div class="fw-semibold" x-text="student.name"></div>
+                                    <div class="text-muted small mono" x-text="student.username"></div>
                                 </td>
                                 <td>
                                     <div class="d-flex flex-wrap gap-1 align-items-center">
@@ -173,7 +151,7 @@ $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['ru
                                             <span class="badge"
                                                   :class="{
                                                     'bg-danger text-white': student.device_class === 'iphone' && student.kiosk_bypass,
-                                                    'bg-info text-dark': student.device_class === 'iphone' && !student.kiosk_bypass,
+                                                    'bg-info': student.device_class === 'iphone' && !student.kiosk_bypass,
                                                     'bg-primary': student.device_class === 'kiosk',
                                                     'bg-success text-white': student.device_class === 'seb',
                                                     'bg-secondary': !['iphone', 'kiosk', 'seb'].includes(student.device_class)
@@ -186,43 +164,45 @@ $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['ru
                                             <span class="badge"
                                                   :class="{
                                                     'bg-success-subtle text-success border border-success-subtle': student.fullscreen_status === 'active',
-                                                    'bg-warning text-dark': ['denied', 'unsupported', 'exited'].includes(student.fullscreen_status)
+                                                    'bg-warning': ['denied', 'unsupported', 'exited'].includes(student.fullscreen_status)
                                                   }">
                                                 <i class="bi me-1" :class="student.fullscreen_status === 'active' ? 'bi-fullscreen' : 'bi-fullscreen-exit'"></i>
                                                 <span x-text="fullscreenBadgeLabel(student)"></span>
                                             </span>
                                         </template>
-                                        <span class="text-muted small" x-show="!deviceBadgeLabel(student) && !fullscreenBadgeLabel(student)">-</span>
+                                        <span class="text-muted small" x-show="!deviceBadgeLabel(student) && !fullscreenBadgeLabel(student)">—</span>
                                     </div>
                                 </td>
                                 <td>
-                                    <span class="badge rounded-pill bg-dark" x-text="student.strikes + ' / ' + maxStrikes"></span>
+                                    <span class="badge rounded-pill bg-dark mono" x-text="student.strikes + ' / ' + maxStrikes"></span>
                                 </td>
-                                <td class="text-end pe-4 border-0 text-secondary fw-medium py-3">
-                                    <?php if (!empty($canEject)): ?>
-                                    <button type="button"
-                                            class="btn btn-sm btn-outline-warning text-dark me-1"
-                                            @click="ejectStudent(student)"
-                                            :disabled="student.status === STATUS_COMPLETED || student.status === STATUS_LOCKED || ejectingUserId === student.user_id"
-                                            title="Keluarkan peserta dari sesi ujian saat ini">
-                                        <i class="bi bi-door-open-fill"></i> Eject
-                                    </button>
-                                    <?php endif; ?>
-                                    <?php if (!empty($canOpenSuspend)): ?>
-                                    <a :href="'<?= base_url('admin/suspend') ?>?search=' + encodeURIComponent(student.username)" class="btn btn-sm btn-outline-danger" title="Tindak Lanjut / Blokir via Suspend">
-                                        <i class="bi bi-shield-lock"></i> Suspend Menu
-                                    </a>
-                                    <?php endif; ?>
-                                    <?php if (!empty($canReport)): ?>
-                                    <button type="button" class="btn btn-sm btn-warning text-dark" @click="openReportModal(student)" title="Laporkan Siswa ke Admin">
-                                        <i class="bi bi-flag-fill"></i> Lapor Admin
-                                    </button>
-                                    <?php endif; ?>
+                                <td class="text-end pe-4">
+                                    <div class="d-inline-flex flex-wrap justify-content-end gap-1">
+                                        <?php if (!empty($canEject)): ?>
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-warning"
+                                                @click="ejectStudent(student)"
+                                                :disabled="student.status === STATUS_COMPLETED || student.status === STATUS_LOCKED || ejectingUserId === student.user_id"
+                                                title="Keluarkan peserta dari sesi ujian saat ini">
+                                            <i class="bi bi-door-open-fill me-1"></i>Eject
+                                        </button>
+                                        <?php endif; ?>
+                                        <?php if (!empty($canOpenSuspend)): ?>
+                                        <a :href="'<?= base_url('admin/suspend') ?>?search=' + encodeURIComponent(student.username)" class="btn btn-sm btn-outline-danger" title="Tindak Lanjut / Blokir via Suspend">
+                                            <i class="bi bi-shield-lock me-1"></i>Suspend Menu
+                                        </a>
+                                        <?php endif; ?>
+                                        <?php if (!empty($canReport)): ?>
+                                        <button type="button" class="btn btn-sm btn-warning" @click="openReportModal(student)" title="Laporkan Siswa ke Admin">
+                                            <i class="bi bi-flag-fill me-1"></i>Lapor Admin
+                                        </button>
+                                        <?php endif; ?>
+                                    </div>
                                 </td>
                             </tr>
                         </template>
                         <tr x-show="filteredStudents.length === 0">
-                            <td colspan="5" class="text-center py-4 text-muted" x-text="students.length === 0 ? 'Belum ada peserta yang memulai ujian ini.' : 'Tidak ada peserta pada filter yang dipilih.'"></td>
+                            <td colspan="5" class="text-center py-5 text-muted" x-text="students.length === 0 ? 'Belum ada peserta yang memulai ujian ini.' : 'Tidak ada peserta pada filter yang dipilih.'"></td>
                         </tr>
                     </tbody>
                 </table>
@@ -233,28 +213,28 @@ $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['ru
     <!-- Modal Lapor Admin -->
     <div class="modal fade" id="reportModal" tabindex="-1" aria-labelledby="reportModalLabel" aria-hidden="true" x-ref="reportModal">
         <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content border-0 shadow" style="border-radius: 16px;">
-                <div class="modal-header border-0">
+            <div class="modal-content">
+                <div class="modal-header">
                     <h5 class="modal-title fw-bold" id="reportModalLabel"><i class="bi bi-flag text-warning me-2"></i>Lapor Siswa ke Admin</h5>
                     <button type="button" class="btn-close" aria-label="Tutup modal laporan" @click="closeReportModal()"></button>
                 </div>
                 <div class="modal-body">
-                    <p class="text-muted small mb-3">Siswa terpilih: <strong x-text="reportData.studentName"></strong> (<span x-text="reportData.studentUsername"></span>)</p>
+                    <p class="text-muted small mb-3">Siswa terpilih: <strong class="text-body" x-text="reportData.studentName"></strong> (<span class="mono" x-text="reportData.studentUsername"></span>)</p>
                     <div class="mb-3">
-                        <label class="form-label fw-medium text-secondary small" for="reportActionSelect">Saran Tindakan</label>
-                        <select id="reportActionSelect" class="form-select border-0 bg-light" x-model="reportData.action">
+                        <label class="form-label fw-semibold small" for="reportActionSelect">Saran Tindakan</label>
+                        <select id="reportActionSelect" class="form-select" x-model="reportData.action">
                             <option value="ban">Kunci Ujian (Ban / Suspend)</option>
                             <option value="reset">Hapus Ujian (Reset Attempt)</option>
                         </select>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label fw-medium text-secondary small" for="reportReasonInput">Alasan Kecurangan / Pelanggaran</label>
-                        <textarea id="reportReasonInput" class="form-control border-0 bg-light" rows="3" x-model="reportData.reason" placeholder="Contoh: Siswa terlihat membuka buku, sering alt-tab, dll..." required></textarea>
+                    <div class="mb-0">
+                        <label class="form-label fw-semibold small" for="reportReasonInput">Alasan Kecurangan / Pelanggaran</label>
+                        <textarea id="reportReasonInput" class="form-control" rows="3" x-model="reportData.reason" placeholder="Contoh: Siswa terlihat membuka buku, sering alt-tab, dll..." required></textarea>
                     </div>
                 </div>
-                <div class="modal-footer border-0">
-                    <button type="button" class="btn btn-light rounded-pill px-4" @click="closeReportModal()">Batal</button>
-                    <button type="button" class="btn btn-primary rounded-pill px-4" @click="submitReport()" :disabled="!reportData.reason.trim() || isSubmittingReport">
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-ghost px-4" @click="closeReportModal()">Batal</button>
+                    <button type="button" class="btn btn-primary px-4" @click="submitReport()" :disabled="!reportData.reason.trim() || isSubmittingReport">
                         <span x-show="!isSubmittingReport">Kirim Laporan</span>
                         <span x-show="isSubmittingReport">Mengirim...</span>
                     </button>

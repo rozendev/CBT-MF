@@ -209,16 +209,29 @@
     if (typeof window !== 'undefined') window.trySebSelfHeal = trySebSelfHeal;
 
     async function logoutAndRedirect(loginUrl) {
+        if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+            try { window.CommsBridge.setExamActive(false); } catch (e) {}
+        }
         try {
             const fd = buildFormData({});
             await fetchWithRetry(API + '/logout', { method: 'POST', body: fd });
         } catch (e) {
             console.warn('Logout request failed, redirecting anyway:', e);
         }
+        try {
+            if (window.CBTKioskClearExamState) window.CBTKioskClearExamState();
+            else if (window.sessionStorage) {
+                sessionStorage.removeItem('cbt_kiosk_exam_finished');
+                sessionStorage.removeItem('cbt_kiosk_ws_token');
+            }
+        } catch (e) {}
         redirectReplace(window.__KIOSK_BUNDLE__ ? 'login.html' : loginUrl);
     }
 
     function promptUnbanOrRedirect(title, message, loginUrl, accessToken) {
+        if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+            try { window.CommsBridge.setExamActive(false); } catch (e) {}
+        }
         let pollTimer = null;
         if (accessToken) window.__lastAccessRequestToken = accessToken;
         const safeMsg = String(message || 'Ujian Anda dihentikan.').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -865,6 +878,9 @@
                kiosk, perangkat harus tetap terkunci sampai pengawas membuka
                dengan password. */
             showEjected(message, accessToken, attemptId) {
+                if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+                    try { window.CommsBridge.setExamActive(false); } catch (e) {}
+                }
                 if (accessToken) window.__lastAccessRequestToken = accessToken;
                 if (attemptId) window.__lastEjectedAttemptId = attemptId;
                 try { if (this.ws) this.ws.close(); } catch (e) {}
@@ -1377,9 +1393,13 @@
                                 }
                                 if (status === 403 && window.__KIOSK_BUNDLE__) {
                                     const kr = errPayload && (errPayload.kiosk_reason || errPayload.reason);
-                                    if ((kr === 'no_heartbeat' || kr === 'stale_heartbeat') && retry < MAX_RETRIES) {
-                                        const delay = retryDelay('sync', retry + 1, res);
-                                        setTimeout(() => this.performNetworkRequest('sync', { retryAttempt: retry + 1 }).then(resolve), delay);
+                                    const hbAttempt = params.hbRetryAttempt || 0;
+                                    if ((kr === 'no_heartbeat' || kr === 'stale_heartbeat') && hbAttempt < 5) {
+                                        if (window.CommsBridge && typeof window.CommsBridge.startKiosk === 'function' && (window.CBT_EXAM_CONFIG?.hbToken || window.CBT_EXAM_CONFIG?.token)) {
+                                            try { window.CommsBridge.startKiosk(String(window.CBT_EXAM_CONFIG.examId || '0'), String(window.CBT_EXAM_CONFIG.hbToken || window.CBT_EXAM_CONFIG.token)); } catch (e) {}
+                                        }
+                                        const delay = Math.min(5000, retryDelay('sync-hb', hbAttempt + 1, res));
+                                        setTimeout(() => this.performNetworkRequest('sync', { ...params, hbRetryAttempt: hbAttempt + 1 }).then(resolve), delay);
                                         return;
                                     }
                                 }
@@ -1522,11 +1542,15 @@
                                 }
                                 if (err.status === 403 && window.__KIOSK_BUNDLE__) {
                                     const kr = errPayload && (errPayload.kiosk_reason || errPayload.reason);
-                                    if ((kr === 'no_heartbeat' || kr === 'stale_heartbeat') && retries > 0) {
-                                        const delay = retryDelay('autosave:' + logId, retryAttempt + 1, err);
+                                    const hbAttempt = params.hbRetryAttempt || 0;
+                                    if ((kr === 'no_heartbeat' || kr === 'stale_heartbeat') && hbAttempt < 5) {
+                                        if (window.CommsBridge && typeof window.CommsBridge.startKiosk === 'function' && (window.CBT_EXAM_CONFIG?.hbToken || window.CBT_EXAM_CONFIG?.token)) {
+                                            try { window.CommsBridge.startKiosk(String(window.CBT_EXAM_CONFIG.examId || '0'), String(window.CBT_EXAM_CONFIG.hbToken || window.CBT_EXAM_CONFIG.token)); } catch (e) {}
+                                        }
+                                        const delay = Math.min(5000, retryDelay('autosave-hb:' + logId, hbAttempt + 1, err));
                                         setTimeout(() => {
                                             this.performNetworkRequest('autosave', {
-                                                ...params, retries: retries - 1, retryAttempt: retryAttempt + 1
+                                                ...params, hbRetryAttempt: hbAttempt + 1
                                             }).then(resolve);
                                         }, delay);
                                         return;

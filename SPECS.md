@@ -1,3 +1,26 @@
+# Konsistensi UI/UX & Theme Customizer Halaman Proctor — disetujui 2026-11-19
+
+- **Tujuan**: menyelaraskan seluruh elemen UI/UX halaman Proctor (`/proctor`, `/proctor/live/{id}`) dengan sistem desain modern `layouts/admin.php` (Ink & Moss) sekaligus mengikatnya penuh ke seluruh setelan kustomisasi tampilan (`/admin/settings`) dan Dark/Light Mode, pada branch aktif `fix/exambro-seb-explicit-state` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-11-19)**:
+  1. **Navigasi Topbar Glass Konsisten (`views/layouts/proctor.php`)**:
+     - Ganti navbar Bootstrap lama berwarna ungu (`#4318ff`) dengan topbar glass sticky (`height: 72px`) setara `layouts/admin.php`: logo/ikon & nama aplikasi dinamis + sub-label `Live Proctor`, tautan cepat `Daftar Ujian`, pemilih bahasa (`Indonesia`/`English`), tombol toggle Dark/Light Mode (tersinkron `localStorage.getItem('theme')` + View Transition ripple + `prefers-reduced-motion`), tombol `Panel Admin` bagi role `admin`/`guru`, dan dropdown profil pengguna (avatar inisial, username/role, logout via POST CSRF).
+     - Footer konsisten memakai `site_author` / `app_name`, `app_description`, dan versi aplikasi.
+  2. **Sinkronisasi Penuh Theme Customizer (`SettingModel`) + Dark Mode Adaptif**:
+     - Baca dan sanitasi di server: `app_name`, `app_description`, `site_author`, `app_logo`, `app_favicon`, `primary_color` (validasi hex `#RRGGBB`), `secondary_color` (`#RRGGBB`), `text_color` (`#RRGGBB`), `font_family` (whitelist `Inter` | `Outfit`, muat CSS lokal), dan `border_radius` (clamp `0..24` px).
+     - Mode Light menerapkan warna utama (`--brand-color` + turunan `color-mix()` untuk `--brand-strong`, `--brand-soft`, `--brand-softer`, `--brand-ring`, serta teks kontras otomatis `--brand-on` berbasis luminansi), warna latar (`--bg-body`), warna teks (`--text-primary`), font, dan skala radius (`--radius-sm/md/lg`).
+     - Mode Dark (`[data-theme="dark"]`) memakai permukaan gelap kontras tinggi (`#0a0b0d`, `#121417`, `#eceef0`) dengan aksen `--brand-color` turunan `color-mix(in srgb, var(--brand-base) 74%, #ffffff)` agar identitas warna sekolah tetap hadir dan terbaca jelas.
+  3. **Penyelarasan Komponen `proctor/dashboard.php` & `proctor/live.php`**:
+     - Terapkan `.page-head` (`.eyebrow`, `h1`, `.sub`, `.actions`), `.empty` state, kartu ujian dengan radius & tipografi `.mono` konsisten, dan `.statgrid` 4-kolom hairline menggantikan 4 kartu gradien neon (kartu *Flag Perangkat/Layar* tetap tombol/keyboard filter interaktif).
+     - Terapkan tabel hairline + filter pill + modal `Lapor Admin` + highlight baris berbasis token (`--danger-soft`, `--warn-soft`, `--ok-soft`) agar terbaca di Light maupun Dark Mode tanpa mengubah logika Alpine.js, event WS/polling, label tombol RBAC (`Eject`, `Suspend Menu`, `Lapor Admin`), maupun aset lokal tanpa CDN.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Proctor\DashboardController::index()` (`views/proctor/dashboard.php`) dan `Proctor\LiveController::monitor()` (`views/proctor/live.php`), keduanya mewarisi `views/layouts/proctor.php` yang meng-include `_frontend_config.php` dan `_access_request_notifier.php`.
+  - *Shared state*: baca read-only dari `SettingModel` (`settings` table/cache) dan `localStorage['theme']` (shared dengan `layouts/admin.php`); tidak mengubah rute, skema DB, Redis, API JSON, atau perilaku role `proctor` vs `admin`/`guru`.
+- **Trade-off & Batasan Validasi**:
+  - `color-mix()` menuntut browser modern (Chromium 111+, Firefox 113+, Safari 16.2+); fallback warna dasar tetap dideklarasikan sebelum `color-mix()` agar browser lama tidak kehilangan warna.
+  - Uji otomatis memverifikasi HTML/CSS ter-render, sanitasi setting kustom, DOM Lightpanda, serta regresi PHP/Node proctor; inspeksi visual akhir di browser desktop/mobile tetap disarankan.
+
+---
+
 # Explicit State Live EXAMBRO, Integrasi EXAMBRO & Integrasi SEB — disetujui 2026-11-17
 
 - **Tujuan**: memisahkan state & aksi **Live EXAMBRO** (sesi kiosk & perangkat) dari **Keamanan / Suspend** (akun), memutus deadlock *"ujian selesai + tambah waktu (`extendTime`) -> error wajib EXAMBRO"*, menyingkirkan *implicit state* pada integrasi **EXAMBRO** & **SEB**, serta memperbaiki pembacaan Redis Hash `kiosk_live` di `Proctor\LiveController` pada **satu branch fitur baru dari `main` pasca-merge `feat/proctor-explicit-state`**, tanpa mengubah konfigurasi Railway.
@@ -417,3 +440,38 @@ Keputusan kebijakan user (2026-11-14):
 - **Aplikasi PHP (`src/public/index.php`, `src/app/Config/Paths.php`, `SettingController::updateEnv`)**: Memprioritaskan `CBT_ENV_DIR` / `/var/www/cbt-config` dan jatuh kembali ke `src/.env` untuk lingkungan host/test.
 - **`scripts/cbt.sh`**: Meniadakan keharusan `sudo`, mendeteksi `docker`/`podman` + `compose` otomatis (`CBT_CONTAINER_CLI`, `CBT_COMPOSE_CMD`), memperbaiki race `SIGPIPE` di `container_is_running`, menambah `config sync`, menjalankan tulis-volume sebagai `33:33` (`COMPOSER_HOME=/tmp/.composer`), dan menstreaming `--logo`, `log-rotate`, serta `reset-install` ke named volumes.
 - **Trade-off & batas validasi**: File runtime (`logs`, `uploads`, `static`, `ui-bundle`) berada di named volumes alih-alih langsung terlihat di `./src/`; edit manual `src/.env` di host memerlukan `cbt.sh config sync` atau restart layanan. Terverifikasi: `bash -n`/`sh -n`, 47 unit test Python ber-stub (46 pass, 1 skip `NativeSigningTest` tanpa JDK21/Android SDK), serta runtime live rootless Podman (8 container Up, `php -l` pada 3 file PHP yang diubah, `Paths::$envDirectory=/var/www/cbt-config/`, `stat` izin volume/config, dan isolasi + resolver `10.89.0.1` pada `ujian_nginx`). Belum dijalankan: Docker engine, PHPUnit (`vendor/bin/phpunit` tidak terpasang dengan `--no-dev`), dan suite Node resilience (`node` tidak terpasang di host). Railway di luar cakupan.
+
+
+---
+
+# Explicit Kiosk Heartbeat Token & Compact Minimalist Native Kiosk UI — disetujui 2026-11-19
+
+Keputusan user (2026-11-19):
+- Gabungkan **Explicit Heartbeat Token (`kiosk_hb_token` + fase `paused`)** dan **UI Native Minimalis + Aksesibilitas** untuk 1x build APK uji lokal (commit lokal saja; tanpa push remote sebelum verifikasi dunia nyata).
+- Toolbar atas native: **ramping `40dp`**, semua kontrol 1 baris langsung tap (`baterai + wifi` kiri; `A−`, `A+`, `Tema Dark/Light`, `Refresh`, `Exit` kanan).
+- Dark Mode: **Native UI** (halaman setup, toolbar, dialog) **+ WebView dark theme** via injeksi CSS aman-gambar (melindungi `img`/rumus soal agar tidak terbalik warnanya dan tetap terbaca).
+
+## 1. Explicit Heartbeat Token (`kiosk_hb_token` & fase `paused`)
+- **Pemisahan lifecycle token (`WebSocketToken`, `ExamApiController::init`, `bundle/exam.php`, `kiosk-integration.js`)**:
+  - `ExamApiController::init()` tetap menerbitkan `ws_token` (`ws_student_token:*`, untuk WebSocket & `can-exit`) ditambah `hb_token` (`kiosk_hb_token:*`, khusus heartbeat).
+  - `ProctorAction::eject()` mencabut `ws_student_token` untuk memutus WebSocket dan membersihkan `kiosk_hb_ctx:{attemptId}`, **tanpa** mencabut `kiosk_hb_token`.
+  - Pencabutan `kiosk_hb_token` tetap mengikuti penegakan keamanan akun/sesi (`user_auth_state` `is_active`/`auth_version`, `user_login_token`, dan `DeviceBan`).
+- **Fase eksplisit di `kiosk-heartbeat.php`, `StateRegistry`, dan `HeartbeatManager.kt`**:
+  - `kiosk-heartbeat.php` membaca `kiosk_hb_token:{token}` lebih dulu dengan fallback ke `ws_student_token:{token}` (kompatibel mundur untuk APK lama).
+  - Respons `200` mengembalikan `phase` eksplisit: `in_exam` (attempt `0|1`), `paused` (attempt `2|4` saat akun masih aktif — menghapus `kiosk_live` tanpa memicu `401`), dan `post_submit_review` (attempt `3`).
+  - `HeartbeatManager.kt` mengirim heartbeat pertama segera saat `start()` (tanpa delay 15 detik), menaikkan `generation` saat token berubah, dan menghentikan loop rapi pada `phase == "paused"` maupun `post_submit_review` tanpa memicu dialog *"Sesi ujian diblokir"*.
+
+## 2. UI Native Minimalis (`40dp`) & Aksesibilitas (Dark Mode + Zoom Font)
+- **Toolbar atas ramping (`activity_main.xml`, `dimens.xml`, `bg_toolbar_action.xml`)**:
+  - `toolbar_height = 40dp`, padding minimal, status baterai & jaringan 1 baris ringkas di kiri, dan 5 tombol langsung `36dp × 36dp` di kanan: `A−` (`btnFontDecrease`), `A+` (`btnFontIncrease`), `Dark/Light` (`btnToggleTheme`), `Refresh` (`btnReloadPage`), dan `Exit Pengawas` (`btnExitKiosk`).
+- **Zoom Font WebView (`KioskAccessibilityPrefs`, `MainActivity.kt`)**:
+  - Mengatur `webView.settings.textZoom` bertahap (`85, 100, 115, 130, 150`, default `100`), persisten di `SharedPreferences`, long-press pada `A−`/`A+` mengembalikan ke `100%`.
+- **Dark Mode Native + WebView tanpa recreate Activity (`NativeKioskPresentation`, `KioskWebTheme`, `AndroidManifest.xml`)**:
+  - Tambah `uiMode` pada `android:configChanges`; terapkan palet gelap/terang secara dinamis ke seluruh view native (toolbar, setup, kartu, input, dialog, status/nav bar) agar toggle di tengah ujian **tidak** me-recreate `MainActivity`, tidak memutus `WebView`, dan tidak melepas `LockTask`.
+  - Injeksi CSS `<style id="cbt-kiosk-dark-mode">` ke WebView saat toggle & `onPageFinished` (serta atribut `data-kiosk-theme`), dengan proteksi `img, svg, canvas, video { filter: none }` dan latar belakang terang lembut pada gambar soal agar rumus/gambar transparan tetap terbaca.
+  - Sediakan juga tombol toggle tema pada header layar setup.
+
+## 3. Trade-off & Batas Validasi
+- **Touch target vs ruang soal:** tombol toolbar `36dp × 36dp` sedikit di bawah anjuran `48dp` Android demi toolbar `40dp` minimalis yang memuat 5 kontrol 1 baris bahkan di layar `320dp`; tetap diberi `contentDescription`, `tooltipText`, dan kontras ikon `>= 3:1` di mode terang & gelap.
+- **Injeksi CSS WebView:** langsung berlaku tanpa bergantung versi bundle, namun halaman eksternal dengan inline style spesifik mungkin tidak 100% seragam dibanding tema CSS bawaan bundle.
+- **Kompatibilitas mundur:** `kiosk-heartbeat.php` mempertahankan fallback `ws_student_token` selama perangkat APK lama masih beredar.

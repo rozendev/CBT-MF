@@ -108,6 +108,9 @@
 
     window.__bundleConfigPromise = (function () {
         window.showKioskEjected = function (message, accessToken, attemptId) {
+            if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
+                try { window.CommsBridge.setExamActive(false); } catch (e) {}
+            }
             if (accessToken) window.__lastAccessRequestToken = accessToken;
             if (attemptId) window.__lastEjectedAttemptId = attemptId;
             var ls = document.getElementById('loading-screen');
@@ -274,7 +277,11 @@
             };
             window.questionsData = window.EXAM_CONFIG.questionsData;
             window.answersData = window.EXAM_CONFIG.answersData;
-            window.CBT_EXAM_CONFIG = { examId: String(j.test.id), token: j.ws_token || '' };
+            window.CBT_EXAM_CONFIG = {
+                examId: String(j.test.id),
+                token: j.ws_token || '',
+                hbToken: j.hb_token || j.ws_token || ''
+            };
             window.__bundleCsrf = { csrf_name: j.csrf_name, csrf_token: j.csrf_token };
             window.__examData = {
                 questions: window.EXAM_CONFIG.questionsData,
@@ -287,7 +294,8 @@
                 timeOffset: (j.test.server_now_ms || Date.now()) - Date.now(),
                 antiCheat: antiCheatCfg,
                 user: j.user || null,
-                wsToken: j.ws_token || null
+                wsToken: j.ws_token || null,
+                hbToken: j.hb_token || j.ws_token || null
             };
             try {
                 sessionStorage.removeItem('cbt_kiosk_exam_finished');
@@ -297,7 +305,7 @@
             } catch (e) {}
             try {
                 if (window.CommsBridge && typeof window.CommsBridge.startKiosk === 'function') {
-                    window.CommsBridge.startKiosk(String(j.test.id), j.ws_token || '');
+                    window.CommsBridge.startKiosk(String(j.test.id), j.hb_token || j.ws_token || '');
                 }
                 if (window.CommsBridge && typeof window.CommsBridge.setExamActive === 'function') {
                     window.CommsBridge.setExamActive(true);
@@ -325,7 +333,14 @@
             return fetch(url, primaryOpts).catch(function (err) {
                 if (!fallbackOpts) throw err;
                 return fetch(url, fallbackOpts);
-            }).then(function (r) { return r.json(); });
+            }).then(function (r) {
+                return r.json().then(function (j) {
+                    if (r && r.status === 401 && j && typeof j === 'object' && !j.action) {
+                        j.action = 'logout';
+                    }
+                    return j;
+                });
+            });
         };
 
         var startAttempt = function (password) {

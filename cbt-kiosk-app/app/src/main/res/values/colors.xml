@@ -21,4 +21,17 @@
     <color name="divider">#C3D4D7</color>
     <color name="focus_ring">#007E76</color>
     <color name="accent_disabled">#DBE5E5</color>
+    <!-- Dark Mode palette (calm charcoal-teal, high contrast) -->
+    <color name="dark_surface_bg">#0E171A</color>
+    <color name="dark_surface_card">#162328</color>
+    <color name="dark_surface_hero">#122B30</color>
+    <color name="dark_surface_input">#1D2E34</color>
+    <color name="dark_surface_info">#153533</color>
+    <color name="dark_surface_toolbar">#0B1316</color>
+    <color name="dark_text_primary">#E8F2F3</color>
+    <color name="dark_text_secondary">#A6C0C6</color>
+    <color name="dark_text_accent">#6EE0CE</color>
+    <color name="dark_border">#263B42</color>
+    <color name="toolbar_divider_light">#1E5961</color>
+    <color name="toolbar_divider_dark">#22353B</color>
 </resources>

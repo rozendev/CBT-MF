@@ -15,28 +15,103 @@ fi
 # jadi konfignya dirender di sini saat container start. Dengan begitu satu
 # image yang sama bisa dipakai di VPS 1 core maupun server 8 core tanpa
 # rebuild.
-if [ -z "$PHP_FPM_MAX_CHILDREN" ]; then
+cbt_require_int() {
+    _name="$1"
+    _val="$2"
+    _min="${3:-1}"
+    case "$_val" in
+        ''|*[!0-9]*)
+            echo "[entrypoint] FATAL: ${_name} must be an integer (got '${_val}')." >&2
+            exit 1
+            ;;
+        0)
+            if [ "$_min" -gt 0 ]; then
+                echo "[entrypoint] FATAL: ${_name} must be >= ${_min} (got '${_val}')." >&2
+                exit 1
+            fi
+            ;;
+        0*)
+            echo "[entrypoint] FATAL: ${_name} must not have leading zeroes (got '${_val}')." >&2
+            exit 1
+            ;;
+    esac
+}
+
+cbt_validate_duration() {
+    _name="$1"
+    _val="$2"
+    case "$_val" in
+        0|0s|0m|0h|0d) return 0 ;;
+        [1-9]*)
+            _num="$_val"
+            case "$_num" in
+                *[smhd]) _num="${_num%[smhd]}" ;;
+            esac
+            cbt_require_int "$_name" "$_num" 1
+            ;;
+        *)
+            echo "[entrypoint] FATAL: ${_name} must be a duration like 60s or 0 (got '${_val}')." >&2
+            exit 1
+            ;;
+    esac
+}
+
+if [ -z "${PHP_FPM_MAX_CHILDREN:-}" ]; then
     CORES=$(nproc 2>/dev/null || echo 2)
     # 4 worker per core: request ujian didominasi tunggu Redis/MariaDB, bukan
     # hitung PHP, jadi worker melebihi jumlah core masih berguna. Lebih dari
     # itu cuma menambah rebutan CPU dan memori.
     PHP_FPM_MAX_CHILDREN=$((CORES * 4))
 fi
+cbt_require_int PHP_FPM_MAX_CHILDREN "$PHP_FPM_MAX_CHILDREN" 1
 
-PHP_FPM_START_SERVERS=${PHP_FPM_START_SERVERS:-$(( PHP_FPM_MAX_CHILDREN / 4 ))}
-[ "$PHP_FPM_START_SERVERS" -lt 2 ] && PHP_FPM_START_SERVERS=2
+# Pisahkan batas spare dari max_children agar worker pasca-burst dapat turun
+# kembali dan tidak menahan RAM tetap di puncak.
+if [ -z "${PHP_FPM_MIN_SPARE_SERVERS:-}" ]; then
+    PHP_FPM_MIN_SPARE_SERVERS=$(( PHP_FPM_MAX_CHILDREN / 4 ))
+    [ "$PHP_FPM_MIN_SPARE_SERVERS" -gt 4 ] && PHP_FPM_MIN_SPARE_SERVERS=4
+    [ "$PHP_FPM_MIN_SPARE_SERVERS" -lt 2 ] && PHP_FPM_MIN_SPARE_SERVERS=2
+else
+    cbt_require_int PHP_FPM_MIN_SPARE_SERVERS "$PHP_FPM_MIN_SPARE_SERVERS" 1
+fi
+[ "$PHP_FPM_MIN_SPARE_SERVERS" -gt "$PHP_FPM_MAX_CHILDREN" ] && PHP_FPM_MIN_SPARE_SERVERS="$PHP_FPM_MAX_CHILDREN"
+
+if [ -z "${PHP_FPM_MAX_SPARE_SERVERS:-}" ]; then
+    PHP_FPM_MAX_SPARE_SERVERS=$(( PHP_FPM_MAX_CHILDREN / 2 ))
+else
+    cbt_require_int PHP_FPM_MAX_SPARE_SERVERS "$PHP_FPM_MAX_SPARE_SERVERS" 1
+fi
+[ "$PHP_FPM_MAX_SPARE_SERVERS" -lt "$PHP_FPM_MIN_SPARE_SERVERS" ] && PHP_FPM_MAX_SPARE_SERVERS="$PHP_FPM_MIN_SPARE_SERVERS"
+[ "$PHP_FPM_MAX_SPARE_SERVERS" -gt "$PHP_FPM_MAX_CHILDREN" ] && PHP_FPM_MAX_SPARE_SERVERS="$PHP_FPM_MAX_CHILDREN"
+
+if [ -z "${PHP_FPM_START_SERVERS:-}" ]; then
+    PHP_FPM_START_SERVERS=$(( PHP_FPM_MAX_CHILDREN / 4 ))
+    [ "$PHP_FPM_START_SERVERS" -lt 2 ] && PHP_FPM_START_SERVERS=2
+else
+    cbt_require_int PHP_FPM_START_SERVERS "$PHP_FPM_START_SERVERS" 1
+fi
+[ "$PHP_FPM_START_SERVERS" -lt "$PHP_FPM_MIN_SPARE_SERVERS" ] && PHP_FPM_START_SERVERS="$PHP_FPM_MIN_SPARE_SERVERS"
+[ "$PHP_FPM_START_SERVERS" -gt "$PHP_FPM_MAX_SPARE_SERVERS" ] && PHP_FPM_START_SERVERS="$PHP_FPM_MAX_SPARE_SERVERS"
+
+PHP_FPM_MAX_REQUESTS="${PHP_FPM_MAX_REQUESTS:-500}"
+cbt_require_int PHP_FPM_MAX_REQUESTS "$PHP_FPM_MAX_REQUESTS" 0
 
 cat > "$TUNING_CONF" <<CONF
 [www]
 pm = dynamic
 pm.max_children = ${PHP_FPM_MAX_CHILDREN}
 pm.start_servers = ${PHP_FPM_START_SERVERS}
-pm.min_spare_servers = ${PHP_FPM_START_SERVERS}
-pm.max_spare_servers = ${PHP_FPM_MAX_CHILDREN}
-pm.max_requests = ${PHP_FPM_MAX_REQUESTS:-500}
+pm.min_spare_servers = ${PHP_FPM_MIN_SPARE_SERVERS}
+pm.max_spare_servers = ${PHP_FPM_MAX_SPARE_SERVERS}
+pm.max_requests = ${PHP_FPM_MAX_REQUESTS}
 CONF
 
-echo "[entrypoint] php-fpm: max_children=${PHP_FPM_MAX_CHILDREN} start_servers=${PHP_FPM_START_SERVERS} (cores=$(nproc 2>/dev/null || echo '?'))"
+if [ -n "${PHP_FPM_REQUEST_TERMINATE_TIMEOUT:-}" ]; then
+    cbt_validate_duration PHP_FPM_REQUEST_TERMINATE_TIMEOUT "$PHP_FPM_REQUEST_TERMINATE_TIMEOUT"
+    printf 'request_terminate_timeout = %s\n' "$PHP_FPM_REQUEST_TERMINATE_TIMEOUT" >> "$TUNING_CONF"
+fi
+
+echo "[entrypoint] php-fpm: max_children=${PHP_FPM_MAX_CHILDREN} start_servers=${PHP_FPM_START_SERVERS} min_spare=${PHP_FPM_MIN_SPARE_SERVERS} max_spare=${PHP_FPM_MAX_SPARE_SERVERS} max_requests=${PHP_FPM_MAX_REQUESTS} (cores=$(nproc 2>/dev/null || echo '?'))"
 
 cbt_init_runtime_volumes() {
     APP_DIR="${CBT_APP_DIR:-/var/www/html}"

@@ -114,6 +114,11 @@ class ExamApiController extends BaseController
         }
 
         if (empty($gate['kiosk_bypass']) && empty($gate['seb_verified'])) {
+            if (\App\Libraries\KioskPresence::isRequired($test)
+                && \App\Libraries\DeviceFlagService::isKioskAppContext($this->request)
+            ) {
+                \App\Libraries\KioskPresence::grantWorkHeartbeatWarmup((int) $test->id, (int) $userId);
+            }
             \App\Libraries\DeviceFlagService::recordInitialDeviceHint(
                 (int) $test->id,
                 (int) $userId,
@@ -256,20 +261,34 @@ class ExamApiController extends BaseController
         $unbannedAt = $user->unbanned_at ?? null;
         $unbannedAtMs = !empty($unbannedAt) ? strtotime($unbannedAt) * 1000 : null;
 
+        $normAuthVer = \App\Libraries\SessionInvalidation::normalizeVersion($user->auth_version ?? session('auth_version') ?? 1);
+        $loginTok    = session('role') === 'siswa' ? (is_string(session('login_token')) ? session('login_token') : null) : null;
+
         $wsToken = \App\Libraries\WebSocketToken::issueStudentToken(
             (int) $userId,
             (int) $attempt->id,
             (int) $test->id,
-            \App\Libraries\SessionInvalidation::normalizeVersion($user->auth_version ?? session('auth_version') ?? 1),
+            $normAuthVer,
             null,
             true,
-            session('role') === 'siswa' ? (is_string(session('login_token')) ? session('login_token') : null) : null
+            $loginTok
+        );
+
+        $hbToken = \App\Libraries\WebSocketToken::issueHeartbeatToken(
+            (int) $userId,
+            (int) $attempt->id,
+            (int) $test->id,
+            $normAuthVer,
+            null,
+            true,
+            $loginTok
         );
 
         return $this->response->setJSON([
             'status' => 'success',
             'attempt_id' => (int)$attempt->id,
             'ws_token' => $wsToken,
+            'hb_token' => $hbToken,
             'ws_url' => \App\Libraries\WebSocketUrl::resolve(),
             'user' => [
                 'id' => (int)$userId,

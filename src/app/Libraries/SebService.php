@@ -134,11 +134,23 @@ final class SebService
             return false;
         }
         try {
-            return \Config\Database::connect()
-                ->table('test_attempts')
-                ->where('user_id', $userId)
-                ->whereIn('status', AttemptStatus::activeQueryValues())
-                ->countAllResults() > 0;
+            $db = \Config\Database::connect();
+            try {
+                return $db->table('test_attempts ta')
+                    ->join('tests t', 't.id = ta.test_id', 'left')
+                    ->where('ta.user_id', $userId)
+                    ->whereIn('ta.status', AttemptStatus::activeQueryValues())
+                    ->groupStart()
+                        ->where('t.id IS NULL', null, false)
+                        ->orWhere('t.deleted_at IS NULL', null, false)
+                    ->groupEnd()
+                    ->countAllResults() > 0;
+            } catch (\Throwable $e) {
+                return $db->table('test_attempts')
+                    ->where('user_id', $userId)
+                    ->whereIn('status', AttemptStatus::activeQueryValues())
+                    ->countAllResults() > 0;
+            }
         } catch (\Throwable $e) {
             return true; // fail-closed: jangan tampilkan quitURL jika query gagal
         }

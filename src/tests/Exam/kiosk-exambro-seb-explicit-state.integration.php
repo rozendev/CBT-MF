@@ -252,6 +252,7 @@ namespace {
         public function setex($key, $ttl, $val) { $this->kv[$key] = (string) $val; return true; }
         public function incr($key) { $this->kv[$key] = ((int) ($this->kv[$key] ?? 0)) + 1; return $this->kv[$key]; }
         public function expire($key, $ttl) { return true; }
+        public function persist($key) { return true; }
         public function del(...$keys)
         {
             $count = 0;
@@ -725,7 +726,23 @@ namespace {
     $expect($initApiRes->getStatusCode(), 200, 'ExamApiController::init passes APK entry on resumed >120s attempt');
     $expect(isset($initApiJson['test']['end_time_ms']), true, 'ExamApiController::init emits test.end_time_ms');
 
-    // Autosave without heartbeat -> 403 with reason='kiosk_required' AND kiosk_reason='no_heartbeat'
+    // Autosave from verified APK context right after init() passes during 25s work heartbeat warmup
+    $apkAutosaveRes = $dispatch(
+        App\Controllers\Api\ExamApiController::class,
+        'autosave',
+        [],
+        $buildRequest(
+            'POST',
+            'api/exam/autosave',
+            ['X-Requested-With' => 'kiosk-bundle', 'X-Kiosk-Device-Id' => $dev8201],
+            ['attempt_id' => 8601, 'log_id' => 8801, 'question_type' => 3, 'answer_text' => 'x'],
+            [],
+            true
+        )
+    );
+    $expect($apkAutosaveRes->getStatusCode(), 200, 'ExamApiController::autosave from verified APK passes within 25s post-init warmup');
+
+    // Plain browser autosave (no APK context) STILL rejected even while warmup key exists
     $autoRes = $dispatch(
         App\Controllers\Api\ExamApiController::class,
         'autosave',
@@ -736,6 +753,25 @@ namespace {
     $expect($autoRes->getStatusCode(), 403, 'ExamApiController::autosave without heartbeat returns 403');
     $expect($autoJson['reason'] ?? null, 'kiosk_required', 'ExamApiController::autosave reason=kiosk_required');
     $expect($autoJson['kiosk_reason'] ?? null, 'no_heartbeat', 'ExamApiController::autosave exposes kiosk_reason=no_heartbeat');
+
+    // Once 25s warmup expires without a real heartbeat, APK autosave is blocked with 403 no_heartbeat
+    $redis->del(App\Libraries\KioskPresence::workWarmupKey(8501, 8201));
+    $apkExpiredAutosaveRes = $dispatch(
+        App\Controllers\Api\ExamApiController::class,
+        'autosave',
+        [],
+        $buildRequest(
+            'POST',
+            'api/exam/autosave',
+            ['X-Requested-With' => 'kiosk-bundle', 'X-Kiosk-Device-Id' => $dev8201],
+            ['attempt_id' => 8601, 'log_id' => 8801, 'question_type' => 3, 'answer_text' => 'y'],
+            [],
+            true
+        )
+    );
+    $apkExpiredAutosaveJson = json_decode((string) $apkExpiredAutosaveRes->getBody(), true);
+    $expect($apkExpiredAutosaveRes->getStatusCode(), 403, 'ExamApiController::autosave blocks APK after 25s warmup expires without heartbeat');
+    $expect($apkExpiredAutosaveJson['kiosk_reason'] ?? null, 'no_heartbeat', 'Expired warmup exposes kiosk_reason=no_heartbeat');
 
     // Student\ExamController::saveAnswer() with stale heartbeat -> 403 with kiosk_reason='stale_heartbeat'
     $redis->hMSet('kiosk_live:8501:8201', ['ts' => (string) ($nowTs - 200), 'device_id' => $dev8201]);
@@ -874,16 +910,57 @@ namespace {
     $expect($nonKioskExitRes->getStatusCode(), 403, 'loginExitToken rejects standard web browser with 403');
 
     // Clean APK device at login gets 32-hex single-use token -> canExit allows -> replay rejected
+    // Simulasikan HTTP nyata: Content-Type application/x-www-form-urlencoded dengan raw body + $_POST
+    // (sebelumnya getJSON(true) melempar Syntax error 500 saat raw body berbentuk form-urlencoded).
+    $formExitReq = $buildRequest(
+        'POST',
+        'api/kiosk/login-exit-token',
+        [
+            'X-Requested-With' => 'kiosk-bundle',
+            'Content-Type'     => 'application/x-www-form-urlencoded',
+        ],
+        ['device_id' => $devClean]
+    );
+    $formExitReq->setBody('device_id=' . rawurlencode($devClean));
     $cleanTokenRes = $dispatch(
         App\Controllers\Api\KioskController::class,
         'loginExitToken',
         [],
-        $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $devClean])
+        $formExitReq
     );
     $cleanTokenJson = json_decode((string) $cleanTokenRes->getBody(), true);
-    $expect($cleanTokenRes->getStatusCode(), 200, 'loginExitToken issues token for clean APK device');
+    $expect($cleanTokenRes->getStatusCode(), 200, 'loginExitToken issues token for clean APK device with form-urlencoded raw body');
     $exitTok = (string) ($cleanTokenJson['token'] ?? '');
     $expect(preg_match('/^[a-f0-9]{32}$/i', $exitTok) === 1, true, 'loginExitToken returns 32-hex token');
+
+    // Empty form-urlencoded device_id must return 400 invalid_device_id, never 500 JSON Syntax error
+    $emptyFormExitReq = $buildRequest(
+        'POST',
+        'api/kiosk/login-exit-token',
+        [
+            'X-Requested-With' => 'kiosk-bundle',
+            'Content-Type'     => 'application/x-www-form-urlencoded',
+        ],
+        ['device_id' => '']
+    );
+    $emptyFormExitReq->setBody('device_id=');
+    $emptyFormExitRes  = $dispatch(App\Controllers\Api\KioskController::class, 'loginExitToken', [], $emptyFormExitReq);
+    $emptyFormExitJson = json_decode((string) $emptyFormExitRes->getBody(), true);
+    $expect($emptyFormExitRes->getStatusCode(), 400, 'loginExitToken returns 400 (not 500) on empty form-urlencoded body');
+    $expect($emptyFormExitJson['reason'] ?? null, 'invalid_device_id', 'loginExitToken empty form body reports invalid_device_id');
+
+    // JSON body remains supported too
+    $jsonExitReq = $buildRequest(
+        'POST',
+        'api/kiosk/login-exit-token',
+        [
+            'X-Requested-With' => 'kiosk-bundle',
+            'Content-Type'     => 'application/json',
+        ]
+    );
+    $jsonExitReq->setBody((string) json_encode(['device_id' => $devClean]));
+    $jsonExitRes = $dispatch(App\Controllers\Api\KioskController::class, 'loginExitToken', [], $jsonExitReq);
+    $expect($jsonExitRes->getStatusCode(), 200, 'loginExitToken still accepts application/json body');
 
     $canExitReq = $buildRequest('POST', 'api/kiosk/can-exit', ['Content-Type' => 'application/json']);
     $canExitReq->setBody((string) json_encode(['token' => $exitTok]));
@@ -947,6 +1024,24 @@ namespace {
         $buildRequest('POST', 'api/kiosk/login-exit-token', ['X-Requested-With' => 'kiosk-bundle'], ['device_id' => $devCompleted])
     );
     $expect($doneDevExitRes->getStatusCode(), 200, 'loginExitToken allows device whose bound user only has COMPLETED (3) attempt');
+
+    // Pending attempt on a soft-deleted test (8502) must NOT block SebService::hasPendingAttempts() or canExit()
+    $db->table('test_attempts')->insert([
+        'id'             => 8699,
+        'test_id'        => 8502,
+        'user_id'        => 8207,
+        'attempt_number' => 1,
+        'status'         => 1,
+        'started_at'     => $now,
+        'created_at'     => $now,
+        'updated_at'     => $now,
+    ]);
+    $expect(App\Libraries\SebService::hasPendingAttempts(8207), false, 'SebService::hasPendingAttempts ignores attempt on soft-deleted test');
+    $wsDone8207 = App\Libraries\WebSocketToken::issueStudentToken(8207, 8607, 8501, 1, $redis);
+    $canExitDeletedTestReq = $buildRequest('POST', 'api/kiosk/can-exit', ['Content-Type' => 'application/json']);
+    $canExitDeletedTestReq->setBody((string) json_encode(['token' => $wsDone8207]));
+    $canExitDeletedTestRes = $dispatch(App\Controllers\Api\KioskController::class, 'canExit', [], $canExitDeletedTestReq);
+    $expect($canExitDeletedTestRes->getStatusCode(), 200, 'canExit ignores pending attempt on soft-deleted test');
 
     // ─── Scenario H: SEB Institution URL / Automatic Client Configuration (SEBClientSettings.seb) ───
     $expect(App\Libraries\SebService::institutionUrl('https://ujian.sekolah.sch.id/subpath'), 'ujian.sekolah.sch.id', 'institutionUrl returns clean domain without path');

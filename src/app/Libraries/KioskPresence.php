@@ -41,6 +41,13 @@ class KioskPresence
 
     public const ENTRY_GRACE_TTL_SECONDS = 120;
 
+    /**
+     * Jendela singkat sesudah /api/exam/init pada attempt lanjutan (resumed >120s)
+     * agar autosave pertama dari APK Kiosk tidak ditolak 403 sebelum heartbeat
+     * periodik 15 detik pertama sempat tiba di /kiosk-heartbeat.php.
+     */
+    public const WORK_HEARTBEAT_WARMUP_SECONDS = 25;
+
     public const MODES = [
         'not_required',
         'seb_verified',
@@ -59,6 +66,7 @@ class KioskPresence
         'iphone_safari_fallback',
         'kiosk_startup_grace',
         'kiosk_entry_grace',
+        'kiosk_work_warmup',
         'kiosk_native',
         'redis_unavailable',
         'no_heartbeat',
@@ -76,6 +84,63 @@ class KioskPresence
     public static function entryGraceKey(int $testId, int $userId): string
     {
         return "kiosk_entry_grace:{$testId}:{$userId}";
+    }
+
+    public static function workWarmupKey(int $testId, int $userId): string
+    {
+        return "kiosk_work_warmup:{$testId}:{$userId}";
+    }
+
+    /**
+     * Berikan jendela warmup singkat (25 detik) sesudah /api/exam/init untuk
+     * konteks APK Kiosk terverifikasi sementara menunggu heartbeat pertama (15s).
+     */
+    public static function grantWorkHeartbeatWarmup(
+        int $testId,
+        int $userId,
+        int $ttlSeconds = self::WORK_HEARTBEAT_WARMUP_SECONDS,
+        ?object $redisOverride = null
+    ): bool {
+        if ($testId <= 0 || $userId <= 0 || $ttlSeconds <= 0) {
+            return false;
+        }
+        $redis = $redisOverride ?? RedisClient::getInstance();
+        if (!$redis) {
+            return false;
+        }
+        try {
+            if (method_exists($redis, 'setex')) {
+                $redis->setex(self::workWarmupKey($testId, $userId), $ttlSeconds, (string) time());
+                return true;
+            }
+            if (method_exists($redis, 'set')) {
+                $redis->set(self::workWarmupKey($testId, $userId), (string) time());
+                if (method_exists($redis, 'expire')) {
+                    $redis->expire(self::workWarmupKey($testId, $userId), $ttlSeconds);
+                }
+                return true;
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', 'KioskPresence::grantWorkHeartbeatWarmup gagal: ' . $e->getMessage());
+        }
+        return false;
+    }
+
+    public static function hasWorkHeartbeatWarmup(int $testId, int $userId, ?object $redisOverride = null): bool
+    {
+        if ($testId <= 0 || $userId <= 0) {
+            return false;
+        }
+        $redis = $redisOverride ?? RedisClient::getInstance();
+        if (!$redis) {
+            return false;
+        }
+        try {
+            $val = $redis->get(self::workWarmupKey($testId, $userId));
+            return $val !== false && $val !== null && $val !== '';
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 
     /**
@@ -334,11 +399,58 @@ class KioskPresence
             return ['ok' => false, 'mode' => 'blocked', 'reason' => 'no_attempt', 'kiosk_bypass' => false];
         }
 
+        // Jendela warmup pasca exam/init (maks 25 detik) khusus konteks APK Kiosk
+        // yang perangkatnya tidak diblokir/bentrok, agar autosave awal tidak gagal
+        // 403 sebelum heartbeat periodik 15 detik pertama sempat tiba.
+        if ($phase === self::PHASE_WORK
+            && DeviceFlagService::isKioskAppContext($request)
+            && self::hasWorkHeartbeatWarmup((int) $test->id, $userId, $redis)
+            && self::isDeviceContextCleanForUser($userId, $request, $redis)
+        ) {
+            return [
+                'ok'           => true,
+                'mode'         => 'kiosk_startup_grace',
+                'reason'       => 'kiosk_work_warmup',
+                'kiosk_bypass' => false,
+            ];
+        }
+
         if ($ts === false || $ts === null || $ts === '') {
             return ['ok' => false, 'mode' => 'blocked', 'reason' => 'no_heartbeat', 'kiosk_bypass' => false];
         }
 
         return ['ok' => false, 'mode' => 'blocked', 'reason' => 'stale_heartbeat', 'kiosk_bypass' => false];
+    }
+
+    private static function isDeviceContextCleanForUser(int $userId, ?object $request, ?object $redis): bool
+    {
+        $candidateDeviceId = self::extractCandidateDeviceId($request);
+        if ($candidateDeviceId !== '' && DeviceBan::isBanned($candidateDeviceId)) {
+            return false;
+        }
+
+        $boundDevice = '';
+        if ($redis !== null) {
+            try {
+                $rawBound = $redis->get(SessionTakeover::deviceKey($userId));
+                if (is_string($rawBound)) {
+                    $boundDevice = trim($rawBound);
+                }
+            } catch (\Throwable $e) {
+                $boundDevice = '';
+            }
+        }
+
+        if ($boundDevice !== '') {
+            if (DeviceBan::isBanned($boundDevice)) {
+                return false;
+            }
+            if ($candidateDeviceId !== '' && $candidateDeviceId !== $boundDevice) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public static function message(): string

@@ -273,3 +273,19 @@ test('_access_request_notifier.php: unifies rep_{id} dedup and defers supervisor
     assert.equal(h.swalCalls.length, 2, 'Exactly 1 deferred supervisor report modal appears after queue drains');
     assert.match(h.swalCalls[1].html, /Membuka catatan/);
 });
+
+test('proctor/live.php and admin/kiosk/live.php never combine Alpine x-show with Bootstrap d-flex on the same element', () => {
+    for (const rel of ['../../app/Views/proctor/live.php', '../../app/Views/admin/kiosk/live.php']) {
+        const html = readFileSync(resolve(__dirname, rel), 'utf8');
+        const tags = html.match(/<[^>]*\bx-show\s*=[^>]*>/g) || [];
+        assert.ok(tags.length > 0, `Expected at least one x-show element in ${rel}`);
+        for (const tag of tags) {
+            const classMatch = tag.match(/\bclass\s*=\s*"([^"]*)"/);
+            const classes = classMatch ? classMatch[1].split(/\s+/) : [];
+            assert.ok(
+                !classes.includes('d-flex'),
+                `${rel} must not put Bootstrap .d-flex (!important) on the same element as Alpine x-show: ${tag}`
+            );
+        }
+    }
+});
