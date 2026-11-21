@@ -268,15 +268,13 @@ object KioskKeyboardLayout {
     // --- Jembatan JS untuk WebView (aman terhadap Alpine.js x-model & karakter Unicode/Arab) ---
 
     /**
-     * Skrip injeksi ringan untuk mendeteksi fokus elemen teks pada halaman ujian
-     * tanpa mengubah bundle HTML/JS server. Menonaktifkan autocomplete/spellcheck
-     * dan memberi tahu native [CommsBridge.setInAppKeyboardVisible].
+     * Skrip injeksi ringan untuk mematikan permintaan IME sistem langsung di engine
+     * Blink/Chromium (`inputmode="none"`) serta mendeteksi fokus/ketukan pada elemen teks
+     * (termasuk elemen dinamis Alpine.js via MutationObserver) agar hanya In-App Keyboard
+     * internal yang tampil.
      */
     fun buildWebViewFocusHookScript(): String =
         "(function(){" +
-            "if(window.__cbtInAppKbHooked)return;" +
-            "window.__cbtInAppKbHooked=true;" +
-            "var hideTimer=null;" +
             "var nonText={button:1,checkbox:1,color:1,date:1,'datetime-local':1,file:1,hidden:1,image:1,month:1,radio:1,range:1,reset:1,submit:1,time:1,week:1};" +
             "function isEditable(el){" +
                 "if(!el||el.disabled||el.readOnly)return false;" +
@@ -285,29 +283,68 @@ object KioskKeyboardLayout {
                 "if(tag==='INPUT'){var t=(el.type||'text').toLowerCase();return !nonText[t];}" +
                 "return !!el.isContentEditable;" +
             "}" +
+            "function lockNoSystemIme(el){" +
+                "if(!isEditable(el))return;" +
+                "try{" +
+                    "if(!el.dataset.cbtOrigInputmode){" +
+                        "var curIm=(el.getAttribute('inputmode')||'').toLowerCase();" +
+                        "el.dataset.cbtOrigInputmode=(curIm&&curIm!=='none')?curIm:((el.type||'text').toLowerCase());" +
+                    "}" +
+                    "if(el.getAttribute('inputmode')!=='none'){el.setAttribute('inputmode','none');}" +
+                    "el.setAttribute('autocomplete','off');" +
+                    "el.setAttribute('autocorrect','off');" +
+                    "el.setAttribute('spellcheck','false');" +
+                "}catch(err){}" +
+            "}" +
+            "function scanAll(root){" +
+                "if(!root||!root.querySelectorAll)return;" +
+                "try{" +
+                    "var list=root.querySelectorAll('input,textarea,[contenteditable]');" +
+                    "for(var i=0;i<list.length;i++){lockNoSystemIme(list[i]);}" +
+                "}catch(err){}" +
+            "}" +
+            "scanAll(document);" +
+            "if(window.__cbtInAppKbHooked)return;" +
+            "window.__cbtInAppKbHooked=true;" +
+            "var hideTimer=null;" +
             "function resolveType(el){" +
                 "if(!el)return 'text';" +
-                "var im=(el.getAttribute&&el.getAttribute('inputmode')||'').toLowerCase();" +
-                "if(im==='numeric'||im==='decimal'||im==='tel')return im;" +
+                "var orig=(el.dataset&&el.dataset.cbtOrigInputmode||'').toLowerCase();" +
+                "if(orig==='numeric'||orig==='decimal'||orig==='tel'||orig==='number')return orig;" +
                 "return (el.type||'text').toLowerCase();" +
             "}" +
             "function notify(show,type){" +
                 "try{if(window.CommsBridge&&window.CommsBridge.setInAppKeyboardVisible){window.CommsBridge.setInAppKeyboardVisible(!!show,type||'');}}catch(e){}" +
             "}" +
-            "document.addEventListener('focusin',function(e){" +
-                "var el=e.target;" +
+            "function openFor(el){" +
                 "if(!isEditable(el))return;" +
+                "lockNoSystemIme(el);" +
                 "if(hideTimer){clearTimeout(hideTimer);hideTimer=null;}" +
-                "try{el.setAttribute('autocomplete','off');el.setAttribute('autocorrect','off');el.setAttribute('spellcheck','false');}catch(err){}" +
                 "notify(true,resolveType(el));" +
                 "setTimeout(function(){try{el.scrollIntoView({block:'center',behavior:'smooth'});}catch(err){}},120);" +
-            "},true);" +
+            "}" +
+            "document.addEventListener('pointerdown',function(e){if(e.target)lockNoSystemIme(e.target);},true);" +
+            "document.addEventListener('touchstart',function(e){if(e.target)lockNoSystemIme(e.target);},true);" +
+            "document.addEventListener('focusin',function(e){openFor(e.target);},true);" +
+            "document.addEventListener('click',function(e){if(isEditable(e.target))openFor(e.target);},true);" +
             "document.addEventListener('focusout',function(){" +
                 "if(hideTimer)clearTimeout(hideTimer);" +
                 "hideTimer=setTimeout(function(){" +
                     "if(!isEditable(document.activeElement)){notify(false,'');}" +
                 "},140);" +
             "},true);" +
+            "try{" +
+                "var obs=new MutationObserver(function(muts){" +
+                    "for(var i=0;i<muts.length;i++){" +
+                        "var nodes=muts[i].addedNodes;" +
+                        "for(var j=0;j<nodes.length;j++){" +
+                            "var n=nodes[j];" +
+                            "if(n&&n.nodeType===1){lockNoSystemIme(n);scanAll(n);}" +
+                        "}" +
+                    "}" +
+                "});" +
+                "if(document.documentElement){obs.observe(document.documentElement,{childList:true,subtree:true});}" +
+            "}catch(err){}" +
         "})();"
 
     fun buildInsertTextScript(text: String): String {

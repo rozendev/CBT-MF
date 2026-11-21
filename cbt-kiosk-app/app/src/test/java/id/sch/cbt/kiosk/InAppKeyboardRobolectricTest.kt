@@ -49,6 +49,10 @@ class InAppKeyboardRobolectricTest {
         val webView = activity.findViewById<View>(R.id.webView) as KioskWebView
 
         webView.suppressSystemIme = true
+        assertFalse(
+            "KioskWebView must report non-text-editor when suppressing system IME",
+            webView.onCheckIsTextEditor()
+        )
         assertNull(
             "KioskWebView must return null InputConnection so Gboard/system IME never opens",
             webView.onCreateInputConnection(EditorInfo())

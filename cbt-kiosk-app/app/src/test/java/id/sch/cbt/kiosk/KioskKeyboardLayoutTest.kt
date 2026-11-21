@@ -109,7 +109,11 @@ class KioskKeyboardLayoutTest {
 
         val hookScript = KioskKeyboardLayout.buildWebViewFocusHookScript()
         assertTrue(hookScript.contains("CommsBridge.setInAppKeyboardVisible"))
+        assertTrue(hookScript.contains("setAttribute('inputmode','none')"))
+        assertTrue(hookScript.contains("MutationObserver"))
+        assertTrue(hookScript.contains("pointerdown"))
         assertTrue(hookScript.contains("focusin"))
         assertTrue(hookScript.contains("focusout"))
+        assertTrue(hookScript.contains("click"))
     }
 }

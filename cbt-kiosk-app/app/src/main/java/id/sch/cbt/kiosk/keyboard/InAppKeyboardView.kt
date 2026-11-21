@@ -61,6 +61,7 @@ class InAppKeyboardView @JvmOverloads constructor(
         orientation = VERTICAL
         isClickable = true
         isFocusable = false
+        isFocusableInTouchMode = false
         val padH = dp(4)
         val padV = dp(4)
         setPadding(padH, padV, padH, dp(6))
@@ -317,6 +318,7 @@ class InAppKeyboardView @JvmOverloads constructor(
             background = roundedDrawable(keyBg, dp(6).toFloat())
             isClickable = true
             isFocusable = false
+            isFocusableInTouchMode = false
         }
 
         if (spec.action == KioskKeyboardLayout.KeyAction.BACKSPACE) {

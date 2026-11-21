@@ -47,6 +47,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import id.sch.cbt.kiosk.bridge.CommsBridge
 import id.sch.cbt.kiosk.bundle.UiBundleManager
@@ -226,6 +228,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showInAppDialog(
         dialog: AlertDialog,
+        suppressSystemIme: Boolean = false,
         onExtraDismiss: (() -> Unit)? = null
     ): AlertDialog {
         val token = System.identityHashCode(dialog)
@@ -241,7 +244,18 @@ class MainActivity : AppCompatActivity() {
             }
         }
         try {
+            if (suppressSystemIme) {
+                dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+            }
             dialog.show()
+            if (suppressSystemIme) {
+                dialog.window?.let { win ->
+                    win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+                    try {
+                        WindowCompat.getInsetsController(win, win.decorView).hide(WindowInsetsCompat.Type.ime())
+                    } catch (_: Throwable) {}
+                }
+            }
             FloatingWindowGuard.applyInAppDialogProtection(dialog, isKioskLocked())
         } catch (e: Throwable) {
             inAppModalTracker.unregister(token, SystemClock.elapsedRealtime())
@@ -357,6 +371,7 @@ class MainActivity : AppCompatActivity() {
                 prefs.getInt(KioskAccessibility.PREF_FONT_ZOOM, KioskAccessibility.DEFAULT_FONT_ZOOM)
             )
             nativePresentation = NativeKioskPresentation(this).also {
+                it.shouldSuppressSystemIme = { isSystemImeSuppressed() }
                 it.bind()
                 it.applyTheme(isDarkMode)
             }
@@ -851,10 +866,8 @@ class MainActivity : AppCompatActivity() {
                 dialog.cancel()
             }
 
-            val exitDialog = showInAppDialog(builder)
-            if (isKioskLocked() || examContainer.visibility == View.VISIBLE) {
-                exitDialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
-            }
+            val suppressDialogIme = isKioskLocked() || examContainer.visibility == View.VISIBLE
+            showInAppDialog(builder.create(), suppressSystemIme = suppressDialogIme)
         } catch (e: Throwable) {
             Log.e("MainActivity", "Error showing exit dialog", e)
         }
@@ -1100,8 +1113,7 @@ class MainActivity : AppCompatActivity() {
 
             setupLayout.visibility = View.GONE
             examContainer.visibility = View.VISIBLE
-            (getSafeWebView() as? KioskWebView)?.suppressSystemIme = true
-            hideSystemIme()
+            setSystemImeSuppressed(true)
 
             allowedHost = try { Uri.parse(finalUrl).host } catch (e: Throwable) { null }
             if (allowedHost.isNullOrBlank()) {
@@ -1178,15 +1190,16 @@ class MainActivity : AppCompatActivity() {
                 Log.d("MainActivity", "WebView onPageStarted: $url")
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                injectInAppKeyboardHook(view)
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 Log.d("MainActivity", "WebView onPageFinished: $url")
                 applyWebViewFontZoom(currentFontZoom)
                 applyWebViewTheme(view)
-                try {
-                    view?.evaluateJavascript(KioskKeyboardLayout.buildWebViewFocusHookScript(), null)
-                } catch (e: Throwable) {
-                    Log.w("MainActivity", "Gagal memasang hook in-app keyboard di WebView", e)
-                }
+                injectInAppKeyboardHook(view)
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -1341,14 +1354,12 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     .create()
-                showInAppDialog(dialog) {
+                val suppressPromptIme = isKioskLocked() || examContainer.visibility == View.VISIBLE
+                showInAppDialog(dialog, suppressSystemIme = suppressPromptIme) {
                     if (!handled) {
                         handled = true
                         result.cancel()
                     }
-                }
-                if (isKioskLocked() || examContainer.visibility == View.VISIBLE) {
-                    dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
                 }
                 true
             } catch (e: Throwable) {
@@ -1795,7 +1806,7 @@ class MainActivity : AppCompatActivity() {
                 pendingBundleBaseUrl = null
                 setupLayout.visibility = View.VISIBLE
                 examContainer.visibility = View.GONE
-                (getSafeWebView() as? KioskWebView)?.suppressSystemIme = false
+                setSystemImeSuppressed(false)
                 if (::inAppKeyboard.isInitialized) {
                     inAppKeyboard.visibility = View.GONE
                 }
@@ -1896,6 +1907,16 @@ class MainActivity : AppCompatActivity() {
                         return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream("blocked".toByteArray()))
                     }
                     return null
+                }
+
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    super.onPageCommitVisible(view, url)
+                    if (isSystemImeSuppressed()) injectInAppKeyboardHook(view)
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    if (isSystemImeSuppressed()) injectInAppKeyboardHook(view)
                 }
             }
         } catch (e: Throwable) {
@@ -2223,13 +2244,44 @@ class MainActivity : AppCompatActivity() {
             inAppKeyboard.visibility = View.GONE
             return
         }
-        (getSafeWebView() as? KioskWebView)?.suppressSystemIme = true
-        hideSystemIme()
+        setSystemImeSuppressed(true)
         inAppKeyboard.setInputTypeHint(inputType)
         inAppKeyboard.visibility = View.VISIBLE
     }
 
+    private fun isSystemImeSuppressed(): Boolean =
+        isKioskLocked() || (::examContainer.isInitialized && examContainer.visibility == View.VISIBLE)
+
+    private fun setSystemImeSuppressed(suppressed: Boolean) {
+        (getSafeWebView() as? KioskWebView)?.suppressSystemIme = suppressed
+        try {
+            window.setSoftInputMode(
+                if (suppressed) {
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                } else {
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED or
+                        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                }
+            )
+        } catch (_: Throwable) {}
+        if (suppressed) {
+            hideSystemIme()
+        }
+    }
+
+    private fun injectInAppKeyboardHook(target: WebView?) {
+        val view = target ?: return
+        try {
+            view.evaluateJavascript(KioskKeyboardLayout.buildWebViewFocusHookScript(), null)
+        } catch (e: Throwable) {
+            Log.w("MainActivity", "Gagal memasang hook in-app keyboard di WebView", e)
+        }
+    }
+
     private fun hideSystemIme() {
+        try {
+            WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
+        } catch (_: Throwable) {}
         try {
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             val token = currentFocus?.windowToken ?: window?.decorView?.windowToken
@@ -2315,6 +2367,7 @@ class MainActivity : AppCompatActivity() {
                         Log.e("MainActivity", "Gagal menegaskan ulang DND", e)
                     }
                     FloatingWindowGuard.applyWindowOverlayProtection(window, hideOverlays = true)
+                    setSystemImeSuppressed(true)
                     evaluateWindowGeometry(reportIfBlocked = true)
                 }
             }
