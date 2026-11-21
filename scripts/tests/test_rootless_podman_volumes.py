@@ -1,6 +1,7 @@
 import base64
 import os
 import shutil
+import socket
 import stat
 import subprocess
 import tempfile
@@ -286,6 +287,71 @@ exit 0
                     self.assertIn('podman-compose', res.stderr)
                     self.assertNotIn('looking up compose provider failed', res.stderr)
             self.assertEqual(before_env, env_file.read_text())
+        finally:
+            tmp.cleanup()
+
+    def test_podman_prefers_docker_compose_via_podman_socket_when_available(self):
+        tmp, root, bindir = self._make_cli_workspace()
+        sock_server = None
+        try:
+            log = root / 'compose.log'
+            _write_exec(
+                bindir / 'podman',
+                '''#!/bin/bash
+if [ "${1:-}" = "info" ]; then exit 0; fi
+if [ "${1:-}" = "compose" ]; then exit 125; fi
+exit 0
+''',
+            )
+            _write_exec(
+                bindir / 'docker-compose',
+                '''#!/bin/bash
+printf 'DOCKER_COMPOSE:%s|HOST=%s\\n' "$*" "${DOCKER_HOST:-}" >> "$STUB_LOG"
+exit 0
+''',
+            )
+            _write_exec(
+                bindir / 'podman-compose',
+                '''#!/bin/bash
+printf 'PODMAN_COMPOSE:%s\\n' "$*" >> "$STUB_LOG"
+exit 0
+''',
+            )
+
+            # 1) Tanpa socket & tanpa DOCKER_HOST -> fallback ke podman-compose
+            res_fallback = self._run_cli(
+                root / 'scripts' / 'cbt.sh',
+                bindir,
+                ['docker', 'status'],
+                extra_env={'STUB_LOG': str(log), 'XDG_RUNTIME_DIR': str(root / 'no-sock')},
+            )
+            self.assertEqual(0, res_fallback.returncode, res_fallback.stderr)
+            self.assertIn('PODMAN_COMPOSE:ps', log.read_text())
+
+            # 2) Dengan podman.sock aktif -> pilih docker-compose + injeksi DOCKER_HOST
+            log.unlink()
+            xdg_dir = Path(tempfile.mkdtemp(prefix='cbt-sock-'))
+            try:
+                sock_dir = xdg_dir / 'podman'
+                sock_dir.mkdir(parents=True)
+                sock_path = sock_dir / 'podman.sock'
+                sock_server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock_server.bind(str(sock_path))
+
+                res_sock = self._run_cli(
+                    root / 'scripts' / 'cbt.sh',
+                    bindir,
+                    ['docker', 'status'],
+                    extra_env={'STUB_LOG': str(log), 'XDG_RUNTIME_DIR': str(xdg_dir)},
+                )
+                self.assertEqual(0, res_sock.returncode, res_sock.stderr)
+                logged = log.read_text()
+                self.assertIn(f'DOCKER_COMPOSE:ps|HOST=unix://{sock_path}', logged)
+                self.assertNotIn('PODMAN_COMPOSE:', logged)
+            finally:
+                if sock_server is not None:
+                    sock_server.close()
+                shutil.rmtree(xdg_dir, ignore_errors=True)
         finally:
             tmp.cleanup()
 

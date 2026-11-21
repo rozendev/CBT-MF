@@ -64,9 +64,30 @@ Sejak dukungan rootless Docker/Podman diaktifkan, direktori tulis-runtime (`vend
   bash scripts/cbt.sh config sync
   ```
 - **Error `looking up compose provider failed` atau provider Compose untuk Podman belum terpasang**:
-  Di Ubuntu/Debian, paket `podman` 4.x tidak menyertakan backend Compose secara bawaan. Pasang `podman-compose` terlebih dahulu:
+  Di Ubuntu/Debian, paket `podman` 4.x tidak menyertakan backend Compose secara bawaan. Cara yang disarankan adalah memakai `docker-compose` v2 melalui socket Podman rootless:
+  ```bash
+  systemctl --user enable --now podman.socket
+  sudo loginctl enable-linger "$USER"   # agar container tidak mati saat logout SSH
+  # pasang binary docker-compose v2 di PATH (atau export DOCKER_HOST="unix:///run/user/$(id -u)/podman/podman.sock")
+  ```
+  Sebagai alternatif, Anda tetap dapat memasang `podman-compose`:
   ```bash
   sudo apt-get update && sudo apt-get install -y podman-compose
+  ```
+- **Error `generating dependency graph for container ... depends on container ... not found in input list: no such container` di Podman**:
+  Terjadi ketika memakai `podman-compose` (Python) lalu salah satu container di rantai `depends_on` direcreate/dihapus parsial (atau deploy gagal di tengah jalan). `podman-compose` menerjemahkan `depends_on` menjadi `--requires` yang mengikat ke ID container lama di state DB Podman.
+  Solusi (tanpa menghapus named volume data):
+  ```bash
+  # 1. Cek container yang tersangkut agar tidak salah hapus container proyek lain
+  podman ps -a --format "table {{.ID}}\t{{.Names}}\t{{.Status}}"
+
+  # 2. Turunkan stack (jangan pakai -v agar volume DB/uploads tidak ikut terhapus)
+  podman compose down
+  # Jika 'down' ikut gagal dengan error yang sama, hapus paksa container yang nyangkut:
+  podman rm -f --depend <id_container_bermasalah>
+
+  # 3. Jalankan ulang (disarankan memakai docker-compose v2 + podman.socket)
+  podman compose up -d
   ```
 - **Error `ulimit` / `RLIMIT_NOFILE` saat start service `websocket` di rootless Podman/Docker**:
   `docker-compose.yml` menyetel `nofile: 65536` untuk daemon WebSocket. Jika host user dibatasi di bawah `65536`, naikkan hard limit `nofile` di `/etc/security/limits.d/` atau systemd user slice host.

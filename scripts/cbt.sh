@@ -66,6 +66,15 @@ detect_container_runtime() {
     fi
 }
 
+podman_socket_path() {
+    local user_sock="${XDG_RUNTIME_DIR:-/run/user/${UID}}/podman/podman.sock"
+    if [ -S "$user_sock" ] && [ -r "$user_sock" ] && [ -w "$user_sock" ]; then
+        printf '%s\n' "$user_sock"
+    elif [ -S "/run/podman/podman.sock" ] && [ -r "/run/podman/podman.sock" ] && [ -w "/run/podman/podman.sock" ]; then
+        printf '%s\n' "/run/podman/podman.sock"
+    fi
+}
+
 detect_compose_cmd() {
     [ "${#COMPOSE_ARR[@]}" -gt 0 ] && return 0
     if [ -n "${CBT_COMPOSE_CMD:-}" ]; then
@@ -76,6 +85,8 @@ detect_compose_cmd() {
     if [ "$CONTAINER_CLI" = "podman" ]; then
         if podman compose version >/dev/null 2>&1; then
             COMPOSE_ARR=(podman compose)
+        elif command -v docker-compose >/dev/null 2>&1 && { [ -n "${DOCKER_HOST:-}" ] || [ -n "$(podman_socket_path)" ]; }; then
+            COMPOSE_ARR=(docker-compose)
         elif command -v podman-compose >/dev/null 2>&1; then
             COMPOSE_ARR=(podman-compose)
         else
@@ -98,8 +109,11 @@ require_compose_provider() {
         || die "Runtime container ('$CONTAINER_CLI') tidak ditemukan. Pasang Docker atau Podman terlebih dahulu."
     if ! detect_compose_cmd || ! command -v "${COMPOSE_ARR[0]}" >/dev/null 2>&1; then
         if [ "$CONTAINER_CLI" = "podman" ]; then
-            die "Provider Compose untuk Podman belum terpasang ('podman-compose' maupun plugin 'docker-compose' tidak ditemukan).
-Pasang di Ubuntu/Debian dengan:
+            die "Provider Compose untuk Podman belum terpasang ('docker-compose' maupun 'podman-compose' tidak ditemukan).
+Disarankan memakai docker-compose v2 lewat socket Podman (menghindari bug dependency graph pada podman-compose):
+  systemctl --user enable --now podman.socket
+  # lalu pasang binary docker-compose v2 di PATH
+Atau sebagai alternatif, pasang podman-compose:
   sudo apt-get update && sudo apt-get install -y podman-compose
 Lalu jalankan ulang perintah ini."
         else
@@ -129,6 +143,14 @@ cbt_ctl() {
 
 cbt_compose() {
     require_compose_provider
+    if [ "$CONTAINER_CLI" = "podman" ] && [ "${COMPOSE_ARR[0]}" = "docker-compose" ] && [ -z "${DOCKER_HOST:-}" ]; then
+        local sock
+        sock=$(podman_socket_path)
+        if [ -n "$sock" ]; then
+            DOCKER_HOST="unix://$sock" "${COMPOSE_ARR[@]}" "$@"
+            return $?
+        fi
+    fi
     "${COMPOSE_ARR[@]}" "$@"
 }
 

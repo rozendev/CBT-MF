@@ -64,7 +64,7 @@ BYOD bisa berjalan tanpa aplikasi terpisah.
 
 ### Prasyarat
 
-- **Docker** + Compose V2 (**rootful** atau **rootless**), **atau Podman** + `podman-compose` (**rootful** atau **rootless**; di Ubuntu/Debian `podman` saja belum menyertakan Compose — pasang `podman-compose` via `sudo apt install podman-compose`)
+- **Docker** + Compose V2 (**rootful** atau **rootless**), **atau Podman** (**rootful** atau **rootless**) + **`docker-compose` V2** lewat `podman.socket` (disarankan; di Ubuntu/Debian `podman` saja belum menyertakan Compose — `podman-compose` tetap didukung sebagai alternatif, tetapi `docker-compose` V2 menghindari bug *dependency graph* saat recreate parsial container yang memakai `depends_on`)
 - Host Linux (untuk mode rootless: `subuid`/`subgid` terkonfigurasi dan hard limit `nofile` >= `65536` untuk daemon WebSocket)
 - Tidak wajib dijalankan sebagai `root`/`sudo` (kecuali bila daemon Docker hanya dapat diakses melalui socket root)
 
