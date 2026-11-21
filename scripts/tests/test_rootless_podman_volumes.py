@@ -547,6 +547,41 @@ exit 0
                     rendered = dst.read_text()
                     self.assertIn(expected_line, rendered)
                     self.assertNotIn('resolver 8.8.8.8', rendered)
+
+            # IPv6 availability handling: keep `listen [::]:80;` only when if_inet6 has entries
+            resolv_v4 = root / 'ipv4_only.resolv'
+            resolv_v4.write_text('nameserver 10.89.0.1\n')
+            inet6_present = root / 'if_inet6_on'
+            inet6_present.write_text('00000000000000000000000000000001 01 80 10 80       lo\n')
+            inet6_empty = root / 'if_inet6_empty'
+            inet6_empty.write_text('')
+
+            for label, proc_path, expect_v6 in [
+                ('ipv6_enabled', str(inet6_present), True),
+                ('ipv6_empty_proc', str(inet6_empty), False),
+                ('ipv6_missing_proc', str(root / 'no_such_if_inet6'), False),
+            ]:
+                with self.subTest(ipv6_case=label):
+                    dst = root / f'{label}.conf'
+                    res = subprocess.run(
+                        ['sh', str(RESOLVER_SH)],
+                        capture_output=True,
+                        text=True,
+                        env={
+                            'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+                            'CBT_NGINX_SRC_CONF': str(NGINX_DEFAULT_CONF),
+                            'CBT_NGINX_DST_CONF': str(dst),
+                            'CBT_RESOLV_CONF': str(resolv_v4),
+                            'CBT_IPV6_PROC': proc_path,
+                        },
+                    )
+                    self.assertEqual(0, res.returncode, res.stderr)
+                    rendered = dst.read_text()
+                    self.assertIn('listen 80;', rendered)
+                    if expect_v6:
+                        self.assertIn('listen [::]:80;', rendered)
+                    else:
+                        self.assertNotIn('listen [::]:80;', rendered)
         # Source file in repo must stay completely unmodified.
         self.assertEqual(original_default, NGINX_DEFAULT_CONF.read_text())
 
