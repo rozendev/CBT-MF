@@ -38,6 +38,7 @@ var cachedAssetExts = map[string]bool{
 	".jpeg":  true,
 	".jpg":   true,
 	".png":   true,
+	".webp":  true,
 	".woff":  true,
 	".ttf":   true,
 	".otf":   true,

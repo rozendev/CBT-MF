@@ -6,9 +6,10 @@ namespace App\Libraries\WordImport;
  * Memilah hasil parser jadi tiga keranjang: soal yang masuk, soal yang kembar,
  * dan soal yang ditolak karena formatnya bermasalah.
  *
- * Dokumen yang sebagian isinya bermasalah tidak lagi membatalkan seluruh impor:
- * soal yang sehat tetap masuk, sisanya dilaporkan satu per satu supaya guru tahu
- * persis mana yang perlu diperbaiki dan tidak perlu mengunggah ulang semuanya.
+ * Deteksi kembar memakai sidik jari komposit (teks soal + referensi gambar soal
+ * + tipe + seluruh opsi/gambar opsi/kunci jawaban/pasangan), sehingga dua soal
+ * dengan kalimat perintah yang sama (mis. "Pilihlah opsi dibawah ini") tetapi
+ * opsi, gambar, atau kunci jawabannya berbeda TIDAK lagi dibuang sebagai duplikat.
  */
 class WordImportTriage
 {
@@ -20,8 +21,10 @@ class WordImportTriage
     }
 
     /**
-     * @param array<int, array<string, mixed>> $questions      hasil WordQuestionParser::parse()
-     * @param string[]                         $existingTexts  description soal yang sudah ada di subjek tujuan
+     * @param array<int, array<string, mixed>>        $questions hasil WordQuestionParser::parse()
+     * @param array<int, array<string, mixed>|string> $existing  daftar soal yang sudah ada di subjek tujuan
+     *                                                           (struktur penuh dari WordImporter, atau string
+     *                                                           deskripsi untuk kompatibilitas pemanggil lama)
      *
      * @return array{
      *     accepted: array<int, array<string, mixed>>,
@@ -29,13 +32,22 @@ class WordImportTriage
      *     rejected: array<int, array{soal: string, alasan: string[]}>
      * }
      */
-    public function classify(array $questions, array $existingTexts = []): array
+    public function classify(array $questions, array $existing = []): array
     {
-        $seen = [];
-        foreach ($existingTexts as $text) {
-            $fingerprint = $this->fingerprint($text);
-            if ($fingerprint !== null) {
-                $seen[$fingerprint] = 'subjek';
+        $seenComposite = [];
+        $seenLegacyText = [];
+
+        foreach ($existing as $item) {
+            if (is_array($item)) {
+                $fp = $this->questionFingerprint($item);
+                if ($fp !== null) {
+                    $seenComposite[$fp] = 'subjek';
+                }
+            } elseif (is_string($item)) {
+                $legacy = $this->textOnlyFingerprint($item);
+                if ($legacy !== null) {
+                    $seenLegacyText[$legacy] = 'subjek';
+                }
             }
         }
 
@@ -57,19 +69,30 @@ class WordImportTriage
                 continue;
             }
 
-            $fingerprint = $this->fingerprint($q['question']);
-            if ($fingerprint !== null && isset($seen[$fingerprint])) {
+            $compositeFp = $this->questionFingerprint($q);
+            $duplicateSource = null;
+
+            if ($compositeFp !== null && isset($seenComposite[$compositeFp])) {
+                $duplicateSource = $seenComposite[$compositeFp];
+            } elseif ($seenLegacyText !== []) {
+                $legacyFp = $this->textOnlyFingerprint((string) $q['question']);
+                if ($legacyFp !== null && isset($seenLegacyText[$legacyFp])) {
+                    $duplicateSource = $seenLegacyText[$legacyFp];
+                }
+            }
+
+            if ($duplicateSource !== null) {
                 $duplicates[] = [
                     'soal'   => $snippet,
-                    'alasan' => $seen[$fingerprint] === 'subjek'
+                    'alasan' => $duplicateSource === 'subjek'
                         ? 'Sudah ada di subjek tujuan.'
                         : 'Ditulis lebih dari sekali di dokumen ini.',
                 ];
                 continue;
             }
 
-            if ($fingerprint !== null) {
-                $seen[$fingerprint] = 'dokumen';
+            if ($compositeFp !== null) {
+                $seenComposite[$compositeFp] = 'dokumen';
             }
             $accepted[] = $q;
         }
@@ -95,19 +118,104 @@ class WordImportTriage
     }
 
     /**
-     * Sidik jari teks soal untuk membandingkan kembar: tanpa tag, tanpa beda
-     * spasi, tanpa beda huruf besar-kecil. Hanya teks soalnya yang dibandingkan,
-     * bukan pilihan jawabannya.
+     * Sidik jari komposit satu soal: mencakup teks soal ternormalisasi, daftar
+     * gambar pada soal, tipe soal, serta seluruh isi jawaban/kunci/pasangan.
      *
-     * Soal yang teksnya kosong (isinya cuma gambar) mengembalikan null dan tidak
-     * pernah dianggap kembar: menyamakan semua soal bergambar cuma karena
-     * sama-sama tanpa teks akan membuang soal yang sebenarnya berbeda.
+     * @param array<string, mixed> $q
      */
-    private function fingerprint(string $description): ?string
+    public function questionFingerprint(array $q): ?string
     {
-        $text = html_entity_decode(strip_tags($description), ENT_QUOTES, 'UTF-8');
+        $questionHtml = (string) ($q['question'] ?? '');
+        $qText = $this->normalizeText($questionHtml);
+        $qImgs = $this->extractImageRefs($questionHtml);
+
+        if ($qText === '' && $qImgs === []) {
+            return null;
+        }
+
+        $type = (int) ($q['type'] ?? 1);
+        $payload = [
+            'type' => $type,
+            'text' => $qText,
+            'imgs' => $qImgs,
+        ];
+
+        if ($type === 1 || $type === 2) {
+            $correctSet = [];
+            foreach ($q['correct'] ?? [] as $letter) {
+                $correctSet[(string) $letter] = true;
+            }
+            $items = [];
+            foreach ($q['options'] ?? [] as $letter => $optHtml) {
+                $optStr = (string) $optHtml;
+                $items[] = [
+                    't' => $this->normalizeText($optStr),
+                    'i' => $this->extractImageRefs($optStr),
+                    'c' => isset($correctSet[(string) $letter]),
+                ];
+            }
+            usort($items, static fn (array $a, array $b): int => [$a['t'], $a['i'], $a['c']] <=> [$b['t'], $b['i'], $b['c']]);
+            $payload['options'] = $items;
+        } elseif ($type === 3) {
+            $payload['mode'] = (string) ($q['answer_mode'] ?? 'exact');
+            $payload['key'] = $this->normalizeText((string) ($q['answer_key'] ?? ''));
+        } elseif ($type === 4 || $type === 5) {
+            $pairs = [];
+            foreach ($q['matches'] ?? [] as $pair) {
+                $pairs[] = [
+                    $this->normalizeText((string) ($pair['left'] ?? '')),
+                    $this->normalizeText((string) ($pair['right'] ?? '')),
+                ];
+            }
+            $payload['pairs'] = $pairs;
+        }
+
+        return hash('sha256', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Sidik jari teks-saja khusus kompatibilitas pemanggil lama yang hanya
+     * mengirimkan string deskripsi soal ke $existing.
+     */
+    private function textOnlyFingerprint(string $description): ?string
+    {
+        $text = $this->normalizeText($description);
+
+        return $text === '' ? null : $text;
+    }
+
+    private function normalizeText(string $html): string
+    {
+        $text = html_entity_decode(strip_tags($html), ENT_QUOTES, 'UTF-8');
         $text = trim(preg_replace('/[\pZ\s]+/u', ' ', $text) ?? '');
 
-        return $text === '' ? null : mb_strtolower($text);
+        return mb_strtolower($text);
+    }
+
+    /**
+     * Mengekstrak identitas berkas gambar (<img src="...">) dalam urutan kemunculan
+     * agar soal dengan teks identik tetapi gambar berbeda menghasilkan sidik jari berbeda.
+     *
+     * @return string[]
+     */
+    private function extractImageRefs(string $html): array
+    {
+        if ($html === '' || stripos($html, '<img') === false) {
+            return [];
+        }
+
+        $refs = [];
+        if (preg_match_all('/<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|\'([^\']+)\')/i', $html, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $m) {
+                $src = trim($m[1] !== '' ? $m[1] : ($m[2] ?? ''));
+                if ($src === '') {
+                    continue;
+                }
+                $clean = preg_split('/[#?]/', $src, 2)[0] ?? $src;
+                $refs[] = strtolower(basename($clean));
+            }
+        }
+
+        return $refs;
     }
 }

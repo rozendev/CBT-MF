@@ -185,6 +185,8 @@ class WordBlockExtractorTest extends TestCase
         $extractor->flushImages();
         $savedFiles = glob($this->uploadDir . '*.png');
         $this->assertCount(1, $savedFiles);
+        $info = getimagesize($savedFiles[0]);
+        $this->assertTrue($info !== false && $info[2] === IMAGETYPE_PNG);
     }
 
     public function testTableBecomesTableBlockWithHtmlAndRawRows(): void
@@ -284,7 +286,31 @@ class WordBlockExtractorTest extends TestCase
         $this->assertCount(1, glob($this->uploadDir . '*.png'));
     }
 
-    public function testTwoImagesInOneDocumentGetDistinctFilenames(): void
+    public function testTwoDistinctImagesInOneDocumentGetDistinctFilenames(): void
+    {
+        $imgA = $this->onePixelPng('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+        $imgB = $this->onePixelPng('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+        $path = WordFixtureBuilder::buildDocx(function ($section) use ($imgA, $imgB) {
+            $section->addImage($imgA, ['width' => 50, 'height' => 50]);
+            $section->addImage($imgB, ['width' => 50, 'height' => 50]);
+        });
+        unlink($imgA);
+        unlink($imgB);
+
+        $phpWord = IOFactory::load($path);
+        $extractor = new WordBlockExtractor($this->uploadDir);
+        $blocks = $extractor->extract($phpWord, $path);
+        unlink($path);
+
+        $written = $extractor->flushImages();
+
+        $this->assertCount(2, $written);
+        $this->assertCount(2, array_unique($written));
+        $this->assertCount(2, glob($this->uploadDir . '*.png'));
+        $this->assertNotSame($blocks[0]['text'], $blocks[1]['text']);
+    }
+
+    public function testIdenticalImagesDeduplicateToSingleContentAddressedFile(): void
     {
         $imgPath = $this->onePixelPng();
         $path = WordFixtureBuilder::buildDocx(function ($section) use ($imgPath) {
@@ -295,23 +321,20 @@ class WordBlockExtractorTest extends TestCase
 
         $phpWord = IOFactory::load($path);
         $extractor = new WordBlockExtractor($this->uploadDir);
-        $blocks = $extractor->extract($phpWord);
+        $blocks = $extractor->extract($phpWord, $path);
         unlink($path);
 
         $written = $extractor->flushImages();
 
-        // Dua panggilan uniqid() dalam mikrodetik yang sama bisa bernilai sama;
-        // kalau namanya bertabrakan, satu gambar menimpa gambar lainnya.
-        $this->assertCount(2, $written);
-        $this->assertCount(2, array_unique($written));
-        $this->assertCount(2, glob($this->uploadDir . '*.png'));
-        $this->assertNotSame($blocks[0]['text'], $blocks[1]['text']);
+        $this->assertCount(1, $written);
+        $this->assertCount(1, glob($this->uploadDir . '*.png'));
+        $this->assertSame($blocks[0]['text'], $blocks[1]['text']);
     }
 
-    /** 1x1 pixel PNG transparan, ditulis ke file sementara. */
-    private function onePixelPng(): string
+    /** 1x1 pixel PNG, ditulis ke file sementara. */
+    private function onePixelPng(string $base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='): string
     {
-        $pngData = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+        $pngData = base64_decode($base64);
         $imgPath = tempnam(sys_get_temp_dir(), 'wordimport_img_') . '.png';
         file_put_contents($imgPath, $pngData);
 
@@ -320,16 +343,18 @@ class WordBlockExtractorTest extends TestCase
 
     public function testOnlyReferencedImagesAreWritten(): void
     {
-        $imgPath = $this->onePixelPng();
-        $path = WordFixtureBuilder::buildDocx(function ($section) use ($imgPath) {
-            $section->addImage($imgPath, ['width' => 50, 'height' => 50]);
-            $section->addImage($imgPath, ['width' => 50, 'height' => 50]);
+        $imgA = $this->onePixelPng('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+        $imgB = $this->onePixelPng('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+        $path = WordFixtureBuilder::buildDocx(function ($section) use ($imgA, $imgB) {
+            $section->addImage($imgA, ['width' => 50, 'height' => 50]);
+            $section->addImage($imgB, ['width' => 50, 'height' => 50]);
         });
-        unlink($imgPath);
+        unlink($imgA);
+        unlink($imgB);
 
         $phpWord = IOFactory::load($path);
         $extractor = new WordBlockExtractor($this->uploadDir);
-        $blocks = $extractor->extract($phpWord);
+        $blocks = $extractor->extract($phpWord, $path);
         unlink($path);
 
         // Cuma gambar milik soal yang benar-benar disimpan yang ditulis; gambar
@@ -338,7 +363,7 @@ class WordBlockExtractorTest extends TestCase
         $written = $extractor->flushImages([$m[1]]);
 
         $this->assertCount(1, $written);
-        $this->assertSame($this->uploadDir . $m[1], $written[0]);
+        $this->assertSame(realpath($this->uploadDir) . DIRECTORY_SEPARATOR . $m[1], $written[0]);
         $this->assertCount(1, glob($this->uploadDir . '*.png'));
     }
 

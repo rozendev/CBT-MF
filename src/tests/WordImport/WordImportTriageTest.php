@@ -119,4 +119,113 @@ class WordImportTriageTest extends TestCase
         $this->assertStringContainsString('tidak ditemukan tabel pasangan', $result['rejected'][0]['alasan'][0]);
         $this->assertStringStartsWith('Bertipe Menjodohkan', $result['rejected'][0]['alasan'][0]);
     }
+
+    public function testSamePromptWithDifferentOptionsAreBothAccepted(): void
+    {
+        $result = (new WordImportTriage())->classify([
+            $this->question([
+                'question' => 'Pilihlah opsi dibawah ini',
+                'options'  => ['A' => 'Kucing', 'B' => 'Anjing'],
+                'correct'  => ['A'],
+            ]),
+            $this->question([
+                'question' => 'Pilihlah opsi dibawah ini',
+                'options'  => ['A' => 'Meja', 'B' => 'Kursi'],
+                'correct'  => ['B'],
+            ]),
+        ]);
+
+        $this->assertCount(2, $result['accepted']);
+        $this->assertSame([], $result['duplicates']);
+    }
+
+    public function testSamePromptAndOptionsWithDifferentImagesAreBothAccepted(): void
+    {
+        $result = (new WordImportTriage())->classify([
+            $this->question([
+                'question' => 'Perhatikan gambar berikut!<br><img src="/uploads/questions/wi_aaa.png">',
+                'options'  => ['A' => 'Benar', 'B' => 'Salah'],
+                'correct'  => ['A'],
+            ]),
+            $this->question([
+                'question' => 'Perhatikan gambar berikut!<br><img src="/uploads/questions/wi_bbb.png">',
+                'options'  => ['A' => 'Benar', 'B' => 'Salah'],
+                'correct'  => ['A'],
+            ]),
+        ]);
+
+        $this->assertCount(2, $result['accepted']);
+        $this->assertSame([], $result['duplicates']);
+    }
+
+    public function testSamePromptAndOptionsWithDifferentCorrectKeyAreBothAccepted(): void
+    {
+        $result = (new WordImportTriage())->classify([
+            $this->question([
+                'question' => 'Pilihlah opsi dibawah ini',
+                'options'  => ['A' => 'Alpha', 'B' => 'Beta'],
+                'correct'  => ['A'],
+            ]),
+            $this->question([
+                'question' => 'Pilihlah opsi dibawah ini',
+                'options'  => ['A' => 'Alpha', 'B' => 'Beta'],
+                'correct'  => ['B'],
+            ]),
+        ]);
+
+        $this->assertCount(2, $result['accepted']);
+        $this->assertSame([], $result['duplicates']);
+    }
+
+    public function testSamePromptWithDifferentExistingSubjectOptionsIsAcceptedWhileIdenticalIsDuplicate(): void
+    {
+        $existing = [
+            $this->question([
+                'question' => 'Pilihlah opsi dibawah ini',
+                'options'  => ['0' => 'Kucing', '1' => 'Anjing'],
+                'correct'  => ['0'],
+            ]),
+        ];
+
+        $result = (new WordImportTriage())->classify([
+            $this->question([
+                'question' => 'Pilihlah opsi dibawah ini',
+                'options'  => ['A' => 'Kucing', 'B' => 'Anjing'],
+                'correct'  => ['A'],
+            ]),
+            $this->question([
+                'question' => 'Pilihlah opsi dibawah ini',
+                'options'  => ['A' => 'Meja', 'B' => 'Kursi'],
+                'correct'  => ['B'],
+            ]),
+        ], $existing);
+
+        $this->assertCount(1, $result['accepted']);
+        $this->assertCount(1, $result['duplicates']);
+        $this->assertSame('Meja', $result['accepted'][0]['options']['A']);
+        $this->assertStringContainsString('Sudah ada di subjek tujuan', $result['duplicates'][0]['alasan']);
+    }
+
+    public function testMatchingQuestionsWithSamePromptButDifferentPairsAreBothAccepted(): void
+    {
+        $result = (new WordImportTriage())->classify([
+            $this->question([
+                'question' => 'Tentukan benar atau salah pernyataan berikut!',
+                'type'     => 5,
+                'options'  => [],
+                'correct'  => [],
+                'matches'  => [['left' => 'Air mendidih pada 100C', 'right' => 'Benar']],
+            ]),
+            $this->question([
+                'question' => 'Tentukan benar atau salah pernyataan berikut!',
+                'type'     => 5,
+                'options'  => [],
+                'correct'  => [],
+                'matches'  => [['left' => 'Bumi berbentuk datar', 'right' => 'Salah']],
+            ]),
+        ]);
+
+        $this->assertCount(2, $result['accepted']);
+        $this->assertSame([], $result['duplicates']);
+    }
 }
