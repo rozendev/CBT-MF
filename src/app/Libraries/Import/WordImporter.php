@@ -7,6 +7,7 @@ use App\Models\QuestionModel;
 use App\Models\AnswerModel;
 use App\Libraries\WordImport\WordBlockExtractor;
 use App\Libraries\WordImport\WordQuestionParser;
+use App\Libraries\WordImport\WordImportDiagnostics;
 use App\Libraries\WordImport\WordImportValidator;
 use App\Libraries\WordImport\WordImportException;
 use App\Libraries\WordImport\WordImportTriage;
@@ -63,6 +64,7 @@ final class WordImporter
         $newModuleName = trim((string) ($job['options']['new_module_name'] ?? ''));
         $subjectName = trim((string) ($job['options']['subject_name'] ?? ''));
         $fontSize = (string) ($job['options']['font_size'] ?? '');
+        $dryRun = !empty($job['options']['dry_run']);
         if ($fontSize !== '' && !in_array($fontSize, self::FONT_SIZES, true)) {
             return $this->validationError(['Ukuran font tidak valid. Pilih ukuran yang tersedia.']);
         }
@@ -76,6 +78,8 @@ final class WordImporter
             $readResult = $this->readQuestions($job['source'], $extractor);
             $parsed = $readResult['questions'];
             $orphanWarnings = $readResult['orphan_warnings'];
+            $parserDiagnostics = $readResult['parser_diagnostics'];
+            $orphanLines = $readResult['orphan_lines'];
             foreach ($parsed as &$question) {
                 $question['question'] = $this->formatText($this->stripBase64Images($question['question']), $fontSize);
                 foreach ($question['options'] as &$option) {
@@ -89,11 +93,29 @@ final class WordImporter
         } catch (\Throwable $error) {
             throw new ImportFailure('File Word tidak bisa dibaca. Periksa format dan isi dokumen.');
         }
-        if ($parsed === []) return $this->validationError((new WordImportValidator())->validate([]));
+
+        // Fail-closed ala rustc: seluruh error delimiter (E001/E002/E010), tipe/opsi
+        // (E004..E009), atau dokumen kosong (E003) MENOLAK seluruh file sebelum
+        // menulis gambar atau menyentuh database.
+        $analysis = (new WordImportDiagnostics())->analyze($parsed, $parserDiagnostics, $orphanLines);
+        if ($analysis['errors'] !== []) {
+            return $this->validationError(
+                $analysis['error_messages'],
+                $analysis['errors'],
+                $analysis['anomalies']
+            );
+        }
+
         $targetSubjectId = $this->findTargetSubjectId($moduleId, $newModuleName, $subjectName);
         $triage = (new WordImportTriage())->classify($parsed, $this->existingQuestions($targetSubjectId));
         $warnings = $this->collectImageWarnings($triage['accepted'], $orphanWarnings);
-        if ($triage['accepted'] === []) return $this->summary($subjectName, 0, $triage, $warnings);
+
+        if ($dryRun) {
+            $checkpoint(['phase' => 'completed', 'processed' => count($parsed), 'total' => count($parsed)]);
+            return $this->previewSummary($subjectName, $triage, $warnings, $analysis['anomalies']);
+        }
+
+        if ($triage['accepted'] === []) return $this->summary($subjectName, 0, $triage, $warnings, $analysis['anomalies']);
         $checkpoint(['phase' => 'saving', 'processed' => 0, 'total' => count($parsed)]);
         $writtenImages = [];
         $started = false;
@@ -106,7 +128,7 @@ final class WordImporter
             $moduleId = $moduleId === 'new' ? $this->resolveNewModule($newModuleName) : (int) $moduleId;
             $subjectId = $this->resolveSubject($moduleId, $subjectName);
             $inserted = $this->insertQuestions($subjectId, $triage['accepted']);
-            $resultSummary = $this->summary($subjectName, $inserted, $triage, $warnings);
+            $resultSummary = $this->summary($subjectName, $inserted, $triage, $warnings, $analysis['anomalies']);
             $receipt = ['ids' => $this->insertedIds, 'images' => $writtenImages, 'result' => $resultSummary];
             $checkpoint(['phase' => 'committing', 'processed' => 0, 'total' => count($parsed), '_word_receipt' => $receipt]);
             $committing = true;
@@ -129,7 +151,7 @@ final class WordImporter
      * @param array{duplicates: array, rejected: array} $triage
      * @param array<int, array{soal: string, alasan: string[]}> $warnings
      */
-    private function summary(string $subjectName, int $inserted, array $triage, array $warnings = [])
+    private function summary(string $subjectName, int $inserted, array $triage, array $warnings = [], array $anomalies = [])
     {
         $duplicates = $triage['duplicates'];
         $rejected = $triage['rejected'];
@@ -146,9 +168,88 @@ final class WordImporter
             'duplicates'      => array_slice($duplicates, 0, self::MAX_REPORTED_ROWS),
             'rejected'        => array_slice($rejected, 0, self::MAX_REPORTED_ROWS),
             'warnings'        => array_slice($warnings, 0, self::MAX_REPORTED_ROWS),
+            'anomalies'       => array_slice($anomalies, 0, self::MAX_REPORTED_ROWS),
             'duplicates_more' => max(0, count($duplicates) - self::MAX_REPORTED_ROWS),
             'rejected_more'   => max(0, count($rejected) - self::MAX_REPORTED_ROWS),
             'warnings_more'   => max(0, count($warnings) - self::MAX_REPORTED_ROWS),
+            'anomalies_more'  => max(0, count($anomalies) - self::MAX_REPORTED_ROWS),
+        ];
+    }
+
+    /**
+     * Ringkasan pratinjau (dry-run) untuk gerbang konfirmasi sebelum soal
+     * benar-benar disimpan ke database.
+     *
+     * @param array{accepted: array, duplicates: array, rejected: array} $triage
+     * @param array<int, array{soal: string, alasan: string[]}>          $warnings
+     * @param array<int, array<string, mixed>>                           $anomalies
+     */
+    private function previewSummary(string $subjectName, array $triage, array $warnings = [], array $anomalies = []): array
+    {
+        $validator = new WordImportValidator();
+        $accepted = $triage['accepted'];
+        $duplicates = $triage['duplicates'];
+
+        $byType = [
+            'pg'          => 0,
+            'pg_kompleks' => 0,
+            'esai'        => 0,
+            'menjodohkan' => 0,
+            'benar_salah' => 0,
+        ];
+        $typeLabels = [
+            1 => 'PG',
+            2 => 'PG Kompleks',
+            3 => 'Esai',
+            4 => 'Menjodohkan',
+            5 => 'Benar/Salah',
+        ];
+
+        $items = [];
+        foreach ($accepted as $idx => $q) {
+            $type = (int) ($q['type'] ?? 1);
+            if ($type === 1) {
+                $byType['pg']++;
+            } elseif ($type === 2) {
+                $byType['pg_kompleks']++;
+            } elseif ($type === 3) {
+                $byType['esai']++;
+            } elseif ($type === 4) {
+                $byType['menjodohkan']++;
+            } elseif ($type === 5) {
+                $byType['benar_salah']++;
+            }
+
+            if (count($items) < self::MAX_REPORTED_ROWS) {
+                $items[] = [
+                    'no'           => $idx + 1,
+                    'type'         => $type,
+                    'type_label'   => $typeLabels[$type] ?? 'Lainnya',
+                    'snippet'      => $validator->snippet((string) ($q['question'] ?? '')),
+                    'option_count' => count($q['options'] ?? []),
+                    'delimited'    => !empty($q['is_delimited']),
+                ];
+            }
+        }
+
+        return [
+            'status'  => 'preview',
+            'subject' => $subjectName,
+            'summary' => [
+                'total'      => count($accepted) + count($duplicates),
+                'siap_masuk' => count($accepted),
+                'duplikat'   => count($duplicates),
+                'anomali'    => count($anomalies),
+                'by_type'    => $byType,
+            ],
+            'preview_items'      => $items,
+            'preview_items_more' => max(0, count($accepted) - self::MAX_REPORTED_ROWS),
+            'duplicates'         => array_slice($duplicates, 0, self::MAX_REPORTED_ROWS),
+            'duplicates_more'    => max(0, count($duplicates) - self::MAX_REPORTED_ROWS),
+            'warnings'           => array_slice($warnings, 0, self::MAX_REPORTED_ROWS),
+            'warnings_more'      => max(0, count($warnings) - self::MAX_REPORTED_ROWS),
+            'anomalies'          => array_slice($anomalies, 0, self::MAX_REPORTED_ROWS),
+            'anomalies_more'     => max(0, count($anomalies) - self::MAX_REPORTED_ROWS),
         ];
     }
 
@@ -337,7 +438,12 @@ final class WordImporter
     }
 
     /**
-     * @return array{questions: array<int, array<string, mixed>>, orphan_warnings: string[]}
+     * @return array{
+     *     questions: array<int, array<string, mixed>>,
+     *     orphan_warnings: string[],
+     *     parser_diagnostics: array<int, array<string, mixed>>,
+     *     orphan_lines: array<int, array{paragraph: int, text: string}>
+     * }
      */
     private function readQuestions(string $filepath, WordBlockExtractor $extractor): array
     {
@@ -347,8 +453,10 @@ final class WordImporter
         $questions = $parser->parse($blocks);
 
         return [
-            'questions'       => $questions,
-            'orphan_warnings' => $parser->getOrphanWarnings(),
+            'questions'          => $questions,
+            'orphan_warnings'    => $parser->getOrphanWarnings(),
+            'parser_diagnostics' => $parser->getDiagnostics(),
+            'orphan_lines'       => $parser->getOrphanLines(),
         ];
     }
 
@@ -588,12 +696,18 @@ final class WordImporter
         return $rows;
     }
 
-    /** @param string[] $errors */
-    private function validationError(array $errors)
+    /**
+     * @param string[]                          $errors
+     * @param array<int, array<string, mixed>>  $diagnostics
+     * @param array<int, array<string, mixed>>  $anomalies
+     */
+    private function validationError(array $errors, array $diagnostics = [], array $anomalies = [])
     {
         return [
-            'status' => 'validation_error',
-            'errors' => array_values($errors)
+            'status'      => 'validation_error',
+            'errors'      => array_values($errors),
+            'diagnostics' => array_slice($diagnostics, 0, self::MAX_REPORTED_ROWS),
+            'anomalies'   => array_slice($anomalies, 0, self::MAX_REPORTED_ROWS),
         ];
     }
 

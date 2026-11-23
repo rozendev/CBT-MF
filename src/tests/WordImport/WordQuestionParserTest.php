@@ -409,4 +409,92 @@ class WordQuestionParserTest extends TestCase
         $this->assertSame('AB', $letters[27]);
         $this->assertSame([], $questions[0]['duplicate_letters']);
     }
+
+    public function testDelimitedLongParagraphKeepsSubPointsBulletsAndTablesIntact(): void
+    {
+        $parser = new WordQuestionParser();
+        $blocks = [
+            $this->line('1. /'),
+            $this->line('Bacalah wacana berikut:'),
+            $this->line('1) Pernyataan pertama.'),
+            $this->line('2) Pernyataan kedua.'),
+            $this->line('A. Yani adalah tokoh nasional.'),
+            $this->line('Poin bullet internal', true, 1, 'bullet'),
+            $this->table([['Kolom', 'Nilai'], ['X', '10']]),
+            $this->line('Tipe: bukan tipe pasangan, hanya teks cerita'),
+            $this->line('Berdasarkan teks di atas, simpulan yang benar adalah...'),
+            $this->line('\\'),
+            $this->line('A. Opsi 1'),
+            $this->line('*B. Opsi 2'),
+        ];
+
+        $questions = $parser->parse($blocks);
+
+        $this->assertCount(1, $questions);
+        $this->assertSame([], $parser->getDiagnostics());
+        $this->assertSame(1, $questions[0]['type']);
+        $this->assertStringContainsString('1) Pernyataan pertama.', $questions[0]['question']);
+        $this->assertStringContainsString('A. Yani adalah tokoh nasional.', $questions[0]['question']);
+        $this->assertStringContainsString('<table></table>', $questions[0]['question']);
+        $this->assertStringContainsString('Berdasarkan teks di atas', $questions[0]['question']);
+        $this->assertSame(['A' => 'Opsi 1', 'B' => 'Opsi 2'], $questions[0]['options']);
+        $this->assertSame(['B'], $questions[0]['correct']);
+    }
+
+    public function testDelimitedAttachedAndSameLineFormsAreAccepted(): void
+    {
+        $parser = new WordQuestionParser();
+        $blocks = [
+            $this->line('1. /Paragraf pembuka'),
+            $this->line('1) Sub-poin internal'),
+            $this->line('Kalimat penutup?\\'),
+            $this->line('*A. Ya'),
+            $this->line('B. Tidak'),
+            $this->line('2. /Soal singkat dalam satu baris\\'),
+            $this->line('Jawaban: Ringkas'),
+        ];
+
+        $questions = $parser->parse($blocks);
+
+        $this->assertCount(2, $questions);
+        $this->assertSame([], $parser->getDiagnostics());
+        $this->assertSame('Paragraf pembuka<br>1) Sub-poin internal<br>Kalimat penutup?', $questions[0]['question']);
+        $this->assertSame('Soal singkat dalam satu baris', $questions[1]['question']);
+        $this->assertSame('Ringkas', $questions[1]['answer_key']);
+    }
+
+    public function testInlineSlashPhoneticAndWindowsPathDoNotTriggerDelimiter(): void
+    {
+        $parser = new WordQuestionParser();
+        $blocks = [
+            $this->line('1. Kecepatan 60 km/jam pada 17/08/1945 dan/atau 1/2 jam.'),
+            $this->line('/a/ adalah vokal terbuka.'),
+            $this->line('Buka direktori C:\\Users\\Admin\\ pada Windows.'),
+            $this->line('*A. Benar'),
+            $this->line('B. Salah'),
+        ];
+
+        $questions = $parser->parse($blocks);
+
+        $this->assertCount(1, $questions);
+        $this->assertSame([], $parser->getDiagnostics());
+        $this->assertStringContainsString('C:\\Users\\Admin\\', $questions[0]['question']);
+        $this->assertStringContainsString('/a/ adalah vokal terbuka.', $questions[0]['question']);
+    }
+
+    public function testReferenceTableKeepsFollowingQuestionParagraph(): void
+    {
+        $blocks = [
+            $this->line('8. Perhatikan tabel data:'),
+            $this->table([['Nama', 'Usia'], ['Andi', '15 Tahun']]),
+            $this->line('Berdasarkan tabel di atas, berapakah usia Andi?'),
+            $this->line('A. 10 Tahun'),
+            $this->line('*B. 15 Tahun'),
+        ];
+
+        $questions = (new WordQuestionParser())->parse($blocks);
+
+        $this->assertCount(1, $questions);
+        $this->assertStringContainsString('Berdasarkan tabel di atas, berapakah usia Andi?', $questions[0]['question']);
+    }
 }
