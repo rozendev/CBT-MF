@@ -51,6 +51,7 @@ class WordImportController extends BaseController
                     'subject_name'    => trim((string) $this->request->getPost('subject_name')),
                     'font_size'       => (string) $this->request->getPost('font_size'),
                     'owner_role'      => (string) session('role'),
+                    'dry_run'         => $this->request->getPost('dry_run') === '1',
                 ], (string) $this->request->getPost('import_request_id')
             );
             return $this->response->setStatusCode(202)->setHeader('Cache-Control', 'no-store')->setJSON($job);
@@ -167,6 +168,19 @@ class WordImportController extends BaseController
         $section->addText('A. 10 Tahun', $fontNormal);
         $section->addText('*B. 15 Tahun', $fontNormal);
         $section->addText('C. 20 Tahun', $fontNormal);
+        $section->addTextBreak(1);
+
+        // 9) Soal paragraf panjang / sub-poin bernomor dengan delimiter opsional / ... \
+        $section->addText('9. /', $fontNormal);
+        $section->addText('Bacalah pernyataan berikut dengan saksama:', $fontNormal);
+        $section->addText('1) Air membeku pada suhu 0 derajat Celcius.', $fontNormal);
+        $section->addText('2) Air mendidih pada suhu 100 derajat Celcius pada tekanan 1 atm.', $fontNormal);
+        $section->addText('Pernyataan yang benar adalah nomor...', $fontNormal);
+        $section->addText('\\', $fontNormal);
+        $section->addText('A. 1 saja', $fontNormal);
+        $section->addText('B. 2 saja', $fontNormal);
+        $section->addText('*C. 1 dan 2', $fontNormal);
+        $section->addText('D. Tidak keduanya', $fontNormal);
 
         $fileName = 'Template_Import_Soal_CBT.docx';
 

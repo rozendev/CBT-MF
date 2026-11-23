@@ -119,6 +119,7 @@ Tipe: Benar/Salah<br>
                         <li class="mb-1"><strong>Esai:</strong> cukup tulis soalnya saja. Baris <code>Jawaban: ...</code> di bawahnya sifatnya opsional, hanya untuk referensi.</li>
                         <li class="mb-1"><strong>Menjodohkan:</strong> tambahkan baris <code>Tipe: Menjodohkan</code> di bawah soal, lalu buat tabel Word 2 kolom tepat di bawahnya — baris pertama tabel jadi judul kolom (dilewati), baris berikutnya jadi pasangan.</li>
                         <li class="mb-1"><strong>Benar/Salah:</strong> sama seperti Menjodohkan, tapi tulis <code>Tipe: Benar/Salah</code> dan isi kolom kanan tabel dengan "Benar" atau "Salah".</li>
+                        <li class="mb-1"><strong>Soal paragraf panjang / banyak sub-poin (opsional):</strong> bungkus badan soal dengan <code>/</code> di awal dan <code>\</code> di akhir (sama ringannya seperti tanda <code>*</code>). Semua paragraf, nomor <code>1) 2)</code>, bullet, dialog, atau tabel di dalam <code>/ ... \</code> dijamin menyatu sebagai 1 soal utuh.</li>
                         <li class="mb-1">Tabel biasa (tanpa <code>Tipe:</code> di atasnya) tetap bisa dipakai sebagai data pendukung soal, seperti sebelumnya.</li>
                         <li class="mb-1">Mendukung teks multi-baris, gambar yang disisipkan di dalam dokumen, dan opsi/soal lewat list bawaan Word.</li>
                         <li class="mb-1">Teks Arab beserta harakat didukung. Nomor soal boleh memakai <code>١.</code> / <code>۱.</code>; opsi boleh memakai <code>أ.</code>, <code>ب.</code>, <code>ج.</code>, dan seterusnya. Penanda <code>Jawaban:</code> dan <code>Tipe:</code> tetap mengikuti contoh di atas.</li>
@@ -187,6 +188,128 @@ document.addEventListener('DOMContentLoaded', function() {
         return html + '</div>';
     }
 
+    function renderDiagnosticsBlock(items, tone, title) {
+        if (!items || items.length === 0) return '';
+        let html = `<div class="mt-3 text-start">
+            <div class="fw-semibold text-${tone} mb-2"><i class="bi ${tone === 'danger' ? 'bi-x-octagon-fill' : 'bi-exclamation-triangle-fill'} me-1"></i>${title}</div>
+            <div class="d-flex flex-column gap-2" style="max-height: 260px; overflow-y: auto;">`;
+
+        items.forEach(item => {
+            const code = escapeImportText(item.code || (tone === 'danger' ? 'ERR' : 'WARN'));
+            const loc = item.paragraph ? `Paragraf #${escapeImportText(item.paragraph)}` : '';
+            const snippet = item.snippet ? `<div class="font-monospace small text-muted bg-light rounded px-2 py-1 mt-1" dir="auto">${escapeImportText(item.snippet)}</div>` : '';
+            const help = item.help ? `<div class="small text-primary mt-1"><i class="bi bi-lightbulb me-1"></i><strong>Saran:</strong> ${escapeImportText(item.help)}</div>` : '';
+            html += `<div class="border border-${tone}-subtle bg-white rounded-3 p-2">
+                <div class="d-flex align-items-center gap-2 mb-1">
+                    <span class="badge text-bg-${tone} font-monospace">${code}</span>
+                    ${loc ? `<span class="small text-muted">${loc}</span>` : ''}
+                </div>
+                <div class="small fw-semibold">${escapeImportText(item.message || '')}</div>
+                ${snippet}
+                ${help}
+            </div>`;
+        });
+
+        return html + '</div></div>';
+    }
+
+    function showValidationDiagnostics(res) {
+        const diagnostics = res.diagnostics || [];
+        const anomalies = res.anomalies || [];
+
+        if (diagnostics.length === 0) {
+            Swal.fire({
+                icon: 'error',
+                title: 'Validasi Format Gagal',
+                text: (res.errors || []).join('\n'),
+                customClass: { popup: 'rounded-4' }
+            });
+            return;
+        }
+
+        let html = `<p class="text-muted small mb-2">Impor dibatalkan agar tidak ada soal rusak atau kurang delimiter yang masuk ke bank soal. Perbaiki item berikut di Word lalu unggah ulang:</p>`;
+        html += renderDiagnosticsBlock(diagnostics, 'danger', `${diagnostics.length} Kesalahan Ditemukan (Wajib Diperbaiki)`);
+        html += renderDiagnosticsBlock(anomalies, 'warning', `${anomalies.length} Catatan Anomali`);
+
+        Swal.fire({
+            icon: 'error',
+            title: 'Dokumen Ditolak — Perlu Perbaikan',
+            html: html,
+            width: 760,
+            confirmButtonText: 'Perbaiki Dokumen',
+            customClass: { popup: 'rounded-4' }
+        });
+    }
+
+    function formatTypeBreakdown(byType) {
+        if (!byType) return '';
+        const parts = [];
+        if (byType.pg > 0) parts.push(`${byType.pg} PG`);
+        if (byType.pg_kompleks > 0) parts.push(`${byType.pg_kompleks} PG Kompleks`);
+        if (byType.esai > 0) parts.push(`${byType.esai} Esai`);
+        if (byType.menjodohkan > 0) parts.push(`${byType.menjodohkan} Menjodohkan`);
+        if (byType.benar_salah > 0) parts.push(`${byType.benar_salah} Benar/Salah`);
+        return parts.length > 0 ? ` (${parts.join(', ')})` : '';
+    }
+
+    function showPreviewConfirm(res) {
+        const s = res.summary || { total: 0, siap_masuk: 0, duplikat: 0, anomali: 0, by_type: {} };
+        const siap = s.siap_masuk || 0;
+        const typeText = formatTypeBreakdown(s.by_type);
+
+        let html = `<p class="mb-3">Di dokumen ini terdeteksi <strong>${siap} soal</strong> siap masuk${escapeImportText(typeText)} untuk Subjek <strong>${escapeImportText(res.subject)}</strong>.${siap > 0 ? ' Lanjutkan masukkan ke bank soal?' : ''}</p>
+            <div class="row g-2 text-center">
+                ${statCard(siap, 'Siap Masuk', 'success', 'bi-check-circle')}
+                ${statCard(s.duplikat || 0, 'Duplikat', 'warning', 'bi-files')}
+                ${statCard(s.anomali || 0, 'Anomali', (s.anomali || 0) > 0 ? 'warning' : 'secondary', 'bi-exclamation-triangle')}
+            </div>`;
+
+        html += renderDiagnosticsBlock(res.anomalies, 'warning', 'Catatan Anomali (Periksa Sebelum Memasukkan)');
+
+        if (res.preview_items && res.preview_items.length > 0) {
+            html += `<div class="mt-3 text-start">
+                <div class="fw-semibold text-secondary mb-1"><i class="bi bi-eye me-1"></i>Ringkasan Soal Terbaca</div>
+                <ul class="list-group list-group-flush small" style="max-height: 200px; overflow-y: auto;">`;
+            res.preview_items.forEach(item => {
+                const badge = `<span class="badge text-bg-light border me-1">${escapeImportText(item.type_label)}</span>`;
+                const delim = item.delimited ? `<span class="badge text-bg-info-subtle text-info-emphasis border me-1">/…\\</span>` : '';
+                html += `<li class="list-group-item px-2 py-1 d-flex align-items-start gap-2">
+                    <span class="text-muted font-monospace">#${item.no}</span>
+                    <div class="flex-grow-1" dir="auto">${badge}${delim}${escapeImportText(item.snippet)}</div>
+                </li>`;
+            });
+            html += '</ul>';
+            if ((res.preview_items_more || 0) > 0) {
+                html += `<div class="small text-muted mt-1">...dan ${res.preview_items_more} soal lainnya.</div>`;
+            }
+            html += '</div>';
+        }
+
+        html += listSection(
+            'Duplikat (akan dilewati)', res.duplicates, res.duplicates_more, 'warning',
+            row => escapeImportText(row.alasan)
+        );
+        html += listSection(
+            'Peringatan Gambar (soal tetap bisa masuk, cek gambarnya)', res.warnings, res.warnings_more, 'info',
+            row => (row.alasan || []).map(escapeImportText).join('<br>')
+        );
+
+        Swal.fire({
+            icon: siap === 0 ? 'info' : ((s.anomali || 0) > 0 ? 'warning' : 'question'),
+            title: siap > 0 ? `Konfirmasi Import (${siap} Soal)` : 'Semua Soal Sudah Ada (Duplikat)',
+            html: html,
+            width: 760,
+            showCancelButton: siap > 0,
+            confirmButtonText: siap > 0 ? `Ya, Masukkan ${siap} Soal` : 'Tutup',
+            cancelButtonText: 'Batal',
+            customClass: { popup: 'rounded-4' }
+        }).then(result => {
+            if (siap > 0 && result.isConfirmed) {
+                runWordImport(false, false);
+            }
+        });
+    }
+
     function showImportSummary(res) {
         const s = res.summary || { total: 0, masuk: 0, duplikat: 0, ditolak: 0 };
         const masuk = s.masuk || 0;
@@ -231,13 +354,14 @@ document.addEventListener('DOMContentLoaded', function() {
     const jobKey = 'cbt-import:<?= (int) session('user_id') ?>:word';
     const statusBase = '<?= base_url('admin/imports/status') ?>/';
     let importBusy = false;
-    async function runWordImport(resume) {
+    async function runWordImport(resume, dryRun = true) {
         if (importBusy) return;
         importBusy = true;
         const btn = document.getElementById('btnSubmit');
         const progress = document.getElementById('wordImportProgress');
         btn.disabled = true;
-        progress.textContent = resume ? 'Membaca progres impor...' : 'Mengunggah file...';
+        progress.textContent = resume ? 'Membaca progres impor...'
+            : (dryRun ? 'Menganalisis dan memvalidasi dokumen...' : 'Mengunggah & menyimpan soal...');
         const update = job => {
             const phase = job.progress && job.progress.phase;
             progress.textContent = phase === 'parsing' ? 'Membaca dan memvalidasi dokumen di latar belakang...'
@@ -245,11 +369,19 @@ document.addEventListener('DOMContentLoaded', function() {
                 : job.message || 'Menunggu giliran impor.';
         };
         try {
-            const res = resume ? await AdminImport.resume(statusBase, jobKey, update)
-                : await AdminImport.submit(importForm.action, new FormData(importForm), statusBase, jobKey, update);
+            let res;
+            if (resume) {
+                res = await AdminImport.resume(statusBase, jobKey, update);
+            } else {
+                const fd = new FormData(importForm);
+                fd.set('dry_run', dryRun ? '1' : '0');
+                res = await AdminImport.submit(importForm.action, fd, statusBase, jobKey, update);
+            }
             if (!res) return;
             if (res.status === 'validation_error') {
-                Swal.fire({ icon: 'error', title: 'Validasi Format Gagal', text: (res.errors || []).join('\n'), customClass: { popup: 'rounded-4' } });
+                showValidationDiagnostics(res);
+            } else if (res.status === 'preview') {
+                showPreviewConfirm(res);
             } else if (res.status === 'success') {
                 showImportSummary(res);
             } else {
