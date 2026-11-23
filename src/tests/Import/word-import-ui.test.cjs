@@ -192,6 +192,10 @@ test('WordImportPrompts generates model-optimized English prompts with strict fo
         assert.match(text, /Jawaban:/, `${provider} preserves parser keyword Jawaban:`);
         assert.match(text, /\.docx/, `${provider} includes .docx delivery instruction`);
         assert.match(text, /before.*option/i, `${provider} warns to close \\ before option A`);
+        assert.match(text, /NOT a (?:printed )?paper exam/i, `${provider} explicitly frames Digital CBT vs paper exam`);
+        assert.match(text, /SHUFFLED/i, `${provider} tells AI questions are shuffled / standalone`);
+        assert.match(text, /1\. \/\n/, `${provider} demonstrates mandatory uniform N. / ... \\ discipline`);
+        assert.match(text, /List Bullet|bullet list styles|auto-numbering/i, `${provider} forbids Word auto-list/bullet styles`);
     }
 
     // Model-specific structural signatures
