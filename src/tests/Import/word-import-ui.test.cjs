@@ -174,3 +174,37 @@ test('word_import UI renders rustc-style diagnostics and escapes HTML on validat
     assert.match(swalCalls[0].html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
     assert.doesNotMatch(swalCalls[0].html, /<script>alert\(1\)<\/script>/);
 });
+
+test('WordImportPrompts generates model-optimized English prompts with strict format and dynamic options', () => {
+    const prompts = require('../../public/assets/word-import-prompts.js');
+    const providers = ['claude', 'chatgpt', 'gemini', 'universal'];
+
+    for (const provider of providers) {
+        const text = prompts.generatePrompt(provider, { count: '25', level: 'smp', difficulty: 'hots' });
+        assert.match(text, /25 questions/, `${provider} includes selected count`);
+        assert.match(text, /Junior High School \(SMP\/MTs/, `${provider} includes selected level`);
+        assert.match(text, /HOTS-focused/, `${provider} includes selected difficulty`);
+        assert.match(text, /Indonesian/i, `${provider} includes language matching policy`);
+        assert.match(text, /English/i, `${provider} includes English language policy`);
+        assert.match(text, /Tipe: Menjodohkan/, `${provider} preserves parser keyword Menjodohkan`);
+        assert.match(text, /Tipe: Benar\/Salah/, `${provider} preserves parser keyword Benar/Salah`);
+        assert.match(text, /Tipe: Esai/, `${provider} preserves parser keyword Esai`);
+        assert.match(text, /Jawaban:/, `${provider} preserves parser keyword Jawaban:`);
+        assert.match(text, /\.docx/, `${provider} includes .docx delivery instruction`);
+        assert.match(text, /before.*option/i, `${provider} warns to close \\ before option A`);
+    }
+
+    // Model-specific structural signatures
+    const claude = prompts.generatePrompt('claude', {});
+    assert.match(claude, /<role>[\s\S]*<\/role>/);
+    assert.match(claude, /<strict_cbt_format>[\s\S]*<\/strict_cbt_format>/);
+    assert.match(claude, /<validation_checklist>[\s\S]*<\/validation_checklist>/);
+
+    const chatgpt = prompts.generatePrompt('chatgpt', {});
+    assert.match(chatgpt, /### Role/);
+    assert.match(chatgpt, /python-docx/);
+
+    const gemini = prompts.generatePrompt('gemini', {});
+    assert.match(gemini, /\[Role\]/);
+    assert.match(gemini, /\[Task Directive\][\s\S]*Based on the attached material above/);
+});
