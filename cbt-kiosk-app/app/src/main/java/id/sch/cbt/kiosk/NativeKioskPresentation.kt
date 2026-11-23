@@ -20,6 +20,9 @@ internal class NativeKioskPresentation(private val activity: Activity) {
     var isDarkMode: Boolean = false
         private set
 
+    /** Saat true (mode ujian/kiosk aktif), IME sistem otomatis disembunyikan dan tidak diberi ruang padding. */
+    var shouldSuppressSystemIme: () -> Boolean = { false }
+
     /** Presentation only: resize the native setup without recreating an active WebView. */
     fun bind() {
         val root = activity.findViewById<View>(R.id.kioskRoot)
@@ -30,10 +33,20 @@ internal class NativeKioskPresentation(private val activity: Activity) {
             isAppearanceLightNavigationBars = false
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bounds = insets.getInsets(
+            val suppressIme = shouldSuppressSystemIme()
+            if (suppressIme && insets.isVisible(WindowInsetsCompat.Type.ime())) {
+                try {
+                    WindowCompat.getInsetsController(activity.window, root)
+                        .hide(WindowInsetsCompat.Type.ime())
+                } catch (_: Throwable) {}
+            }
+            val mask = if (suppressIme) {
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            } else {
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
-            )
+            }
+            val bounds = insets.getInsets(mask)
             view.setPadding(bounds.left, bounds.top, bounds.right, bounds.bottom)
             updateLayout()
             insets

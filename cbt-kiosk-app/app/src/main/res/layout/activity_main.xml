@@ -377,10 +377,61 @@
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:background="@color/toolbar_divider_light" />
-        <WebView
+        <id.sch.cbt.kiosk.keyboard.KioskWebView
             android:id="@+id/webView"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1" />
+        <id.sch.cbt.kiosk.keyboard.InAppKeyboardView
+            android:id="@+id/inAppKeyboard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/floatingWindowShield"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/surface_dark"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="32dp"
+        android:visibility="gone">
+        <ImageView
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:layout_marginBottom="20dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_lock"
+            android:tint="@color/text_on_dark_muted" />
+        <TextView
+            android:id="@+id/tvFloatingShieldTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="serif"
+            android:gravity="center"
+            android:text="@string/floating_shield_title"
+            android:textColor="@color/text_on_dark"
+            android:textSize="26sp" />
+        <TextView
+            android:id="@+id/tvFloatingShieldBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center"
+            android:lineSpacingExtra="4dp"
+            android:text="@string/floating_shield_body"
+            android:textColor="@color/text_on_dark_muted"
+            android:textSize="15sp" />
+        <Button
+            android:id="@+id/btnFloatingShieldReturn"
+            style="@style/Kiosk.SecondaryButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:text="@string/floating_shield_return" />
     </LinearLayout>
 </FrameLayout>

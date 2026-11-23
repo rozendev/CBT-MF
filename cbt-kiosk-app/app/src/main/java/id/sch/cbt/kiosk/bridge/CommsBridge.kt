@@ -85,6 +85,13 @@ class CommsBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun getFontZoom(): Int = activity.getCurrentFontZoom()
 
+    @JavascriptInterface
+    fun setInAppKeyboardVisible(visible: Boolean, inputType: String?) {
+        activity.runOnUiThread {
+            activity.setExamInAppKeyboardVisible(visible, inputType ?: "text")
+        }
+    }
+
     companion object {
         fun sendEventToJS(webView: WebView, eventName: String, dataJson: String) {
             val script = "window.dispatchEvent(new CustomEvent('$eventName', { detail: $dataJson }));"
