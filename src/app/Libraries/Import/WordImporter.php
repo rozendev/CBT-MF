@@ -10,7 +10,6 @@ use App\Libraries\WordImport\WordQuestionParser;
 use App\Libraries\WordImport\WordImportValidator;
 use App\Libraries\WordImport\WordImportException;
 use App\Libraries\WordImport\WordImportTriage;
-use PhpOffice\PhpWord\IOFactory;
 
 final class WordImporter
 {
@@ -21,9 +20,7 @@ final class WordImporter
     private const MAX_NAME_LENGTH = 255;
 
     /**
-     * Banyaknya soal per sekali insert. Dokumen berisi ratusan soal ditulis
-     * per rombongan supaya database tidak menerima ratusan statement terpisah
-     * dalam satu transaksi panjang.
+     * Banyaknya soal per rombongan penulisan jawaban batch.
      */
     private const BATCH_SIZE = 100;
 
@@ -76,21 +73,27 @@ final class WordImporter
         $checkpoint(['phase' => 'parsing', 'processed' => 0]);
         $extractor = new WordBlockExtractor();
         try {
-            $parsed = $this->readQuestions($job['source'], $extractor);
+            $readResult = $this->readQuestions($job['source'], $extractor);
+            $parsed = $readResult['questions'];
+            $orphanWarnings = $readResult['orphan_warnings'];
             foreach ($parsed as &$question) {
-                $question['question'] = $this->formatText($question['question'], $fontSize);
+                $question['question'] = $this->formatText($this->stripBase64Images($question['question']), $fontSize);
                 foreach ($question['options'] as &$option) {
-                    $option = $this->formatText($option, $fontSize);
+                    $option = $this->formatText($this->stripBase64Images($option), $fontSize);
                 }
                 unset($option);
             }
             unset($question);
+        } catch (WordImportException $error) {
+            throw new ImportFailure($error->getMessage());
         } catch (\Throwable $error) {
             throw new ImportFailure('File Word tidak bisa dibaca. Periksa format dan isi dokumen.');
         }
         if ($parsed === []) return $this->validationError((new WordImportValidator())->validate([]));
-        $triage = (new WordImportTriage())->classify($parsed, $this->existingQuestionTexts($this->findTargetSubjectId($moduleId, $newModuleName, $subjectName)));
-        if ($triage['accepted'] === []) return $this->summary($subjectName, 0, $triage);
+        $targetSubjectId = $this->findTargetSubjectId($moduleId, $newModuleName, $subjectName);
+        $triage = (new WordImportTriage())->classify($parsed, $this->existingQuestions($targetSubjectId));
+        $warnings = $this->collectImageWarnings($triage['accepted'], $orphanWarnings);
+        if ($triage['accepted'] === []) return $this->summary($subjectName, 0, $triage, $warnings);
         $checkpoint(['phase' => 'saving', 'processed' => 0, 'total' => count($parsed)]);
         $writtenImages = [];
         $started = false;
@@ -103,7 +106,8 @@ final class WordImporter
             $moduleId = $moduleId === 'new' ? $this->resolveNewModule($newModuleName) : (int) $moduleId;
             $subjectId = $this->resolveSubject($moduleId, $subjectName);
             $inserted = $this->insertQuestions($subjectId, $triage['accepted']);
-            $receipt = ['ids' => $this->insertedIds, 'images' => $writtenImages, 'result' => $this->summary($subjectName, $inserted, $triage)];
+            $resultSummary = $this->summary($subjectName, $inserted, $triage, $warnings);
+            $receipt = ['ids' => $this->insertedIds, 'images' => $writtenImages, 'result' => $resultSummary];
             $checkpoint(['phase' => 'committing', 'processed' => 0, 'total' => count($parsed), '_word_receipt' => $receipt]);
             $committing = true;
             if (!$db->transStatus() || !$db->transCommit()) throw new ImportFailure('Transaksi soal belum berhasil disimpan.', true);
@@ -115,16 +119,17 @@ final class WordImporter
             throw $error;
         }
         $checkpoint(['phase' => 'completed', 'processed' => count($parsed), 'total' => count($parsed), '_word_receipt' => $receipt]);
-        return $this->summary($subjectName, $inserted, $triage);
+        return $resultSummary;
     }
 
     /**
      * Ringkasan hasil impor untuk modal: berapa yang masuk, kembar, dan ditolak,
-     * lengkap dengan daftarnya.
+     * lengkap dengan daftarnya serta peringatan gambar (bila ada).
      *
      * @param array{duplicates: array, rejected: array} $triage
+     * @param array<int, array{soal: string, alasan: string[]}> $warnings
      */
-    private function summary(string $subjectName, int $inserted, array $triage)
+    private function summary(string $subjectName, int $inserted, array $triage, array $warnings = [])
     {
         $duplicates = $triage['duplicates'];
         $rejected = $triage['rejected'];
@@ -140,9 +145,46 @@ final class WordImporter
             ],
             'duplicates'      => array_slice($duplicates, 0, self::MAX_REPORTED_ROWS),
             'rejected'        => array_slice($rejected, 0, self::MAX_REPORTED_ROWS),
+            'warnings'        => array_slice($warnings, 0, self::MAX_REPORTED_ROWS),
             'duplicates_more' => max(0, count($duplicates) - self::MAX_REPORTED_ROWS),
             'rejected_more'   => max(0, count($rejected) - self::MAX_REPORTED_ROWS),
+            'warnings_more'   => max(0, count($warnings) - self::MAX_REPORTED_ROWS),
         ];
+    }
+
+    /**
+     * Mengumpulkan daftar peringatan gambar yang perlu dicek guru (gambar korup
+     * atau format vektor lama EMF/WMF/SVG yang dilewati).
+     *
+     * @param array<int, array<string, mixed>> $acceptedQuestions
+     * @param string[]                         $orphanWarnings
+     *
+     * @return array<int, array{soal: string, alasan: string[]}>
+     */
+    private function collectImageWarnings(array $acceptedQuestions, array $orphanWarnings): array
+    {
+        $validator = new WordImportValidator();
+        $rows = [];
+
+        if ($orphanWarnings !== []) {
+            $rows[] = [
+                'soal'   => '(Bagian awal dokumen sebelum soal pertama)',
+                'alasan' => array_values(array_unique($orphanWarnings)),
+            ];
+        }
+
+        foreach ($acceptedQuestions as $q) {
+            $qWarnings = $q['image_warnings'] ?? [];
+            if (!is_array($qWarnings) || $qWarnings === []) {
+                continue;
+            }
+            $rows[] = [
+                'soal'   => $validator->snippet((string) $q['question']),
+                'alasan' => array_values(array_unique($qWarnings)),
+            ];
+        }
+
+        return $rows;
     }
 
     /**
@@ -171,20 +213,86 @@ final class WordImporter
     }
 
     /**
-     * Teks soal yang sudah ada di subjek tujuan, untuk pembanding kembar.
+     * Memuat soal yang sudah ada di subjek tujuan beserta pilihan jawaban,
+     * kunci, atau pasangannya untuk perbandingan sidik jari komposit.
      *
-     * @return string[]
+     * @return array<int, array<string, mixed>>
      */
-    private function existingQuestionTexts(?int $subjectId): array
+    private function existingQuestions(?int $subjectId): array
     {
         if ($subjectId === null) {
             return [];
         }
 
-        return array_column(
-            $this->questionModel->select('description')->where('subject_id', $subjectId)->findAll(),
-            'description'
-        );
+        $questionRows = $this->questionModel
+            ->select('id, type, answer_mode, description')
+            ->where('subject_id', $subjectId)
+            ->findAll();
+
+        if ($questionRows === []) {
+            return [];
+        }
+
+        $questionIds = array_map(static fn ($q): int => (int) $q->id, $questionRows);
+        $answersByQuestion = [];
+        $db = \Config\Database::connect();
+
+        foreach (array_chunk($questionIds, 500) as $idChunk) {
+            $ansRows = $db->table('answers')
+                ->select('question_id, description, is_correct, position')
+                ->whereIn('question_id', $idChunk)
+                ->orderBy('position', 'ASC')
+                ->orderBy('id', 'ASC')
+                ->get()
+                ->getResult();
+
+            foreach ($ansRows as $ans) {
+                $answersByQuestion[(int) $ans->question_id][] = $ans;
+            }
+        }
+
+        $existing = [];
+        foreach ($questionRows as $q) {
+            $qid = (int) $q->id;
+            $type = (int) $q->type;
+            $ansList = $answersByQuestion[$qid] ?? [];
+
+            $item = [
+                'type'        => $type,
+                'answer_mode' => (string) ($q->answer_mode ?? 'exact'),
+                'question'    => (string) $q->description,
+                'options'     => [],
+                'correct'     => [],
+                'answer_key'  => '',
+                'matches'     => null,
+            ];
+
+            if ($type === 1 || $type === 2) {
+                foreach ($ansList as $idx => $ans) {
+                    $key = (string) $idx;
+                    $item['options'][$key] = (string) $ans->description;
+                    if ((int) $ans->is_correct === 1) {
+                        $item['correct'][] = $key;
+                    }
+                }
+            } elseif ($type === 3) {
+                $item['answer_key'] = (string) ($ansList[0]->description ?? '');
+            } elseif ($type === 4 || $type === 5) {
+                $pairs = [];
+                foreach ($ansList as $ans) {
+                    $parts = explode('|::|', (string) $ans->description, 2);
+                    $pairs[] = [
+                        'left'  => $parts[0] ?? '',
+                        'right' => $parts[1] ?? '',
+                    ];
+                }
+                $item['matches'] = $pairs;
+            }
+
+            $existing[] = $item;
+        }
+
+        return $existing;
     }
 
     /**
@@ -228,14 +336,33 @@ final class WordImporter
         return [];
     }
 
-    /** @return array<int, array<string, mixed>> */
+    /**
+     * @return array{questions: array<int, array<string, mixed>>, orphan_warnings: string[]}
+     */
     private function readQuestions(string $filepath, WordBlockExtractor $extractor): array
     {
-        $phpWord = IOFactory::load($filepath);
+        $blocks = $extractor->extractFromDocx($filepath);
 
-        $blocks = $extractor->extract($phpWord, $filepath);
+        $parser = new WordQuestionParser();
+        $questions = $parser->parse($blocks);
 
-        return (new WordQuestionParser())->parse($blocks);
+        return [
+            'questions'       => $questions,
+            'orphan_warnings' => $parser->getOrphanWarnings(),
+        ];
+    }
+
+    /**
+     * Defense-in-depth: pastikan HTML hasil impor Word tidak pernah membawa
+     * data URI gambar base64 ke database.
+     */
+    private function stripBase64Images(string $html): string
+    {
+        if ($html === '' || stripos($html, 'data:image/') === false) {
+            return $html;
+        }
+
+        return (string) preg_replace('/<img\b[^>]*\bsrc\s*=\s*(?:"data:image\/[^"]*"|\'data:image\/[^\']*\')[^>]*>/i', '', $html);
     }
 
     private function formatText(string $html, string $fontSize): string
@@ -258,8 +385,8 @@ final class WordImporter
     }
 
     /**
-     * Nama file gambar yang benar-benar diacu soal yang akan disimpan. Gambar
-     * milik soal yang ditolak atau kembar tidak perlu ikut ditulis ke disk.
+     * Nama file gambar aman yang benar-benar diacu soal yang akan disimpan.
+     * Gambar milik soal yang ditolak atau kembar tidak ikut ditulis ke disk.
      *
      * @param array<int, array<string, mixed>> $questions
      *
@@ -270,26 +397,29 @@ final class WordImporter
         $names = [];
         foreach ($questions as $q) {
             $html = $q['question'] . ' ' . implode(' ', $q['options'] ?? []);
-            if (preg_match_all('/src="[^"]*\/([^\/"]+)"/', $html, $matches)) {
+            if (preg_match_all('/<img\b[^>]*\bsrc\s*=\s*"[^"]*\/([^\/"]+)"/i', $html, $matches)) {
                 foreach ($matches[1] as $name) {
-                    $names[] = $name;
+                    $base = basename($name);
+                    if (preg_match(WordBlockExtractor::SAFE_FILENAME_RE, $base) === 1) {
+                        $names[$base] = true;
+                    }
                 }
             }
         }
 
-        return $names;
+        return array_keys($names);
     }
 
     /**
-     * Membuang gambar yang terlanjur ditulis waktu impornya batal, supaya
-     * folder upload tidak menyimpan file yang tidak diacu soal mana pun.
+     * Membuang gambar yang BARU ditulis saat impornya batal, supaya folder
+     * upload tidak menyimpan berkas yatim tanpa pernah menghapus gambar lama.
      *
      * @param string[] $paths
      */
     private function discardImages(array $paths): void
     {
         foreach ($paths as $path) {
-            if (is_file($path)) {
+            if (is_string($path) && is_file($path) && !is_link($path)) {
                 @unlink($path);
             }
         }
@@ -356,9 +486,7 @@ final class WordImporter
     }
 
     /**
-     * Menyimpan soal per rombongan BATCH_SIZE: satu statement untuk soalnya,
-     * satu statement untuk seluruh jawabannya. Dokumen berisi ratusan soal jadi
-     * beberapa statement, bukan ratusan.
+     * Menyimpan soal per rombongan BATCH_SIZE dalam transaksi aktif.
      *
      * @param array<int, array<string, mixed>> $questions
      */
@@ -372,58 +500,36 @@ final class WordImporter
         return $insertedCount;
     }
 
-    /** @param array<int, array<string, mixed>> $chunk */
+    /**
+     * Menyimpan soal satu per satu di dalam transaksi untuk mendapatkan ID eksak
+     * (LAST_INSERT_ID) tanpa pernah mengandalkan keunikan kolom description,
+     * lalu menyimpan seluruh jawabannya lewat satu statement insertBatch.
+     *
+     * @param array<int, array<string, mixed>> $chunk
+     */
     private function insertChunk(int $subjectId, array $chunk): int
     {
-        $db = \Config\Database::connect();
-
-        $rows = [];
+        $answers = [];
         foreach ($chunk as $q) {
-            $rows[] = [
+            $row = [
                 'subject_id'  => $subjectId,
                 'type'        => $q['type'],
                 'answer_mode' => $q['answer_mode'] ?? 'exact',
                 'description' => $q['question'],
                 'difficulty'  => 1,
-                'is_enabled'  => 1
+                'is_enabled'  => 1,
             ];
-        }
 
-        // Batas atas id sebelum insert: id auto-increment selalu menaik, jadi
-        // semua baris hasil rombongan ini pasti berada di atasnya. Baris dari
-        // transaksi lain yang belum commit tidak terlihat dari sini.
-        $maxIdBefore = (int) ($db->table('questions')->selectMax('id')->get()->getRow()->id ?? 0);
-
-        if ($this->questionModel->insertBatch($rows, null, self::BATCH_SIZE) === false) {
-            throw new WordImportException(
-                'Gagal menyimpan soal ke database: ' . implode(', ', $this->questionModel->errors())
-            );
-        }
-
-        // insertBatch tidak mengembalikan id per baris, jadi soal yang baru masuk
-        // dipetakan lagi lewat teksnya. Aman karena soal berteks kembar sudah
-        // disingkirkan lebih dulu oleh triase.
-        $idByDescription = [];
-        $newRows = $db->table('questions')
-            ->select('id, description')
-            ->where('subject_id', $subjectId)
-            ->where('id >', $maxIdBefore)
-            ->get()
-            ->getResult();
-        foreach ($newRows as $row) {
-            $idByDescription[$row->description] = (int) $row->id;
-        }
-
-        $answers = [];
-        foreach ($chunk as $q) {
-            $questionId = $idByDescription[$q['question']] ?? null;
-            if ($questionId === null) {
+            $questionId = $this->questionModel->insert($row, true);
+            if ($questionId === false || (int) $questionId < 1) {
                 throw new WordImportException(
-                    'Soal yang baru disimpan tidak bisa dicocokkan dengan jawabannya. Impor dibatalkan.'
+                    'Gagal menyimpan soal ke database: ' . implode(', ', $this->questionModel->errors())
                 );
             }
-            $this->insertedIds[] = $questionId;
-            foreach ($this->answerRows($questionId, $q) as $answer) {
+
+            $qid = (int) $questionId;
+            $this->insertedIds[] = $qid;
+            foreach ($this->answerRows($qid, $q) as $answer) {
                 $answers[] = $answer;
             }
         }

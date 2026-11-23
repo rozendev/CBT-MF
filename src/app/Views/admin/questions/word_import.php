@@ -69,7 +69,7 @@ Import Soal dari Word
                         <div class="mb-4">
                             <label class="form-label fw-semibold">File Dokumen Soal (.docx)</label>
                             <input type="file" name="word_file" class="form-control form-control-lg" accept=".docx">
-                            <div class="form-text">Maksimal ukuran file: 5MB. Hanya mendukung file .docx.</div>
+                            <div class="form-text">Maksimal ukuran file: 15MB. Hanya mendukung file .docx.</div>
                         </div>
 
                         <div class="d-flex gap-2">
@@ -205,6 +205,10 @@ document.addEventListener('DOMContentLoaded', function() {
         );
         html += listSection(
             'Ditolak (perlu diperbaiki)', res.rejected, res.rejected_more, 'danger',
+            row => (row.alasan || []).map(escapeImportText).join('<br>')
+        );
+        html += listSection(
+            'Peringatan Gambar (soal tetap masuk, cek gambarnya)', res.warnings, res.warnings_more, 'info',
             row => (row.alasan || []).map(escapeImportText).join('<br>')
         );
 

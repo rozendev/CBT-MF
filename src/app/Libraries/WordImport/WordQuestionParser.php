@@ -20,17 +20,35 @@ class WordQuestionParser
     private const JAWABAN_RE         = '/^Jawaban\s*:\s*(.*)$/i';
     private const TIPE_RE            = '/^Tipe\s*:\s*(Menjodohkan|Benar\s*\/?\s*Salah|Esai|Essay|Uraian)/i';
 
+    /** @var string[] Peringatan gambar yang muncul sebelum soal pertama terdeteksi. */
+    private array $orphanWarnings = [];
+
+    /** @return string[] */
+    public function getOrphanWarnings(): array
+    {
+        return $this->orphanWarnings;
+    }
+
     /** @return array<int, array<string, mixed>> */
     public function parse(array $blocks): array
     {
+        $this->orphanWarnings = [];
         $questions = [];
         $current = null;
         $section = 'none'; // 'question' | 'option' | 'none'
         $lastOptionLetter = null;
 
         foreach ($blocks as $block) {
+            $blockWarnings = is_array($block['warnings'] ?? null) ? $block['warnings'] : [];
+
+            if (($block['kind'] ?? '') === 'warning') {
+                $this->attachWarnings($current, $blockWarnings);
+                continue;
+            }
+
             if ($block['kind'] === 'table') {
                 $current = $this->handleTable($current, $block);
+                $this->attachWarnings($current, $blockWarnings);
                 $section = 'none';
                 continue;
             }
@@ -39,6 +57,7 @@ class WordQuestionParser
             // nomor/huruf daftar RTL. Penanda ini bukan bagian teks soal.
             $text = trim(preg_replace('/[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', $block['text']) ?? $block['text']);
             if ($text === '') {
+                $this->attachWarnings($current, $blockWarnings);
                 continue;
             }
 
@@ -51,6 +70,9 @@ class WordQuestionParser
                     } else {
                         $current['declared_pair_type'] = stripos($m[1], 'Menjodohkan') !== false ? 'MENJODOHKAN' : 'BENARSALAH';
                     }
+                    $this->attachWarnings($current, $blockWarnings);
+                } else {
+                    $this->attachWarnings($current, $blockWarnings);
                 }
                 $section = 'none';
                 continue;
@@ -62,6 +84,7 @@ class WordQuestionParser
                     // dengan jawaban siswa; bukan fragmen HTML seperti opsi PG.
                     $current['answer_key'] = html_entity_decode(trim($m[1]), ENT_QUOTES, 'UTF-8');
                 }
+                $this->attachWarnings($current, $blockWarnings);
                 $section = 'none';
                 continue;
             }
@@ -80,6 +103,7 @@ class WordQuestionParser
                     }
                     $current = $this->emptyQuestion();
                     $current['question'] = $questionText;
+                    $this->attachWarnings($current, $blockWarnings);
                     $section = 'question';
                     $lastOptionLetter = null;
                     continue;
@@ -87,6 +111,7 @@ class WordQuestionParser
             }
 
             if ($current === null) {
+                $this->attachWarnings($current, $blockWarnings);
                 continue;
             }
 
@@ -103,6 +128,7 @@ class WordQuestionParser
                 if ($option['is_correct']) {
                     $current['correct'][] = $letter;
                 }
+                $this->attachWarnings($current, $blockWarnings);
                 $section = 'option';
                 $lastOptionLetter = $letter;
                 continue;
@@ -113,6 +139,7 @@ class WordQuestionParser
             } elseif ($section === 'option' && $lastOptionLetter !== null) {
                 $current['options'][$lastOptionLetter] .= '<br>' . $text;
             }
+            $this->attachWarnings($current, $blockWarnings);
         }
 
         if ($current !== null && $current['question'] !== '') {
@@ -120,6 +147,23 @@ class WordQuestionParser
         }
 
         return $questions;
+    }
+
+    /** @param string[] $warnings */
+    private function attachWarnings(?array &$current, array $warnings): void
+    {
+        if ($warnings === []) {
+            return;
+        }
+        if ($current === null) {
+            foreach ($warnings as $w) {
+                $this->orphanWarnings[] = $w;
+            }
+            return;
+        }
+        foreach ($warnings as $w) {
+            $current['image_warnings'][] = $w;
+        }
     }
 
     private function handleTable(?array $current, array $block): ?array
@@ -214,13 +258,14 @@ class WordQuestionParser
     private function emptyQuestion(): array
     {
         return [
-            'question'           => '',
-            'options'            => [],
-            'correct'            => [],
-            'answer_key'         => '',
-            'matches'            => null,
-            'duplicate_letters'  => [],
-            'declared_pair_type' => null,
+            'question'             => '',
+            'options'              => [],
+            'correct'              => [],
+            'answer_key'           => '',
+            'matches'              => null,
+            'duplicate_letters'    => [],
+            'image_warnings'       => [],
+            'declared_pair_type'   => null,
             'declared_answer_mode' => null,
         ];
     }
@@ -245,6 +290,7 @@ class WordQuestionParser
             $q['answer_mode'] = ($q['declared_answer_mode'] === 'manual' || !$hasKey) ? 'manual' : 'exact';
         }
         $q['duplicate_letters'] = array_keys($q['duplicate_letters']);
+        $q['image_warnings'] = array_values(array_unique($q['image_warnings']));
         unset($q['declared_pair_type'], $q['declared_answer_mode']);
         return $q;
     }

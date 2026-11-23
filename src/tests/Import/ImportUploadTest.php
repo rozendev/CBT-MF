@@ -22,4 +22,30 @@ final class ImportUploadTest extends TestCase
             ImportUpload::checkArchive($path);
         } finally { unlink($path); unlink(substr($path, 0, -5)); }
     }
+
+    public function testArchiveWithPathTraversalEntryIsRejected(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'cbt-zip-trav-') . '.docx';
+        $zip = new \ZipArchive();
+        $zip->open($path, \ZipArchive::CREATE);
+        $zip->addFromString('../evil.txt', 'owned');
+        $zip->close();
+        try {
+            $this->expectException(ImportFailure::class);
+            ImportUpload::checkArchive($path);
+        } finally { @unlink($path); @unlink(substr($path, 0, -5)); }
+    }
+
+    public function testArchiveWithAbsoluteOrBackslashEntryIsRejected(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'cbt-zip-abs-') . '.docx';
+        $zip = new \ZipArchive();
+        $zip->open($path, \ZipArchive::CREATE);
+        $zip->addFromString('word\\..\\evil.png', 'owned');
+        $zip->close();
+        try {
+            $this->expectException(ImportFailure::class);
+            ImportUpload::checkArchive($path);
+        } finally { @unlink($path); @unlink(substr($path, 0, -5)); }
+    }
 }
