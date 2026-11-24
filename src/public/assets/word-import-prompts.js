@@ -61,6 +61,29 @@
         return { active: true, total, lines, excluded };
     }
 
+    function validateComposition(comp, targetCount) {
+        const summary = summarizeComposition(comp);
+        if (!summary.active) {
+            return { valid: true, state: 'auto', total: 0, max: null, excess: 0, message: '' };
+        }
+        if (!targetCount || targetCount === 'auto') {
+            return { valid: true, state: 'valid', total: summary.total, max: null, excess: 0, message: '' };
+        }
+        const max = parseNonNegInt(targetCount);
+        if (max > 0 && summary.total > max) {
+            const excess = summary.total - max;
+            return {
+                valid: false,
+                state: 'exceeds_target_count',
+                total: summary.total,
+                max: max,
+                excess: excess,
+                message: `Total komposisi Advance (${summary.total} soal) melebihi batas Jumlah Soal yang ditetapkan (${max} soal). Kurangi ${excess} soal atau naikkan Jumlah Soal.`,
+            };
+        }
+        return { valid: true, state: 'valid', total: summary.total, max: max > 0 ? max : null, excess: 0, message: '' };
+    }
+
     function describeCount(count, compSummary) {
         if (compSummary && compSummary.active) {
             return `EXACTLY ${compSummary.total} questions matching the mandatory teacher-specified type breakdown below (do NOT add, remove, or substitute question types)`;
@@ -466,6 +489,14 @@ If you can generate a ".docx" file, create and provide the downloadable ".docx" 
 
     function generatePrompt(provider, options) {
         const opts = Object.assign({}, DEFAULTS, options || {});
+        const check = validateComposition(opts.composition, opts.count);
+        if (!check.valid) {
+            const err = new RangeError(check.message);
+            err.code = 'ILLEGAL_COMPOSITION_EXCEEDS_COUNT';
+            err.total = check.total;
+            err.max = check.max;
+            throw err;
+        }
         switch (provider) {
             case 'claude':    return buildClaudePrompt(opts);
             case 'chatgpt':   return buildChatGptPrompt(opts);
@@ -475,7 +506,7 @@ If you can generate a ".docx" file, create and provide the downloadable ".docx" 
         }
     }
 
-    const api = { generatePrompt, summarizeComposition, DEFAULTS };
+    const api = { generatePrompt, summarizeComposition, validateComposition, DEFAULTS };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     } else {

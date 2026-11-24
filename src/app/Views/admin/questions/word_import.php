@@ -191,6 +191,7 @@ Import Soal dari Word
                                     <label class="form-label small mb-1" for="advCustomNotes">Catatan Khusus Guru (Opsional)</label>
                                     <textarea id="advCustomNotes" class="form-control form-control-sm" rows="2" placeholder="Misal: Fokus Bab 3 Fotosintesis, gunakan 4 opsi A-D, bahasa ramah siswa kelas 5..."></textarea>
                                 </div>
+                                <div id="aiAdvanceError" class="alert alert-danger py-2 px-3 small mt-2 mb-0 d-none" role="alert"></div>
                             </div>
                         </div>
                     </div>
@@ -291,6 +292,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const advCountMatch = document.getElementById('advCountMatch');
     const advCountTf = document.getElementById('advCountTf');
     const advCustomNotes = document.getElementById('advCustomNotes');
+    const aiAdvanceError = document.getElementById('aiAdvanceError');
     const btnResetAiAdvance = document.getElementById('btnResetAiAdvance');
     const btnCopyAiPrompt = document.getElementById('btnCopyAiPrompt');
     const aiPromptCopyStatus = document.getElementById('aiPromptCopyStatus');
@@ -304,6 +306,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function renderAiPrompt() {
         if (!aiPromptOutput || !window.WordImportPrompts) return;
+        const countVal = aiPromptCount ? aiPromptCount.value : '20';
         const composition = {
             pg: advCountPg ? advCountPg.value : 0,
             pg_kompleks: advCountPgk ? advCountPgk.value : 0,
@@ -312,19 +315,41 @@ document.addEventListener('DOMContentLoaded', function() {
             benar_salah: advCountTf ? advCountTf.value : 0,
         };
         const customNotes = advCustomNotes ? advCustomNotes.value.trim() : '';
-        const compSummary = window.WordImportPrompts.summarizeComposition
-            ? window.WordImportPrompts.summarizeComposition(composition)
-            : { active: false, total: 0 };
+        const validation = window.WordImportPrompts.validateComposition
+            ? window.WordImportPrompts.validateComposition(composition, countVal)
+            : { valid: true, state: 'auto', total: 0, max: null, message: '' };
 
-        if (aiPromptCount) {
-            aiPromptCount.disabled = compSummary.active;
-            aiPromptCount.title = compSummary.active
-                ? `Total dikunci dari Pengaturan Lanjutan (${compSummary.total} soal)`
-                : '';
+        if (!validation.valid) {
+            if (aiAdvanceError) {
+                aiAdvanceError.textContent = validation.message;
+                aiAdvanceError.classList.remove('d-none');
+            }
+            if (aiAdvanceBadge) {
+                aiAdvanceBadge.textContent = `Melebihi batas (${validation.total}/${validation.max})`;
+                aiAdvanceBadge.classList.remove('d-none', 'text-bg-primary');
+                aiAdvanceBadge.classList.add('text-bg-danger');
+            }
+            if (btnCopyAiPrompt) btnCopyAiPrompt.disabled = true;
+            aiPromptOutput.value = '[ILLEGAL STATE] ' + validation.message;
+            if (aiPromptCopyStatus) {
+                aiPromptCopyStatus.textContent = '';
+            }
+            return;
         }
+
+        if (aiAdvanceError) {
+            aiAdvanceError.textContent = '';
+            aiAdvanceError.classList.add('d-none');
+        }
+        if (btnCopyAiPrompt) btnCopyAiPrompt.disabled = false;
+
         if (aiAdvanceBadge) {
-            if (compSummary.active) {
-                aiAdvanceBadge.textContent = `Aktif: ${compSummary.total} soal`;
+            aiAdvanceBadge.classList.remove('text-bg-danger');
+            aiAdvanceBadge.classList.add('text-bg-primary');
+            if (validation.total > 0) {
+                aiAdvanceBadge.textContent = validation.max
+                    ? `Aktif: ${validation.total}/${validation.max} soal`
+                    : `Aktif: ${validation.total} soal`;
                 aiAdvanceBadge.classList.remove('d-none');
             } else if (customNotes !== '') {
                 aiAdvanceBadge.textContent = 'Catatan aktif';
@@ -336,7 +361,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         const prompt = window.WordImportPrompts.generatePrompt(activeProvider, {
-            count: aiPromptCount ? aiPromptCount.value : '20',
+            count: countVal,
             level: aiPromptLevel ? aiPromptLevel.value : 'auto',
             difficulty: aiPromptDifficulty ? aiPromptDifficulty.value : 'mixed',
             composition: composition,

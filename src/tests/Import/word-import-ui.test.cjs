@@ -236,3 +236,26 @@ test('WordImportPrompts Advance mode locks exact teacher-specified composition a
         assert.match(text, /Fokus Bab 3 Fotosintesis untuk kelas 5 SD/, `${provider} injects teacher custom notes`);
     }
 });
+
+test('WordImportPrompts rejects illegal state when Advance composition exceeds selected target count', () => {
+    const prompts = require('../../public/assets/word-import-prompts.js');
+    const comp = { pg: 15, pg_kompleks: 10, esai: 0, menjodohkan: 0, benar_salah: 0 }; // total = 25
+
+    const invalid = prompts.validateComposition(comp, '20');
+    assert.equal(invalid.valid, false);
+    assert.equal(invalid.state, 'exceeds_target_count');
+    assert.equal(invalid.total, 25);
+    assert.equal(invalid.max, 20);
+    assert.equal(invalid.excess, 5);
+
+    assert.throws(
+        () => prompts.generatePrompt('claude', { count: '20', composition: comp }),
+        (err) => err instanceof RangeError && err.code === 'ILLEGAL_COMPOSITION_EXCEEDS_COUNT'
+    );
+
+    // Equal to target count (25/25) or auto count is valid
+    assert.equal(prompts.validateComposition(comp, '25').valid, true);
+    assert.equal(prompts.validateComposition(comp, 'auto').valid, true);
+    assert.doesNotThrow(() => prompts.generatePrompt('claude', { count: '25', composition: comp }));
+    assert.doesNotThrow(() => prompts.generatePrompt('claude', { count: 'auto', composition: comp }));
+});
