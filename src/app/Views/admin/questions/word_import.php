@@ -142,6 +142,59 @@ Import Soal dari Word
                         </div>
                     </div>
 
+                    <!-- Menu Advance (tersembunyi by default agar pemula tidak kewalahan) -->
+                    <div class="mb-3">
+                        <button type="button"
+                                class="btn btn-link btn-sm text-decoration-none px-0 fw-semibold d-inline-flex align-items-center gap-1"
+                                data-bs-toggle="collapse"
+                                data-bs-target="#collapseAiAdvance"
+                                aria-expanded="false"
+                                aria-controls="collapseAiAdvance">
+                            <i class="bi bi-sliders"></i>
+                            <span>Pengaturan Lanjutan (Advance)</span>
+                            <span id="aiAdvanceBadge" class="badge text-bg-primary ms-1 d-none"></span>
+                        </button>
+                        <div class="collapse mt-2" id="collapseAiAdvance">
+                            <div class="border rounded-3 bg-light p-3">
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <div class="small fw-semibold text-secondary">Komposisi Tipe Soal Eksak (Opsional)</div>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" id="btnResetAiAdvance" style="font-size: 0.75rem;">
+                                        Reset ke Otomatis
+                                    </button>
+                                </div>
+                                <div class="small text-muted mb-2">
+                                    Isi jumlah spesifik per tipe jika ingin mengunci komposisi (bukan keputusan AI). Biarkan <code>0</code> semua untuk mode otomatis.
+                                </div>
+                                <div class="row g-2 mb-2">
+                                    <div class="col-6 col-sm-4">
+                                        <label class="form-label small mb-1" for="advCountPg">PG Tunggal</label>
+                                        <input type="number" id="advCountPg" class="form-control form-control-sm" min="0" max="200" value="0">
+                                    </div>
+                                    <div class="col-6 col-sm-4">
+                                        <label class="form-label small mb-1" for="advCountPgk">PG Kompleks</label>
+                                        <input type="number" id="advCountPgk" class="form-control form-control-sm" min="0" max="200" value="0">
+                                    </div>
+                                    <div class="col-6 col-sm-4">
+                                        <label class="form-label small mb-1" for="advCountEsai">Esai</label>
+                                        <input type="number" id="advCountEsai" class="form-control form-control-sm" min="0" max="200" value="0">
+                                    </div>
+                                    <div class="col-6 col-sm-6">
+                                        <label class="form-label small mb-1" for="advCountMatch">Menjodohkan</label>
+                                        <input type="number" id="advCountMatch" class="form-control form-control-sm" min="0" max="200" value="0">
+                                    </div>
+                                    <div class="col-12 col-sm-6">
+                                        <label class="form-label small mb-1" for="advCountTf">Benar / Salah</label>
+                                        <input type="number" id="advCountTf" class="form-control form-control-sm" min="0" max="200" value="0">
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="form-label small mb-1" for="advCustomNotes">Catatan Khusus Guru (Opsional)</label>
+                                    <textarea id="advCustomNotes" class="form-control form-control-sm" rows="2" placeholder="Misal: Fokus Bab 3 Fotosintesis, gunakan 4 opsi A-D, bahasa ramah siswa kelas 5..."></textarea>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Tab AI (dioptimalkan per arsitektur model) -->
                     <ul class="nav nav-pills nav-fill gap-1 mb-2 small" id="aiPromptTabs" role="tablist">
                         <li class="nav-item" role="presentation">
@@ -231,6 +284,14 @@ document.addEventListener('DOMContentLoaded', function() {
     const aiPromptCount = document.getElementById('aiPromptCount');
     const aiPromptLevel = document.getElementById('aiPromptLevel');
     const aiPromptDifficulty = document.getElementById('aiPromptDifficulty');
+    const aiAdvanceBadge = document.getElementById('aiAdvanceBadge');
+    const advCountPg = document.getElementById('advCountPg');
+    const advCountPgk = document.getElementById('advCountPgk');
+    const advCountEsai = document.getElementById('advCountEsai');
+    const advCountMatch = document.getElementById('advCountMatch');
+    const advCountTf = document.getElementById('advCountTf');
+    const advCustomNotes = document.getElementById('advCustomNotes');
+    const btnResetAiAdvance = document.getElementById('btnResetAiAdvance');
     const btnCopyAiPrompt = document.getElementById('btnCopyAiPrompt');
     const aiPromptCopyStatus = document.getElementById('aiPromptCopyStatus');
     const PROVIDER_META = {
@@ -243,10 +304,43 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function renderAiPrompt() {
         if (!aiPromptOutput || !window.WordImportPrompts) return;
+        const composition = {
+            pg: advCountPg ? advCountPg.value : 0,
+            pg_kompleks: advCountPgk ? advCountPgk.value : 0,
+            esai: advCountEsai ? advCountEsai.value : 0,
+            menjodohkan: advCountMatch ? advCountMatch.value : 0,
+            benar_salah: advCountTf ? advCountTf.value : 0,
+        };
+        const customNotes = advCustomNotes ? advCustomNotes.value.trim() : '';
+        const compSummary = window.WordImportPrompts.summarizeComposition
+            ? window.WordImportPrompts.summarizeComposition(composition)
+            : { active: false, total: 0 };
+
+        if (aiPromptCount) {
+            aiPromptCount.disabled = compSummary.active;
+            aiPromptCount.title = compSummary.active
+                ? `Total dikunci dari Pengaturan Lanjutan (${compSummary.total} soal)`
+                : '';
+        }
+        if (aiAdvanceBadge) {
+            if (compSummary.active) {
+                aiAdvanceBadge.textContent = `Aktif: ${compSummary.total} soal`;
+                aiAdvanceBadge.classList.remove('d-none');
+            } else if (customNotes !== '') {
+                aiAdvanceBadge.textContent = 'Catatan aktif';
+                aiAdvanceBadge.classList.remove('d-none');
+            } else {
+                aiAdvanceBadge.textContent = '';
+                aiAdvanceBadge.classList.add('d-none');
+            }
+        }
+
         const prompt = window.WordImportPrompts.generatePrompt(activeProvider, {
             count: aiPromptCount ? aiPromptCount.value : '20',
             level: aiPromptLevel ? aiPromptLevel.value : 'auto',
             difficulty: aiPromptDifficulty ? aiPromptDifficulty.value : 'mixed',
+            composition: composition,
+            custom_notes: customNotes,
         });
         aiPromptOutput.value = prompt;
         if (aiPromptMeta) {
@@ -270,6 +364,18 @@ document.addEventListener('DOMContentLoaded', function() {
     [aiPromptCount, aiPromptLevel, aiPromptDifficulty].forEach(sel => {
         if (sel) sel.addEventListener('change', renderAiPrompt);
     });
+    [advCountPg, advCountPgk, advCountEsai, advCountMatch, advCountTf, advCustomNotes].forEach(el => {
+        if (el) el.addEventListener('input', renderAiPrompt);
+    });
+    if (btnResetAiAdvance) {
+        btnResetAiAdvance.addEventListener('click', function() {
+            [advCountPg, advCountPgk, advCountEsai, advCountMatch, advCountTf].forEach(el => {
+                if (el) el.value = '0';
+            });
+            if (advCustomNotes) advCustomNotes.value = '';
+            renderAiPrompt();
+        });
+    }
     if (btnCopyAiPrompt && aiPromptOutput) {
         btnCopyAiPrompt.addEventListener('click', async function() {
             const text = aiPromptOutput.value || '';

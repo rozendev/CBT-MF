@@ -212,3 +212,27 @@ test('WordImportPrompts generates model-optimized English prompts with strict fo
     assert.match(gemini, /\[Role\]/);
     assert.match(gemini, /\[Task Directive\][\s\S]*Based on the attached material above/);
 });
+
+test('WordImportPrompts Advance mode locks exact teacher-specified composition and custom notes across all providers', () => {
+    const prompts = require('../../public/assets/word-import-prompts.js');
+    const providers = ['claude', 'chatgpt', 'gemini', 'universal'];
+    const comp = { pg: 10, pg_kompleks: 5, esai: 0, menjodohkan: 2, benar_salah: 0 };
+    const summary = prompts.summarizeComposition(comp);
+
+    assert.equal(summary.active, true);
+    assert.equal(summary.total, 17);
+
+    for (const provider of providers) {
+        const text = prompts.generatePrompt(provider, {
+            count: '50', // must be overridden by exact Advance total (17)
+            composition: comp,
+            custom_notes: 'Fokus Bab 3 Fotosintesis untuk kelas 5 SD',
+        });
+        assert.match(text, /EXACTLY 17 questions/, `${provider} locks exact total 17`);
+        assert.match(text, /EXACTLY 10 Single Multiple Choice/, `${provider} specifies 10 PG`);
+        assert.match(text, /EXACTLY 5 Complex Multiple Choice/, `${provider} specifies 5 PGK`);
+        assert.match(text, /EXACTLY 2 Matching/, `${provider} specifies 2 Menjodohkan`);
+        assert.match(text, /Do NOT generate any of these unrequested types:.*Essay.*True\/False/, `${provider} excludes unrequested types`);
+        assert.match(text, /Fokus Bab 3 Fotosintesis untuk kelas 5 SD/, `${provider} injects teacher custom notes`);
+    }
+});

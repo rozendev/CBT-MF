@@ -13,13 +13,78 @@
         count: '20',
         level: 'auto',
         difficulty: 'mixed',
+        composition: {
+            pg: 0,
+            pg_kompleks: 0,
+            esai: 0,
+            menjodohkan: 0,
+            benar_salah: 0,
+        },
+        custom_notes: '',
     };
 
-    function describeCount(count) {
+    function parseNonNegInt(val) {
+        const n = parseInt(String(val ?? '0'), 10);
+        return Number.isFinite(n) && n > 0 ? Math.min(n, 200) : 0;
+    }
+
+    function summarizeComposition(comp) {
+        const c = comp || {};
+        const counts = {
+            pg:          parseNonNegInt(c.pg),
+            pg_kompleks: parseNonNegInt(c.pg_kompleks),
+            esai:        parseNonNegInt(c.esai),
+            menjodohkan: parseNonNegInt(c.menjodohkan),
+            benar_salah: parseNonNegInt(c.benar_salah),
+        };
+        const total = counts.pg + counts.pg_kompleks + counts.esai + counts.menjodohkan + counts.benar_salah;
+        if (total <= 0) {
+            return { active: false, total: 0, lines: [], excluded: [] };
+        }
+
+        const defs = [
+            ['pg',          'Single Multiple Choice (PG Tunggal: 4 options A-D, exactly 1 "*" correct answer)'],
+            ['pg_kompleks', 'Complex Multiple Choice (PG Kompleks: options A-D/E, 2 or more "*" correct answers)'],
+            ['esai',        'Essay / Uraian (no options A-D; use "Tipe: Esai" for manual grading or "Jawaban: <key>" for short answer)'],
+            ['menjodohkan', 'Matching ("Tipe: Menjodohkan" + real 2-column Word table)'],
+            ['benar_salah', 'True/False ("Tipe: Benar/Salah" + real 2-column Word table with strictly "Benar" or "Salah" in column 2)'],
+        ];
+        const lines = [];
+        const excluded = [];
+        for (const [key, label] of defs) {
+            if (counts[key] > 0) {
+                lines.push(`- EXACTLY ${counts[key]} ${label}`);
+            } else {
+                excluded.push(label.split(' (')[0]);
+            }
+        }
+        return { active: true, total, lines, excluded };
+    }
+
+    function describeCount(count, compSummary) {
+        if (compSummary && compSummary.active) {
+            return `EXACTLY ${compSummary.total} questions matching the mandatory teacher-specified type breakdown below (do NOT add, remove, or substitute question types)`;
+        }
         if (!count || count === 'auto') {
             return 'an appropriate number of questions that thoroughly covers the attached material (typically 15-25 questions unless the attachment specifies an exact count)';
         }
         return `exactly ${count} questions (unless the attached material explicitly specifies a different number)`;
+    }
+
+    function buildTypePolicyBody(compSummary) {
+        if (compSummary && compSummary.active) {
+            const excludeLine = compSummary.excluded.length > 0
+                ? `\n- Do NOT generate any of these unrequested types: ${compSummary.excluded.join(', ')}.`
+                : '';
+            return `STRICT TEACHER-SPECIFIED COMPOSITION (MANDATORY — DO NOT USE LLM JUDGMENT OR DEVIATE):
+Generate EXACTLY ${compSummary.total} questions in total with this exact breakdown:
+${compSummary.lines.join('\n')}${excludeLine}`;
+        }
+        return `Inspect the attached material and adapt question types intelligently:
+- If the attachment contains or requests Essay / Uraian items -> include Essay questions.
+- If the attachment contains or requests Complex Multiple Choice (PG Kompleks) or concepts with multiple valid answers -> include Complex Multiple Choice (mark 2+ correct options with "*").
+- If the attachment contains matching pairs, classifications, or true/false statements -> use "Tipe: Menjodohkan" or "Tipe: Benar/Salah" with a real 2-column Word table.
+- Otherwise, use Single Multiple Choice (4 options A-D, exactly 1 correct option marked with "*") as the primary format, complemented by other types where pedagogically appropriate.`;
     }
 
     function describeLevel(level) {
@@ -43,9 +108,15 @@
     }
 
     function buildClaudePrompt(opts) {
-        const countDesc = describeCount(opts.count);
-        const levelDesc = describeLevel(opts.level);
-        const diffDesc  = describeDifficulty(opts.difficulty);
+        const compSummary = summarizeComposition(opts.composition);
+        const countDesc   = describeCount(opts.count, compSummary);
+        const levelDesc   = describeLevel(opts.level);
+        const diffDesc    = describeDifficulty(opts.difficulty);
+        const typePolicy  = buildTypePolicyBody(compSummary);
+        const customNotes = String(opts.custom_notes || '').trim();
+        const customBlock = customNotes
+            ? `\n\n<teacher_custom_instructions>\nFollow these specific teacher requirements strictly (without violating <strict_cbt_format>):\n${customNotes}\n</teacher_custom_instructions>`
+            : '';
 
         return `<role>
 You are an expert educational assessment designer and curriculum psychometrician. Your job is to transform the user's attached study material or draft questions into a rigorous, creative, ready-to-upload Microsoft Word (.docx) exam file for a Digital Computer-Based Test (CBT-MF) platform.
@@ -75,13 +146,9 @@ CRITICAL: This is a DIGITAL CBT ITEM BANK, NOT a printed paper exam sheet.
 3. Quality Distractors: For multiple choice, write plausible, homogeneous distractors of similar grammatical structure and length. Avoid giveaway cues, "all of the above", or overlapping options.
 </pedagogical_standards>
 
-<adaptive_question_types>
-Inspect the attached material and adapt question types intelligently:
-- If the attachment contains or requests Essay / Uraian items -> include Essay questions.
-- If the attachment contains or requests Complex Multiple Choice (PG Kompleks) or concepts with multiple valid answers -> include Complex Multiple Choice (mark 2+ correct options with "*").
-- If the attachment contains matching pairs, classifications, or true/false statements -> use "Tipe: Menjodohkan" or "Tipe: Benar/Salah" with a real 2-column Word table.
-- Otherwise, use Single Multiple Choice (4 options A-D, exactly 1 correct option marked with "*") as the primary format, complemented by other types where pedagogically appropriate.
-</adaptive_question_types>
+<question_type_policy>
+${typePolicy}
+</question_type_policy>${customBlock}
 
 <strict_cbt_format>
 Follow EVERY rule below with 100% machine discipline. Any violation causes the CBT-MF parser to reject the entire file:
@@ -152,9 +219,15 @@ If file generation is unavailable in this chat, output ONLY the raw, clean exam 
     }
 
     function buildChatGptPrompt(opts) {
-        const countDesc = describeCount(opts.count);
-        const levelDesc = describeLevel(opts.level);
-        const diffDesc  = describeDifficulty(opts.difficulty);
+        const compSummary = summarizeComposition(opts.composition);
+        const countDesc   = describeCount(opts.count, compSummary);
+        const levelDesc   = describeLevel(opts.level);
+        const diffDesc    = describeDifficulty(opts.difficulty);
+        const typePolicy  = buildTypePolicyBody(compSummary);
+        const customNotes = String(opts.custom_notes || '').trim();
+        const customBlock = customNotes
+            ? `\n\n### Teacher Custom Instructions\nFollow these specific teacher requirements strictly (without violating the Strict CBT-MF Format Rules):\n${customNotes}`
+            : '';
 
         return `### Role
 You are an expert educational assessment designer and curriculum specialist. Transform the attached study material or draft questions into a high-quality, ready-to-upload Microsoft Word (.docx) exam file for a **Digital Computer-Based Test (CBT-MF)** item bank.
@@ -175,11 +248,9 @@ You are an expert educational assessment designer and curriculum specialist. Tra
 ### Pedagogical & Assessment Standards
 1. **Test Real Understanding:** Write creative, authentic questions (mini-scenarios, applied problems, conceptual comparisons, cause-effect reasoning) rather than verbatim sentence copy-paste.
 2. **Strong Distractors:** Make all multiple-choice distractors plausible, parallel in grammar/length, and free of obvious clues or "all of the above" shortcuts.
-3. **Adaptive Question Types:**
-   - Include **Essay** if the attachment contains/requests essay or open-ended prompts.
-   - Include **Complex Multiple Choice (PG Kompleks)** with 2+ \`*\` answers if the attachment includes multi-select concepts or requests it.
-   - Include **Matching** (\`Tipe: Menjodohkan\`) or **True/False** (\`Tipe: Benar/Salah\`) when the material fits pairs or statement verification.
-   - Use **Single Multiple Choice** (A-D, 1 \`*\` answer) as the core baseline.
+
+### Question Type Policy
+${typePolicy}${customBlock}
 
 ### Strict CBT-MF Format Rules (100% Mandatory AI Discipline)
 1. **Mandatory \`N. / ... \\\` Wrapper for EVERY Question:** Start EVERY question (short or long) with \`1. /\`, \`2. /\`, \`3. /\`... on its own line, put the entire standalone stem inside (paragraphs, \`1)\` \`2)\` sub-points, quotes, reference tables), and close with a standalone \`\\\` line strictly **before** option \`A.\`, \`Tipe:\`, or \`Jawaban:\`.
@@ -233,9 +304,15 @@ Tipe: Esai
     }
 
     function buildGeminiPrompt(opts) {
-        const countDesc = describeCount(opts.count);
-        const levelDesc = describeLevel(opts.level);
-        const diffDesc  = describeDifficulty(opts.difficulty);
+        const compSummary = summarizeComposition(opts.composition);
+        const countDesc   = describeCount(opts.count, compSummary);
+        const levelDesc   = describeLevel(opts.level);
+        const diffDesc    = describeDifficulty(opts.difficulty);
+        const typePolicy  = buildTypePolicyBody(compSummary);
+        const customNotes = String(opts.custom_notes || '').trim();
+        const customBlock = customNotes
+            ? `\n\n[Teacher Custom Instructions]\nFollow these specific teacher requirements strictly (without violating Strict CBT-MF Format Rules):\n${customNotes}`
+            : '';
 
         return `[Role]
 Act as an expert educational assessment author and curriculum psychometrician. Convert the attached material into a rigorous, creative, parser-ready Microsoft Word (.docx) exam for a Digital Computer-Based Test (CBT-MF) item bank.
@@ -254,7 +331,9 @@ Act as an expert educational assessment author and curriculum psychometrician. C
 - Stay 100% faithful to facts in the attached material; never fabricate facts.
 - Create engaging, original items (short cases, applied scenarios, analytical statements) that genuinely test comprehension and reasoning—never copy sentences verbatim as trivial blanks.
 - Write plausible, balanced distractors with similar length and structure.
-- Adapt question types to the attachment: include Essay if essay prompts exist/are requested; include Complex Multiple Choice (2+ "*" answers) when multi-select concepts fit; use Matching / True-False tables when pairs or statement checks fit; otherwise use Single Multiple Choice (A-D, 1 "*" answer).
+
+[Question Type Policy]
+${typePolicy}${customBlock}
 
 [Strict CBT-MF Format Rules — 100% Mandatory AI Discipline]
 1. Wrap EVERY question stem (short or long) in "N. /" on the opening line and a standalone "\\" line at the end—ALWAYS place "\\" strictly BEFORE option "A.", "Tipe:", or "Jawaban:". Every "/" must close with "\\".
@@ -305,9 +384,15 @@ Based on the attached material above, generate the complete Digital CBT exam now
     }
 
     function buildUniversalPrompt(opts) {
-        const countDesc = describeCount(opts.count);
-        const levelDesc = describeLevel(opts.level);
-        const diffDesc  = describeDifficulty(opts.difficulty);
+        const compSummary = summarizeComposition(opts.composition);
+        const countDesc   = describeCount(opts.count, compSummary);
+        const levelDesc   = describeLevel(opts.level);
+        const diffDesc    = describeDifficulty(opts.difficulty);
+        const typePolicy  = buildTypePolicyBody(compSummary);
+        const customNotes = String(opts.custom_notes || '').trim();
+        const customBlock = customNotes
+            ? `\n\nTEACHER CUSTOM INSTRUCTIONS:\nFollow these specific teacher requirements strictly (without violating STRICT CBT-MF FORMAT RULES):\n${customNotes}`
+            : '';
 
         return `ROLE: Expert Educational Assessment Designer
 TASK: Convert the attached study material into a rigorous, creative exam formatted strictly for a Digital CBT-MF Word (.docx) item bank.
@@ -330,7 +415,9 @@ QUALITY RULES:
 1. Base 100% of facts strictly on the attached material.
 2. Test genuine student understanding with creative scenarios, applications, and reasoning (avoid copying raw sentences verbatim).
 3. Write plausible, uniform distractors for every multiple-choice item.
-4. Adapt types to the material: include Essay if essay items fit/are present; include Complex Multiple Choice (2+ "*" answers) when multiple answers apply; use Matching or True/False tables when appropriate; otherwise use Single Multiple Choice (A-D, 1 "*" answer).
+
+QUESTION TYPE POLICY:
+${typePolicy}${customBlock}
 
 STRICT CBT-MF FORMAT RULES (100% MANDATORY AI DISCIPLINE):
 1. Wrap EVERY question stem (short or long) with "N. /" on its opening line and a standalone "\\" line at the end, ALWAYS placing "\\" strictly BEFORE option "A.", "Tipe:", or "Jawaban:". Every "/" must have a matching "\\".
@@ -388,7 +475,7 @@ If you can generate a ".docx" file, create and provide the downloadable ".docx" 
         }
     }
 
-    const api = { generatePrompt, DEFAULTS };
+    const api = { generatePrompt, summarizeComposition, DEFAULTS };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     } else {
