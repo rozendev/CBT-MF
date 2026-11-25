@@ -192,6 +192,10 @@ test('WordImportPrompts generates model-optimized English prompts with strict fo
         assert.match(text, /Jawaban:/, `${provider} preserves parser keyword Jawaban:`);
         assert.match(text, /\.docx/, `${provider} includes .docx delivery instruction`);
         assert.match(text, /before.*option/i, `${provider} warns to close \\ before option A`);
+        assert.match(text, /NOT a (?:printed )?paper exam/i, `${provider} explicitly frames Digital CBT vs paper exam`);
+        assert.match(text, /SHUFFLED/i, `${provider} tells AI questions are shuffled / standalone`);
+        assert.match(text, /1\. \/\n/, `${provider} demonstrates mandatory uniform N. / ... \\ discipline`);
+        assert.match(text, /List Bullet|bullet list styles|auto-numbering/i, `${provider} forbids Word auto-list/bullet styles`);
     }
 
     // Model-specific structural signatures
@@ -207,4 +211,51 @@ test('WordImportPrompts generates model-optimized English prompts with strict fo
     const gemini = prompts.generatePrompt('gemini', {});
     assert.match(gemini, /\[Role\]/);
     assert.match(gemini, /\[Task Directive\][\s\S]*Based on the attached material above/);
+});
+
+test('WordImportPrompts Advance mode locks exact teacher-specified composition and custom notes across all providers', () => {
+    const prompts = require('../../public/assets/word-import-prompts.js');
+    const providers = ['claude', 'chatgpt', 'gemini', 'universal'];
+    const comp = { pg: 10, pg_kompleks: 5, esai: 0, menjodohkan: 2, benar_salah: 0 };
+    const summary = prompts.summarizeComposition(comp);
+
+    assert.equal(summary.active, true);
+    assert.equal(summary.total, 17);
+
+    for (const provider of providers) {
+        const text = prompts.generatePrompt(provider, {
+            count: '50', // must be overridden by exact Advance total (17)
+            composition: comp,
+            custom_notes: 'Fokus Bab 3 Fotosintesis untuk kelas 5 SD',
+        });
+        assert.match(text, /EXACTLY 17 questions/, `${provider} locks exact total 17`);
+        assert.match(text, /EXACTLY 10 Single Multiple Choice/, `${provider} specifies 10 PG`);
+        assert.match(text, /EXACTLY 5 Complex Multiple Choice/, `${provider} specifies 5 PGK`);
+        assert.match(text, /EXACTLY 2 Matching/, `${provider} specifies 2 Menjodohkan`);
+        assert.match(text, /Do NOT generate any of these unrequested types:.*Essay.*True\/False/, `${provider} excludes unrequested types`);
+        assert.match(text, /Fokus Bab 3 Fotosintesis untuk kelas 5 SD/, `${provider} injects teacher custom notes`);
+    }
+});
+
+test('WordImportPrompts rejects illegal state when Advance composition exceeds selected target count', () => {
+    const prompts = require('../../public/assets/word-import-prompts.js');
+    const comp = { pg: 15, pg_kompleks: 10, esai: 0, menjodohkan: 0, benar_salah: 0 }; // total = 25
+
+    const invalid = prompts.validateComposition(comp, '20');
+    assert.equal(invalid.valid, false);
+    assert.equal(invalid.state, 'exceeds_target_count');
+    assert.equal(invalid.total, 25);
+    assert.equal(invalid.max, 20);
+    assert.equal(invalid.excess, 5);
+
+    assert.throws(
+        () => prompts.generatePrompt('claude', { count: '20', composition: comp }),
+        (err) => err instanceof RangeError && err.code === 'ILLEGAL_COMPOSITION_EXCEEDS_COUNT'
+    );
+
+    // Equal to target count (25/25) or auto count is valid
+    assert.equal(prompts.validateComposition(comp, '25').valid, true);
+    assert.equal(prompts.validateComposition(comp, 'auto').valid, true);
+    assert.doesNotThrow(() => prompts.generatePrompt('claude', { count: '25', composition: comp }));
+    assert.doesNotThrow(() => prompts.generatePrompt('claude', { count: 'auto', composition: comp }));
 });
