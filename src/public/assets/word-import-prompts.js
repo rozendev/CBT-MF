@@ -85,8 +85,12 @@ Follow EVERY rule below with 100% precision. Any violation causes the CBT-MF par
    - NEVER wrap options A-D inside "/ ... \\". Always place "\\" BEFORE option "A.".
    - Every "/" MUST have a matching closing "\\". Never leave an unclosed "/" or an orphan "\\".
 5. Essay / Short Answer: Write the question with NO options A-D. Add "Tipe: Esai" for manual grading, or "Jawaban: <exact short answer>" for auto-graded short answer.
-6. Matching & True/False: Place "Tipe: Menjodohkan" or "Tipe: Benar/Salah" on the line below the stem, followed immediately by a real 2-column Word table (row 1 = header, row 2+ = non-empty left & right cells; never use "|::|"; for Benar/Salah, column 2 must be strictly "Benar" or "Salah").
-7. Clean Document: Do NOT include a title banner longer than 1 short line, do NOT add a separate Answer Key section at the end, do NOT duplicate option letters, and do NOT leave any option blank.
+6. Matching & True/False: Place "Tipe: Menjodohkan" or "Tipe: Benar/Salah" on the line below the stem, followed immediately by a real 2-column Word table (row 1 = header, row 2+ = non-empty left & right cells; ZERO merged cells / no colspan or rowspan; never use "|::|"; for Benar/Salah, column 2 must be strictly "Benar" or "Salah"). Reference data tables inside "/ ... \\" stems MAY use merged header/group cells when needed.
+7. Math & Formulas (CRITICAL — Zero Raw LaTeX):
+   - For simple expressions, powers, roots, units, and symbols, write clean Unicode directly (e.g., x², y³, √2, ≤, ≥, ≠, ±, ×, ÷, π, °, α, β, →).
+   - For complex multi-level formulas (stacked fractions, integrals, summations, nth roots, matrices, limits) inside a generated ".docx", use valid native Microsoft Word Equation objects (OMML <m:oMath>) — never leave empty or unsupported equation boxes.
+   - STRICTLY FORBIDDEN: NEVER output raw LaTeX delimiters or commands ($...$, $$...$$, \\frac, \\sqrt, \\sum, \\int, \\begin{...}) as literal text anywhere in questions, options, or "Jawaban:".
+8. Clean Document: Do NOT include a title banner longer than 1 short line, do NOT add a separate Answer Key section at the end, do NOT duplicate option letters, and do NOT leave any option blank.
 </strict_cbt_format>
 
 <examples>
@@ -171,8 +175,12 @@ You are an expert educational assessment designer and curriculum specialist. Tra
    - Place \`\\\` strictly **before** option \`A.\` — never inside options.
    - Every \`/\` must be closed with \`\\\`. Never leave stray \`\\\` outside delimited stems.
 5. **Essay:** No options A-D. Add \`Tipe: Esai\` (manual grading) or \`Jawaban: <short exact key>\` (auto-graded short answer).
-6. **Matching / True-False:** Write \`Tipe: Menjodohkan\` or \`Tipe: Benar/Salah\` right below the stem, followed immediately by a real 2-column Word table (row 1 = header; row 2+ = non-empty cells; never include \`|::|\`; column 2 for Benar/Salah must be strictly \`Benar\` or \`Salah\`).
-7. Do NOT add an answer key section at the bottom, do NOT leave empty options, and do NOT repeat option letters.
+6. **Matching / True-False:** Write \`Tipe: Menjodohkan\` or \`Tipe: Benar/Salah\` right below the stem, followed immediately by a real, strictly flat 2-column Word table (row 1 = header; row 2+ = non-empty cells; **ZERO merged cells**—never merge cells in Matching/True-False tables; never include \`|::|\`; column 2 for Benar/Salah must be strictly \`Benar\` or \`Salah\`). Reference tables embedded inside \`/ ... \\\` stems may use merged header/group cells when appropriate.
+7. **Math & Scientific Notation (Zero Raw LaTeX):**
+   - Use clean Unicode math characters by default (\`x²\`, \`y³\`, \`√2\`, \`≤\`, \`≥\`, \`≠\`, \`±\`, \`×\`, \`÷\`, \`π\`, \`°\`, \`→\`).
+   - In \`python-docx\`, prefer clean Unicode math unless your script explicitly constructs guaranteed-valid OOXML/OMML \`<m:oMath>\` elements (fractions, radicals, superscripts/subscripts, summations/integrals, matrices); never emit empty or malformed \`<m:oMath>\` nodes.
+   - **NEVER** leave raw LaTeX syntax (\`$...$\`, \`$$...$$\`, \`\\frac\`, \`\\sqrt\`, \`\\sum\`, \`\\int\`) as literal text anywhere in the document.
+8. Do NOT add an answer key section at the bottom, do NOT leave empty options, and do NOT repeat option letters.
 
 ### Few-Shot Examples
 \`\`\`text
@@ -236,8 +244,9 @@ Act as an expert educational assessment author and curriculum psychometrician. C
 2. Multiple Choice: "A. ", "B. ", "C. ", "D. ". Prefix the correct letter directly with "*" (e.g., "*B. Text"). Use 2+ "*" for Complex Multiple Choice.
 3. Long / Multi-Paragraph / Sub-Point Stems: Wrap ONLY the question body with "/" on its own line before the stem and "\\" on its own line after the stem—ALWAYS place "\\" BEFORE option "A.". Every "/" must close with "\\". Never leave an orphan "\\".
 4. Essay: Omit options A-D. Add "Tipe: Esai" (manual grading) or "Jawaban: <short exact key>".
-5. Matching / True-False: Put "Tipe: Menjodohkan" or "Tipe: Benar/Salah" under the question, immediately followed by a real 2-column table (row 1 = header, row 2+ = non-empty cells, no "|::|", column 2 = "Benar" or "Salah" for Benar/Salah).
-6. Prohibitions: No long intro header, no separate Answer Key section at the end, no blank options, no duplicate option letters.
+5. Matching / True-False: Put "Tipe: Menjodohkan" or "Tipe: Benar/Salah" under the question, immediately followed by a real 2-column table (row 1 = header, row 2+ = non-empty cells, ZERO merged cells, no "|::|", column 2 = "Benar" or "Salah" for Benar/Salah). Reference data tables inside "/ ... \\" stems may use merged cells if needed.
+6. Math & Equations (Zero Raw LaTeX): Use clean Unicode symbols (², ³, √, ≤, ≥, ≠, ±, ×, ÷, π, °) for simple inline expressions, and native Word Equation objects (OMML) only for valid complex multi-level formulas in ".docx". NEVER leave raw LaTeX ($...$, $$...$$, \\frac, \\sqrt, \\sum, \\int) as literal text.
+7. Prohibitions: No long intro header, no separate Answer Key section at the end, no blank options, no duplicate option letters.
 
 [Few-Shot Examples]
 Example 1 (Single Choice):
@@ -304,8 +313,9 @@ STRICT CBT-MF FORMAT RULES:
 2. Multiple Choice options: "A. ", "B. ", "C. ", "D. ". Mark correct answer(s) with "*" directly before the letter (e.g., "*B. Correct option").
 3. Long / Multi-Paragraph / Sub-Point / Table Stems: Wrap ONLY the question body between "/" (start) and "\\" (end) on their own lines, ALWAYS closing "\\" BEFORE option "A.". Every "/" must have a matching "\\".
 4. Essay: No options A-D. Optional "Tipe: Esai" (manual grading) or "Jawaban: <short exact key>".
-5. Matching / True-False: Write "Tipe: Menjodohkan" or "Tipe: Benar/Salah", immediately followed by a 2-column table (row 1 = header; row 2+ = non-empty cells; no "|::|"; column 2 strictly "Benar" or "Salah" for Benar/Salah).
-6. Do NOT include intro/outro chatter, markdown code fences, blank options, duplicate letters, or an answer key section at the end.
+5. Matching / True-False: Write "Tipe: Menjodohkan" or "Tipe: Benar/Salah", immediately followed by a flat 2-column table (row 1 = header; row 2+ = non-empty cells; ZERO merged cells; no "|::|"; column 2 strictly "Benar" or "Salah" for Benar/Salah). Reference tables inside "/ ... \\" stems may use merged cells when needed.
+6. Math & Symbols: Write clean Unicode symbols (², ³, √, ≤, ≥, ≠, ±, ×, ÷, π, °) for simple formulas and native Word Equation objects (OMML) for complex multi-level equations in ".docx". NEVER output raw LaTeX ($...$, $$...$$, \\frac, \\sqrt, \\sum, \\int) as literal text.
+7. Do NOT include intro/outro chatter, markdown code fences, blank options, duplicate letters, or an answer key section at the end.
 
 EXAMPLES:
 1. What is the SI unit of electrical resistance?

@@ -341,6 +341,31 @@ final class StateRegistry
                     ['from' => 'disabled',            'to' => 'seb_required',        'trigger' => 'admin_enable_seb',             'actor' => 'admin'],
                 ],
             ],
+            'word_rich_content_state' => [
+                'table'           => 'env CBT_WORD_RICH_CONTENT + runtime ext-dom + per-document RichContentState',
+                'storage_truth'   => 'App\\Libraries\\WordImport\\RichContent\\RichContentState',
+                'degraded_policy' => 'fail_closed',
+                'states'          => [
+                    \App\Libraries\WordImport\RichContent\RichContentState::STATE_READY => [
+                        'description' => 'ext-dom available and CBT_WORD_RICH_CONTENT enabled; OMML equations convert to MathML Core and reference tables resolve colspan/rowspan.',
+                    ],
+                    \App\Libraries\WordImport\RichContent\RichContentState::STATE_DISABLED_BY_CONFIG => [
+                        'description' => 'Operator set CBT_WORD_RICH_CONTENT=0; emergency kill-switch reverts extraction to legacy plain text and flat tables.',
+                    ],
+                    \App\Libraries\WordImport\RichContent\RichContentState::STATE_UNAVAILABLE_MISSING_EXT => [
+                        'description' => 'ext-dom unavailable in PHP runtime; documents without <m:oMath> import normally while <m:oMath> fails closed via E011.',
+                    ],
+                    \App\Libraries\WordImport\RichContent\RichContentState::STATE_TRIPPED => [
+                        'description' => 'Per-document circuit breaker opened after >= 3 equation failures; remaining <m:oMath> skip AST traversal and fail closed via E011 without CPU/RAM cascade.',
+                    ],
+                ],
+                'transitions'     => [
+                    ['from' => 'ready',   'to' => 'tripped',            'trigger' => 'consecutive_omml_failures_reached_threshold', 'actor' => 'word_importer'],
+                    ['from' => 'tripped', 'to' => 'ready',              'trigger' => 'next_document_reset_circuit',                 'actor' => 'word_importer'],
+                    ['from' => 'ready',   'to' => 'disabled_by_config', 'trigger' => 'env_cbt_word_rich_content_0',                 'actor' => 'admin_cli'],
+                    ['from' => 'disabled_by_config', 'to' => 'ready',   'trigger' => 'env_cbt_word_rich_content_1',                 'actor' => 'admin_cli'],
+                ],
+            ],
         ];
     }
 
@@ -428,6 +453,10 @@ final class StateRegistry
 
         if (array_keys($defs['environment_installer_gate']['states']) !== EnvironmentGate::STATES) {
             $errors[] = 'environment_installer_gate keys diverge from EnvironmentGate::STATES';
+        }
+
+        if (array_keys($defs['word_rich_content_state']['states']) !== \App\Libraries\WordImport\RichContent\RichContentState::STATES) {
+            $errors[] = 'word_rich_content_state keys diverge from RichContentState::STATES';
         }
 
         foreach ($defs as $machineName => $machine) {

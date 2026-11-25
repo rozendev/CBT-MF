@@ -553,6 +553,9 @@ class WordQuestionParser
         }
         if (($current['declared_pair_type'] ?? null) !== null && $current['matches'] === null) {
             $current['matches'] = $this->rowsToMatches($block['rows']);
+            if (!empty($block['has_merged_cells'])) {
+                $current['pair_table_has_merge'] = true;
+            }
             return $current;
         }
         $current['question'] .= ($current['question'] !== '' ? '<br>' : '') . $block['html'];

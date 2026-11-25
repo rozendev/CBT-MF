@@ -6,6 +6,7 @@ use App\Models\SubjectModel;
 use App\Models\QuestionModel;
 use App\Models\AnswerModel;
 use App\Libraries\WordImport\WordBlockExtractor;
+use App\Libraries\WordImport\RichContent\MathTokenVault;
 use App\Libraries\WordImport\WordQuestionParser;
 use App\Libraries\WordImport\WordImportDiagnostics;
 use App\Libraries\WordImport\WordImportValidator;
@@ -447,15 +448,16 @@ final class WordImporter
      */
     private function readQuestions(string $filepath, WordBlockExtractor $extractor): array
     {
-        $blocks = $extractor->extractFromDocx($filepath);
+        $vault  = new MathTokenVault();
+        $blocks = $extractor->extractFromDocx($filepath, $vault);
 
-        $parser = new WordQuestionParser();
-        $questions = $parser->parse($blocks);
+        $parser    = new WordQuestionParser();
+        $questions = $vault->resolveQuestions($parser->parse($blocks));
 
         return [
             'questions'          => $questions,
             'orphan_warnings'    => $parser->getOrphanWarnings(),
-            'parser_diagnostics' => $parser->getDiagnostics(),
+            'parser_diagnostics' => array_merge($extractor->getDiagnostics(), $parser->getDiagnostics()),
             'orphan_lines'       => $parser->getOrphanLines(),
         ];
     }

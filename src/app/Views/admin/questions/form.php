@@ -226,6 +226,35 @@
             ['clean']
         ];
 
+        // ── Guard Pelindung Konten Kaya (<math> & <table>) dari perataan Quill 1.x ──
+        function hasProtectedRichContent(html) {
+            return /<(?:math|table)\b/i.test(String(html || ''));
+        }
+
+        const rawInitialDesc = $('#description').val() || '';
+        const rawInitialExpl = $('#explanation').val() || '';
+        const richGuardState = {
+            description: {
+                mode: hasProtectedRichContent(rawInitialDesc) ? 'locked' : 'quill',
+                originalHtml: rawInitialDesc,
+                rawEditorEl: null,
+            },
+            explanation: {
+                mode: hasProtectedRichContent(rawInitialExpl) ? 'locked' : 'quill',
+                originalHtml: rawInitialExpl,
+                rawEditorEl: null,
+            },
+        };
+
+        // Kosongkan div target sebelum inisialisasi Quill bila mode locked aktif
+        // agar Parchment Quill 1.x tidak merusak struktur <math> atau <table colspan/rowspan>.
+        if (richGuardState.description.mode === 'locked') {
+            document.getElementById('editor-description').innerHTML = '';
+        }
+        if (richGuardState.explanation.mode === 'locked') {
+            document.getElementById('editor-explanation').innerHTML = '';
+        }
+
         // Initialize Quill editors
         const quillDescription = new Quill('#editor-description', {
             theme: 'snow',
@@ -240,6 +269,98 @@
                 toolbar: toolbarOptions
             }
         });
+
+        function mountRichContentGuard(fieldKey, editorId, quillInstance) {
+            const state = richGuardState[fieldKey];
+            if (state.mode !== 'locked') return;
+
+            const editorEl = document.getElementById(editorId);
+            if (!editorEl) return;
+            const prevToolbar = editorEl.previousElementSibling;
+            const setQuillVisible = (visible) => {
+                if (prevToolbar && prevToolbar.classList && prevToolbar.classList.contains('ql-toolbar')) {
+                    prevToolbar.style.display = visible ? '' : 'none';
+                }
+                editorEl.style.display = visible ? '' : 'none';
+            };
+            setQuillVisible(false);
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'p-3 border-bottom bg-light rich-content-guard';
+            wrapper.dataset.field = fieldKey;
+
+            const notice = document.createElement('div');
+            notice.className = 'd-flex flex-wrap justify-content-between align-items-center gap-2 mb-2';
+            notice.innerHTML = `
+                <div class="small text-dark">
+                    <i class="bi bi-shield-check text-primary me-1"></i>
+                    <strong>Pratinjau Konten Kaya Terkunci:</strong> Rumus <code>&lt;math&gt;</code> / tabel terstruktur dipertahankan utuh saat menyimpan perubahan opsi atau pengaturan.
+                </div>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary btn-toggle-raw-html">
+                        <i class="bi bi-code-slash me-1"></i>Edit HTML
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-warning btn-unlock-quill">
+                        <i class="bi bi-unlock me-1"></i>Buka Editor Visual
+                    </button>
+                </div>
+            `;
+
+            const previewBox = document.createElement('div');
+            previewBox.className = 'p-3 bg-white border rounded rich-guard-preview';
+            previewBox.innerHTML = state.originalHtml;
+
+            const rawEditor = document.createElement('textarea');
+            rawEditor.className = 'form-control font-monospace small mt-2';
+            rawEditor.rows = 6;
+            rawEditor.style.display = 'none';
+            rawEditor.value = state.originalHtml;
+            state.rawEditorEl = rawEditor;
+
+            rawEditor.addEventListener('input', function() {
+                previewBox.innerHTML = rawEditor.value;
+            });
+
+            notice.querySelector('.btn-toggle-raw-html').addEventListener('click', function() {
+                if (state.mode === 'locked') {
+                    state.mode = 'raw';
+                    rawEditor.style.display = '';
+                    this.classList.replace('btn-outline-secondary', 'btn-secondary');
+                    this.innerHTML = '<i class="bi bi-eye me-1"></i>Kunci Pratinjau';
+                } else if (state.mode === 'raw') {
+                    state.originalHtml = rawEditor.value;
+                    state.mode = 'locked';
+                    rawEditor.style.display = 'none';
+                    this.classList.replace('btn-secondary', 'btn-outline-secondary');
+                    this.innerHTML = '<i class="bi bi-code-slash me-1"></i>Edit HTML';
+                }
+            });
+
+            notice.querySelector('.btn-unlock-quill').addEventListener('click', async function() {
+                const res = await Swal.fire({
+                    icon: 'warning',
+                    title: 'Buka di Editor Visual?',
+                    text: 'Editor visual (Quill) tidak mendukung tag <math> dan <table colspan/rowspan>. Membukanya akan meratakan rumus atau struktur tabel saat disimpan.',
+                    showCancelButton: true,
+                    confirmButtonText: 'Ya, Buka & Ratakan',
+                    cancelButtonText: 'Batal'
+                });
+                if (!res.isConfirmed) return;
+                const currentHtml = state.mode === 'raw' ? rawEditor.value : state.originalHtml;
+                state.mode = 'quill';
+                wrapper.remove();
+                setQuillVisible(true);
+                quillInstance.clipboard.dangerouslyPasteHTML(currentHtml);
+            });
+
+            wrapper.appendChild(notice);
+            wrapper.appendChild(previewBox);
+            wrapper.appendChild(rawEditor);
+            editorEl.parentNode.insertBefore(wrapper, editorEl);
+        }
+
+        mountRichContentGuard('description', 'editor-description', quillDescription);
+        mountRichContentGuard('explanation', 'editor-explanation', quillExplanation);
 
         // Reusable upload function
         async function uploadImageFile(file, quill) {
@@ -359,12 +480,22 @@
 
         // Hook for form submission to copy Quill content & handle Type 4/5
         $('form').on('submit', function(e) {
-            // Get HTML from Quill and clean empty editor values
-            let descHtml = quillDescription.root.innerHTML;
-            let explHtml = quillExplanation.root.innerHTML;
+            function resolveProtectedEditorValue(fieldKey, quillInstance) {
+                const state = richGuardState[fieldKey];
+                let html = '';
+                if (state.mode === 'locked') {
+                    html = state.originalHtml;
+                } else if (state.mode === 'raw' && state.rawEditorEl) {
+                    html = state.rawEditorEl.value;
+                } else {
+                    html = quillInstance.root.innerHTML;
+                }
+                return html.trim() === '<p><br></p>' ? '' : html;
+            }
 
-            if (descHtml.trim() === '<p><br></p>') descHtml = '';
-            if (explHtml.trim() === '<p><br></p>') explHtml = '';
+            // Get HTML from protected state or Quill and clean empty editor values
+            let descHtml = resolveProtectedEditorValue('description', quillDescription);
+            let explHtml = resolveProtectedEditorValue('explanation', quillExplanation);
 
             if (descHtml === '') {
                 e.preventDefault();
