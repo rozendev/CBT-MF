@@ -40,88 +40,10 @@ class TmfMigrationController extends BaseController
         $queue = new ImportQueue();
 
         return view('admin/settings/tmf_migration', [
-            'title'          => 'Migrasi Data TMF / TCExam',
-            'modules'        => $this->moduleModel->orderBy('name', 'ASC')->findAll(),
-            'workerAlive'    => $queue->workerAlive(),
-            'questionsCount' => (int) \Config\Database::connect()->table('questions')->where('deleted_at', null)->countAllResults(),
+            'title'       => 'Migrasi Data TMF / TCExam',
+            'modules'     => $this->moduleModel->orderBy('name', 'ASC')->findAll(),
+            'workerAlive' => $queue->workerAlive(),
         ]);
-    }
-
-    /**
-     * Permanently clears all Bank Soal records (`answers`, `questions`, `topics`,
-     * `subjects`, and `modules` except default id=1 if present) so admins can re-import
-     * cleanly from scratch. Does not delete exams, attempts, or student accounts.
-     */
-    public function purgeBankSoal()
-    {
-        $userId = (int) session()->get('user_id');
-        if ($userId < 1 || session()->get('role') !== 'admin') {
-            return $this->response->setStatusCode(403)->setJSON([
-                'status'    => 'error',
-                'message'   => 'Akses ditolak.',
-                'csrf_hash' => csrf_hash(),
-            ]);
-        }
-
-        $db = \Config\Database::connect();
-        $qCount   = (int) $db->table('questions')->countAllResults();
-        $subCount = (int) $db->table('subjects')->countAllResults();
-        $modCount = (int) $db->table('modules')->where('id !=', 1)->countAllResults();
-
-        $db->resetTransStatus()->transException(true);
-        if (! $db->transBegin()) {
-            return $this->response->setStatusCode(503)->setJSON([
-                'status'    => 'error',
-                'message'   => 'Database sedang sibuk. Coba lagi sesaat.',
-                'csrf_hash' => csrf_hash(),
-            ]);
-        }
-
-        try {
-            if ($db->tableExists('test_subjects')) {
-                $db->table('test_subjects')->where('id >', 0)->delete();
-            }
-            $db->table('answers')->where('id >', 0)->delete();
-            $db->table('questions')->where('id >', 0)->delete();
-            if ($db->tableExists('topics')) {
-                $db->table('topics')->where('id >', 0)->delete();
-            }
-            $db->table('subjects')->where('id >', 0)->delete();
-            $db->table('modules')->where('id !=', 1)->delete();
-
-            if (! $db->transStatus() || ! $db->transCommit()) {
-                throw new \RuntimeException('Transaksi pengosongan Bank Soal gagal disimpan.');
-            }
-
-            service('cache')->delete('admin_dashboard_chart');
-
-            $this->activityLog->log(
-                'purge_bank_soal',
-                $userId,
-                'question',
-                null,
-                "Mengosongkan seluruh Bank Soal ({$qCount} soal, {$subCount} subjek, {$modCount} modul)"
-            );
-
-            return $this->response->setJSON([
-                'status'          => 'ok',
-                'deleted_modules' => $modCount,
-                'deleted_subjects'=> $subCount,
-                'deleted_questions'=> $qCount,
-                'csrf_hash'       => csrf_hash(),
-            ]);
-        } catch (\Throwable $e) {
-            try {
-                $db->transRollback();
-            } catch (\Throwable $ignored) {
-            }
-
-            return $this->response->setStatusCode(500)->setJSON([
-                'status'    => 'error',
-                'message'   => 'Gagal mengosongkan Bank Soal: ' . $e->getMessage(),
-                'csrf_hash' => csrf_hash(),
-            ]);
-        }
     }
 
     /**
