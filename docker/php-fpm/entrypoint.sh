@@ -130,6 +130,11 @@ cbt_init_runtime_volumes() {
         "${APP_DIR}/writable/logs" \
         "${APP_DIR}/writable/imports/jobs" \
         "${APP_DIR}/writable/imports/uploads" \
+        "${APP_DIR}/writable/backups/exports" \
+        "${APP_DIR}/writable/backups/incoming" \
+        "${APP_DIR}/writable/backups/jobs" \
+        "${APP_DIR}/writable/backups/rollback" \
+        "${APP_DIR}/writable/backups/work" \
         "${APP_DIR}/public/uploads/kiosk" \
         "${APP_DIR}/public/uploads/questions" \
         "${APP_DIR}/public/static" \
@@ -153,7 +158,13 @@ cbt_init_runtime_volumes() {
     chmod 700 \
         "${APP_DIR}/writable/imports" \
         "${APP_DIR}/writable/imports/jobs" \
-        "${APP_DIR}/writable/imports/uploads"
+        "${APP_DIR}/writable/imports/uploads" \
+        "${APP_DIR}/writable/backups" \
+        "${APP_DIR}/writable/backups/exports" \
+        "${APP_DIR}/writable/backups/incoming" \
+        "${APP_DIR}/writable/backups/jobs" \
+        "${APP_DIR}/writable/backups/rollback" \
+        "${APP_DIR}/writable/backups/work"
 
     chown 0:33 "$CFG_DIR"
     chmod 750 "$CFG_DIR"

@@ -540,6 +540,14 @@
                         <span class="ri-text"><b>Sistem</b><small>Status server & pemeliharaan</small></span>
                         <span class="ri-dot"></span>
                     </button>
+                    <?php if (session()->get('role') === 'admin'): ?>
+                    <div style="height: 1px; background: var(--border-color); margin: 0.35rem 0.4rem;"></div>
+                    <a href="<?= base_url('/admin/settings/backup') ?>" class="rail-item text-decoration-none">
+                        <span class="ri-icon"><i class="bi bi-database-fill-lock"></i></span>
+                        <span class="ri-text"><b>Cadangan DB</b><small>Terkunci sandi Admin</small></span>
+                        <i class="bi bi-lock-fill" style="font-size: 0.72rem; color: var(--text-tertiary);"></i>
+                    </a>
+                    <?php endif; ?>
                 </nav>
                 <div class="rail-foot">
                     <span class="dot"></span>
@@ -1286,7 +1294,7 @@
     // ── Rail tab switching ──
     // Rail is a custom component (not Bootstrap .nav), so tabs are handled
     // manually instead of relying on data-bs-toggle="pill".
-    const railButtons = document.querySelectorAll('.rail-item');
+    const railButtons = document.querySelectorAll('.rail-item[data-bs-target]');
     railButtons.forEach(function(btn) {
         btn.addEventListener('click', function() {
             const pane = document.querySelector(this.dataset.bsTarget);

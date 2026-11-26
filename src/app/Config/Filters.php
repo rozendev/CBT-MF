@@ -117,8 +117,9 @@ class Filters extends BaseFilters
                 'auth/access-request-status',
                 'api/kiosk/*',
                 'api/intruder/report',
+                'admin/backup-restore-status/*',
             ]],
-            'multilogin' => ['except' => ['login', 'logout', 'auth/access-request', 'auth/access-request-status', 'maintenance', 'health', 'student/exam/stream/*', 'api/exam/stream/*']],
+            'multilogin' => ['except' => ['login', 'logout', 'auth/access-request', 'auth/access-request-status', 'maintenance', 'health', 'admin/backup-restore-status/*', 'student/exam/stream/*', 'api/exam/stream/*']],
         ],
         'after' => [
             'secureheaders',

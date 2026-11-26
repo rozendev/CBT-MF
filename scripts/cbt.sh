@@ -1606,6 +1606,18 @@ run_install() {
         *\'*|*$'\n'*|*$'\r'*) die "INTRUDER_TOKEN lama tidak dapat diserialisasi aman." ;;
     esac
 
+    backup_service_secret=$(env_get "$PROJECT_DIR/.env" BACKUP_SERVICE_SECRET)
+    if [ -z "$backup_service_secret" ]; then
+        if command -v openssl >/dev/null 2>&1; then
+            backup_service_secret=$(openssl rand -hex 32)
+        else
+            backup_service_secret=$(tr -dc a-f0-9 </dev/urandom | head -c 64)
+        fi
+    fi
+    case "$backup_service_secret" in
+        *\'*|*$'\n'*|*$'\r'*) die "BACKUP_SERVICE_SECRET lama tidak dapat diserialisasi aman." ;;
+    esac
+
     # ── Berkas env DITULIS UTUH, bukan disalin lalu ditambal sed ─────────
     # Pola lama menyalin .env.example dan src/env lalu menjalankan sed per
     # kunci. Itu punya dua mode gagal yang sama-sama diam:
@@ -1667,6 +1679,9 @@ PHP_FPM_REQUEST_TERMINATE_TIMEOUT='$fpm_term_timeout'
 
 # ── Cloudflare Tunnel (opsional) ────────────────────────────
 CF_TUNNEL_TOKEN='$input_cf_token'
+
+# ── Backup Sidecar IPC Secret ───────────────────────────────
+BACKUP_SERVICE_SECRET='$backup_service_secret'
 
 # ── Nama container ──────────────────────────────────────────
 CONTAINER_NGINX='${input_prefix}_nginx'

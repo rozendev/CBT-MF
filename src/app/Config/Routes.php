@@ -6,6 +6,7 @@ use CodeIgniter\Router\RouteCollection;
 
 // ── Health Check (public) ─────────────────────────
 $routes->get('health', 'HealthController::index');
+$routes->get('admin/backup-restore-status/(:segment)', 'Admin\BackupController::jobStatus/$1');
 
 // ── Auth Routes (public) ────────────────────────────
 $routes->get('login', 'Auth\AuthController::login');
@@ -102,6 +103,16 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         $routes->get('settings/system-info', 'Admin\SettingController::getSystemInfo');
         $routes->post('settings/clear-cache', 'Admin\SettingController::clearCache');
         $routes->post('settings/reset', 'Admin\SettingController::resetSettings');
+
+        // Database Backup & Restore Vault (Admin-Only + Step-Up Password Re-Auth)
+        $routes->get('settings/backup', 'Admin\BackupController::index');
+        $routes->post('settings/backup/unlock', 'Admin\BackupController::unlock');
+        $routes->post('settings/backup/lock', 'Admin\BackupController::lock');
+        $routes->post('settings/backup/export', 'Admin\BackupController::export');
+        $routes->post('settings/backup/upload-chunk', 'Admin\BackupController::uploadChunk');
+        $routes->post('settings/backup/restore', 'Admin\BackupController::startRestore');
+        $routes->get('settings/backup/rollback/(:segment)', 'Admin\BackupController::downloadRollback/$1');
+        $routes->post('settings/backup/rollback/delete', 'Admin\BackupController::deleteRollback');
 
         // Kiosk App Management (Independent Page)
         $routes->get('kiosk', 'Admin\KioskSettingsController::index');

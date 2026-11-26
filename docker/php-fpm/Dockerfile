@@ -57,6 +57,11 @@ RUN mkdir -p \
         /var/www/html/writable/logs \
         /var/www/html/writable/imports/jobs \
         /var/www/html/writable/imports/uploads \
+        /var/www/html/writable/backups/exports \
+        /var/www/html/writable/backups/incoming \
+        /var/www/html/writable/backups/jobs \
+        /var/www/html/writable/backups/rollback \
+        /var/www/html/writable/backups/work \
         /var/www/html/public/uploads/kiosk \
         /var/www/html/public/uploads/questions \
         /var/www/html/public/static \
@@ -68,6 +73,6 @@ RUN mkdir -p \
     && chmod 750 /var/www/cbt-config \
     && find /var/www/html/writable /var/www/html/public/uploads /var/www/html/public/static /var/www/html/public/ui-bundle /opt/cbt-seed -type d -exec chmod 775 {} + \
     && find /var/www/html/writable /var/www/html/public/uploads /opt/cbt-seed -type f -exec chmod 664 {} + \
-    && chmod 700 /var/www/html/writable/imports /var/www/html/writable/imports/jobs /var/www/html/writable/imports/uploads
+    && chmod 700 /var/www/html/writable/imports /var/www/html/writable/imports/jobs /var/www/html/writable/imports/uploads /var/www/html/writable/backups /var/www/html/writable/backups/exports /var/www/html/writable/backups/incoming /var/www/html/writable/backups/jobs /var/www/html/writable/backups/rollback /var/www/html/writable/backups/work
 
 EXPOSE 9000
