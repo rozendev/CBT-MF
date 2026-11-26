@@ -274,7 +274,13 @@ final class TmfImporter
                     $usersNeedFallbackPw++;
                 }
 
-                $tch['groups']   = []; // Teachers use role='guru', not student class groups
+                foreach ($tch['groups'] ?? [] as $gn) {
+                    $gn = mb_substr(trim((string) $gn), 0, 255);
+                    if ($gn !== '') {
+                        $effectiveGroups[$gn] = ($effectiveGroups[$gn] ?? 0) + 1;
+                    }
+                }
+
                 $tch['role']     = 'guru';
                 $teachersReady[] = $tch;
             }
@@ -816,21 +822,19 @@ final class TmfImporter
                 $uid = (int) $inserted;
             }
 
-            if ($role === 'siswa') {
-                foreach ($acc['groups'] ?? [] as $gName) {
-                    $gName = mb_substr(trim((string) $gName), 0, 255);
-                    if ($gName === '') {
-                        continue;
-                    }
-                    if (! isset($groupIdMap[$gName])) {
-                        [$gid, $isNewG]     = $this->resolveOrCreateGroup($gName);
-                        $groupIdMap[$gName] = $gid;
-                        if ($isNewG) {
-                            $createdGroups++;
-                        }
-                    }
-                    $this->groupModel->addUserToGroup($uid, $groupIdMap[$gName]);
+            foreach ($acc['groups'] ?? [] as $gName) {
+                $gName = mb_substr(trim((string) $gName), 0, 255);
+                if ($gName === '') {
+                    continue;
                 }
+                if (! isset($groupIdMap[$gName])) {
+                    [$gid, $isNewG]     = $this->resolveOrCreateGroup($gName);
+                    $groupIdMap[$gName] = $gid;
+                    if ($isNewG) {
+                        $createdGroups++;
+                    }
+                }
+                $this->groupModel->addUserToGroup($uid, $groupIdMap[$gName]);
             }
 
             if (! $db->transStatus() || ! $db->transCommit()) {

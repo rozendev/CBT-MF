@@ -558,7 +558,6 @@ class UserController extends BaseController
             $targets = $query->select('users.*')
                 ->join('user_groups', 'user_groups.user_id = users.id')
                 ->where('user_groups.group_id', $groupId)
-                ->where('users.role', 'siswa')
                 ->orderBy('users.username', 'ASC')
                 ->findAll();
         } elseif ($scope === 'selected') {

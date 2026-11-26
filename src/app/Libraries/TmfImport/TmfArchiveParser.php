@@ -249,17 +249,18 @@ final class TmfArchiveParser
                     'groups'              => [],
                 ];
 
+                $uGroups = $this->extractGroupNames($u['group'] ?? null);
+                $record['groups'] = $uGroups;
+
                 if ($level >= 5) {
                     $teachers[] = $record;
                     continue;
                 }
 
-                $uGroups = $this->extractGroupNames($u['group'] ?? null);
                 foreach ($uGroups as $gName) {
                     $groupSet[$gName] = true;
                 }
-                $record['groups'] = $uGroups;
-                $students[]       = $record;
+                $students[] = $record;
             }
             $groups = array_keys($groupSet);
         }
@@ -498,17 +499,18 @@ final class TmfArchiveParser
                 'groups'              => [],
             ];
 
+            $uGroups = array_values(array_unique($groupIdsByUser[$uid] ?? []));
+            $record['groups'] = $uGroups;
+
             if ($level >= 5) {
                 $teachers[] = $record;
                 continue;
             }
 
-            $uGroups = array_values(array_unique($groupIdsByUser[$uid] ?? []));
             foreach ($uGroups as $gn) {
                 $studentGroups[$gn] = true;
             }
-            $record['groups'] = $uGroups;
-            $students[]       = $record;
+            $students[] = $record;
         }
 
         return [

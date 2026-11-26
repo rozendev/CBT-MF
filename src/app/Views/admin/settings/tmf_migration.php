@@ -284,7 +284,7 @@
                                 </div>
                                 <div class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" id="chkImportTeachers">
-                                    <label class="form-check-label fw-semibold" for="chkImportTeachers">Migrasi Akun Guru (TMF Level 5–9 &rarr; Role Guru)</label>
+                                    <label class="form-check-label fw-semibold" for="chkImportTeachers">Migrasi Akun Guru &amp; Grup MGMP (TMF Level 5–9 &rarr; Role Guru)</label>
                                 </div>
                             </div>
                             <div class="form-text mt-1">
@@ -471,15 +471,15 @@
 
                 <div class="col-lg-6" id="pvGroupTableWrap" style="display: none;">
                     <div class="small fw-bold text-uppercase mb-2" style="letter-spacing: 0.08em; color: var(--text-tertiary); font-family: var(--mono);">
-                        Pratinjau Grup / Kelas Siswa
+                        Pratinjau Grup (Kelas Siswa / Guru)
                     </div>
                     <div class="table-responsive" style="max-height: 240px; border: 1px solid var(--border-color); border-radius: 12px;">
                         <table class="table table-sm align-middle mb-0">
                             <thead class="table-light">
                                 <tr>
-                                    <th class="ps-3">Nama Grup / Kelas</th>
+                                    <th class="ps-3">Nama Grup</th>
                                     <th class="text-center">Status</th>
-                                    <th class="text-end pe-3">Siswa Baru</th>
+                                    <th class="text-end pe-3">Anggota Baru</th>
                                 </tr>
                             </thead>
                             <tbody id="pvGroupTbody"></tbody>
