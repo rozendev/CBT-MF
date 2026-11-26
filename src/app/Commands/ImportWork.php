@@ -3,6 +3,7 @@ namespace App\Commands;
 
 use App\Libraries\Import\ImportQueue;
 use App\Libraries\Import\StudentImporter;
+use App\Libraries\Import\TmfImporter;
 use App\Libraries\Import\WordImporter;
 use App\Models\ActivityLogModel;
 use CodeIgniter\CLI\BaseCommand;
@@ -21,7 +22,11 @@ final class ImportWork extends BaseCommand
         // One fresh PHP process per job: a lost DB connection or parser allocation
         // cannot poison later imports. The Compose supervisor schedules invocations.
         $queue->runOne(static function (array $job, callable $checkpoint): array {
-            $importer = $job['kind'] === 'students' ? new StudentImporter() : new WordImporter();
+            $importer = match ($job['kind']) {
+                'students' => new StudentImporter(),
+                'tmf'      => new TmfImporter(),
+                default    => new WordImporter(),
+            };
             $result = $importer->process($job, $checkpoint);
             if (($result['status'] ?? '') === 'success') {
                 try { (new ActivityLogModel())->log('import', $job['owner'], $job['kind'], 0, 'Impor latar belakang selesai: ' . $job['job_id']); }

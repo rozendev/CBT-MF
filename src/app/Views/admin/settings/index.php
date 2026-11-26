@@ -542,6 +542,11 @@
                     </button>
                     <?php if (session()->get('role') === 'admin'): ?>
                     <div style="height: 1px; background: var(--border-color); margin: 0.35rem 0.4rem;"></div>
+                    <a href="<?= base_url('/admin/settings/tmf-migration') ?>" class="rail-item text-decoration-none">
+                        <span class="ri-icon"><i class="bi bi-box-arrow-in-down"></i></span>
+                        <span class="ri-text"><b>Migrasi TMF</b><small>Impor .xml, .json &amp; .sql</small></span>
+                        <i class="bi bi-arrow-up-right" style="font-size: 0.72rem; color: var(--text-tertiary);"></i>
+                    </a>
                     <a href="<?= base_url('/admin/settings/backup') ?>" class="rail-item text-decoration-none">
                         <span class="ri-icon"><i class="bi bi-database-fill-lock"></i></span>
                         <span class="ri-text"><b>Cadangan DB</b><small>Terkunci sandi Admin</small></span>
@@ -1265,7 +1270,7 @@
                             </div>
                             <div class="s-main">
                                 <h6 class="fw-bold mb-1" style="font-size: 0.95rem;"><?= esc(settingVal($groupedSettings, 'general', 'app_name', 'Sistem Ujian CBT')) ?></h6>
-                                <p class="s-desc mb-1">Versi <?= esc(settingVal($groupedSettings, 'general', 'app_version', '1.0.0')) ?> &middot; PHP <?= PHP_VERSION ?> &middot; CodeIgniter <?= \CodeIgniter\CodeIgniter::CI_VERSION ?></p>
+                                <p class="s-desc mb-1">Versi <?= esc(settingVal($groupedSettings, 'general', 'app_version', '2.0.0')) ?> &middot; PHP <?= PHP_VERSION ?> &middot; CodeIgniter <?= \CodeIgniter\CodeIgniter::CI_VERSION ?></p>
                                 <p class="s-desc mb-0">Aplikasi ujian berbasis komputer dengan fitur bank soal, anti-cheat, dan scoring otomatis.</p>
                             </div>
                         </div>

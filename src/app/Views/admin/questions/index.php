@@ -33,6 +33,11 @@
                 </div>
             </div>
             <div class="col-md-7 d-flex justify-content-end flex-wrap gap-2">
+                <?php if (session()->get('role') === 'admin'): ?>
+                <a href="<?= base_url('admin/settings/tmf-migration') ?>" class="btn btn-ghost btn-sm" title="Migrasi Bank Soal dari TMF / TCExam (.xml, .json, .sql)">
+                    <i class="bi bi-box-arrow-in-down me-1"></i> Migrasi TMF
+                </a>
+                <?php endif; ?>
                 <a href="<?= base_url('admin/questions/word-import') ?>" class="btn btn-ghost btn-sm">
                     <i class="bi bi-file-earmark-word me-1"></i> Import Word
                 </a>
@@ -86,9 +91,10 @@
                         <?php 
                         $types = [
                             1 => 'Pilihan Ganda (1 Jawaban)',
-                            2 => 'Pilihan Ganda (Banyak Jawaban)',
+                            2 => 'Pilihan Ganda Kompleks',
                             3 => 'Esai / Teks Singkat',
-                            4 => 'Mengurutkan'
+                            4 => 'Menjodohkan / Urutan',
+                            5 => 'Benar / Salah',
                         ];
                         foreach ($questions as $q): 
                         ?>

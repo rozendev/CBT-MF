@@ -158,7 +158,7 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
         <div class="container">
             <span class="text-muted small">
                 &copy; <?= date('Y') ?> <strong><?= esc($siteAuthor ?? 'CBT-MF') ?></strong>. All rights reserved.<br>
-                <?= esc($appDescription ?? 'Computer Based Test') ?> | Ver <?= esc(\App\Libraries\FrontendConfig::value('app_version', '1.30')) ?>
+                <?= esc($appDescription ?? 'Computer Based Test') ?> | Ver <?= esc(\App\Libraries\FrontendConfig::value('app_version', '2.0.0')) ?>
             </span>
         </div>
     </footer>

@@ -934,11 +934,15 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
                 <i class="bi bi-broadcast-pin"></i>
                 <span class="nav-text">EXAMBRO Live</span>
             </a>
-            <a href="<?= base_url('/admin/settings') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/settings') && !str_contains($currentUrl, '/admin/settings/backup') ? 'active' : '' ?>" title="<?= esc(lang('App.menu_settings')) ?>">
+            <a href="<?= base_url('/admin/settings') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/settings') && !str_contains($currentUrl, '/admin/settings/backup') && !str_contains($currentUrl, '/admin/settings/tmf-migration') ? 'active' : '' ?>" title="<?= esc(lang('App.menu_settings')) ?>">
                 <i class="bi bi-gear"></i>
                 <span class="nav-text"><?= lang('App.menu_settings') ?></span>
             </a>
             <?php if (str_contains($currentUrl, '/admin/settings')): ?>
+            <a href="<?= base_url('/admin/settings/tmf-migration') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/settings/tmf-migration') ? 'active' : '' ?>" style="padding-left: 2.15rem; font-size: 0.82rem;" title="Migrasi Bank Soal & Siswa dari TMF / TCExam">
+                <i class="bi bi-box-arrow-in-down"></i>
+                <span class="nav-text">Migrasi TMF</span>
+            </a>
             <a href="<?= base_url('/admin/settings/backup') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/settings/backup') ? 'active' : '' ?>" style="padding-left: 2.15rem; font-size: 0.82rem;" title="Cadangan & Pemulihan Database (Admin)">
                 <i class="bi bi-database-fill-lock"></i>
                 <span class="nav-text">Cadangan DB</span>
@@ -1026,7 +1030,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         <!-- Footer -->
         <footer class="main-footer d-flex justify-content-between align-items-center flex-wrap gap-2">
             <span>&copy; <?= date('Y') ?> <strong style="color: var(--text-primary);"><?= esc($appName) ?></strong>. Hak cipta dilindungi.</span>
-            <span class="mono" style="font-size: 0.72rem;">v<?= esc(\App\Libraries\FrontendConfig::value('app_version', '1.30')) ?> · <?= date('Y.m.d') ?></span>
+            <span class="mono" style="font-size: 0.72rem;">v<?= esc(\App\Libraries\FrontendConfig::value('app_version', '2.0.0')) ?> · <?= date('Y.m.d') ?></span>
         </footer>
     </main>
 

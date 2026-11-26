@@ -904,7 +904,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
                 <?= esc($appDescription) ?>
             </span>
             <span class="mono" style="font-size: 0.72rem;">
-                v<?= esc(\App\Libraries\FrontendConfig::value('app_version', '1.30')) ?> · <?= date('Y.m.d') ?>
+                v<?= esc(\App\Libraries\FrontendConfig::value('app_version', '2.0.0')) ?> · <?= date('Y.m.d') ?>
             </span>
         </footer>
     </main>

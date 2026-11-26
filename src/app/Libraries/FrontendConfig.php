@@ -27,7 +27,7 @@ class FrontendConfig
         self::$cache = [
             'base_url'        => rtrim(base_url(), '/'),
             'app_name'        => $setting->getValue('app_name', 'CBT-MF'),
-            'app_version'     => $setting->getValue('app_version', '1.30'),
+            'app_version'     => $setting->getValue('app_version', '2.0.0'),
             'app_description' => $setting->getValue('app_description', 'Aplikasi Ujian Berbasis Komputer (CBT)'),
             'site_author'     => $setting->getValue('site_author', 'Sekolah/Lembaga'),
             'websocket_url'   => WebSocketUrl::resolve($setting),

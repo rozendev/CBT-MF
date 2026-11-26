@@ -123,7 +123,7 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
     <!-- Footer -->
     <footer class="text-center mt-auto py-3">
         <span class="text-muted small">
-            &copy; <?= date('Y') ?> <strong><?= esc($appName) ?></strong>. All rights reserved. | Ver <?= esc(\App\Libraries\FrontendConfig::value('app_version', '1.30')) ?>
+            &copy; <?= date('Y') ?> <strong><?= esc($appName) ?></strong>. All rights reserved. | Ver <?= esc(\App\Libraries\FrontendConfig::value('app_version', '2.0.0')) ?>
         </span>
     </footer>
 

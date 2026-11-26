@@ -104,6 +104,11 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         $routes->post('settings/clear-cache', 'Admin\SettingController::clearCache');
         $routes->post('settings/reset', 'Admin\SettingController::resetSettings');
 
+        // TMF / TCExam Migration Wizard (Admin-Only)
+        $routes->get('settings/tmf-migration', 'Admin\TmfMigrationController::index');
+        $routes->post('settings/tmf-migration/upload-chunk', 'Admin\TmfMigrationController::uploadChunk');
+        $routes->post('settings/tmf-migration/enqueue', 'Admin\TmfMigrationController::enqueue');
+
         // Database Backup & Restore Vault (Admin-Only + Step-Up Password Re-Auth)
         $routes->get('settings/backup', 'Admin\BackupController::index');
         $routes->post('settings/backup/unlock', 'Admin\BackupController::unlock');

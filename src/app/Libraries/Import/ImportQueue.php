@@ -21,7 +21,7 @@ final class ImportQueue
 
     public function enqueue(string $kind, int $owner, string $source, array $options, string $requestId, ?string $extension = null): array
     {
-        if (!in_array($kind, ['students', 'word'], true) || $owner < 1 || $requestId === '' || strlen($requestId) > 128) {
+        if (!in_array($kind, ['students', 'word', 'tmf'], true) || $owner < 1 || $requestId === '' || strlen($requestId) > 128) {
             throw new ImportFailure('Permintaan impor tidak valid.');
         }
         $lock = $this->lock('submit', false);
@@ -40,7 +40,13 @@ final class ImportQueue
             if ($pending >= $this->capacity) throw new ImportFailure('Antrean impor penuh. Coba lagi setelah job sebelumnya selesai.', true, 429);
             $id = bin2hex(random_bytes(16));
             $extension = strtolower($extension ?? pathinfo($source, PATHINFO_EXTENSION));
-            if (!in_array($extension, ['xlsx', 'xls', 'docx'], true)) throw new ImportFailure('Format file tidak didukung.');
+            $allowedExtensions = match ($kind) {
+                'students' => ['xlsx', 'xls'],
+                'word'     => ['docx'],
+                'tmf'      => ['xml', 'json', 'sql'],
+                default    => [],
+            };
+            if (!in_array($extension, $allowedExtensions, true)) throw new ImportFailure('Format file tidak didukung.');
             $target = $this->dir . '/uploads/' . $id . '.' . $extension;
             if (!copy($source, $target)) throw new ImportFailure('File impor tidak dapat disimpan.', true, 503);
             chmod($target, 0600);
