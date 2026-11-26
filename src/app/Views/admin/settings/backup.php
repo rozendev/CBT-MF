@@ -615,6 +615,7 @@
     });
 
     // Restore Progress Modal Helpers
+    const csrfTokenName = '<?= esc(csrf_token()) ?>';
     let currentCsrf = document.getElementById('csrfTokenInput')?.value || '<?= esc(csrf_hash()) ?>';
     const modalEl = document.getElementById('restoreProgressModal');
     const progressBar = document.getElementById('restoreProgressBar');
@@ -668,18 +669,20 @@
             progressBar.style.width = pct + '%';
             statusMsg.textContent = 'Mengunggah berkas cadangan (' + Math.round((end / file.size) * 100) + '%)...';
 
+            const fd = new FormData();
+            fd.append(csrfTokenName, currentCsrf);
+            fd.append('chunk_index', String(idx));
+            fd.append('total_chunks', String(totalChunks));
+            fd.append('total_size', String(file.size));
+            fd.append('upload_id', uploadId);
+            fd.append('chunk', blob, 'chunk.bin');
+
             const resp = await fetch('<?= base_url('/admin/settings/backup/upload-chunk') ?>', {
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/octet-stream',
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'X-CSRF-TOKEN': currentCsrf,
-                    'X-Chunk-Index': String(idx),
-                    'X-Total-Chunks': String(totalChunks),
-                    'X-Total-Size': String(file.size),
-                    'X-Upload-Id': uploadId
+                    'X-Requested-With': 'XMLHttpRequest'
                 },
-                body: blob
+                body: fd
             });
 
             const data = await resp.json().catch(() => ({}));
@@ -740,6 +743,7 @@
         if (modalSpinner) modalSpinner.classList.remove('d-none');
         progressBar.className = 'progress-bar progress-bar-striped progress-bar-animated';
         progressBar.style.width = '5%';
+        let activeStage = 'uploading';
         setPhaseState('uploading', false);
         bsModal.show();
 
@@ -749,11 +753,13 @@
                 uploadId = await uploadArchiveInChunks(options.file);
             }
 
+            activeStage = 'verifying';
             setPhaseState('verifying', false);
             progressBar.style.width = '20%';
             statusMsg.textContent = 'Memverifikasi tanda tangan kriptografi & passphrase...';
 
             const formData = new URLSearchParams();
+            formData.set(csrfTokenName, currentCsrf);
             formData.set('restore_passphrase', options.passphrase);
             formData.set('confirm_replace', '1');
             formData.set('force_abort_active', options.forceAbort ? '1' : '0');
@@ -782,7 +788,7 @@
 
             pollRestoreJob(startData.job_id, startData.poll_token);
         } catch (err) {
-            setPhaseState('verifying', true);
+            setPhaseState(activeStage, true);
             progressBar.classList.remove('progress-bar-animated');
             progressBar.classList.add('bg-danger');
             statusMsg.textContent = err.message || 'Terjadi kesalahan saat memulai pemulihan.';

@@ -247,10 +247,10 @@ class BackupController extends BaseController
             ]);
         }
 
-        $chunkIndex  = (int) $this->request->getHeaderLine('X-Chunk-Index');
-        $totalChunks = (int) $this->request->getHeaderLine('X-Total-Chunks');
-        $totalSize   = (int) $this->request->getHeaderLine('X-Total-Size');
-        $uploadId    = trim($this->request->getHeaderLine('X-Upload-Id'));
+        $chunkIndex  = (int) ($this->request->getPost('chunk_index') ?? $this->request->getHeaderLine('X-Chunk-Index'));
+        $totalChunks = (int) ($this->request->getPost('total_chunks') ?? $this->request->getHeaderLine('X-Total-Chunks'));
+        $totalSize   = (int) ($this->request->getPost('total_size') ?? $this->request->getHeaderLine('X-Total-Size'));
+        $uploadId    = trim((string) ($this->request->getPost('upload_id') ?? $this->request->getHeaderLine('X-Upload-Id')));
 
         if ($chunkIndex < 0 || $totalChunks < 1 || $chunkIndex >= $totalChunks) {
             return $this->response->setStatusCode(400)->setJSON([
@@ -266,9 +266,22 @@ class BackupController extends BaseController
             ]);
         }
 
-        $rawChunk = (string) $this->request->getBody();
-        $chunkLen = strlen($rawChunk);
-        if ($chunkLen === 0 || $chunkLen > self::MAX_CHUNK_BYTES) {
+        // Read binary chunk via multipart UploadedFile ($_FILES['chunk']) so
+        // CodeIgniter's CSRF Security::removeTokenInRequest() never touches
+        // binary bytes with parse_str() / http_build_query().
+        $uploadedChunk = $this->request->getFile('chunk');
+        if ($uploadedChunk !== null && $uploadedChunk->isValid() && ! $uploadedChunk->hasMoved()) {
+            $tmpChunkPath = $uploadedChunk->getTempName();
+            $chunkLen     = (int) filesize($tmpChunkPath);
+            $rawChunk     = $chunkLen > 0 && $chunkLen <= self::MAX_CHUNK_BYTES
+                ? (string) @file_get_contents($tmpChunkPath)
+                : '';
+        } else {
+            $rawChunk = (string) $this->request->getBody();
+            $chunkLen = strlen($rawChunk);
+        }
+
+        if ($chunkLen === 0 || $chunkLen > self::MAX_CHUNK_BYTES || strlen($rawChunk) !== $chunkLen) {
             return $this->response->setStatusCode(400)->setJSON([
                 'status'  => 'error',
                 'message' => 'Ukuran chunk tidak valid.',
@@ -326,6 +339,7 @@ class BackupController extends BaseController
             }
         }
 
+        clearstatcache(true, $partPath);
         $received = (int) filesize($partPath);
         $complete = ($chunkIndex === $totalChunks - 1);
 
