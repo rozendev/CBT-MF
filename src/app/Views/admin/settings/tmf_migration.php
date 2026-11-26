@@ -317,16 +317,46 @@
                                 </div>
 
                                 <div class="col-md-6">
-                                    <label class="form-label" for="passwordSourceSelect">Sumber Kata Sandi Akun (XML / JSON)</label>
+                                    <label class="form-label" for="passwordSourceSelect">Mode Kata Sandi Akun Baru</label>
                                     <select class="form-select" id="passwordSourceSelect">
-                                        <option value="tmf_ssn" selected>Sandi asli Kartu Peserta TMF (ssn &rarr; di-hash Bcrypt)</option>
-                                        <option value="fallback_only">Seragamkan dengan satu Kata Sandi Default di bawah</option>
+                                        <option value="random_controlled" selected>Generator Sandi Acak Terkontrol + Auto-Download .xlsx (Siap Cetak Kartu)</option>
+                                        <option value="tmf_ssn">Sandi asli Kartu Peserta TMF (ssn &rarr; di-hash Bcrypt)</option>
+                                        <option value="fallback_only">Seragamkan dengan satu Kata Sandi Default</option>
                                     </select>
-                                    <div class="mt-2">
+
+                                    <!-- Controlled Random Password Generator Panel -->
+                                    <div id="randomPwOptionsBox" class="mt-2 p-2 px-3 rounded-3" style="background: var(--bg-surface); border: 1px solid var(--border-color);">
+                                        <div class="row g-2 align-items-end">
+                                            <div class="col-sm-6">
+                                                <label class="form-label small mb-1" for="pwPatternSelect">Pola Karakter</label>
+                                                <select class="form-select form-select-sm" id="pwPatternSelect">
+                                                    <option value="letters_digits" selected>Huruf + Angka (MLP633)</option>
+                                                    <option value="alnum_easy">Alfanumerik Mudah Baca</option>
+                                                    <option value="numeric_pin">PIN Angka (0–9)</option>
+                                                </select>
+                                            </div>
+                                            <div class="col-6 col-sm-3">
+                                                <label class="form-label small mb-1" for="pwLengthInput">Panjang</label>
+                                                <input type="number" class="form-control form-control-sm mono" id="pwLengthInput" min="6" max="12" value="6">
+                                            </div>
+                                            <div class="col-6 col-sm-3">
+                                                <label class="form-label small mb-1" for="pwPrefixInput">Prefix</label>
+                                                <input type="text" class="form-control form-control-sm mono" id="pwPrefixInput" maxlength="12" placeholder="SAS-">
+                                            </div>
+                                        </div>
+                                        <div class="d-flex justify-content-between align-items-center mt-2 pt-1 border-top" style="border-color: var(--border-color) !important; font-size: 0.78rem;">
+                                            <span class="text-secondary">Contoh sandi: <code class="fw-bold" id="pwSampleText">MLP633</code></span>
+                                            <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" id="btnRefreshPwSample" style="font-size: 0.76rem;">
+                                                <i class="bi bi-arrow-clockwise"></i> Acak contoh
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div class="mt-2" id="fallbackPwWrap" style="display: none;">
                                         <input type="password" class="form-control" id="fallbackPassword" placeholder="Kata Sandi Default / Cadangan (opsional bila ada ssn/bcrypt)" autocomplete="new-password">
                                     </div>
-                                    <div class="form-text">
-                                        Sandi kartu asli TMF dienkripsi satu arah ke <em>Bcrypt</em> (tidak pernah disimpan teks biasa) sehingga kartu peserta lama langsung bisa dipakai login.
+                                    <div class="form-text" id="passwordSourceHint">
+                                        Setiap akun mendapat sandi acak unik yang langsung di-hash satu arah, lalu berkas <code>.xlsx</code> (siap untuk menu <strong>Cetak Kartu Peserta</strong>) otomatis terunduh.
                                     </div>
                                 </div>
                             </div>
@@ -514,6 +544,28 @@
                 </div>
             </div>
 
+            <div class="alert d-none mb-4" id="tmfCredentialBanner" style="background: var(--brand-softer); border: 1px solid var(--brand-ring); color: var(--text-primary);">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+                    <div>
+                        <div class="fw-bold">
+                            <i class="bi bi-file-earmark-spreadsheet-fill text-success me-1"></i>
+                            Daftar Sandi &amp; Kartu Peserta Siap Diunduh (<span id="resCredCount">0</span> Akun)
+                        </div>
+                        <div class="small text-secondary mt-1">
+                            Sandi teks biasa tidak disimpan di database. Simpan berkas <code>.xlsx</code> ini sekarang (tersedia 15 menit) dan unggah langsung di halaman <strong>Cetak Kartu Peserta</strong>.
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <a href="#" class="btn btn-accent btn-sm" id="btnDownloadTmfCred">
+                            <i class="bi bi-download me-1"></i> Unduh Sandi (.xlsx)
+                        </a>
+                        <a href="<?= base_url('/admin/users/print-cards') ?>" class="btn btn-ghost btn-sm">
+                            <i class="bi bi-printer me-1"></i> Cetak Kartu Peserta
+                        </a>
+                    </div>
+                </div>
+            </div>
+
             <div class="d-flex flex-wrap gap-2">
                 <a href="<?= base_url('/admin/questions') ?>" class="btn btn-accent btn-sm">
                     <i class="bi bi-journal-text me-1"></i> Buka Bank Soal
@@ -541,6 +593,7 @@
     const uploadUrl  = '<?= base_url('/admin/settings/tmf-migration/upload-chunk') ?>';
     const enqueueUrl = '<?= base_url('/admin/settings/tmf-migration/enqueue') ?>';
     const statusBase = '<?= base_url('/admin/imports/status') ?>';
+    const credDlBase = '<?= base_url('/admin/users/credential-export') ?>';
 
     const elFile            = document.getElementById('tmfFileInput');
     const elDropzone        = document.getElementById('tmfDropzone');
@@ -555,7 +608,15 @@
     const elNewGroupWrap    = document.getElementById('newGroupInputWrap');
     const elNewGroupName    = document.getElementById('newGroupNameInput');
     const elPwSource        = document.getElementById('passwordSourceSelect');
+    const elRandomPwBox     = document.getElementById('randomPwOptionsBox');
+    const elPwPattern       = document.getElementById('pwPatternSelect');
+    const elPwLength        = document.getElementById('pwLengthInput');
+    const elPwPrefix        = document.getElementById('pwPrefixInput');
+    const elPwSample        = document.getElementById('pwSampleText');
+    const elBtnPwSample     = document.getElementById('btnRefreshPwSample');
+    const elFallbackWrap    = document.getElementById('fallbackPwWrap');
     const elFallbackPw      = document.getElementById('fallbackPassword');
+    const elPwSourceHint    = document.getElementById('passwordSourceHint');
     const elCacheBadge      = document.getElementById('uploadCacheBadge');
     const elBtnPreview      = document.getElementById('btnPreview');
     const elBtnCommit       = document.getElementById('btnCommitMigration');
@@ -645,11 +706,68 @@
         }
     });
 
-    elPwSource.addEventListener('change', function () {
-        elFallbackPw.placeholder = elPwSource.value === 'fallback_only'
-            ? 'Wajib minimal 6 karakter untuk seluruh akun tanpa bcrypt'
-            : 'Kata Sandi Cadangan (opsional bila ada ssn/bcrypt)';
-    });
+    function buildSamplePassword() {
+        const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+        const digits  = '23456789';
+        const alnum   = letters + digits;
+        const pin     = '0123456789';
+        const len     = Math.max(6, Math.min(12, parseInt(elPwLength.value || '6', 10) || 6));
+        const prefix  = (elPwPrefix.value || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12);
+        const pick    = (alpha, n) => {
+            let s = '';
+            const buf = new Uint32Array(n);
+            (window.crypto || window.msCrypto).getRandomValues(buf);
+            for (let i = 0; i < n; i++) s += alpha[buf[i] % alpha.length];
+            return s;
+        };
+        let body = '';
+        if (elPwPattern.value === 'numeric_pin') {
+            body = pick(pin, len);
+        } else if (elPwPattern.value === 'alnum_easy') {
+            body = pick(alnum, len);
+        } else {
+            const lc = Math.ceil(len / 2);
+            body = pick(letters, lc) + pick(digits, len - lc);
+        }
+        elPwSample.textContent = prefix + body;
+    }
+
+    function refreshPasswordModeUi() {
+        const mode = elPwSource.value;
+        if (mode === 'random_controlled') {
+            elRandomPwBox.style.display  = 'block';
+            elFallbackWrap.style.display = 'none';
+            elPwSourceHint.innerHTML     = 'Setiap akun mendapat sandi acak unik yang langsung di-hash satu arah, lalu berkas <code>.xlsx</code> (siap untuk menu <strong>Cetak Kartu Peserta</strong>) otomatis terunduh.';
+            buildSamplePassword();
+        } else {
+            elRandomPwBox.style.display  = 'none';
+            elFallbackWrap.style.display = 'block';
+            elFallbackPw.placeholder     = mode === 'fallback_only'
+                ? 'Wajib minimal 6 karakter untuk seluruh akun tanpa bcrypt'
+                : 'Kata Sandi Cadangan (opsional bila ada ssn/bcrypt)';
+            elPwSourceHint.innerHTML     = mode === 'tmf_ssn'
+                ? 'Sandi kartu asli TMF dienkripsi satu arah ke <em>Bcrypt/Argon2id</em> sehingga kartu peserta lama langsung bisa dipakai login.'
+                : 'Semua akun baru yang belum memiliki hash bcrypt akan memakai kata sandi seragam ini.';
+        }
+    }
+
+    function triggerAutoDownload(url) {
+        let dlFrame = document.getElementById('tmfAutoDlFrame');
+        if (!dlFrame) {
+            dlFrame = document.createElement('iframe');
+            dlFrame.id = 'tmfAutoDlFrame';
+            dlFrame.style.display = 'none';
+            document.body.appendChild(dlFrame);
+        }
+        dlFrame.src = url;
+    }
+
+    elPwSource.addEventListener('change', refreshPasswordModeUi);
+    elPwPattern.addEventListener('change', buildSamplePassword);
+    elPwLength.addEventListener('input', buildSamplePassword);
+    elPwPrefix.addEventListener('input', buildSamplePassword);
+    elBtnPwSample.addEventListener('click', buildSamplePassword);
+    refreshPasswordModeUi();
 
     elFile.addEventListener('change', function () {
         const f = elFile.files && elFile.files[0];
@@ -791,6 +909,9 @@
             fd.append('import_students', elChkStudents.checked ? '1' : '0');
             fd.append('import_teachers', elChkTeachers.checked ? '1' : '0');
             fd.append('password_source', elPwSource.value);
+            fd.append('pw_pattern', elPwPattern.value);
+            fd.append('pw_length', String(Math.max(6, Math.min(12, parseInt(elPwLength.value || '6', 10) || 6))));
+            fd.append('pw_prefix', (elPwPrefix.value || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12));
             fd.append('fallback_password', elFallbackPw.value || '');
             fd.append('request_id', 'tmf_' + (dryRun ? 'dry_' : 'commit_') + randomHex16());
 
@@ -909,7 +1030,9 @@
                 '<strong>' + Number(r.teachers_in_file || 0) + '</strong> Guru/Level 5–9' + (elChkTeachers.checked ? ' (' + tchReady + ' siap impor)' : ' (tidak dicentang)'),
                 '<strong>' + Number(r.users_skipped_system || 0) + '</strong> Admin/Sistem dilewati (<code>level &ge; 10</code> / <code>livescore</code>)'
             ];
-            if (Number(r.users_with_card_pw || 0) > 0) {
+            if (r.password_source === 'random_controlled' || elPwSource.value === 'random_controlled') {
+                parts.push('<strong>Sandi Acak Terkontrol</strong> aktif (<code>.xlsx</code> otomatis terunduh saat selesai)');
+            } else if (Number(r.users_with_card_pw || 0) > 0) {
                 parts.push('<strong>' + r.users_with_card_pw + '</strong> sandi Kartu Peserta TMF siap di-hash ke Bcrypt');
             }
             userBar.innerHTML = '<i class="bi bi-info-circle text-success me-1"></i> ' + parts.join(' &middot; ');
@@ -1025,6 +1148,19 @@
         document.getElementById('resUserSubLabel').innerHTML    = tchIns > 0
             ? ('Siswa + Guru Baru (<span>' + grpIns + '</span> Grup Baru)')
             : ('Siswa Baru (<span>' + grpIns + '</span> Grup Baru)');
+
+        const credBanner = document.getElementById('tmfCredentialBanner');
+        const credToken  = r.credential_export_token || '';
+        const credCount  = Number(r.credential_export_count || 0);
+        if (credToken && credCount > 0) {
+            const dlUrl = credDlBase + '/' + encodeURIComponent(credToken);
+            document.getElementById('resCredCount').textContent = String(credCount);
+            document.getElementById('btnDownloadTmfCred').href  = dlUrl;
+            credBanner.classList.remove('d-none');
+            triggerAutoDownload(dlUrl);
+        } else {
+            credBanner.classList.add('d-none');
+        }
 
         elSuccessCard.style.display = 'block';
         elSuccessCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });

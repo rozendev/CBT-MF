@@ -3,6 +3,8 @@
 namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
+use App\Libraries\CredentialSheetExporter;
+use App\Libraries\PasswordGenerator;
 use App\Libraries\SessionInvalidation;
 use App\Libraries\UserAuthState;
 use App\Models\UserModel;
@@ -426,23 +428,320 @@ class UserController extends BaseController
 
         $this->userModel->resetLoginAttempts($id);
 
-        // Clear IP-level rate limit from Redis if a failed IP was logged
-        try {
-            $redis = \App\Libraries\RedisClient::getInstance();
-            if ($redis) {
-                $failedIp = $redis->get("last_failed_login_ip:{$id}");
-                if ($failedIp) {
-                    $redis->del("login_attempts_ip:{$failedIp}");
-                    $redis->del("last_failed_login_ip:{$id}");
-                }
-            }
-        } catch (\Exception $e) {
-            log_message('error', 'Failed to clear IP rate limit for user ' . $user->username . ': ' . $e->getMessage());
-        }
+        $this->clearUserIpLockout((int) $id, (string) $user->username);
 
         $this->activityLog->log('unlock', session('user_id'), 'user', $id, "Membuka kunci akun: {$user->username}");
         
         return redirect()->back()->with('success', 'Akun berhasil dibuka kuncinya.');
+    }
+
+    /**
+     * 1-Click Admin Quick Password Reset for non-admin users.
+     * Generates a readable random password, hashes it one-way, preserves the 10-minute
+     * exam grace window for active students, unlocks any lockout, and returns the
+     * one-time plaintext password in JSON so Admin can copy/share it immediately.
+     */
+    public function quickResetPassword($id)
+    {
+        $uid  = (int) $id;
+        $user = $this->userModel->find($uid);
+        if (! $user) {
+            return $this->response->setStatusCode(404)->setHeader('Cache-Control', 'no-store')->setJSON([
+                'status'    => 'error',
+                'message'   => 'Pengguna tidak ditemukan.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        if ($uid === 1 || $user->role === 'admin') {
+            return $this->response->setStatusCode(403)->setHeader('Cache-Control', 'no-store')->setJSON([
+                'status'    => 'error',
+                'message'   => 'Reset sandi cepat tidak diizinkan untuk akun Administrator.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        $plainPassword = PasswordGenerator::generate([
+            'pattern' => (string) ($this->request->getPost('pw_pattern') ?: PasswordGenerator::PATTERN_LETTERS_DIGITS),
+            'length'  => (int) ($this->request->getPost('pw_length') ?: 6),
+            'prefix'  => (string) ($this->request->getPost('pw_prefix') ?? ''),
+        ]);
+
+        $pwHash = $this->userModel->hashPasswordManually($plainPassword);
+        $nowTs  = time();
+
+        $updateRow = [
+            'password'       => $pwHash,
+            'login_attempts' => 0,
+            'locked_until'   => null,
+            'updated_at'     => date('Y-m-d H:i:s', $nowTs),
+        ];
+
+        if ($user->role === 'siswa') {
+            $updateRow['cred_version']     = SessionInvalidation::normalizeVersion($user->cred_version ?? 1) + 1;
+            $updateRow['cred_grace_until'] = date('Y-m-d H:i:s', $nowTs + SessionInvalidation::STUDENT_GRACE_SECONDS);
+        } else {
+            $updateRow['auth_version']     = SessionInvalidation::normalizeVersion($user->auth_version ?? 1) + 1;
+            $updateRow['cred_grace_until'] = null;
+        }
+
+        $saved = $this->userModel->builder()->where('id', $uid)->update($updateRow);
+        if (! $saved) {
+            return $this->response->setStatusCode(500)->setHeader('Cache-Control', 'no-store')->setJSON([
+                'status'    => 'error',
+                'message'   => 'Gagal memperbarui kata sandi pengguna.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        $this->clearUserIpLockout($uid, (string) $user->username);
+
+        $freshUser = $this->userModel->find($uid);
+        if ($freshUser) {
+            $newState = UserAuthState::fromUserRow($freshUser);
+            if ($user->role === 'siswa') {
+                UserAuthState::notifyStudentGraceInRedis($uid, $newState, $nowTs);
+            } else {
+                UserAuthState::revokeImmediatelyInRedis(
+                    $uid,
+                    $newState,
+                    false,
+                    'Kata sandi akun Anda telah direset oleh Administrator. Silakan login kembali.'
+                );
+            }
+        }
+
+        $this->activityLog->log(
+            'reset_password',
+            session('user_id'),
+            'user',
+            $uid,
+            "Reset sandi cepat: {$user->username}"
+        );
+
+        return $this->response->setStatusCode(200)->setHeader('Cache-Control', 'no-store')->setJSON([
+            'status'       => 'ok',
+            'username'     => (string) $user->username,
+            'full_name'    => trim(($user->firstname ?? '') . ' ' . ($user->lastname ?? '')),
+            'role'         => (string) $user->role,
+            'new_password' => $plainPassword,
+            'csrf_hash'    => csrf_hash(),
+        ]);
+    }
+
+    /**
+     * Controlled Bulk Random Password Generator + Owner-Bound `.xlsx` Credential Export.
+     * Supports scope: `group` (by class group), `selected` (checked user IDs), or `all_siswa`.
+     */
+    public function bulkGeneratePasswords()
+    {
+        @set_time_limit(180);
+
+        $scope   = trim((string) $this->request->getPost('scope'));
+        $pwOpts  = PasswordGenerator::normalizeOptions([
+            'pattern' => $this->request->getPost('pw_pattern'),
+            'length'  => $this->request->getPost('pw_length'),
+            'prefix'  => $this->request->getPost('pw_prefix'),
+        ]);
+
+        $query = $this->userModel->where('users.role !=', 'admin')->where('users.id !=', 1);
+
+        if ($scope === 'group') {
+            $groupId = (int) $this->request->getPost('group_id');
+            if ($groupId < 1 || ! $this->groupModel->find($groupId)) {
+                return $this->response->setStatusCode(422)->setHeader('Cache-Control', 'no-store')->setJSON([
+                    'status'    => 'error',
+                    'message'   => 'Pilih Grup / Kelas yang valid terlebih dahulu.',
+                    'csrf_hash' => csrf_hash(),
+                ]);
+            }
+            $targets = $query->select('users.*')
+                ->join('user_groups', 'user_groups.user_id = users.id')
+                ->where('user_groups.group_id', $groupId)
+                ->where('users.role', 'siswa')
+                ->orderBy('users.username', 'ASC')
+                ->findAll();
+        } elseif ($scope === 'selected') {
+            $rawIds  = $this->request->getPost('user_ids');
+            $idList  = is_array($rawIds) ? $rawIds : explode(',', (string) $rawIds);
+            $userIds = array_values(array_unique(array_filter(array_map('intval', $idList), static fn ($v) => $v > 1)));
+            if ($userIds === []) {
+                return $this->response->setStatusCode(422)->setHeader('Cache-Control', 'no-store')->setJSON([
+                    'status'    => 'error',
+                    'message'   => 'Pilih minimal satu pengguna non-admin pada tabel.',
+                    'csrf_hash' => csrf_hash(),
+                ]);
+            }
+            $targets = $query->whereIn('users.id', $userIds)
+                ->orderBy('users.username', 'ASC')
+                ->findAll();
+        } elseif ($scope === 'all_siswa') {
+            $targets = $query->where('users.role', 'siswa')
+                ->orderBy('users.username', 'ASC')
+                ->findAll();
+        } else {
+            return $this->response->setStatusCode(422)->setHeader('Cache-Control', 'no-store')->setJSON([
+                'status'    => 'error',
+                'message'   => 'Cakupan generate kata sandi tidak dikenali.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        if ($targets === []) {
+            return $this->response->setStatusCode(422)->setHeader('Cache-Control', 'no-store')->setJSON([
+                'status'    => 'error',
+                'message'   => 'Tidak ditemukan akun aktif pada cakupan yang dipilih.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        $targetIds = array_map(static fn ($u) => (int) $u->id, $targets);
+        $groupMap  = [];
+        foreach ($this->groupModel->getUsersGroups($targetIds) as $gRow) {
+            $groupMap[(int) $gRow->user_id][] = (string) $gRow->name;
+        }
+
+        $useFastBatchHash = count($targets) > 40;
+        $nowTs            = time();
+        $nowSql           = date('Y-m-d H:i:s', $nowTs);
+        $graceSql         = date('Y-m-d H:i:s', $nowTs + SessionInvalidation::STUDENT_GRACE_SECONDS);
+        $exportedRows     = [];
+
+        foreach ($targets as $u) {
+            $uid   = (int) $u->id;
+            $plain = PasswordGenerator::generate($pwOpts);
+            $hash  = $useFastBatchHash
+                ? $this->hashPasswordFastBatch($plain)
+                : $this->userModel->hashPasswordManually($plain);
+
+            if ($u->role === 'siswa') {
+                $newCredVer = SessionInvalidation::normalizeVersion($u->cred_version ?? 1) + 1;
+                $this->userModel->builder()->where('id', $uid)->update([
+                    'password'         => $hash,
+                    'cred_version'     => $newCredVer,
+                    'cred_grace_until' => $graceSql,
+                    'login_attempts'   => 0,
+                    'locked_until'     => null,
+                    'updated_at'       => $nowSql,
+                ]);
+                UserAuthState::notifyStudentGraceInRedis($uid, [
+                    'auth_version'        => SessionInvalidation::normalizeVersion($u->auth_version ?? 1),
+                    'cred_version'        => $newCredVer,
+                    'cred_grace_until_ts' => $nowTs + SessionInvalidation::STUDENT_GRACE_SECONDS,
+                    'is_active'           => (int) ($u->is_active ?? 1),
+                    'role'                => 'siswa',
+                ], $nowTs);
+            } else {
+                $newAuthVer = SessionInvalidation::normalizeVersion($u->auth_version ?? 1) + 1;
+                $this->userModel->builder()->where('id', $uid)->update([
+                    'password'         => $hash,
+                    'auth_version'     => $newAuthVer,
+                    'cred_grace_until' => null,
+                    'login_attempts'   => 0,
+                    'locked_until'     => null,
+                    'updated_at'       => $nowSql,
+                ]);
+                UserAuthState::revokeImmediatelyInRedis($uid, [
+                    'auth_version'        => $newAuthVer,
+                    'cred_version'        => SessionInvalidation::normalizeVersion($u->cred_version ?? 1),
+                    'cred_grace_until_ts' => null,
+                    'is_active'           => (int) ($u->is_active ?? 1),
+                    'role'                => (string) $u->role,
+                ], false, 'Kata sandi akun Anda telah diperbarui oleh Administrator. Silakan login kembali.');
+            }
+
+            $this->clearUserIpLockout($uid, (string) $u->username);
+
+            $exportedRows[] = [
+                'username'  => (string) $u->username,
+                'password'  => $plain,
+                'firstname' => (string) ($u->firstname ?? $u->username),
+                'lastname'  => (string) ($u->lastname ?? ''),
+                'email'     => (string) ($u->email ?? ''),
+                'group'     => implode(', ', $groupMap[$uid] ?? []),
+            ];
+        }
+
+        $ownerId = (int) session('user_id');
+        $token   = CredentialSheetExporter::saveForOwner($ownerId, $exportedRows, 'bulk');
+
+        $this->activityLog->log(
+            'bulk_reset_password',
+            $ownerId,
+            'user',
+            null,
+            'Generate sandi terkontrol untuk ' . count($exportedRows) . " akun (cakupan: {$scope})"
+        );
+
+        return $this->response->setStatusCode(200)->setHeader('Cache-Control', 'no-store')->setJSON([
+            'status'       => 'ok',
+            'count'        => count($exportedRows),
+            'token'        => $token,
+            'download_url' => base_url('/admin/users/credential-export/' . $token),
+            'print_url'    => base_url('/admin/users/print-cards'),
+            'csrf_hash'    => csrf_hash(),
+        ]);
+    }
+
+    /**
+     * Download an owner-bound `.xlsx` credential sheet generated within the last 15 minutes.
+     */
+    public function downloadCredentialExport(string $token = '')
+    {
+        $ownerId  = (int) session('user_id');
+        $filePath = CredentialSheetExporter::resolveForOwner($ownerId, $token);
+
+        if ($filePath === null) {
+            if ($this->request->isAJAX()) {
+                return $this->response->setStatusCode(404)->setHeader('Cache-Control', 'no-store')->setJSON([
+                    'status'  => 'error',
+                    'message' => 'Berkas daftar sandi sudah kedaluwarsa (batas 15 menit) atau tidak ditemukan.',
+                ]);
+            }
+
+            return redirect()->to('/admin/users')->with(
+                'error',
+                'Berkas daftar sandi sudah kedaluwarsa (batas 15 menit) atau tidak ditemukan. Silakan generate ulang.'
+            );
+        }
+
+        $filename = 'Daftar_Sandi_Kartu_Peserta_' . date('Ymd_His') . '.xlsx';
+
+        return $this->response
+            ->setStatusCode(200)
+            ->setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            ->setHeader('Content-Disposition', 'attachment; filename="' . $filename . '"')
+            ->setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate, max-age=0')
+            ->setBody((string) file_get_contents($filePath));
+    }
+
+    private function clearUserIpLockout(int $userId, string $username): void
+    {
+        try {
+            $redis = \App\Libraries\RedisClient::getInstance();
+            if ($redis) {
+                $failedIp = $redis->get("last_failed_login_ip:{$userId}");
+                if ($failedIp) {
+                    $redis->del("login_attempts_ip:{$failedIp}");
+                    $redis->del("last_failed_login_ip:{$userId}");
+                }
+            }
+        } catch (\Throwable $e) {
+            log_message('error', 'Failed to clear IP rate limit for user ' . $username . ': ' . $e->getMessage());
+        }
+    }
+
+    private function hashPasswordFastBatch(string $plain): string
+    {
+        if (defined('PASSWORD_ARGON2ID')) {
+            return password_hash($plain, PASSWORD_ARGON2ID, [
+                'memory_cost' => 19456,
+                'time_cost'   => 2,
+                'threads'     => 1,
+            ]);
+        }
+
+        return password_hash($plain, PASSWORD_DEFAULT, ['cost' => 10]);
     }
 
     public function template()
@@ -556,7 +855,8 @@ class UserController extends BaseController
                 $students[] = [
                     'username' => $username,
                     'password' => $password,
-                    'name'     => trim($firstname . ' ' . $lastname)
+                    'name'     => trim($firstname . ' ' . $lastname),
+                    'group'    => $groupName,
                 ];
             }
 

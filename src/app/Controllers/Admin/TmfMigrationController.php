@@ -230,7 +230,11 @@ class TmfMigrationController extends BaseController
         $targetModuleId  = trim((string) ($this->request->getPost('target_module_id') ?? 'preserve'));
         $targetGroupId   = trim((string) ($this->request->getPost('target_group_id') ?? 'preserve'));
         $newGroupName    = mb_substr(trim((string) ($this->request->getPost('new_group_name') ?? '')), 0, 255);
-        $passwordSource  = ((string) ($this->request->getPost('password_source') ?? 'tmf_ssn')) === 'fallback_only' ? 'fallback_only' : 'tmf_ssn';
+        $rawPwSrc        = (string) ($this->request->getPost('password_source') ?? 'random_controlled');
+        $passwordSource  = in_array($rawPwSrc, ['random_controlled', 'tmf_ssn', 'fallback_only'], true) ? $rawPwSrc : 'random_controlled';
+        $pwPattern       = trim((string) ($this->request->getPost('pw_pattern') ?? 'letters_digits'));
+        $pwLength        = max(6, min(12, (int) ($this->request->getPost('pw_length') ?? 6)));
+        $pwPrefix        = substr((string) preg_replace('/[^A-Za-z0-9_-]/', '', trim((string) ($this->request->getPost('pw_prefix') ?? ''))), 0, 12);
         $fallbackPw      = (string) ($this->request->getPost('fallback_password') ?? '');
 
         if (! preg_match('/^[a-f0-9]{32}$/D', $uploadId) || ! in_array($extension, self::ALLOWED_EXTENSIONS, true)) {
@@ -299,6 +303,9 @@ class TmfMigrationController extends BaseController
                 'target_group_id'   => $targetGroupId,
                 'new_group_name'    => $newGroupName,
                 'password_source'   => $passwordSource,
+                'pw_pattern'        => $pwPattern,
+                'pw_length'         => $pwLength,
+                'pw_prefix'         => $pwPrefix,
                 'fallback_password' => $fallbackPw,
             ];
 

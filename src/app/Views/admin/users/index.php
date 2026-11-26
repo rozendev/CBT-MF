@@ -11,6 +11,9 @@
         <p class="sub">Kelola akun admin, guru, proctor, dan siswa — filter, impor massal, atau cetak kartu ujian.</p>
     </div>
     <div class="actions">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="openBulkPasswordModal('group')">
+            <i class="bi bi-key me-1"></i> Generate Sandi
+        </button>
         <button type="button" class="btn btn-ghost btn-sm" data-bs-toggle="modal" data-bs-target="#importModal">
             <i class="bi bi-file-earmark-excel me-1"></i> Import
         </button>
@@ -60,6 +63,9 @@
                 <span class="chip ghost num"><?= $pager ? $pager->getTotal() : count($users) ?></span>
             </div>
             <div class="d-flex gap-2">
+                <button type="button" class="btn btn-sm btn-outline-primary d-none" id="btnBulkResetPw" onclick="openBulkPasswordModal('selected')">
+                    <i class="bi bi-key me-1"></i> Reset Sandi Terpilih (<span id="bulkPwCount">0</span>)
+                </button>
                 <button type="button" class="btn btn-sm btn-danger-soft d-none" id="btnBulkDelete" onclick="confirmBulkDelete()">
                     <i class="bi bi-trash me-1"></i> Hapus Terpilih (<span id="bulkCount">0</span>)
                 </button>
@@ -168,6 +174,13 @@
                                                 <i class="bi bi-unlock"></i>
                                             </button>
                                         </form>
+                                    <?php endif; ?>
+
+                                    <?php if ($user->role !== 'admin' && $user->id != 1): ?>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" title="Reset Sandi Cepat (1 Klik)"
+                                                onclick="quickResetUserPassword(<?= (int) $user->id ?>, '<?= esc(addslashes($user->username)) ?>', '<?= esc(addslashes(trim(($user->firstname ?? '') . ' ' . ($user->lastname ?? '')))) ?>', this)">
+                                            <i class="bi bi-key"></i>
+                                        </button>
                                     <?php endif; ?>
 
                                     <a href="<?= base_url('/admin/users/edit/' . $user->id) ?>" class="btn btn-sm btn-outline-primary" title="Edit">
@@ -292,6 +305,127 @@
         </div>
     </div>
 </div>
+
+<!-- 1-Click Quick Reset Result Modal -->
+<div class="modal fade" id="quickResetResultModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header border-0 pb-0">
+                <h5 class="modal-title fw-bold">
+                    <i class="bi bi-key-fill text-success me-2"></i>Sandi Baru Berhasil Dibuat
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body py-3">
+                <div class="p-3 rounded-3 mb-3 text-center" style="background: var(--bg-soft); border: 1px solid var(--border-color);">
+                    <div class="small text-secondary mb-1">
+                        <span id="qrFullName" class="fw-semibold text-primary"></span>
+                        <span class="mono">(@<span id="qrUsername"></span>)</span>
+                    </div>
+                    <div class="mono fw-bold my-2" id="qrNewPassword" style="font-size: 1.85rem; letter-spacing: 0.12em; color: var(--brand-color);">------</div>
+                    <button type="button" class="btn btn-accent btn-sm px-3" id="btnCopyQuickPw">
+                        <i class="bi bi-clipboard me-1"></i> Salin Sandi
+                    </button>
+                </div>
+                <div class="small text-secondary mb-0">
+                    <i class="bi bi-shield-check text-success me-1"></i>
+                    Sandi ini hanya ditampilkan satu kali (tersimpan sebagai hash di database). Jika siswa sedang mengerjakan ujian, sesi aktifnya tetap aman selama jeda 10 menit.
+                </div>
+            </div>
+            <div class="modal-footer border-0 pt-0 justify-content-end">
+                <button type="button" class="btn btn-ghost btn-sm px-4" data-bs-dismiss="modal">Tutup</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Controlled Bulk Password Generator Modal -->
+<div class="modal fade" id="bulkPasswordModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header border-0 pb-0">
+                <h5 class="modal-title fw-bold">
+                    <i class="bi bi-key me-2" style="color: var(--brand-color);"></i>Generate Sandi Acak &amp; Unduh Excel
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body py-3">
+                <div id="bpFormSection">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="bpScopeSelect">Cakupan Akun Peserta</label>
+                        <select class="form-select" id="bpScopeSelect">
+                            <option value="group">Per Grup / Kelas Siswa</option>
+                            <option value="selected">Pengguna Terpilih di Tabel (<span id="bpSelectedCountOpt">0</span> dipilih)</option>
+                            <option value="all_siswa">Seluruh Akun Siswa Aktif</option>
+                        </select>
+                    </div>
+
+                    <div class="mb-3" id="bpGroupSelectWrap">
+                        <label class="form-label fw-semibold" for="bpGroupSelect">Pilih Grup / Kelas</label>
+                        <select class="form-select" id="bpGroupSelect">
+                            <option value="">-- Pilih Grup / Kelas --</option>
+                            <?php foreach ($allGroups as $g): ?>
+                                <option value="<?= (int) $g->id ?>"><?= esc($g->name) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div class="p-3 rounded-3 mb-3" style="background: var(--bg-soft); border: 1px solid var(--border-color);">
+                        <div class="fw-semibold small mb-2">Pengaturan Generator Sandi Terkontrol</div>
+                        <div class="row g-2">
+                            <div class="col-12">
+                                <label class="form-label small mb-1" for="bpPatternSelect">Pola Karakter</label>
+                                <select class="form-select form-select-sm" id="bpPatternSelect">
+                                    <option value="letters_digits" selected>Huruf + Angka Mudah Baca (mis. MLP633 — tanpa I/O/0/1)</option>
+                                    <option value="alnum_easy">Alfanumerik Acak Mudah Baca (tanpa 0/O/1/I)</option>
+                                    <option value="numeric_pin">PIN Angka Saja (0–9)</option>
+                                </select>
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small mb-1" for="bpLengthInput">Panjang Karakter Acak (6–12)</label>
+                                <input type="number" class="form-control form-control-sm mono" id="bpLengthInput" min="6" max="12" value="6">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small mb-1" for="bpPrefixInput">Awalan / Prefix (Opsional)</label>
+                                <input type="text" class="form-control form-control-sm mono" id="bpPrefixInput" maxlength="12" placeholder="mis. SAS-">
+                            </div>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center mt-2 pt-2 border-top small" style="border-color: var(--border-color) !important;">
+                            <span class="text-secondary">Contoh hasil: <code class="fw-bold" id="bpSampleText">MLP633</code></span>
+                            <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" id="btnBpSampleRefresh" style="font-size: 0.78rem;">
+                                <i class="bi bi-arrow-clockwise"></i> Acak contoh
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="alert alert-danger d-none py-2 small mb-0" id="bpErrorAlert"></div>
+                </div>
+
+                <div id="bpSuccessSection" class="d-none text-center py-2">
+                    <div class="mb-2 text-success" style="font-size: 2.2rem;"><i class="bi bi-check-circle-fill"></i></div>
+                    <h6 class="fw-bold mb-1"><span id="bpDoneCount">0</span> Sandi Baru Berhasil Dibuat!</h6>
+                    <p class="small text-secondary mb-3">
+                        Berkas <code>.xlsx</code> sedang diunduh otomatis. Anda dapat langsung mengunggah berkas tersebut ke menu <strong>Cetak Kartu Peserta</strong>.
+                    </p>
+                    <div class="d-flex justify-content-center flex-wrap gap-2">
+                        <a href="#" class="btn btn-accent btn-sm" id="btnBpRedownload">
+                            <i class="bi bi-download me-1"></i> Unduh Ulang (.xlsx)
+                        </a>
+                        <a href="<?= base_url('/admin/users/print-cards') ?>" class="btn btn-ghost btn-sm">
+                            <i class="bi bi-printer me-1"></i> Buka Cetak Kartu Peserta
+                        </a>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer border-0 pt-0 justify-content-between" id="bpModalFooter">
+                <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Batal</button>
+                <button type="button" class="btn btn-accent px-4" id="btnBpSubmit">
+                    <i class="bi bi-lightning-charge me-1"></i> Generate &amp; Unduh .xlsx
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
@@ -303,21 +437,37 @@
         new bootstrap.Modal(document.getElementById('deleteModal')).show();
     }
 
-    // Bulk Delete Logic
+    // Bulk Selection + Quick/Bulk Password Reset Logic
+    const usersCsrfName = '<?= esc(csrf_token(), 'js') ?>';
+    let usersCsrfHash   = '<?= esc(csrf_hash(), 'js') ?>';
+
+    function syncPageCsrf(newHash) {
+        if (!newHash || typeof newHash !== 'string') return;
+        usersCsrfHash = newHash;
+        document.querySelectorAll('input[name="' + usersCsrfName + '"]').forEach(el => {
+            el.value = newHash;
+        });
+    }
+
     const checkAll = document.getElementById('checkAll');
     const userCheckboxes = document.querySelectorAll('.user-checkbox');
     const btnBulkDelete = document.getElementById('btnBulkDelete');
+    const btnBulkResetPw = document.getElementById('btnBulkResetPw');
     const bulkCount = document.getElementById('bulkCount');
+    const bulkPwCount = document.getElementById('bulkPwCount');
 
     function updateBulkDeleteButton() {
         if (!checkAll) return;
         const checkedCount = document.querySelectorAll('.user-checkbox:checked').length;
         bulkCount.textContent = checkedCount;
+        if (bulkPwCount) bulkPwCount.textContent = checkedCount;
         
         if (checkedCount > 0) {
             btnBulkDelete.classList.remove('d-none');
+            if (btnBulkResetPw) btnBulkResetPw.classList.remove('d-none');
         } else {
             btnBulkDelete.classList.add('d-none');
+            if (btnBulkResetPw) btnBulkResetPw.classList.add('d-none');
             checkAll.checked = false;
         }
     }
@@ -343,6 +493,195 @@
         document.getElementById('bulkDeleteCountText').textContent = count;
         new bootstrap.Modal(document.getElementById('bulkDeleteModal')).show();
     }
+
+    function triggerSheetDownload(url) {
+        let dlFrame = document.getElementById('usersCredAutoDlFrame');
+        if (!dlFrame) {
+            dlFrame = document.createElement('iframe');
+            dlFrame.id = 'usersCredAutoDlFrame';
+            dlFrame.style.display = 'none';
+            document.body.appendChild(dlFrame);
+        }
+        dlFrame.src = url;
+    }
+
+    async function quickResetUserPassword(userId, username, fullName, btnEl) {
+        if (!confirm('Reset kata sandi untuk @' + username + ' (' + (fullName || username) + ') dengan sandi acak baru?')) {
+            return;
+        }
+        if (btnEl) btnEl.disabled = true;
+        try {
+            const fd = new FormData();
+            fd.append(usersCsrfName, usersCsrfHash);
+
+            const res = await fetch('<?= base_url('/admin/users/quick-reset-password/') ?>' + userId, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                body: fd
+            });
+            let data = null;
+            try { data = await res.json(); } catch (_) {}
+            if (data && data.csrf_hash) syncPageCsrf(data.csrf_hash);
+
+            if (!res.ok || !data || data.status !== 'ok') {
+                alert((data && data.message) ? data.message : 'Gagal mereset kata sandi pengguna.');
+                return;
+            }
+
+            document.getElementById('qrUsername').textContent    = data.username;
+            document.getElementById('qrFullName').textContent    = data.full_name || data.username;
+            document.getElementById('qrNewPassword').textContent = data.new_password;
+
+            const copyBtn = document.getElementById('btnCopyQuickPw');
+            copyBtn.innerHTML = '<i class="bi bi-clipboard me-1"></i> Salin Sandi';
+            copyBtn.onclick = async function () {
+                try {
+                    await navigator.clipboard.writeText(data.new_password);
+                    copyBtn.innerHTML = '<i class="bi bi-check2 me-1"></i> Tersalin!';
+                } catch (_) {
+                    prompt('Salin kata sandi baru ini:', data.new_password);
+                }
+            };
+
+            new bootstrap.Modal(document.getElementById('quickResetResultModal')).show();
+        } catch (err) {
+            alert('Gagal menghubungi server saat mereset sandi.');
+        } finally {
+            if (btnEl) btnEl.disabled = false;
+        }
+    }
+
+    const bpScopeSelect   = document.getElementById('bpScopeSelect');
+    const bpGroupWrap     = document.getElementById('bpGroupSelectWrap');
+    const bpGroupSelect   = document.getElementById('bpGroupSelect');
+    const bpPatternSelect = document.getElementById('bpPatternSelect');
+    const bpLengthInput   = document.getElementById('bpLengthInput');
+    const bpPrefixInput   = document.getElementById('bpPrefixInput');
+    const bpSampleText    = document.getElementById('bpSampleText');
+    const bpErrorAlert    = document.getElementById('bpErrorAlert');
+    const bpFormSection   = document.getElementById('bpFormSection');
+    const bpSuccessSec    = document.getElementById('bpSuccessSection');
+    const bpModalFooter   = document.getElementById('bpModalFooter');
+    const btnBpSubmit     = document.getElementById('btnBpSubmit');
+
+    function updateBpSample() {
+        const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+        const digits  = '23456789';
+        const alnum   = letters + digits;
+        const pin     = '0123456789';
+        const len     = Math.max(6, Math.min(12, parseInt(bpLengthInput.value || '6', 10) || 6));
+        const prefix  = (bpPrefixInput.value || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12);
+        const pick    = (alpha, n) => {
+            let s = '';
+            const buf = new Uint32Array(n);
+            (window.crypto || window.msCrypto).getRandomValues(buf);
+            for (let i = 0; i < n; i++) s += alpha[buf[i] % alpha.length];
+            return s;
+        };
+        let body = '';
+        if (bpPatternSelect.value === 'numeric_pin') {
+            body = pick(pin, len);
+        } else if (bpPatternSelect.value === 'alnum_easy') {
+            body = pick(alnum, len);
+        } else {
+            const lc = Math.ceil(len / 2);
+            body = pick(letters, lc) + pick(digits, len - lc);
+        }
+        bpSampleText.textContent = prefix + body;
+    }
+
+    function refreshBpScopeUi() {
+        const checkedCount = document.querySelectorAll('.user-checkbox:checked').length;
+        const selOpt = bpScopeSelect.querySelector('option[value="selected"]');
+        if (selOpt) {
+            selOpt.textContent = 'Pengguna Terpilih di Tabel (' + checkedCount + ' dipilih)';
+        }
+        bpGroupWrap.style.display = bpScopeSelect.value === 'group' ? 'block' : 'none';
+    }
+
+    function openBulkPasswordModal(defaultScope) {
+        bpErrorAlert.classList.add('d-none');
+        bpFormSection.classList.remove('d-none');
+        bpSuccessSec.classList.add('d-none');
+        bpModalFooter.classList.remove('d-none');
+        bpScopeSelect.value = defaultScope || 'group';
+        refreshBpScopeUi();
+        updateBpSample();
+        new bootstrap.Modal(document.getElementById('bulkPasswordModal')).show();
+    }
+
+    bpScopeSelect.addEventListener('change', refreshBpScopeUi);
+    bpPatternSelect.addEventListener('change', updateBpSample);
+    bpLengthInput.addEventListener('input', updateBpSample);
+    bpPrefixInput.addEventListener('input', updateBpSample);
+    document.getElementById('btnBpSampleRefresh').addEventListener('click', updateBpSample);
+
+    btnBpSubmit.addEventListener('click', async function () {
+        bpErrorAlert.classList.add('d-none');
+        const scope = bpScopeSelect.value;
+
+        if (scope === 'group' && !bpGroupSelect.value) {
+            bpErrorAlert.textContent = 'Pilih Grup / Kelas terlebih dahulu.';
+            bpErrorAlert.classList.remove('d-none');
+            return;
+        }
+
+        const checkedIds = Array.from(document.querySelectorAll('.user-checkbox:checked')).map(cb => cb.value);
+        if (scope === 'selected' && checkedIds.length === 0) {
+            bpErrorAlert.textContent = 'Centang minimal satu pengguna non-admin di tabel terlebih dahulu.';
+            bpErrorAlert.classList.remove('d-none');
+            return;
+        }
+
+        if (scope === 'all_siswa' && !confirm('Generate sandi baru untuk SELURUH akun siswa aktif? Sandi lama siswa akan digantikan.')) {
+            return;
+        }
+
+        btnBpSubmit.disabled = true;
+        const origHtml = btnBpSubmit.innerHTML;
+        btnBpSubmit.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Memproses...';
+
+        try {
+            const fd = new FormData();
+            fd.append(usersCsrfName, usersCsrfHash);
+            fd.append('scope', scope);
+            fd.append('group_id', bpGroupSelect.value || '');
+            checkedIds.forEach(id => fd.append('user_ids[]', id));
+            fd.append('pw_pattern', bpPatternSelect.value);
+            fd.append('pw_length', String(Math.max(6, Math.min(12, parseInt(bpLengthInput.value || '6', 10) || 6))));
+            fd.append('pw_prefix', (bpPrefixInput.value || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12));
+
+            const res = await fetch('<?= base_url('/admin/users/bulk-generate-passwords') ?>', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                body: fd
+            });
+            let data = null;
+            try { data = await res.json(); } catch (_) {}
+            if (data && data.csrf_hash) syncPageCsrf(data.csrf_hash);
+
+            if (!res.ok || !data || data.status !== 'ok') {
+                bpErrorAlert.textContent = (data && data.message) ? data.message : 'Gagal membuat sandi massal.';
+                bpErrorAlert.classList.remove('d-none');
+                return;
+            }
+
+            document.getElementById('bpDoneCount').textContent = String(data.count || 0);
+            document.getElementById('btnBpRedownload').href    = data.download_url;
+            bpFormSection.classList.add('d-none');
+            bpModalFooter.classList.add('d-none');
+            bpSuccessSec.classList.remove('d-none');
+            triggerSheetDownload(data.download_url);
+        } catch (err) {
+            bpErrorAlert.textContent = 'Gagal menghubungi server saat memproses sandi massal.';
+            bpErrorAlert.classList.remove('d-none');
+        } finally {
+            btnBpSubmit.disabled = false;
+            btnBpSubmit.innerHTML = origHtml;
+        }
+    });
 
     const importForm = document.getElementById('importForm');
     if (importForm) {

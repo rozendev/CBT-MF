@@ -2,7 +2,9 @@
 
 namespace App\Libraries\Import;
 
+use App\Libraries\CredentialSheetExporter;
 use App\Libraries\InlineImageExtractor;
+use App\Libraries\PasswordGenerator;
 use App\Libraries\TmfImport\TmfArchiveParser;
 use App\Libraries\TmfImport\TmfQuestionMapper;
 use App\Libraries\UserAuthState;
@@ -60,7 +62,13 @@ final class TmfImporter
         $targetModuleOpt  = trim((string) ($opts['target_module_id'] ?? 'preserve'));
         $targetGroupOpt   = trim((string) ($opts['target_group_id'] ?? 'preserve'));
         $newGroupName     = mb_substr(trim((string) preg_replace('/\s+/u', ' ', (string) ($opts['new_group_name'] ?? ''))), 0, 255);
-        $passwordSource   = ($opts['password_source'] ?? 'tmf_ssn') === 'fallback_only' ? 'fallback_only' : 'tmf_ssn';
+        $rawPwSource      = (string) ($opts['password_source'] ?? 'random_controlled');
+        $passwordSource   = in_array($rawPwSource, ['random_controlled', 'tmf_ssn', 'fallback_only'], true) ? $rawPwSource : 'random_controlled';
+        $pwGenOpts        = PasswordGenerator::normalizeOptions([
+            'pattern' => $opts['pw_pattern'] ?? PasswordGenerator::PATTERN_LETTERS_DIGITS,
+            'length'  => $opts['pw_length'] ?? 6,
+            'prefix'  => $opts['pw_prefix'] ?? '',
+        ]);
         $fallbackPassword = (string) ($opts['fallback_password'] ?? '');
         $extHint          = strtolower((string) ($opts['extension'] ?? pathinfo((string) $job['source'], PATHINFO_EXTENSION)));
 
@@ -228,7 +236,9 @@ final class TmfImporter
 
                 $hasBcrypt = ! empty($stu['password_hash']);
                 $hasCardPw = ($passwordSource === 'tmf_ssn') && ! empty($stu['tmf_card_password']);
-                if ($hasCardPw && ! $hasBcrypt) {
+                if ($passwordSource === 'random_controlled') {
+                    // Fresh controlled random password will be generated on commit
+                } elseif ($hasCardPw && ! $hasBcrypt) {
                     $usersWithCardPw++;
                 } elseif (! $hasBcrypt) {
                     $usersNeedFallbackPw++;
@@ -256,7 +266,9 @@ final class TmfImporter
 
                 $hasBcrypt = ! empty($tch['password_hash']);
                 $hasCardPw = ($passwordSource === 'tmf_ssn') && ! empty($tch['tmf_card_password']);
-                if ($hasCardPw && ! $hasBcrypt) {
+                if ($passwordSource === 'random_controlled') {
+                    // Fresh controlled random password will be generated on commit
+                } elseif ($hasCardPw && ! $hasBcrypt) {
                     $usersWithCardPw++;
                 } elseif (! $hasBcrypt) {
                     $usersNeedFallbackPw++;
@@ -321,6 +333,7 @@ final class TmfImporter
                 'students_duplicate'   => $studentDupCount,
                 'users_with_card_pw'   => $usersWithCardPw,
                 'students_need_pw'     => $usersNeedFallbackPw,
+                'password_source'      => $passwordSource,
                 'skipped_samples'      => $skippedQuestions,
                 'warnings'             => $warningsList,
                 'module_preview'       => array_slice(array_map(static fn ($m) => [
@@ -436,10 +449,12 @@ final class TmfImporter
         }
 
         // Import Groups, Students, & Optional Teachers
-        $insertedStudents = 0;
-        $insertedTeachers = 0;
-        $createdGroups    = 0;
-        $failedAccounts   = 0;
+        $insertedStudents    = 0;
+        $insertedTeachers    = 0;
+        $createdGroups       = 0;
+        $failedAccounts      = 0;
+        $exportedCredentials = [];
+        $credentialToken     = null;
 
         if (($importStudents || $importTeachers) && ($effectiveGroups !== [] || $allAccountsReady !== [])) {
             $groupIdMap = [];
@@ -462,16 +477,27 @@ final class TmfImporter
 
             foreach ($allAccountsReady as $acc) {
                 try {
-                    $resolvedHash = $acc['password_hash'] ?? null;
-                    if (! is_string($resolvedHash) || $resolvedHash === '') {
-                        if ($passwordSource === 'tmf_ssn' && ! empty($acc['tmf_card_password'])) {
-                            $plainCard = (string) $acc['tmf_card_password'];
-                            if (! isset($cardPwMemo[$plainCard])) {
-                                $cardPwMemo[$plainCard] = $this->userModel->hashPasswordManually($plainCard);
+                    $plainForSheet = null;
+                    $resolvedHash  = null;
+
+                    if ($passwordSource === 'random_controlled') {
+                        $plainForSheet = PasswordGenerator::generate($pwGenOpts);
+                        $resolvedHash  = count($allAccountsReady) > 40
+                            ? $this->hashPasswordFastBatch($plainForSheet)
+                            : $this->userModel->hashPasswordManually($plainForSheet);
+                    } else {
+                        $resolvedHash = $acc['password_hash'] ?? null;
+                        if (! is_string($resolvedHash) || $resolvedHash === '') {
+                            if ($passwordSource === 'tmf_ssn' && ! empty($acc['tmf_card_password'])) {
+                                $plainForSheet = (string) $acc['tmf_card_password'];
+                                if (! isset($cardPwMemo[$plainForSheet])) {
+                                    $cardPwMemo[$plainForSheet] = $this->userModel->hashPasswordManually($plainForSheet);
+                                }
+                                $resolvedHash = $cardPwMemo[$plainForSheet];
+                            } else {
+                                $plainForSheet = $fallbackPassword;
+                                $resolvedHash  = $prehashedFallback;
                             }
-                            $resolvedHash = $cardPwMemo[$plainCard];
-                        } else {
-                            $resolvedHash = $prehashedFallback;
                         }
                     }
 
@@ -481,6 +507,17 @@ final class TmfImporter
                             $insertedTeachers++;
                         } else {
                             $insertedStudents++;
+                        }
+
+                        if (is_string($plainForSheet) && $plainForSheet !== '') {
+                            $exportedCredentials[] = [
+                                'username'  => (string) $acc['username'],
+                                'password'  => $plainForSheet,
+                                'firstname' => (string) ($acc['firstname'] ?? $acc['username']),
+                                'lastname'  => (string) ($acc['lastname'] ?? ''),
+                                'email'     => (string) ($acc['email'] ?? ''),
+                                'group'     => implode(', ', $acc['groups'] ?? []),
+                            ];
                         }
                     } else {
                         if (($acc['role'] ?? 'siswa') === 'guru') {
@@ -503,6 +540,10 @@ final class TmfImporter
                     ]);
                 }
             }
+
+            if ($exportedCredentials !== [] && $actorId > 0) {
+                $credentialToken = CredentialSheetExporter::saveForOwner($actorId, $exportedCredentials, 'tmf');
+            }
         }
 
         try {
@@ -513,22 +554,24 @@ final class TmfImporter
         $checkpoint(['phase' => 'completed', 'processed' => $totalWork, 'total' => max(1, $totalWork)]);
 
         return [
-            'status'              => 'success',
-            'format'              => $parsed['format'],
-            'modules_created'     => $createdMods,
-            'subjects_created'    => $createdSubs,
-            'questions_inserted'  => $insertedQ,
-            'questions_duplicate' => $duplicateQCount,
-            'questions_skipped'   => count($skippedQuestions),
-            'type_breakdown'      => $typeSummaryNamed,
-            'groups_created'      => $createdGroups,
-            'students_inserted'   => $insertedStudents,
-            'teachers_inserted'   => $insertedTeachers,
-            'students_duplicate'  => $studentDupCount,
-            'teachers_duplicate'  => $teacherDupCount,
-            'students_failed'     => $failedAccounts,
-            'warnings'            => $warningsList,
-            'skipped_samples'     => $skippedQuestions,
+            'status'                  => 'success',
+            'format'                  => $parsed['format'],
+            'modules_created'         => $createdMods,
+            'subjects_created'        => $createdSubs,
+            'questions_inserted'      => $insertedQ,
+            'questions_duplicate'     => $duplicateQCount,
+            'questions_skipped'       => count($skippedQuestions),
+            'type_breakdown'          => $typeSummaryNamed,
+            'groups_created'          => $createdGroups,
+            'students_inserted'       => $insertedStudents,
+            'teachers_inserted'       => $insertedTeachers,
+            'students_duplicate'      => $studentDupCount,
+            'teachers_duplicate'      => $teacherDupCount,
+            'students_failed'         => $failedAccounts,
+            'credential_export_token' => $credentialToken,
+            'credential_export_count' => count($exportedCredentials),
+            'warnings'                => $warningsList,
+            'skipped_samples'         => $skippedQuestions,
         ];
     }
 
@@ -647,21 +690,42 @@ final class TmfImporter
     }
 
     /**
+     * OWASP-compliant Argon2id (19 MiB, t=2, p=1) / Bcrypt hash for large batch generation
+     * so 500+ unique random passwords complete in seconds while remaining 100% compatible with password_verify().
+     */
+    private function hashPasswordFastBatch(string $plain): string
+    {
+        if (defined('PASSWORD_ARGON2ID')) {
+            return password_hash($plain, PASSWORD_ARGON2ID, [
+                'memory_cost' => 19456,
+                'time_cost'   => 2,
+                'threads'     => 1,
+            ]);
+        }
+
+        return password_hash($plain, PASSWORD_DEFAULT, ['cost' => 10]);
+    }
+
+    /**
      * @return array{0: int, 1: bool}
      */
     private function resolveOrCreateGroup(string $name): array
     {
         $existing = $this->groupModel->withDeleted()->where('name', $name)->first();
         if ($existing) {
-            if (! empty($existing->deleted_at)) {
-                $this->groupModel->update((int) $existing->id, ['deleted_at' => null]);
+            if (! empty($existing->deleted_at) || (int) ($existing->is_active ?? 1) !== 1) {
+                $this->groupModel->update((int) $existing->id, [
+                    'deleted_at' => null,
+                    'is_active'  => 1,
+                ]);
             }
 
             return [(int) $existing->id, false];
         }
 
         $id = $this->groupModel->skipValidation(true)->insert([
-            'name' => $name,
+            'name'      => $name,
+            'is_active' => 1,
         ], true);
 
         if ($id === false || (int) $id < 1) {

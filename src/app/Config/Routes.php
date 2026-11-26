@@ -88,6 +88,9 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         
         $routes->get('users/print-cards', 'Admin\UserController::printCardsIndex');
         $routes->post('users/print-cards/process', 'Admin\UserController::printCardsProcess');
+        $routes->post('users/quick-reset-password/(:num)', 'Admin\UserController::quickResetPassword/$1');
+        $routes->post('users/bulk-generate-passwords', 'Admin\UserController::bulkGeneratePasswords');
+        $routes->get('users/credential-export/(:segment)', 'Admin\UserController::downloadCredentialExport/$1');
 
         // Groups
         $routes->get('groups', 'Admin\GroupController::index');

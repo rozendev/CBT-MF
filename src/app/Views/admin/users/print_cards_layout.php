@@ -206,7 +206,13 @@
                                     <span class="detail-label">NISN</span>
                                     <span>: <span class="detail-value"><?= esc($student['username']) ?></span></span>
                                 </div>
-                                <div class="detail-row" style="margin-top: 10px;">
+                                <?php if (!empty($student['group'])): ?>
+                                <div class="detail-row">
+                                    <span class="detail-label">Kelas</span>
+                                    <span>: <strong><?= esc($student['group']) ?></strong></span>
+                                </div>
+                                <?php endif; ?>
+                                <div class="detail-row" style="margin-top: 8px;">
                                     <span class="detail-label">Password</span>
                                     <span>: <span class="detail-value"><?= esc($student['password']) ?></span></span>
                                 </div>
