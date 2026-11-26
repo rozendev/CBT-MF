@@ -209,4 +209,74 @@ SQL;
             @unlink($sqlTmp);
         }
     }
+
+    public function testJsonSingleScalarGroupTeachersAndCardPasswordAndCrossModeDedup(): void
+    {
+        $jsonPayload = json_encode([
+            'body' => [
+                'user' => [
+                    [
+                        '@attributes' => ['id' => '6'],
+                        'name'        => '199611272025211015',
+                        'password'    => new \stdClass(),
+                        'firstname'   => 'ABDI ESAWAN, S.Pd.',
+                        'ssn'         => 'MTk5NjExMjcyMDI1MjExMDE1',
+                        'level'       => '7',
+                        'group'       => 'MBMP BK"',
+                    ],
+                    [
+                        '@attributes' => ['id' => '469'],
+                        'name'        => 'SAS202612430',
+                        'password'    => new \stdClass(),
+                        'firstname'   => 'ABDILLAH AL ASADHI',
+                        'ssn'         => 'TUxQNjMz', // MLP633
+                        'level'       => '1',
+                        'group'       => 'KELAS  XII TKR',
+                    ],
+                    [
+                        '@attributes' => ['id' => '31'],
+                        'name'        => 'livescore',
+                        'level'       => '1',
+                        'group'       => ['@attributes' => ['id' => '18']],
+                    ],
+                    [
+                        '@attributes' => ['id' => '39'],
+                        'name'        => 'operator@school.id',
+                        'level'       => '10',
+                        'group'       => 'default',
+                    ],
+                ],
+            ],
+        ], JSON_THROW_ON_ERROR);
+
+        $tmp = tempnam(sys_get_temp_dir(), 'tmf_usr_');
+        file_put_contents($tmp, $jsonPayload);
+        try {
+            $parsed = (new TmfArchiveParser())->parseFile($tmp, 'json');
+            $this->assertSame(4, $parsed['users_total_raw']);
+            $this->assertSame(2, $parsed['users_skipped_system']); // livescore + level 10
+            $this->assertCount(1, $parsed['students']);
+            $this->assertCount(1, $parsed['teachers']);
+            $this->assertSame(['KELAS XII TKR'], $parsed['students'][0]['groups']);
+            $this->assertSame(['KELAS XII TKR'], $parsed['groups']);
+            $this->assertSame('MLP633', $parsed['students'][0]['tmf_card_password']);
+        } finally {
+            @unlink($tmp);
+        }
+
+        // Cross-mode deduplication signature matches between Type 2 and Type 5 for same untagged MCMA
+        $rawMcma = [
+            'type'        => 2,
+            'description' => 'Perhatikan pernyataan berikut:',
+            'answers'     => [
+                ['description' => 'Pernyataan A', 'is_right' => true, 'enabled' => true, 'position' => 1],
+                ['description' => 'Pernyataan B', 'is_right' => false, 'enabled' => true, 'position' => 2],
+            ],
+        ];
+        $asType2 = TmfQuestionMapper::map($rawMcma, 'type2')['question'];
+        $asType5 = TmfQuestionMapper::map($rawMcma, 'type5')['question'];
+        $this->assertSame(2, $asType2['type']);
+        $this->assertSame(5, $asType5['type']);
+        $this->assertSame(TmfQuestionMapper::contentSignature($asType2), TmfQuestionMapper::contentSignature($asType5));
+    }
 }

@@ -19,7 +19,7 @@ final class TmfQuestionMapper
      *   warnings: list<string>
      * }
      */
-    public static function map(array $tmfQuestion, string $untaggedMcmaMode = 'type2'): array
+    public static function map(array $tmfQuestion, string $untaggedMcmaMode = 'type5'): array
     {
         $stemInfo = TmfHtmlSanitizer::cleanQuestionStem((string) ($tmfQuestion['description'] ?? ''));
         $warnings = $stemInfo['warnings'];
@@ -340,6 +340,38 @@ final class TmfQuestionMapper
         }
 
         return hash('sha256', ($mappedQuestion['type'] ?? 1) . '|' . ($mappedQuestion['answer_mode'] ?? 'exact') . '|' . $normStem . '|' . implode('||', $ansParts));
+    }
+
+    /**
+     * Mode-agnostic signature of stem + option/statement texts so re-importing the same
+     * TMF export with a different `mcma_mode` (`type2` vs `type5`) skips duplicates
+     * instead of inserting a second copy of untagged MCMA questions.
+     *
+     * @param array<string, mixed> $mappedQuestion
+     */
+    public static function contentSignature(array $mappedQuestion): string
+    {
+        $qType = (int) ($mappedQuestion['type'] ?? 1);
+        if ($qType !== 2 && $qType !== 5) {
+            return self::fingerprint($mappedQuestion);
+        }
+
+        $normDesc = self::normalizeDataUris((string) ($mappedQuestion['description'] ?? ''));
+        $normStem = mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', strip_tags($normDesc, '<img><math>'))));
+
+        $stmts = [];
+        foreach ($mappedQuestion['answers'] ?? [] as $a) {
+            $rawAns = (string) ($a['description'] ?? '');
+            $truth  = (int) ($a['is_correct'] ?? 0);
+            if ($qType === 5 && str_contains($rawAns, '|::|')) {
+                [$rawAns, $verdict] = explode('|::|', $rawAns, 2);
+                $truth = (mb_strtolower(trim($verdict)) === 'benar') ? 1 : 0;
+            }
+            $normAns = self::normalizeDataUris($rawAns);
+            $stmts[] = $truth . ':' . mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', strip_tags($normAns, '<img><math>'))));
+        }
+
+        return hash('sha256', 'mcma_tf|' . $normStem . '||' . implode('||', $stmts));
     }
 
     private static function normalizeDataUris(string $html): string

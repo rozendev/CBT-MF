@@ -147,9 +147,12 @@ final class TmfArchiveParser
      */
     private function normalizeExportTree(array $body, string $format): array
     {
-        $modules  = [];
-        $groups   = [];
-        $students = [];
+        $modules       = [];
+        $groups        = [];
+        $students      = [];
+        $teachers      = [];
+        $totalRawUsers = 0;
+        $skippedSys    = 0;
 
         if (isset($body['module'])) {
             foreach ($this->asList($body['module']) as $mod) {
@@ -227,39 +230,48 @@ final class TmfArchiveParser
                 if (! is_array($u)) {
                     continue;
                 }
+                $totalRawUsers++;
                 $level    = (int) $this->scalarText($u['level'] ?? '1');
                 $username = trim($this->scalarText($u['name'] ?? ''));
-                if ($username === '' || $level < 1 || $level >= 5 || in_array(strtolower($username), ['anonymous', 'admin', 'livescore'], true)) {
+                if ($username === '' || $level < 1 || $level >= 10 || in_array(strtolower($username), ['anonymous', 'admin', 'livescore'], true)) {
+                    $skippedSys++;
                     continue;
                 }
 
-                $uGroups = [];
-                foreach ($this->asList($u['group'] ?? []) as $g) {
-                    $gName = is_array($g) ? trim($this->scalarText($g['name'] ?? ($g[0] ?? ''))) : trim((string) $g);
-                    if ($gName !== '') {
-                        $uGroups[]        = $gName;
-                        $groupSet[$gName] = true;
-                    }
-                }
-
-                $students[] = [
+                $record = [
                     'username'            => $username,
                     'password_hash'       => $this->validBcryptOrNull($this->scalarText($u['password'] ?? '')),
+                    'tmf_card_password'   => $this->decodeTmfCardPassword($this->scalarText($u['ssn'] ?? '')),
                     'email'               => $this->nullIfEmpty($this->scalarText($u['email'] ?? '')),
-                    'firstname'           => $this->scalarText($u['firstname'] ?? '') ?: $username,
-                    'lastname'            => $this->scalarText($u['lastname'] ?? ''),
+                    'firstname'           => trim($this->scalarText($u['firstname'] ?? '')) ?: $username,
+                    'lastname'            => trim($this->scalarText($u['lastname'] ?? '')),
                     'registration_number' => $this->nullIfEmpty($this->scalarText($u['regnumber'] ?? '')),
-                    'groups'              => array_values(array_unique($uGroups)),
+                    'groups'              => [],
                 ];
+
+                if ($level >= 5) {
+                    $teachers[] = $record;
+                    continue;
+                }
+
+                $uGroups = $this->extractGroupNames($u['group'] ?? null);
+                foreach ($uGroups as $gName) {
+                    $groupSet[$gName] = true;
+                }
+                $record['groups'] = $uGroups;
+                $students[]       = $record;
             }
             $groups = array_keys($groupSet);
         }
 
         return [
-            'format'   => $format,
-            'modules'  => $modules,
-            'groups'   => $groups,
-            'students' => $students,
+            'format'               => $format,
+            'modules'              => $modules,
+            'groups'               => $groups,
+            'students'             => $students,
+            'teachers'             => $teachers,
+            'users_total_raw'      => $totalRawUsers,
+            'users_skipped_system' => $skippedSys,
         ];
     }
 
@@ -437,11 +449,11 @@ final class TmfArchiveParser
             ];
         }
 
-        // Assemble Groups & Students (strictly student level 1..4; skip anonymous/admin/livescore & skip user_ssn!)
+        // Assemble Groups, Students (level 1..4), and optional Teachers (level 5..9); skip level >= 10 & system accounts
         $groupNameById = [];
         foreach ($rawGroups as $g) {
             $gid   = (int) ($g['group_id'] ?? 0);
-            $gname = trim((string) ($g['group_name'] ?? ''));
+            $gname = $this->cleanGroupName((string) ($g['group_name'] ?? ''));
             if ($gid > 0 && $gname !== '') {
                 $groupNameById[$gid] = $gname;
             }
@@ -456,35 +468,57 @@ final class TmfArchiveParser
             }
         }
 
-        $students = [];
+        $students      = [];
+        $teachers      = [];
+        $studentGroups = [];
+        $totalRawUsers = 0;
+        $skippedSys    = 0;
+
         foreach ($rawUsers as $u) {
             $uid      = (int) ($u['user_id'] ?? 0);
             $level    = (int) ($u['user_level'] ?? 0);
             $username = trim((string) ($u['user_name'] ?? ''));
-            if ($uid <= 0 || $username === '' || $level < 1 || $level >= 5) {
+            if ($uid <= 0 || $username === '') {
                 continue;
             }
-            if (in_array(strtolower($username), ['anonymous', 'admin', 'livescore'], true)) {
+            $totalRawUsers++;
+            if ($level < 1 || $level >= 10 || in_array(strtolower($username), ['anonymous', 'admin', 'livescore'], true)) {
+                $skippedSys++;
                 continue;
             }
 
-            $uGroups = array_values(array_unique($groupIdsByUser[$uid] ?? []));
-            $students[] = [
+            $record = [
                 'username'            => $username,
                 'password_hash'       => $this->validBcryptOrNull((string) ($u['user_password'] ?? '')),
+                'tmf_card_password'   => $this->decodeTmfCardPassword((string) ($u['user_ssn'] ?? '')),
                 'email'               => $this->nullIfEmpty((string) ($u['user_email'] ?? '')),
                 'firstname'           => trim((string) ($u['user_firstname'] ?? '')) ?: $username,
                 'lastname'            => trim((string) ($u['user_lastname'] ?? '')),
                 'registration_number' => $this->nullIfEmpty((string) ($u['user_regnumber'] ?? '')),
-                'groups'              => $uGroups,
+                'groups'              => [],
             ];
+
+            if ($level >= 5) {
+                $teachers[] = $record;
+                continue;
+            }
+
+            $uGroups = array_values(array_unique($groupIdsByUser[$uid] ?? []));
+            foreach ($uGroups as $gn) {
+                $studentGroups[$gn] = true;
+            }
+            $record['groups'] = $uGroups;
+            $students[]       = $record;
         }
 
         return [
-            'format'   => 'sql',
-            'modules'  => $modules,
-            'groups'   => array_values(array_unique(array_values($groupNameById))),
-            'students' => $students,
+            'format'               => 'sql',
+            'modules'              => $modules,
+            'groups'               => array_keys($studentGroups),
+            'students'             => $students,
+            'teachers'             => $teachers,
+            'users_total_raw'      => $totalRawUsers,
+            'users_skipped_system' => $skippedSys,
         ];
     }
 
@@ -710,6 +744,80 @@ final class TmfArchiveParser
         }
 
         return null;
+    }
+
+    /**
+     * Extract normalized group names from TMF XML/JSON `<group>` nodes.
+     * Handles single scalar strings (`"group": "KELAS XII TKR"`), lists of strings,
+     * and `<group id=".."><name>..</name></group>` objects while ignoring empty `@attributes`.
+     *
+     * @return list<string>
+     */
+    private function extractGroupNames(mixed $groupNode): array
+    {
+        if ($groupNode === null || $groupNode === '') {
+            return [];
+        }
+
+        if (is_string($groupNode) || is_int($groupNode) || is_float($groupNode)) {
+            $clean = $this->cleanGroupName((string) $groupNode);
+
+            return $clean !== '' ? [$clean] : [];
+        }
+
+        if (! is_array($groupNode) || $groupNode === []) {
+            return [];
+        }
+
+        $items = array_is_list($groupNode) ? $groupNode : [$groupNode];
+        $out   = [];
+        foreach ($items as $item) {
+            $raw = '';
+            if (is_string($item) || is_int($item) || is_float($item)) {
+                $raw = (string) $item;
+            } elseif (is_array($item)) {
+                $raw = $this->scalarText($item['name'] ?? ($item[0] ?? ''));
+            }
+            $clean = $this->cleanGroupName($raw);
+            if ($clean !== '') {
+                $out[$clean] = true;
+            }
+        }
+
+        return array_keys($out);
+    }
+
+    private function cleanGroupName(string $raw): string
+    {
+        $clean = trim($raw, " \t\r\n\"'");
+        $clean = (string) preg_replace('/\s+/u', ' ', $clean);
+
+        return trim($clean);
+    }
+
+    /**
+     * Decode TMF's base64-encoded card password (`user_ssn`) strictly in memory
+     * so it can be bcrypt-hashed on import without ever persisting plaintext.
+     */
+    private function decodeTmfCardPassword(string $ssn): ?string
+    {
+        $ssn = trim($ssn);
+        if ($ssn === '' || strlen($ssn) > 128) {
+            return null;
+        }
+
+        $decoded = base64_decode($ssn, true);
+        if (! is_string($decoded)) {
+            return null;
+        }
+
+        $decoded = trim($decoded);
+        $len     = strlen($decoded);
+        if ($len < 4 || $len > 64 || ! mb_check_encoding($decoded, 'UTF-8') || preg_match('/[\x00-\x1F\x7F]/', $decoded)) {
+            return null;
+        }
+
+        return $decoded;
     }
 
     private function nullIfEmpty(string $val): ?string

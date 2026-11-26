@@ -55,8 +55,12 @@ final class TmfImporter
         $dryRun           = ! empty($opts['dry_run']);
         $importQuestions  = ($opts['import_questions'] ?? true) !== false;
         $importStudents   = ! empty($opts['import_students']);
-        $mcmaMode         = ($opts['mcma_mode'] ?? 'type2') === 'type5' ? 'type5' : 'type2';
+        $importTeachers   = ! empty($opts['import_teachers']);
+        $mcmaMode         = ($opts['mcma_mode'] ?? 'type5') === 'type2' ? 'type2' : 'type5';
         $targetModuleOpt  = trim((string) ($opts['target_module_id'] ?? 'preserve'));
+        $targetGroupOpt   = trim((string) ($opts['target_group_id'] ?? 'preserve'));
+        $newGroupName     = mb_substr(trim((string) preg_replace('/\s+/u', ' ', (string) ($opts['new_group_name'] ?? ''))), 0, 255);
+        $passwordSource   = ($opts['password_source'] ?? 'tmf_ssn') === 'fallback_only' ? 'fallback_only' : 'tmf_ssn';
         $fallbackPassword = (string) ($opts['fallback_password'] ?? '');
         $extHint          = strtolower((string) ($opts['extension'] ?? pathinfo((string) $job['source'], PATHINFO_EXTENSION)));
 
@@ -69,11 +73,11 @@ final class TmfImporter
         }
 
         // Map and validate all questions upfront
-        $mappedModules   = [];
-        $typeBreakdown   = [1 => 0, 2 => 0, 3 => 0, 4 => 0, 5 => 0];
-        $totalRawQ       = 0;
-        $acceptedQCount  = 0;
-        $duplicateQCount = 0;
+        $mappedModules    = [];
+        $typeBreakdown    = [1 => 0, 2 => 0, 3 => 0, 4 => 0, 5 => 0];
+        $totalRawQ        = 0;
+        $acceptedQCount   = 0;
+        $duplicateQCount  = 0;
         $skippedQuestions = [];
         $warningsList     = [];
 
@@ -82,6 +86,22 @@ final class TmfImporter
             $overrideModule = $this->moduleModel->find((int) $targetModuleOpt);
             if (! $overrideModule) {
                 throw new ImportFailure('Modul tujuan yang dipilih tidak ditemukan.');
+            }
+        }
+
+        $overrideGroupName = null;
+        if ($importStudents) {
+            if ($targetGroupOpt === 'new') {
+                if ($newGroupName === '') {
+                    throw new ImportFailure('Masukkan nama Grup Kelas baru terlebih dahulu.', false, 400);
+                }
+                $overrideGroupName = $newGroupName;
+            } elseif ($targetGroupOpt !== '' && $targetGroupOpt !== 'preserve' && ctype_digit($targetGroupOpt)) {
+                $existingGroup = $this->groupModel->find((int) $targetGroupOpt);
+                if (! $existingGroup) {
+                    throw new ImportFailure('Grup kelas tujuan yang dipilih tidak ditemukan.', false, 400);
+                }
+                $overrideGroupName = (string) $existingGroup->name;
             }
         }
 
@@ -98,10 +118,11 @@ final class TmfImporter
 
                 $mappedSubjects = [];
                 foreach ($mod['subjects'] ?? [] as $sub) {
-                    $subName = mb_substr(trim((string) ($sub['name'] ?? 'Subjek TMF')), 0, 255) ?: 'Subjek TMF';
+                    $subName       = mb_substr(trim((string) ($sub['name'] ?? 'Subjek TMF')), 0, 255) ?: 'Subjek TMF';
                     $existingSubId = $existingModId > 0 ? $this->findExistingSubjectId($existingModId, $subName) : 0;
-                    $existingFingerprints = $existingSubId > 0 ? $this->loadSubjectFingerprints($existingSubId) : [];
-                    $seenInBatch = [];
+                    $existingSigs  = $existingSubId > 0 ? $this->loadSubjectSignatures($existingSubId) : ['exact' => [], 'content' => []];
+                    $seenExact     = [];
+                    $seenContent   = [];
 
                     $acceptedForSub = [];
                     foreach ($sub['questions'] ?? [] as $idx => $rawQ) {
@@ -125,16 +146,23 @@ final class TmfImporter
                             continue;
                         }
 
-                        $fp = TmfQuestionMapper::fingerprint($mapped['question']);
-                        if (isset($existingFingerprints[$fp]) || isset($seenInBatch[$fp])) {
+                        $fp   = TmfQuestionMapper::fingerprint($mapped['question']);
+                        $cSig = TmfQuestionMapper::contentSignature($mapped['question']);
+                        if (
+                            isset($existingSigs['exact'][$fp])
+                            || isset($existingSigs['content'][$cSig])
+                            || isset($seenExact[$fp])
+                            || isset($seenContent[$cSig])
+                        ) {
                             $duplicateQCount++;
                             continue;
                         }
 
-                        $seenInBatch[$fp]       = true;
-                        $qType                  = (int) $mapped['question']['type'];
-                        $typeBreakdown[$qType]  = ($typeBreakdown[$qType] ?? 0) + 1;
-                        $acceptedForSub[]       = $mapped['question'];
+                        $seenExact[$fp]        = true;
+                        $seenContent[$cSig]    = true;
+                        $qType                 = (int) $mapped['question']['type'];
+                        $typeBreakdown[$qType] = ($typeBreakdown[$qType] ?? 0) + 1;
+                        $acceptedForSub[]      = $mapped['question'];
                         $acceptedQCount++;
                     }
 
@@ -158,12 +186,20 @@ final class TmfImporter
             }
         }
 
-        // Analyze students & groups
-        $rawStudents       = $importStudents ? $parsed['students'] : [];
-        $rawGroups         = $importStudents ? $parsed['groups'] : [];
-        $studentsMissingPw = 0;
-        $studentDupCount   = 0;
-        $studentsReady     = [];
+        // Analyze students, groups & optional teachers
+        $rawStudents       = $importStudents ? ($parsed['students'] ?? []) : [];
+        $rawTeachers       = $importTeachers ? ($parsed['teachers'] ?? []) : [];
+        $teachersFoundInFile = count($parsed['teachers'] ?? []);
+        $usersTotalRaw     = (int) ($parsed['users_total_raw'] ?? (count($parsed['students'] ?? []) + $teachersFoundInFile));
+        $usersSkippedSys   = (int) ($parsed['users_skipped_system'] ?? 0);
+
+        $usersNeedFallbackPw = 0;
+        $usersWithCardPw     = 0;
+        $studentDupCount     = 0;
+        $teacherDupCount     = 0;
+        $studentsReady       = [];
+        $teachersReady       = [];
+        $effectiveGroups     = []; // groupName => student count
 
         if ($importStudents && $rawStudents !== []) {
             foreach ($rawStudents as $stu) {
@@ -176,19 +212,79 @@ final class TmfImporter
                     $studentDupCount++;
                     continue;
                 }
-                if ($stu['password_hash'] === null) {
-                    $studentsMissingPw++;
+
+                if ($overrideGroupName !== null) {
+                    $stu['groups'] = [$overrideGroupName];
+                } elseif (empty($stu['groups']) && $newGroupName !== '') {
+                    $stu['groups'] = [$newGroupName];
                 }
+
+                foreach ($stu['groups'] ?? [] as $gn) {
+                    $gn = mb_substr(trim((string) $gn), 0, 255);
+                    if ($gn !== '') {
+                        $effectiveGroups[$gn] = ($effectiveGroups[$gn] ?? 0) + 1;
+                    }
+                }
+
+                $hasBcrypt = ! empty($stu['password_hash']);
+                $hasCardPw = ($passwordSource === 'tmf_ssn') && ! empty($stu['tmf_card_password']);
+                if ($hasCardPw && ! $hasBcrypt) {
+                    $usersWithCardPw++;
+                } elseif (! $hasBcrypt) {
+                    $usersNeedFallbackPw++;
+                }
+
+                $stu['role']     = 'siswa';
                 $studentsReady[] = $stu;
             }
+        } elseif ($importStudents && $overrideGroupName !== null) {
+            // Even if file has 0 new students or user only created group, track target group if students exist
+            $effectiveGroups[$overrideGroupName] = 0;
+        }
 
-            if (! $dryRun && $studentsMissingPw > 0 && strlen($fallbackPassword) < 6) {
-                throw new ImportFailure(
-                    "Terdapat {$studentsMissingPw} akun siswa tanpa hash sandi (ekspor XML/JSON tidak menyertakan password). Isi 'Kata Sandi Default Siswa' minimal 6 karakter.",
-                    false,
-                    400
-                );
+        if ($importTeachers && $rawTeachers !== []) {
+            foreach ($rawTeachers as $tch) {
+                $uname = mb_substr(trim((string) ($tch['username'] ?? '')), 0, 100);
+                if (mb_strlen($uname) < 3) {
+                    continue;
+                }
+                $existingUser = $this->userModel->withDeleted()->where('username', $uname)->first();
+                if ($existingUser && empty($existingUser->deleted_at)) {
+                    $teacherDupCount++;
+                    continue;
+                }
+
+                $hasBcrypt = ! empty($tch['password_hash']);
+                $hasCardPw = ($passwordSource === 'tmf_ssn') && ! empty($tch['tmf_card_password']);
+                if ($hasCardPw && ! $hasBcrypt) {
+                    $usersWithCardPw++;
+                } elseif (! $hasBcrypt) {
+                    $usersNeedFallbackPw++;
+                }
+
+                $tch['groups']   = []; // Teachers use role='guru', not student class groups
+                $tch['role']     = 'guru';
+                $teachersReady[] = $tch;
             }
+        }
+
+        if (! $dryRun && $usersNeedFallbackPw > 0 && strlen($fallbackPassword) < 6) {
+            throw new ImportFailure(
+                "Terdapat {$usersNeedFallbackPw} akun tanpa sandi bcrypt maupun sandi kartu TMF. Isi 'Kata Sandi Default' minimal 6 karakter.",
+                false,
+                400
+            );
+        }
+
+        ksort($effectiveGroups, SORT_NATURAL | SORT_FLAG_CASE);
+        $groupPreview = [];
+        foreach ($effectiveGroups as $gName => $stuCnt) {
+            $existingG      = $this->groupModel->where('name', $gName)->first();
+            $groupPreview[] = [
+                'name'           => $gName,
+                'students_count' => $stuCnt,
+                'is_new'         => $existingG === null,
+            ];
         }
 
         $typeSummaryNamed = [];
@@ -204,23 +300,30 @@ final class TmfImporter
             $checkpoint(['phase' => 'completed', 'processed' => $totalRawQ, 'total' => $totalRawQ]);
 
             return [
-                'status'              => 'preview_ready',
-                'format'              => $parsed['format'],
-                'modules_found'       => count($parsed['modules']),
-                'subjects_found'      => array_sum(array_map(static fn ($m) => count($m['subjects'] ?? []), $parsed['modules'])),
-                'questions_total'     => $totalRawQ,
-                'questions_ready'     => $acceptedQCount,
-                'questions_duplicate' => $duplicateQCount,
-                'questions_skipped'   => count($skippedQuestions),
-                'type_breakdown'      => $typeSummaryNamed,
-                'groups_found'        => count($rawGroups),
-                'students_total'      => count($rawStudents),
-                'students_ready'      => count($studentsReady),
-                'students_duplicate'  => $studentDupCount,
-                'students_need_pw'    => $studentsMissingPw,
-                'skipped_samples'     => $skippedQuestions,
-                'warnings'            => $warningsList,
-                'module_preview'      => array_slice(array_map(static fn ($m) => [
+                'status'               => 'preview_ready',
+                'format'               => $parsed['format'],
+                'modules_found'        => count($parsed['modules']),
+                'subjects_found'       => array_sum(array_map(static fn ($m) => count($m['subjects'] ?? []), $parsed['modules'])),
+                'questions_total'      => $totalRawQ,
+                'questions_ready'      => $acceptedQCount,
+                'questions_duplicate'  => $duplicateQCount,
+                'questions_skipped'    => count($skippedQuestions),
+                'type_breakdown'       => $typeSummaryNamed,
+                'users_total_raw'      => $usersTotalRaw,
+                'users_skipped_system' => $usersSkippedSys,
+                'teachers_in_file'     => $teachersFoundInFile,
+                'teachers_ready'       => count($teachersReady),
+                'teachers_duplicate'   => $teacherDupCount,
+                'groups_found'         => count($effectiveGroups),
+                'group_preview'        => array_slice($groupPreview, 0, 50),
+                'students_total'       => count($rawStudents),
+                'students_ready'       => count($studentsReady),
+                'students_duplicate'   => $studentDupCount,
+                'users_with_card_pw'   => $usersWithCardPw,
+                'students_need_pw'     => $usersNeedFallbackPw,
+                'skipped_samples'      => $skippedQuestions,
+                'warnings'             => $warningsList,
+                'module_preview'       => array_slice(array_map(static fn ($m) => [
                     'name'           => $m['name'],
                     'subjects_count' => count($m['subjects']),
                     'questions_new'  => array_sum(array_map(static fn ($s) => count($s['questions']), $m['subjects'])),
@@ -229,8 +332,9 @@ final class TmfImporter
         }
 
         // ── COMMIT PHASE ──
-        $totalWork = $acceptedQCount + count($studentsReady);
-        $processed = 0;
+        $allAccountsReady = array_merge($studentsReady, $teachersReady);
+        $totalWork        = $acceptedQCount + count($allAccountsReady);
+        $processed        = 0;
         $checkpoint(['phase' => 'saving', 'processed' => 0, 'total' => max(1, $totalWork)]);
 
         $db           = \Config\Database::connect();
@@ -331,50 +435,79 @@ final class TmfImporter
             }
         }
 
-        // Import Groups & Students (each student atomic, pre-hashing fallback password once if needed!)
+        // Import Groups, Students, & Optional Teachers
         $insertedStudents = 0;
+        $insertedTeachers = 0;
         $createdGroups    = 0;
-        $failedStudents   = 0;
+        $failedAccounts   = 0;
 
-        if ($importStudents && ($rawGroups !== [] || $studentsReady !== [])) {
+        if (($importStudents || $importTeachers) && ($effectiveGroups !== [] || $allAccountsReady !== [])) {
             $groupIdMap = [];
-            foreach ($rawGroups as $gName) {
-                $gName = mb_substr(trim($gName), 0, 255);
+            foreach (array_keys($effectiveGroups) as $gName) {
+                $gName = mb_substr(trim((string) $gName), 0, 255);
                 if ($gName === '') {
                     continue;
                 }
-                [$gid, $isNewG] = $this->resolveOrCreateGroup($gName);
+                [$gid, $isNewG]     = $this->resolveOrCreateGroup($gName);
                 $groupIdMap[$gName] = $gid;
                 if ($isNewG) {
                     $createdGroups++;
                 }
             }
 
-            $prehashedFallback = $studentsMissingPw > 0
+            $prehashedFallback = $usersNeedFallbackPw > 0
                 ? $this->userModel->hashPasswordManually($fallbackPassword)
                 : null;
+            $cardPwMemo = [];
 
-            foreach ($studentsReady as $stu) {
+            foreach ($allAccountsReady as $acc) {
                 try {
-                    $outcome = $this->persistMigratedStudent($stu, $groupIdMap, $prehashedFallback);
+                    $resolvedHash = $acc['password_hash'] ?? null;
+                    if (! is_string($resolvedHash) || $resolvedHash === '') {
+                        if ($passwordSource === 'tmf_ssn' && ! empty($acc['tmf_card_password'])) {
+                            $plainCard = (string) $acc['tmf_card_password'];
+                            if (! isset($cardPwMemo[$plainCard])) {
+                                $cardPwMemo[$plainCard] = $this->userModel->hashPasswordManually($plainCard);
+                            }
+                            $resolvedHash = $cardPwMemo[$plainCard];
+                        } else {
+                            $resolvedHash = $prehashedFallback;
+                        }
+                    }
+
+                    $outcome = $this->persistMigratedAccount($acc, $groupIdMap, $resolvedHash, $createdGroups);
                     if ($outcome === 'inserted') {
-                        $insertedStudents++;
+                        if (($acc['role'] ?? 'siswa') === 'guru') {
+                            $insertedTeachers++;
+                        } else {
+                            $insertedStudents++;
+                        }
                     } else {
-                        $studentDupCount++;
+                        if (($acc['role'] ?? 'siswa') === 'guru') {
+                            $teacherDupCount++;
+                        } else {
+                            $studentDupCount++;
+                        }
                     }
                 } catch (\Throwable $e) {
-                    $failedStudents++;
+                    $failedAccounts++;
                 }
+
                 $processed++;
-                if ($processed % 25 === 0) {
+                if ($processed % 10 === 0) {
                     $checkpoint([
                         'phase'     => 'saving',
                         'processed' => $processed,
                         'total'     => max(1, $totalWork),
-                        'success'   => $insertedQ + $insertedStudents,
+                        'success'   => $insertedQ + $insertedStudents + $insertedTeachers,
                     ]);
                 }
             }
+        }
+
+        try {
+            service('cache')->delete('admin_dashboard_chart');
+        } catch (\Throwable $ignored) {
         }
 
         $checkpoint(['phase' => 'completed', 'processed' => $totalWork, 'total' => max(1, $totalWork)]);
@@ -390,8 +523,10 @@ final class TmfImporter
             'type_breakdown'      => $typeSummaryNamed,
             'groups_created'      => $createdGroups,
             'students_inserted'   => $insertedStudents,
+            'teachers_inserted'   => $insertedTeachers,
             'students_duplicate'  => $studentDupCount,
-            'students_failed'     => $failedStudents,
+            'teachers_duplicate'  => $teacherDupCount,
+            'students_failed'     => $failedAccounts,
             'warnings'            => $warningsList,
             'skipped_samples'     => $skippedQuestions,
         ];
@@ -412,13 +547,13 @@ final class TmfImporter
     }
 
     /**
-     * @return array<string, bool>
+     * @return array{exact: array<string, bool>, content: array<string, bool>}
      */
-    private function loadSubjectFingerprints(int $subjectId): array
+    private function loadSubjectSignatures(int $subjectId): array
     {
         $questions = $this->questionModel->where('subject_id', $subjectId)->findAll();
         if ($questions === []) {
-            return [];
+            return ['exact' => [], 'content' => []];
         }
 
         $qIds    = array_map(static fn ($q) => (int) $q->id, $questions);
@@ -433,18 +568,20 @@ final class TmfImporter
             }
         }
 
-        $out = [];
+        $exact   = [];
+        $content = [];
         foreach ($questions as $q) {
-            $fp = TmfQuestionMapper::fingerprint([
+            $shape = [
                 'type'        => (int) $q->type,
                 'answer_mode' => (string) ($q->answer_mode ?? 'exact'),
                 'description' => (string) $q->description,
                 'answers'     => $ansRows[(int) $q->id] ?? [],
-            ]);
-            $out[$fp] = true;
+            ];
+            $exact[TmfQuestionMapper::fingerprint($shape)]      = true;
+            $content[TmfQuestionMapper::contentSignature($shape)] = true;
         }
 
-        return $out;
+        return ['exact' => $exact, 'content' => $content];
     }
 
     /**
@@ -535,31 +672,32 @@ final class TmfImporter
     }
 
     /**
-     * @param array<string, mixed> $stu
+     * @param array<string, mixed> $acc
      * @param array<string, int>   $groupIdMap
      */
-    private function persistMigratedStudent(array $stu, array &$groupIdMap, ?string $prehashedFallback): string
+    private function persistMigratedAccount(array $acc, array &$groupIdMap, ?string $pwHash, int &$createdGroups): string
     {
         $db    = \Config\Database::connect();
-        $uname = mb_substr(trim((string) $stu['username']), 0, 100);
+        $uname = mb_substr(trim((string) $acc['username']), 0, 100);
+        $role  = ($acc['role'] ?? 'siswa') === 'guru' ? 'guru' : 'siswa';
 
         $existing = $this->userModel->withDeleted()->where('username', $uname)->first();
         if ($existing && empty($existing->deleted_at)) {
             return 'duplicate';
         }
 
-        $email = isset($stu['email']) && is_string($stu['email']) && filter_var($stu['email'], FILTER_VALIDATE_EMAIL)
-            ? $stu['email']
+        $email = isset($acc['email']) && is_string($acc['email']) && filter_var($acc['email'], FILTER_VALIDATE_EMAIL)
+            ? $acc['email']
             : null;
         if ($email !== null) {
             $emailOwner = $this->userModel->where('email', $email)->first();
             if ($emailOwner && (! $existing || (int) $emailOwner->id !== (int) $existing->id)) {
-                $email = null; // drop colliding email rather than failing student import
+                $email = null;
             }
         }
 
-        $regNo = isset($stu['registration_number']) && is_string($stu['registration_number'])
-            ? mb_substr(trim($stu['registration_number']), 0, 100)
+        $regNo = isset($acc['registration_number']) && is_string($acc['registration_number'])
+            ? mb_substr(trim($acc['registration_number']), 0, 100)
             : null;
         if ($regNo === '') {
             $regNo = null;
@@ -571,19 +709,18 @@ final class TmfImporter
             }
         }
 
-        $pwHash = $stu['password_hash'] ?? $prehashedFallback;
         if (! is_string($pwHash) || $pwHash === '') {
-            throw new ImportFailure('Hash kata sandi siswa kosong.');
+            throw new ImportFailure('Hash kata sandi akun kosong.');
         }
 
         $rowData = [
             'username'            => $uname,
             'password'            => $pwHash,
             'email'               => $email,
-            'firstname'           => mb_substr(trim((string) ($stu['firstname'] ?? $uname)), 0, 100) ?: $uname,
-            'lastname'            => mb_substr(trim((string) ($stu['lastname'] ?? '')), 0, 100),
+            'firstname'           => mb_substr(trim((string) ($acc['firstname'] ?? $uname)), 0, 100) ?: $uname,
+            'lastname'            => mb_substr(trim((string) ($acc['lastname'] ?? '')), 0, 100),
             'registration_number' => $regNo,
-            'role'                => 'siswa',
+            'role'                => $role,
             'is_active'           => 1,
         ];
 
@@ -610,25 +747,30 @@ final class TmfImporter
                     'cred_version' => 1,
                 ], true);
                 if ($inserted === false || (int) $inserted < 1) {
-                    throw new ImportFailure('Gagal menyisipkan akun siswa.');
+                    throw new ImportFailure('Gagal menyisipkan akun pengguna.');
                 }
                 $uid = (int) $inserted;
             }
 
-            foreach ($stu['groups'] ?? [] as $gName) {
-                $gName = mb_substr(trim((string) $gName), 0, 255);
-                if ($gName === '') {
-                    continue;
+            if ($role === 'siswa') {
+                foreach ($acc['groups'] ?? [] as $gName) {
+                    $gName = mb_substr(trim((string) $gName), 0, 255);
+                    if ($gName === '') {
+                        continue;
+                    }
+                    if (! isset($groupIdMap[$gName])) {
+                        [$gid, $isNewG]     = $this->resolveOrCreateGroup($gName);
+                        $groupIdMap[$gName] = $gid;
+                        if ($isNewG) {
+                            $createdGroups++;
+                        }
+                    }
+                    $this->groupModel->addUserToGroup($uid, $groupIdMap[$gName]);
                 }
-                if (! isset($groupIdMap[$gName])) {
-                    [$gid]              = $this->resolveOrCreateGroup($gName);
-                    $groupIdMap[$gName] = $gid;
-                }
-                $this->groupModel->addUserToGroup($uid, $groupIdMap[$gName]);
             }
 
             if (! $db->transStatus() || ! $db->transCommit()) {
-                throw new ImportFailure('Transaksi siswa gagal disimpan.', true);
+                throw new ImportFailure('Transaksi akun gagal disimpan.', true);
             }
 
             if ($existing) {

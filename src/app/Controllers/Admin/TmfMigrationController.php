@@ -6,6 +6,7 @@ use App\Controllers\BaseController;
 use App\Libraries\Import\ImportFailure;
 use App\Libraries\Import\ImportQueue;
 use App\Models\ActivityLogModel;
+use App\Models\GroupModel;
 use App\Models\ModuleModel;
 
 /**
@@ -20,11 +21,13 @@ class TmfMigrationController extends BaseController
     private const ALLOWED_EXTENSIONS = ['xml', 'json', 'sql'];
 
     private ModuleModel $moduleModel;
+    private GroupModel $groupModel;
     private ActivityLogModel $activityLog;
 
     public function __construct()
     {
         $this->moduleModel = new ModuleModel();
+        $this->groupModel  = new GroupModel();
         $this->activityLog = new ActivityLogModel();
     }
 
@@ -42,6 +45,7 @@ class TmfMigrationController extends BaseController
         return view('admin/settings/tmf_migration', [
             'title'       => 'Migrasi Data TMF / TCExam',
             'modules'     => $this->moduleModel->orderBy('name', 'ASC')->findAll(),
+            'groups'      => $this->groupModel->orderBy('name', 'ASC')->findAll(),
             'workerAlive' => $queue->workerAlive(),
         ]);
     }
@@ -112,7 +116,7 @@ class TmfMigrationController extends BaseController
             ]);
         }
 
-        $stagingDir = $this->stagingDir();
+        $this->stagingDir();
         $this->pruneStagingDir();
 
         if ($chunkIndex === 0) {
@@ -221,8 +225,12 @@ class TmfMigrationController extends BaseController
         $dryRun          = ((string) ($this->request->getPost('dry_run') ?? '1')) === '1';
         $importQuestions = ((string) ($this->request->getPost('import_questions') ?? '1')) === '1';
         $importStudents  = ((string) ($this->request->getPost('import_students') ?? '0')) === '1';
-        $mcmaMode        = ((string) ($this->request->getPost('mcma_mode') ?? 'type2')) === 'type5' ? 'type5' : 'type2';
+        $importTeachers  = ((string) ($this->request->getPost('import_teachers') ?? '0')) === '1';
+        $mcmaMode        = ((string) ($this->request->getPost('mcma_mode') ?? 'type5')) === 'type2' ? 'type2' : 'type5';
         $targetModuleId  = trim((string) ($this->request->getPost('target_module_id') ?? 'preserve'));
+        $targetGroupId   = trim((string) ($this->request->getPost('target_group_id') ?? 'preserve'));
+        $newGroupName    = mb_substr(trim((string) ($this->request->getPost('new_group_name') ?? '')), 0, 255);
+        $passwordSource  = ((string) ($this->request->getPost('password_source') ?? 'tmf_ssn')) === 'fallback_only' ? 'fallback_only' : 'tmf_ssn';
         $fallbackPw      = (string) ($this->request->getPost('fallback_password') ?? '');
 
         if (! preg_match('/^[a-f0-9]{32}$/D', $uploadId) || ! in_array($extension, self::ALLOWED_EXTENSIONS, true)) {
@@ -233,10 +241,10 @@ class TmfMigrationController extends BaseController
             ]);
         }
 
-        if (! $importQuestions && ! $importStudents) {
+        if (! $importQuestions && ! $importStudents && ! $importTeachers) {
             return $this->response->setStatusCode(400)->setJSON([
                 'status'    => 'error',
-                'message'   => 'Pilih minimal satu cakupan data yang ingin dimigrasikan (Bank Soal atau Akun Siswa).',
+                'message'   => 'Pilih minimal satu cakupan data yang ingin dimigrasikan (Bank Soal, Siswa, atau Guru).',
                 'csrf_hash' => csrf_hash(),
             ]);
         }
@@ -245,6 +253,22 @@ class TmfMigrationController extends BaseController
             return $this->response->setStatusCode(400)->setJSON([
                 'status'    => 'error',
                 'message'   => 'Pilihan modul tujuan tidak valid.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        if ($targetGroupId !== 'preserve' && $targetGroupId !== 'new' && ! ctype_digit($targetGroupId)) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Pilihan grup kelas tujuan tidak valid.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        if ($importStudents && $targetGroupId === 'new' && $newGroupName === '') {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Ketik nama Grup Kelas baru terlebih dahulu.',
                 'csrf_hash' => csrf_hash(),
             ]);
         }
@@ -269,15 +293,18 @@ class TmfMigrationController extends BaseController
                 'extension'         => $extension,
                 'import_questions'  => $importQuestions,
                 'import_students'   => $importStudents,
+                'import_teachers'   => $importTeachers,
                 'mcma_mode'         => $mcmaMode,
                 'target_module_id'  => $targetModuleId,
+                'target_group_id'   => $targetGroupId,
+                'new_group_name'    => $newGroupName,
+                'password_source'   => $passwordSource,
                 'fallback_password' => $fallbackPw,
             ];
 
             $job = $queue->enqueue('tmf', $userId, $stagedPath, $options, $requestId, $extension);
 
             if (! $dryRun) {
-                // Clean up staged source once copied into ImportQueue's job spool
                 @unlink($stagedPath);
                 $this->activityLog->log(
                     'tmf_migration_queued',
@@ -287,7 +314,6 @@ class TmfMigrationController extends BaseController
                     "Menjadwalkan migrasi data TMF (.{$extension}) job {$job['job_id']}"
                 );
             } else {
-                // Refresh staging TTL so user has plenty of time to inspect preview
                 @touch($stagedPath);
             }
 
@@ -336,7 +362,6 @@ class TmfMigrationController extends BaseController
 
     private function looksLikeExpectedTextFormat(string $firstChunk, string $extension): bool
     {
-        // Reject binary archives (.zip, .rar, .gz, .cbtbak, NUL bytes) immediately
         if (str_contains(substr($firstChunk, 0, 1024), "\0")) {
             return false;
         }

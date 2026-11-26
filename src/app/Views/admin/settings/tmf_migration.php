@@ -178,6 +178,9 @@
             <a href="<?= base_url('/admin/questions') ?>" class="btn btn-ghost btn-sm">
                 <i class="bi bi-journal-text me-1"></i> Bank Soal
             </a>
+            <a href="<?= base_url('/admin/groups') ?>" class="btn btn-ghost btn-sm">
+                <i class="bi bi-collection me-1"></i> Grup / Kelas
+            </a>
             <a href="<?= base_url('/admin/settings') ?>" class="btn btn-ghost btn-sm">
                 <i class="bi bi-arrow-left me-1"></i> Pengaturan
             </a>
@@ -233,10 +236,11 @@
                     </label>
                     <input type="file" class="form-control mt-2" id="tmfFileInput" accept=".xml,.json,.sql,application/xml,text/xml,application/json,application/sql,text/plain" required>
                     <div class="form-text mt-2" id="tmfFileHint">
-                        Batas ukuran: <strong>32 MB</strong> untuk <code>.json</code> / <code>.xml</code>, atau hingga <strong>128 MB</strong> untuk <code>.sql</code> dump database TMF. Soal duplikat akan dilewati otomatis (idempoten).
+                        Batas ukuran: <strong>32 MB</strong> untuk <code>.json</code> / <code>.xml</code>, atau hingga <strong>128 MB</strong> untuk <code>.sql</code> dump database TMF. Soal &amp; akun duplikat dilewati otomatis dalam satu kali impor.
                     </div>
                 </div>
 
+                <!-- Question Bank Mapping -->
                 <div class="row g-3 mb-3">
                     <div class="col-md-6">
                         <label class="form-label" for="targetModuleSelect">Penempatan Modul Bank Soal</label>
@@ -250,39 +254,81 @@
                                 </optgroup>
                             <?php endif; ?>
                         </select>
-                        <div class="form-text">Jika modul/subjek bernama sama sudah ada, soal baru akan digabungkan tanpa menduplikasi soal lama.</div>
+                        <div class="form-text">Jika modul/subjek bernama sama sudah ada, soal baru digabungkan tanpa menduplikasi soal yang sama.</div>
                     </div>
 
                     <div class="col-md-6">
                         <label class="form-label" for="mcmaModeSelect">Perlakuan Soal Multiple (MCMA) Tanpa Tag <code>[[TMF_CHECKBOX]]</code></label>
                         <select class="form-select" id="mcmaModeSelect">
-                            <option value="type2" selected>Pilihan Ganda Kompleks — Checkbox (Tipe 2)</option>
-                            <option value="type5">Benar / Salah per Pernyataan — AKM (Tipe 5)</option>
+                            <option value="type5" selected>Benar / Salah per Pernyataan — Default TMF (Tipe 5)</option>
+                            <option value="type2">Pilihan Ganda Kompleks — Checkbox (Tipe 2)</option>
                         </select>
-                        <div class="form-text">Soal TMF ber-tag <code>[[TMF_CHECKBOX]]</code>, <code>[[MCMA_HEADER]]</code>, dan <code>tmfmatchsub</code> tetap dipetakan otomatis sesuai aslinya.</div>
+                        <div class="form-text">
+                            <strong>Cukup impor 1 kali:</strong> soal ber-tag <code>[[TMF_CHECKBOX]]</code> otomatis masuk sebagai PG Kompleks (Tipe 2), sedangkan soal multiple tanpa tag masuk sebagai Benar/Salah (Tipe 5).
+                        </div>
                     </div>
                 </div>
 
+                <!-- Scope & Student/Group Shared State -->
                 <div class="p-3 rounded-3 mb-4" style="background: var(--bg-soft); border: 1px solid var(--border-color);">
-                    <div class="row g-3 align-items-center">
-                        <div class="col-md-6">
-                            <div class="form-check form-switch mb-2">
-                                <input class="form-check-input" type="checkbox" id="chkImportQuestions" checked>
-                                <label class="form-check-label fw-semibold" for="chkImportQuestions">Migrasi Bank Soal (Modul, Subjek, Soal &amp; Kunci)</label>
-                            </div>
-                            <div class="form-check form-switch">
-                                <input class="form-check-input" type="checkbox" id="chkImportStudents">
-                                <label class="form-check-label fw-semibold" for="chkImportStudents">Migrasi Akun Siswa &amp; Grup Kelas</label>
+                    <div class="row g-3">
+                        <div class="col-md-12">
+                            <div class="d-flex flex-wrap gap-4">
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" id="chkImportQuestions" checked>
+                                    <label class="form-check-label fw-semibold" for="chkImportQuestions">Migrasi Bank Soal (Modul, Subjek, Soal &amp; Kunci)</label>
+                                </div>
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" id="chkImportStudents">
+                                    <label class="form-check-label fw-semibold" for="chkImportStudents">Migrasi Akun Siswa &amp; Grup Kelas (TMF Level 1–4)</label>
+                                </div>
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" id="chkImportTeachers">
+                                    <label class="form-check-label fw-semibold" for="chkImportTeachers">Migrasi Akun Guru (TMF Level 5–9 &rarr; Role Guru)</label>
+                                </div>
                             </div>
                             <div class="form-text mt-1">
-                                Akun admin/operator TMF (<code>user_level &ge; 5</code>, <code>admin</code>, <code>anonymous</code>) dan riwayat sesi lama diabaikan demi keamanan.
+                                Akun sistem/superadmin TMF (<code>level &ge; 10</code>, <code>admin</code>, <code>anonymous</code>, <code>livescore</code>) dilewati otomatis.
                             </div>
                         </div>
-                        <div class="col-md-6" id="fallbackPwWrap" style="display: none;">
-                            <label class="form-label" for="fallbackPassword">Kata Sandi Default Siswa (Untuk Ekspor XML/JSON)</label>
-                            <input type="password" class="form-control" id="fallbackPassword" placeholder="Minimal 6 karakter bila tanpa hash bcrypt" autocomplete="new-password">
-                            <div class="form-text">
-                                Pada berkas <code>.sql</code>, hash <em>bcrypt</em> siswa TMF dipertahankan otomatis sehingga siswa bisa login dengan sandi lamanya.
+
+                        <!-- Shared Group State + Password Settings (shown when Students or Teachers checked) -->
+                        <div class="col-12 pt-2 border-top" id="userOptionsPanel" style="display: none; border-color: var(--border-color) !important;">
+                            <div class="row g-3">
+                                <div class="col-md-6" id="studentGroupCol">
+                                    <label class="form-label" for="targetGroupSelect">Penempatan Grup / Kelas Siswa</label>
+                                    <select class="form-select" id="targetGroupSelect">
+                                        <option value="preserve" selected>Buat &amp; gunakan otomatis Grup Kelas asli dari berkas TMF</option>
+                                        <option value="new">+ Buat Grup Kelas baru sekarang...</option>
+                                        <?php if (! empty($groups)): ?>
+                                            <optgroup label="Masukkan semua siswa ke Grup Kelas CBT-MF yang ada:">
+                                                <?php foreach ($groups as $grp): ?>
+                                                    <option value="<?= (int) $grp->id ?>"><?= esc($grp->name) ?></option>
+                                                <?php endforeach; ?>
+                                            </optgroup>
+                                        <?php endif; ?>
+                                    </select>
+                                    <div id="newGroupInputWrap" class="mt-2" style="display: none;">
+                                        <input type="text" class="form-control" id="newGroupNameInput" maxlength="120" placeholder="Ketik nama Grup / Kelas baru (contoh: KELAS X TKJ 1)">
+                                    </div>
+                                    <div class="form-text" id="targetGroupHint">
+                                        Berbagi langsung tabel <strong>Grup / Kelas</strong> CBT-MF — grup dari TMF (seperti <code>KELAS X ATPH</code>, <code>KELAS XII TKR</code>) dibuat otomatis bila belum ada.
+                                    </div>
+                                </div>
+
+                                <div class="col-md-6">
+                                    <label class="form-label" for="passwordSourceSelect">Sumber Kata Sandi Akun (XML / JSON)</label>
+                                    <select class="form-select" id="passwordSourceSelect">
+                                        <option value="tmf_ssn" selected>Sandi asli Kartu Peserta TMF (ssn &rarr; di-hash Bcrypt)</option>
+                                        <option value="fallback_only">Seragamkan dengan satu Kata Sandi Default di bawah</option>
+                                    </select>
+                                    <div class="mt-2">
+                                        <input type="password" class="form-control" id="fallbackPassword" placeholder="Kata Sandi Default / Cadangan (opsional bila ada ssn/bcrypt)" autocomplete="new-password">
+                                    </div>
+                                    <div class="form-text">
+                                        Sandi kartu asli TMF dienkripsi satu arah ke <em>Bcrypt</em> (tidak pernah disimpan teks biasa) sehingga kartu peserta lama langsung bisa dipakai login.
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -341,7 +387,7 @@
             <span class="chip ok mono" id="pvFormatBadge">FORMAT: -</span>
         </div>
         <div class="tmf-card-body">
-            <div class="tmf-stat-grid mb-4">
+            <div class="tmf-stat-grid mb-3">
                 <div class="tmf-stat-box">
                     <div class="num-big" id="pvModSub">0 / 0</div>
                     <div class="lbl-sm">Modul / Subjek Terbaca</div>
@@ -352,15 +398,17 @@
                 </div>
                 <div class="tmf-stat-box">
                     <div class="num-big" id="pvQDupSkip">0 / 0</div>
-                    <div class="lbl-sm">Duplikat / Dilewati</div>
+                    <div class="lbl-sm">Soal Duplikat / Dilewati</div>
                 </div>
                 <div class="tmf-stat-box">
-                    <div class="num-big" id="pvStuReady">0</div>
-                    <div class="lbl-sm">Akun Siswa Baru (<span id="pvGrpCount">0</span> Grup)</div>
+                    <div class="num-big text-success" id="pvStuReady">0</div>
+                    <div class="lbl-sm" id="pvStuSubLabel">Siswa Baru (<span id="pvGrpCount">0</span> Grup)</div>
                 </div>
             </div>
 
-            <div class="mb-4">
+            <div class="small text-secondary mb-4 p-2 px-3 rounded-3" id="pvUserBreakdownBar" style="display: none; background: var(--bg-soft); border: 1px solid var(--border-color);"></div>
+
+            <div class="mb-4" id="pvQuestionTypeSection">
                 <div class="small fw-bold text-uppercase mb-2" style="letter-spacing: 0.08em; color: var(--text-tertiary); font-family: var(--mono);">
                     Distribusi Tipe Soal CBT-MF
                 </div>
@@ -372,21 +420,41 @@
                 <span id="pvNeedPwText"></span>
             </div>
 
-            <div id="pvModuleTableWrap" class="mb-3" style="display: none;">
-                <div class="small fw-bold text-uppercase mb-2" style="letter-spacing: 0.08em; color: var(--text-tertiary); font-family: var(--mono);">
-                    Pratinjau Modul Tujuan
+            <div class="row g-3 mb-3">
+                <div class="col-lg-6" id="pvModuleTableWrap" style="display: none;">
+                    <div class="small fw-bold text-uppercase mb-2" style="letter-spacing: 0.08em; color: var(--text-tertiary); font-family: var(--mono);">
+                        Pratinjau Modul Tujuan
+                    </div>
+                    <div class="table-responsive" style="max-height: 240px; border: 1px solid var(--border-color); border-radius: 12px;">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th class="ps-3">Nama Modul</th>
+                                    <th class="text-center">Subjek</th>
+                                    <th class="text-end pe-3">Soal Baru</th>
+                                </tr>
+                            </thead>
+                            <tbody id="pvModuleTbody"></tbody>
+                        </table>
+                    </div>
                 </div>
-                <div class="table-responsive" style="max-height: 240px; border: 1px solid var(--border-color); border-radius: 12px;">
-                    <table class="table table-sm align-middle mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th class="ps-3">Nama Modul</th>
-                                <th class="text-center">Jumlah Subjek</th>
-                                <th class="text-end pe-3">Soal Baru</th>
-                            </tr>
-                        </thead>
-                        <tbody id="pvModuleTbody"></tbody>
-                    </table>
+
+                <div class="col-lg-6" id="pvGroupTableWrap" style="display: none;">
+                    <div class="small fw-bold text-uppercase mb-2" style="letter-spacing: 0.08em; color: var(--text-tertiary); font-family: var(--mono);">
+                        Pratinjau Grup / Kelas Siswa
+                    </div>
+                    <div class="table-responsive" style="max-height: 240px; border: 1px solid var(--border-color); border-radius: 12px;">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th class="ps-3">Nama Grup / Kelas</th>
+                                    <th class="text-center">Status</th>
+                                    <th class="text-end pe-3">Siswa Baru</th>
+                                </tr>
+                            </thead>
+                            <tbody id="pvGroupTbody"></tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
 
@@ -406,7 +474,7 @@
 
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 pt-3 border-top" style="border-color: var(--border-color) !important;">
                 <div class="small text-secondary">
-                    Seluruh penyimpanan bank soal dijalankan dalam transaksi database atomik.
+                    Seluruh penyimpanan dijalankan secara idempoten melalui worker latar belakang.
                 </div>
                 <button type="button" class="btn btn-accent" id="btnCommitMigration">
                     <i class="bi bi-check2-all me-1"></i> Konfirmasi &amp; Jalankan Migrasi Sekarang
@@ -442,7 +510,7 @@
                 </div>
                 <div class="tmf-stat-box">
                     <div class="num-big text-success" id="resStuInserted">0</div>
-                    <div class="lbl-sm">Siswa Baru (<span id="resGrpCreated">0</span> Grup Baru)</div>
+                    <div class="lbl-sm" id="resUserSubLabel">Siswa Baru (<span id="resGrpCreated">0</span> Grup Baru)</div>
                 </div>
             </div>
 
@@ -450,8 +518,8 @@
                 <a href="<?= base_url('/admin/questions') ?>" class="btn btn-accent btn-sm">
                     <i class="bi bi-journal-text me-1"></i> Buka Bank Soal
                 </a>
-                <a href="<?= base_url('/admin/modules') ?>" class="btn btn-ghost btn-sm">
-                    <i class="bi bi-folder2 me-1"></i> Lihat Modul
+                <a href="<?= base_url('/admin/groups') ?>" class="btn btn-ghost btn-sm">
+                    <i class="bi bi-collection me-1"></i> Lihat Grup / Kelas
                 </a>
                 <a href="<?= base_url('/admin/users') ?>" class="btn btn-ghost btn-sm">
                     <i class="bi bi-people me-1"></i> Lihat Pengguna
@@ -474,28 +542,34 @@
     const enqueueUrl = '<?= base_url('/admin/settings/tmf-migration/enqueue') ?>';
     const statusBase = '<?= base_url('/admin/imports/status') ?>';
 
-    const elFile          = document.getElementById('tmfFileInput');
-    const elDropzone      = document.getElementById('tmfDropzone');
-    const elTargetMod     = document.getElementById('targetModuleSelect');
-    const elMcmaMode      = document.getElementById('mcmaModeSelect');
-    const elChkQuestions  = document.getElementById('chkImportQuestions');
-    const elChkStudents   = document.getElementById('chkImportStudents');
-    const elFallbackWrap  = document.getElementById('fallbackPwWrap');
-    const elFallbackPw    = document.getElementById('fallbackPassword');
-    const elCacheBadge    = document.getElementById('uploadCacheBadge');
-    const elBtnPreview    = document.getElementById('btnPreview');
-    const elBtnCommit     = document.getElementById('btnCommitMigration');
+    const elFile            = document.getElementById('tmfFileInput');
+    const elDropzone        = document.getElementById('tmfDropzone');
+    const elTargetMod       = document.getElementById('targetModuleSelect');
+    const elMcmaMode        = document.getElementById('mcmaModeSelect');
+    const elChkQuestions    = document.getElementById('chkImportQuestions');
+    const elChkStudents     = document.getElementById('chkImportStudents');
+    const elChkTeachers     = document.getElementById('chkImportTeachers');
+    const elUserOptPanel    = document.getElementById('userOptionsPanel');
+    const elStudentGrpCol   = document.getElementById('studentGroupCol');
+    const elTargetGroup     = document.getElementById('targetGroupSelect');
+    const elNewGroupWrap    = document.getElementById('newGroupInputWrap');
+    const elNewGroupName    = document.getElementById('newGroupNameInput');
+    const elPwSource        = document.getElementById('passwordSourceSelect');
+    const elFallbackPw      = document.getElementById('fallbackPassword');
+    const elCacheBadge      = document.getElementById('uploadCacheBadge');
+    const elBtnPreview      = document.getElementById('btnPreview');
+    const elBtnCommit       = document.getElementById('btnCommitMigration');
 
-    const elProgCard      = document.getElementById('tmfProgressCard');
-    const elProgTitle     = document.getElementById('tmfProgressTitle');
-    const elProgPct       = document.getElementById('tmfProgressPct');
-    const elProgBar       = document.getElementById('tmfProgressBar');
-    const elProgSub       = document.getElementById('tmfProgressSub');
+    const elProgCard        = document.getElementById('tmfProgressCard');
+    const elProgTitle       = document.getElementById('tmfProgressTitle');
+    const elProgPct         = document.getElementById('tmfProgressPct');
+    const elProgBar         = document.getElementById('tmfProgressBar');
+    const elProgSub         = document.getElementById('tmfProgressSub');
 
-    const elErrorBox      = document.getElementById('tmfErrorBox');
-    const elErrorText     = document.getElementById('tmfErrorText');
-    const elPreviewCard   = document.getElementById('tmfPreviewCard');
-    const elSuccessCard   = document.getElementById('tmfSuccessCard');
+    const elErrorBox        = document.getElementById('tmfErrorBox');
+    const elErrorText       = document.getElementById('tmfErrorText');
+    const elPreviewCard     = document.getElementById('tmfPreviewCard');
+    const elSuccessCard     = document.getElementById('tmfSuccessCard');
 
     let stagedUploadId = '';
     let stagedExt      = '';
@@ -555,8 +629,26 @@
         elProgPct.textContent    = Math.round(pct) + '%';
     }
 
-    elChkStudents.addEventListener('change', function () {
-        elFallbackWrap.style.display = elChkStudents.checked ? 'block' : 'none';
+    function refreshUserOptionsVisibility() {
+        const anyUser = elChkStudents.checked || elChkTeachers.checked;
+        elUserOptPanel.style.display  = anyUser ? 'block' : 'none';
+        elStudentGrpCol.style.display = elChkStudents.checked ? 'block' : 'none';
+    }
+
+    elChkStudents.addEventListener('change', refreshUserOptionsVisibility);
+    elChkTeachers.addEventListener('change', refreshUserOptionsVisibility);
+
+    elTargetGroup.addEventListener('change', function () {
+        elNewGroupWrap.style.display = elTargetGroup.value === 'new' ? 'block' : 'none';
+        if (elTargetGroup.value === 'new') {
+            elNewGroupName.focus();
+        }
+    });
+
+    elPwSource.addEventListener('change', function () {
+        elFallbackPw.placeholder = elPwSource.value === 'fallback_only'
+            ? 'Wajib minimal 6 karakter untuk seluruh akun tanpa bcrypt'
+            : 'Kata Sandi Cadangan (opsional bila ada ssn/bcrypt)';
     });
 
     elFile.addEventListener('change', function () {
@@ -571,6 +663,11 @@
         clearError();
         if (f) {
             elDropzone.classList.add('has-file');
+            // Convenience: if filename hints at user export, auto-enable student checkbox
+            if (/user/i.test(f.name) && !elChkStudents.checked) {
+                elChkStudents.checked = true;
+                refreshUserOptionsVisibility();
+            }
         } else {
             elDropzone.classList.remove('has-file');
         }
@@ -647,14 +744,20 @@
 
     async function enqueueAndPoll(dryRun) {
         clearError();
-        if (!elChkQuestions.checked && !elChkStudents.checked) {
-            showError('Aktifkan minimal salah satu cakupan migrasi (Bank Soal atau Akun Siswa).');
+        if (!elChkQuestions.checked && !elChkStudents.checked && !elChkTeachers.checked) {
+            showError('Aktifkan minimal salah satu cakupan migrasi (Bank Soal, Akun Siswa, atau Akun Guru).');
             return;
         }
 
-        if (!dryRun && lastPreview && elChkStudents.checked && Number(lastPreview.students_need_pw || 0) > 0) {
+        if (elChkStudents.checked && elTargetGroup.value === 'new' && (elNewGroupName.value || '').trim() === '') {
+            showError('Ketik nama Grup Kelas baru terlebih dahulu.');
+            elNewGroupName.focus();
+            return;
+        }
+
+        if (!dryRun && lastPreview && (elChkStudents.checked || elChkTeachers.checked) && Number(lastPreview.students_need_pw || 0) > 0) {
             if ((elFallbackPw.value || '').length < 6) {
-                showError('Terdapat ' + lastPreview.students_need_pw + ' siswa tanpa hash sandi pada berkas ini. Isi Kata Sandi Default Siswa minimal 6 karakter terlebih dahulu.');
+                showError('Terdapat ' + lastPreview.students_need_pw + ' akun tanpa sandi kartu TMF maupun bcrypt. Isi Kata Sandi Default minimal 6 karakter terlebih dahulu.');
                 elFallbackPw.focus();
                 return;
             }
@@ -681,9 +784,13 @@
             fd.append('extension', staged.extension);
             fd.append('dry_run', dryRun ? '1' : '0');
             fd.append('target_module_id', elTargetMod.value);
+            fd.append('target_group_id', elTargetGroup.value);
+            fd.append('new_group_name', (elNewGroupName.value || '').trim());
             fd.append('mcma_mode', elMcmaMode.value);
             fd.append('import_questions', elChkQuestions.checked ? '1' : '0');
             fd.append('import_students', elChkStudents.checked ? '1' : '0');
+            fd.append('import_teachers', elChkTeachers.checked ? '1' : '0');
+            fd.append('password_source', elPwSource.value);
             fd.append('fallback_password', elFallbackPw.value || '');
             fd.append('request_id', 'tmf_' + (dryRun ? 'dry_' : 'commit_') + randomHex16());
 
@@ -703,7 +810,6 @@
             }
 
             if (!dryRun) {
-                // Staged file was consumed into job spool
                 stagedUploadId = '';
                 elCacheBadge.style.display = 'none';
             }
@@ -760,10 +866,10 @@
 
             if (phase === 'parsing') {
                 pct    = 65;
-                detail = 'Membaca struktur berkas TMF, mendekode HTML, dan memvalidasi soal...';
+                detail = 'Membaca struktur berkas TMF, mendekode HTML, dan memvalidasi data...';
             } else if (phase === 'saving' && total > 0) {
                 pct    = 65 + Math.round((done / total) * 33);
-                detail = 'Menyimpan ke basis data: ' + done + ' / ' + total + ' item selesai...';
+                detail = 'Menyimpan & mengenkripsi akun/soal: ' + done + ' / ' + total + ' item selesai...';
             } else if (st.status === 'queued' && st.worker_alive === false) {
                 detail = st.message;
             } else if ((Date.now() - startedAt) > 4000 && st.status === 'queued') {
@@ -780,12 +886,37 @@
 
     function renderPreview(r) {
         lastPreview = r;
+        const stuReady = Number(r.students_ready || 0);
+        const tchReady = Number(r.teachers_ready || 0);
+        const grpCount = Number(r.groups_found || 0);
+
         document.getElementById('pvFormatBadge').textContent = 'FORMAT: ' + String(r.format || '-').toUpperCase();
         document.getElementById('pvModSub').textContent      = (r.modules_found || 0) + ' / ' + (r.subjects_found || 0);
         document.getElementById('pvQReady').textContent      = String(r.questions_ready || 0);
         document.getElementById('pvQDupSkip').textContent    = (r.questions_duplicate || 0) + ' / ' + (r.questions_skipped || 0);
-        document.getElementById('pvStuReady').firstChild.nodeValue = String(r.students_ready || 0) + ' ';
-        document.getElementById('pvGrpCount').textContent    = String(r.groups_found || 0);
+        document.getElementById('pvStuReady').textContent    = tchReady > 0 ? (stuReady + ' + ' + tchReady) : String(stuReady);
+        document.getElementById('pvStuSubLabel').innerHTML   = tchReady > 0
+            ? ('Siswa + Guru Baru (<span>' + grpCount + '</span> Grup)')
+            : ('Siswa Baru (<span>' + grpCount + '</span> Grup)');
+
+        // User breakdown explanation bar (explains 510 -> 477 Siswa + 29 Guru + 4 Sistem/Admin!)
+        const userBar = document.getElementById('pvUserBreakdownBar');
+        const rawUsers = Number(r.users_total_raw || 0);
+        if (rawUsers > 0) {
+            const parts = [
+                '<strong>' + rawUsers + '</strong> total user di berkas TMF:',
+                '<strong>' + Number(r.students_ready || 0) + '</strong> Siswa siap impor' + (Number(r.students_duplicate || 0) > 0 ? ' (' + r.students_duplicate + ' sudah ada)' : ''),
+                '<strong>' + Number(r.teachers_in_file || 0) + '</strong> Guru/Level 5–9' + (elChkTeachers.checked ? ' (' + tchReady + ' siap impor)' : ' (tidak dicentang)'),
+                '<strong>' + Number(r.users_skipped_system || 0) + '</strong> Admin/Sistem dilewati (<code>level &ge; 10</code> / <code>livescore</code>)'
+            ];
+            if (Number(r.users_with_card_pw || 0) > 0) {
+                parts.push('<strong>' + r.users_with_card_pw + '</strong> sandi Kartu Peserta TMF siap di-hash ke Bcrypt');
+            }
+            userBar.innerHTML = '<i class="bi bi-info-circle text-success me-1"></i> ' + parts.join(' &middot; ');
+            userBar.style.display = 'block';
+        } else {
+            userBar.style.display = 'none';
+        }
 
         // Type breakdown pills
         const pillsEl = document.getElementById('pvTypePills');
@@ -797,12 +928,12 @@
             pillsEl.appendChild(span);
         });
 
-        // Password warning for XML/JSON students
+        // Password warning only when accounts lack BOTH bcrypt AND TMF card password
         const needPw = Number(r.students_need_pw || 0);
         const needPwAlert = document.getElementById('pvNeedPwAlert');
-        if (elChkStudents.checked && needPw > 0) {
+        if ((elChkStudents.checked || elChkTeachers.checked) && needPw > 0) {
             document.getElementById('pvNeedPwText').textContent =
-                'Ditemukan ' + needPw + ' akun siswa tanpa hash kata sandi (ekspor XML/JSON tidak menyertakan password). Pastikan Anda mengisi "Kata Sandi Default Siswa" di atas sebelum menekan tombol Konfirmasi.';
+                'Ditemukan ' + needPw + ' akun tanpa hash sandi maupun sandi kartu TMF (atau Anda memilih seragamkan sandi). Isi "Kata Sandi Default" minimal 6 karakter sebelum menekan Konfirmasi.';
             needPwAlert.classList.remove('d-none');
         } else {
             needPwAlert.classList.add('d-none');
@@ -825,6 +956,28 @@
             modWrap.style.display = 'block';
         } else {
             modWrap.style.display = 'none';
+        }
+
+        // Group preview table (shared `groups` state!)
+        const grpWrap  = document.getElementById('pvGroupTableWrap');
+        const grpTbody = document.getElementById('pvGroupTbody');
+        grpTbody.innerHTML = '';
+        const grps = r.group_preview || [];
+        if (grps.length > 0) {
+            grps.forEach(function (g) {
+                const badge = g.is_new
+                    ? '<span class="chip ok" style="font-size:0.68rem;padding:0.15rem 0.5rem;">Buat Baru</span>'
+                    : '<span class="chip ghost" style="font-size:0.68rem;padding:0.15rem 0.5rem;">Sudah Ada</span>';
+                const tr = document.createElement('tr');
+                tr.innerHTML =
+                    '<td class="ps-3 fw-semibold">' + escHtml(g.name) + '</td>' +
+                    '<td class="text-center">' + badge + '</td>' +
+                    '<td class="text-end pe-3 mono fw-bold text-success">+' + Number(g.students_count || 0) + '</td>';
+                grpTbody.appendChild(tr);
+            });
+            grpWrap.style.display = 'block';
+        } else {
+            grpWrap.style.display = 'none';
         }
 
         // Warnings
@@ -853,7 +1006,7 @@
             skipWrap.style.display = 'none';
         }
 
-        const nothingToCommit = Number(r.questions_ready || 0) === 0 && Number(r.students_ready || 0) === 0;
+        const nothingToCommit = Number(r.questions_ready || 0) === 0 && stuReady === 0 && tchReady === 0;
         elBtnCommit.disabled = nothingToCommit;
 
         elPreviewCard.style.display = 'block';
@@ -861,11 +1014,17 @@
     }
 
     function renderCommitSuccess(r) {
+        const stuIns = Number(r.students_inserted || 0);
+        const tchIns = Number(r.teachers_inserted || 0);
+        const grpIns = Number(r.groups_created || 0);
+
         document.getElementById('resQInserted').textContent     = String(r.questions_inserted || 0);
         document.getElementById('resModSubCreated').textContent = (r.modules_created || 0) + ' / ' + (r.subjects_created || 0);
         document.getElementById('resQDup').textContent          = String(r.questions_duplicate || 0);
-        document.getElementById('resStuInserted').firstChild.nodeValue = String(r.students_inserted || 0) + ' ';
-        document.getElementById('resGrpCreated').textContent   = String(r.groups_created || 0);
+        document.getElementById('resStuInserted').textContent   = tchIns > 0 ? (stuIns + ' + ' + tchIns) : String(stuIns);
+        document.getElementById('resUserSubLabel').innerHTML    = tchIns > 0
+            ? ('Siswa + Guru Baru (<span>' + grpIns + '</span> Grup Baru)')
+            : ('Siswa Baru (<span>' + grpIns + '</span> Grup Baru)');
 
         elSuccessCard.style.display = 'block';
         elSuccessCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -874,8 +1033,8 @@
             Swal.fire({
                 icon: 'success',
                 title: 'Migrasi TMF Berhasil!',
-                text: (r.questions_inserted || 0) + ' butir soal dan ' + (r.students_inserted || 0) + ' akun siswa telah ditambahkan.',
-                timer: 3200,
+                text: (r.questions_inserted || 0) + ' soal, ' + stuIns + ' siswa' + (tchIns > 0 ? ', ' + tchIns + ' guru' : '') + ', dan ' + grpIns + ' grup kelas baru telah disimpan.',
+                timer: 3400,
                 showConfirmButton: false
             });
         }
@@ -891,7 +1050,7 @@
             const ans = await Swal.fire({
                 icon: 'question',
                 title: 'Jalankan Migrasi Sekarang?',
-                html: 'Soal dan akun siswa baru pada pratinjau akan disimpan ke database CBT-MF.<br><small class="text-secondary">Data yang sudah ada tidak akan ditimpa.</small>',
+                html: 'Soal, grup kelas, dan akun baru pada pratinjau akan disimpan ke database CBT-MF.<br><small class="text-secondary">Data yang sudah ada tidak akan ditimpa.</small>',
                 showCancelButton: true,
                 confirmButtonText: 'Ya, Migrasikan',
                 cancelButtonText: 'Batal'
