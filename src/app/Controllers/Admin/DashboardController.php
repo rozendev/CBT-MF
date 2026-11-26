@@ -123,10 +123,101 @@ class DashboardController extends BaseController
             ? round(($chartData['data'][0] / $totalStudents) * 100)
             : 0;
 
+        $nowSql = date('Y-m-d H:i:s');
+        if ($isGuru) {
+            $qRow = $db->query("
+                SELECT COUNT(q.id) AS total
+                FROM questions q
+                JOIN subjects s ON s.id = q.subject_id
+                JOIN modules m ON m.id = s.module_id
+                WHERE q.deleted_at IS NULL
+                  AND s.deleted_at IS NULL
+                  AND m.deleted_at IS NULL
+                  AND s.user_id = ?
+            ", [$actorId])->getRow();
+
+            $subRow = $db->query("
+                SELECT COUNT(s.id) AS total
+                FROM subjects s
+                JOIN modules m ON m.id = s.module_id
+                WHERE s.deleted_at IS NULL
+                  AND m.deleted_at IS NULL
+                  AND s.user_id = ?
+            ", [$actorId])->getRow();
+
+            $testRow = $db->query("
+                SELECT COUNT(id) AS total,
+                       COALESCE(SUM(CASE WHEN is_enabled = 1 AND begin_time <= ? AND (end_time IS NULL OR end_time >= ?) THEN 1 ELSE 0 END), 0) AS active_count
+                FROM tests
+                WHERE deleted_at IS NULL
+                  AND user_id = ?
+            ", [$nowSql, $nowSql, $actorId])->getRow();
+
+            $stats = [
+                'questions_total' => $qRow ? (int) $qRow->total : 0,
+                'subjects_total'  => $subRow ? (int) $subRow->total : 0,
+                'tests_total'     => $testRow ? (int) $testRow->total : 0,
+                'tests_active'    => $testRow ? (int) $testRow->active_count : 0,
+                'students_total'  => $totalStudents,
+                'groups_total'    => 0,
+            ];
+        } else {
+            $qRow = $db->query("
+                SELECT COUNT(q.id) AS total
+                FROM questions q
+                JOIN subjects s ON s.id = q.subject_id
+                JOIN modules m ON m.id = s.module_id
+                WHERE q.deleted_at IS NULL
+                  AND s.deleted_at IS NULL
+                  AND m.deleted_at IS NULL
+            ")->getRow();
+
+            $subRow = $db->query("
+                SELECT COUNT(s.id) AS total
+                FROM subjects s
+                JOIN modules m ON m.id = s.module_id
+                WHERE s.deleted_at IS NULL
+                  AND m.deleted_at IS NULL
+            ")->getRow();
+
+            $testRow = $db->query("
+                SELECT COUNT(id) AS total,
+                       COALESCE(SUM(CASE WHEN is_enabled = 1 AND begin_time <= ? AND (end_time IS NULL OR end_time >= ?) THEN 1 ELSE 0 END), 0) AS active_count
+                FROM tests
+                WHERE deleted_at IS NULL
+            ", [$nowSql, $nowSql])->getRow();
+
+            $liveStudents = (int) $db->table('users')
+                ->where('role', 'siswa')
+                ->where('deleted_at', null)
+                ->countAllResults();
+
+            $liveGroups = (int) $db->table('groups')
+                ->where('deleted_at', null)
+                ->countAllResults();
+
+            // Keep cached doughnut 'Belum Mengerjakan' bucket synchronized with live student count
+            $chartData['data'][2] = max(0, $liveStudents - (int) $chartData['data'][0] - (int) $chartData['data'][1]);
+            $totalStudents        = (int) $chartData['data'][0] + (int) $chartData['data'][1] + (int) $chartData['data'][2];
+            $participationPercent = $totalStudents > 0
+                ? round(((int) $chartData['data'][0] / $totalStudents) * 100)
+                : 0;
+
+            $stats = [
+                'questions_total' => $qRow ? (int) $qRow->total : 0,
+                'subjects_total'  => $subRow ? (int) $subRow->total : 0,
+                'tests_total'     => $testRow ? (int) $testRow->total : 0,
+                'tests_active'    => $testRow ? (int) $testRow->active_count : 0,
+                'students_total'  => $liveStudents,
+                'groups_total'    => $liveGroups,
+            ];
+        }
+
         return view('admin/dashboard', [
-            'chartData'  => json_encode($chartData),
+            'chartData'            => json_encode($chartData),
             'participationPercent' => $participationPercent,
-            'redis_down' => $redisDown,
+            'stats'                => $stats,
+            'redis_down'           => $redisDown,
         ]);
     }
 }

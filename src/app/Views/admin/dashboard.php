@@ -45,6 +45,29 @@
         gap: 1rem; flex-wrap: wrap;
         background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
     }
+    .statgrid a.stat {
+        text-decoration: none;
+        color: inherit;
+        transition: background 0.2s var(--ease);
+    }
+    .statgrid a.stat:hover {
+        background: var(--bg-soft);
+    }
+    .statgrid .stat-arrow {
+        position: absolute;
+        top: 1.35rem;
+        right: 1.4rem;
+        font-size: 0.85rem;
+        color: var(--text-tertiary);
+        opacity: 0;
+        transform: translate(-3px, 3px);
+        transition: opacity 0.2s var(--ease), transform 0.2s var(--ease), color 0.2s var(--ease);
+    }
+    .statgrid a.stat:hover .stat-arrow {
+        opacity: 1;
+        transform: translate(0, 0);
+        color: var(--brand-color);
+    }
     @media (max-width: 767.98px) {
         .donut-col::after { display: none; }
     }
@@ -84,7 +107,50 @@
 $chartArr = json_decode($chartData ?? '', true);
 $chartVals = $chartArr['data'] ?? [0, 0, 0];
 $chartTotal = array_sum($chartVals);
+$summary = $stats ?? [];
+$isAdminRole = session('role') === 'admin';
 ?>
+
+<!-- Summary Stat Grid: Bank Soal · Ujian · Jumlah Siswa -->
+<div class="statgrid mb-4 rise" style="--d:60ms">
+    <a href="<?= base_url('/admin/questions') ?>" class="stat">
+        <i class="bi bi-arrow-up-right stat-arrow"></i>
+        <div class="stat-label"><i class="bi bi-journal-text"></i> Bank Soal</div>
+        <div class="stat-value"><?= number_format((int) ($summary['questions_total'] ?? 0), 0, ',', '.') ?></div>
+        <div class="stat-delta">
+            <i class="bi bi-book"></i>
+            <span><?= number_format((int) ($summary['subjects_total'] ?? 0), 0, ',', '.') ?> subjek terdaftar</span>
+        </div>
+    </a>
+
+    <a href="<?= base_url('/admin/tests') ?>" class="stat">
+        <i class="bi bi-arrow-up-right stat-arrow"></i>
+        <div class="stat-label"><i class="bi bi-file-earmark-text"></i> Ujian</div>
+        <div class="stat-value"><?= number_format((int) ($summary['tests_total'] ?? 0), 0, ',', '.') ?></div>
+        <div class="stat-delta">
+            <i class="bi bi-broadcast"></i>
+            <span><?= number_format((int) ($summary['tests_active'] ?? 0), 0, ',', '.') ?> sedang berlangsung</span>
+        </div>
+    </a>
+
+    <?php if ($isAdminRole): ?>
+    <a href="<?= base_url('/admin/users?role=siswa') ?>" class="stat">
+        <i class="bi bi-arrow-up-right stat-arrow"></i>
+    <?php else: ?>
+    <div class="stat">
+    <?php endif; ?>
+        <div class="stat-label"><i class="bi bi-people"></i> Jumlah Siswa</div>
+        <div class="stat-value"><?= number_format((int) ($summary['students_total'] ?? $chartTotal), 0, ',', '.') ?></div>
+        <div class="stat-delta">
+            <i class="bi bi-collection"></i>
+            <span><?= $isAdminRole ? (number_format((int) ($summary['groups_total'] ?? 0), 0, ',', '.') . ' grup kelas') : 'peserta ujian Anda' ?></span>
+        </div>
+    <?php if ($isAdminRole): ?>
+    </a>
+    <?php else: ?>
+    </div>
+    <?php endif; ?>
+</div>
 
 <!-- Single HUD panel: donut + legend -->
 <div class="hud-panel rise" style="--d:120ms">
