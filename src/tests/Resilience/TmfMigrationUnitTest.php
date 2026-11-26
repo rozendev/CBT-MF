@@ -33,6 +33,22 @@ final class TmfMigrationUnitTest extends CIUnitTestCase
         $this->assertNotEmpty($res['warnings']);
     }
 
+    public function testSanitizerUnescapesTripleEncodedQuotesWithoutBreakingMathInequalities(): void
+    {
+        $rawDialog = 'Perhatikan dialog berikut!&lt;br /&gt;'
+            . 'Siswa: &amp;amp;quot;Pak, mengapa kami harus mengisi formulir yang sama tiga kali?&amp;amp;quot;&lt;br /&gt;'
+            . '&amp;amp;#39;kutipan tunggal&amp;amp;#39; &amp;amp;amp; &lt;span style=&quot;background-color:transparent;color:#000000;&quot;&gt;x+5y&amp;lt;15&lt;/span&gt;';
+
+        $res = TmfHtmlSanitizer::cleanQuestionStem($rawDialog);
+
+        $this->assertStringNotContainsString('&amp;quot;', $res['html']);
+        $this->assertStringNotContainsString('&quot;', $res['html']);
+        $this->assertStringNotContainsString('&#39;', $res['html']);
+        $this->assertStringNotContainsString('&amp;amp;', $res['html']);
+        $this->assertStringContainsString('Siswa: "Pak, mengapa kami harus mengisi formulir yang sama tiga kali?"', $res['html']);
+        $this->assertStringContainsString("'kutipan tunggal' &amp; <span>x+5y&lt;15</span>", $res['html']);
+    }
+
     public function testMapperCoversAllFiveCbtMfQuestionTypes(): void
     {
         // 1. MCSA -> Type 1

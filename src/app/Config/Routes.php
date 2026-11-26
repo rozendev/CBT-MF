@@ -108,6 +108,7 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         $routes->get('settings/tmf-migration', 'Admin\TmfMigrationController::index');
         $routes->post('settings/tmf-migration/upload-chunk', 'Admin\TmfMigrationController::uploadChunk');
         $routes->post('settings/tmf-migration/enqueue', 'Admin\TmfMigrationController::enqueue');
+        $routes->post('settings/tmf-migration/purge-questions', 'Admin\TmfMigrationController::purgeBankSoal');
 
         // Database Backup & Restore Vault (Admin-Only + Step-Up Password Re-Auth)
         $routes->get('settings/backup', 'Admin\BackupController::index');

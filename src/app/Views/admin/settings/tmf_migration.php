@@ -174,7 +174,10 @@
                 Impor arsip ekspor TMF/TCExam (<code>.xml</code>, <code>.json</code>) maupun dump database <code>.sql</code> secara aman (<em>read-only parser</em> tanpa eksekusi SQL).
             </p>
         </div>
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-danger-soft btn-sm" id="btnPurgeBankSoal" title="Hapus seluruh Modul, Subjek, dan Soal untuk mengulang impor dari nol">
+                <i class="bi bi-trash3 me-1"></i> Kosongkan Bank Soal (<span id="lblLiveQCount"><?= number_format((int) ($questionsCount ?? 0), 0, ',', '.') ?></span>)
+            </button>
             <a href="<?= base_url('/admin/questions') ?>" class="btn btn-ghost btn-sm">
                 <i class="bi bi-journal-text me-1"></i> Bank Soal
             </a>
@@ -472,6 +475,7 @@
 
     const uploadUrl  = '<?= base_url('/admin/settings/tmf-migration/upload-chunk') ?>';
     const enqueueUrl = '<?= base_url('/admin/settings/tmf-migration/enqueue') ?>';
+    const purgeUrl   = '<?= base_url('/admin/settings/tmf-migration/purge-questions') ?>';
     const statusBase = '<?= base_url('/admin/imports/status') ?>';
 
     const elFile          = document.getElementById('tmfFileInput');
@@ -862,6 +866,11 @@
 
     function renderCommitSuccess(r) {
         document.getElementById('resQInserted').textContent     = String(r.questions_inserted || 0);
+        const qBadge = document.getElementById('lblLiveQCount');
+        if (qBadge) {
+            const prev = parseInt((qBadge.textContent || '0').replace(/\D/g, ''), 10) || 0;
+            qBadge.textContent = (prev + Number(r.questions_inserted || 0)).toLocaleString('id-ID');
+        }
         document.getElementById('resModSubCreated').textContent = (r.modules_created || 0) + ' / ' + (r.subjects_created || 0);
         document.getElementById('resQDup').textContent          = String(r.questions_duplicate || 0);
         document.getElementById('resStuInserted').firstChild.nodeValue = String(r.students_inserted || 0) + ' ';
@@ -884,6 +893,65 @@
     elBtnPreview.addEventListener('click', function () {
         if (!isBusy) enqueueAndPoll(true);
     });
+
+    const elBtnPurge = document.getElementById('btnPurgeBankSoal');
+    if (elBtnPurge) {
+        elBtnPurge.addEventListener('click', async function () {
+            if (isBusy) return;
+            if (typeof Swal !== 'undefined') {
+                const confirmRes = await Swal.fire({
+                    icon: 'warning',
+                    title: 'Kosongkan Seluruh Bank Soal?',
+                    html: 'Seluruh <strong>Modul, Subjek, dan Butir Soal</strong> di Bank Soal akan dihapus permanen agar Anda dapat mengimpor ulang dengan bersih.<br><small class="text-secondary">Akun siswa dan riwayat nilai yang sudah tersimpan tidak ikut dihapus.</small>',
+                    showCancelButton: true,
+                    confirmButtonText: 'Ya, Kosongkan Bank Soal',
+                    cancelButtonText: 'Batal',
+                    confirmButtonColor: '#d64550'
+                });
+                if (!confirmRes.isConfirmed) return;
+            } else if (!window.confirm('Kosongkan seluruh Bank Soal sekarang?')) {
+                return;
+            }
+
+            setBusy(true);
+            clearError();
+            try {
+                const fd = new FormData();
+                fd.append(csrfName, csrfHash);
+                const res = await fetch(purgeUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    body: fd
+                });
+                let data = null;
+                try { data = await res.json(); } catch (_) {}
+                syncCsrf(data, res);
+                if (!res.ok || !data || data.status !== 'ok') {
+                    throw new Error((data && data.message) ? data.message : 'Gagal mengosongkan Bank Soal.');
+                }
+                document.getElementById('lblLiveQCount').textContent = '0';
+                // Remove old module options except 'preserve'
+                Array.from(elTargetMod.querySelectorAll('optgroup')).forEach(og => og.remove());
+                elTargetMod.value = 'preserve';
+                elPreviewCard.style.display = 'none';
+                elSuccessCard.style.display = 'none';
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Bank Soal Dikosongkan',
+                        text: (data.deleted_questions || 0) + ' soal dan ' + (data.deleted_modules || 0) + ' modul berhasil dihapus. Silakan jalankan Dry-Run ulang.',
+                        timer: 2800,
+                        showConfirmButton: false
+                    });
+                }
+            } catch (err) {
+                showError(err && err.message ? err.message : String(err));
+            } finally {
+                setBusy(false);
+            }
+        });
+    }
 
     elBtnCommit.addEventListener('click', async function () {
         if (isBusy) return;

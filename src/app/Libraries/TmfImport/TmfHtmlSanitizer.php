@@ -134,14 +134,32 @@ final class TmfHtmlSanitizer
             return '';
         }
 
-        // TMF stores htmlentities() inside DB/XML, so decode once when HTML tags are escaped
+        // 1. TMF stores htmlentities() inside DB/XML; decode outer layer once
+        //    (`&lt;br /&gt;` -> `<br />`, while `&amp;lt;` -> `&lt;`).
         $decoded = html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
-        // Convert common legacy TCExam BBCode (`tcecode`) tags if present
+        // 2. TMF Word Importer (`tmf_word_import3`) + XML/JSON exporter often double- or
+        //    triple-escape entities (`&amp;amp;quot;`, `&amp;amp;#39;`, `&amp;amp;amp;`).
+        //    Collapse remaining `&amp;` prefixes before valid entity bodies without turning
+        //    `&lt;` / `&gt;` into raw `<` / `>`.
+        if (str_contains($decoded, '&amp;')) {
+            $decoded = (string) preg_replace(
+                '/&amp;(?:amp;)*([a-zA-Z][a-zA-Z0-9]*;|#[0-9]+;|#x[0-9a-fA-F]+;)/',
+                '&$1',
+                $decoded
+            );
+            $decoded = (string) preg_replace('/&amp;(?:amp;)+/', '&amp;', $decoded);
+        }
+
+        // 3. Decode non-structural character entities (`&quot;` -> `"`, `&#39;` -> `'`, etc.)
+        //    inside HTML text nodes while keeping `<`, `>`, `&`, and `&nbsp;` HTML-safe.
+        $decoded = self::decodeTextNodeEntities($decoded);
+
+        // 4. Convert common legacy TCExam BBCode (`tcecode`) tags if present
         $bbMap = [
             '/\[b\](.*?)\[\/b\]/is'         => '<strong>$1</strong>',
             '/\[i\](.*?)\[\/i\]/is'         => '<em>$1</em>',
-            '/\[u\](.*?)\[\/u\]/is'         => '<u>$1</u>',
+            '/\[u\](.*?)\[\/u\]/is'         => '<u>$1</em>',
             '/\[s\](.*?)\[\/s\]/is'         => '<s>$1</s>',
             '/\[sup\](.*?)\[\/sup\]/is'     => '<sup>$1</sup>',
             '/\[sub\](.*?)\[\/sub\]/is'     => '<sub>$1</sub>',
@@ -149,6 +167,7 @@ final class TmfHtmlSanitizer
             '/\[code\](.*?)\[\/code\]/is'   => '<code>$1</code>',
             '/\[br\s*\/?\]/i'               => '<br>',
         ];
+        $bbMap['/\[u\](.*?)\[\/u\]/is'] = '<u>$1</u>';
         foreach ($bbMap as $pat => $rep) {
             if (str_contains($decoded, '[')) {
                 $decoded = (string) preg_replace($pat, $rep, $decoded);
@@ -156,6 +175,51 @@ final class TmfHtmlSanitizer
         }
 
         return trim($decoded);
+    }
+
+    /**
+     * Decode character entities in text segments outside `<...>` HTML tags while keeping
+     * `&lt;`, `&gt;`, `&amp;`, and `&nbsp;` escaped so math inequalities (`x+5y&lt;15`)
+     * and tag attributes remain intact.
+     */
+    private static function decodeTextNodeEntities(string $html): string
+    {
+        if (! str_contains($html, '&')) {
+            return $html;
+        }
+
+        $parts = preg_split('/(<[^>]*>)/s', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if (! is_array($parts)) {
+            return $html;
+        }
+
+        foreach ($parts as $idx => $segment) {
+            if ($idx % 2 === 1 || ! str_contains($segment, '&')) {
+                continue; // odd indices are `<...>` HTML tags
+            }
+            $parts[$idx] = (string) preg_replace_callback(
+                '/&(?:#[0-9]+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/',
+                static function (array $m): string {
+                    if (strtolower($m[0]) === '&nbsp;') {
+                        return '&nbsp;';
+                    }
+                    $chr = html_entity_decode($m[0], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                    if ($chr === $m[0]) {
+                        return $m[0];
+                    }
+
+                    return match ($chr) {
+                        '<'     => '&lt;',
+                        '>'     => '&gt;',
+                        '&'     => '&amp;',
+                        default => $chr,
+                    };
+                },
+                $segment
+            );
+        }
+
+        return implode('', $parts);
     }
 
     /**
@@ -204,6 +268,23 @@ final class TmfHtmlSanitizer
                     $html       = str_replace($imgMatch[0], '[Gambar TMF: ' . htmlspecialchars(basename($src), ENT_QUOTES, 'UTF-8') . ']', $html);
                 }
             }
+        }
+
+        // Strip default Google Docs / MS Word black-on-white inline colors so Dark Mode stays readable
+        if (stripos($html, 'style=') !== false) {
+            $html = (string) preg_replace_callback(
+                '/\sstyle\s*=\s*(["\'])(.*?)\1/is',
+                static function (array $m): string {
+                    $q     = $m[1];
+                    $style = $m[2];
+                    $style = (string) preg_replace('/\bbackground-color\s*:\s*(?:transparent|#fff(?:fff)?|white)\s*;?/i', '', $style);
+                    $style = (string) preg_replace('/(?<!-)\bcolor\s*:\s*(?:#000(?:000)?|#171717|black|rgb\(\s*0\s*,\s*0\s*,\s*0\s*\))\s*;?/i', '', $style);
+                    $style = trim($style, " \t\r\n;");
+
+                    return $style === '' ? '' : (' style=' . $q . $style . $q);
+                },
+                $html
+            );
         }
 
         // Trim leading/trailing empty <br> tags left behind after stripping [[TMF_...]] markers
