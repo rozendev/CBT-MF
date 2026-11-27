@@ -128,8 +128,9 @@ class WordImportTriage
         $questionHtml = (string) ($q['question'] ?? '');
         $qText = $this->normalizeText($questionHtml);
         $qImgs = $this->extractImageRefs($questionHtml);
+        $qMath = $this->extractMathSignatures($questionHtml);
 
-        if ($qText === '' && $qImgs === []) {
+        if ($qText === '' && $qImgs === [] && $qMath === []) {
             return null;
         }
 
@@ -138,6 +139,7 @@ class WordImportTriage
             'type' => $type,
             'text' => $qText,
             'imgs' => $qImgs,
+            'math' => $qMath,
         ];
 
         if ($type === 1 || $type === 2) {
@@ -151,10 +153,11 @@ class WordImportTriage
                 $items[] = [
                     't' => $this->normalizeText($optStr),
                     'i' => $this->extractImageRefs($optStr),
+                    'm' => $this->extractMathSignatures($optStr),
                     'c' => isset($correctSet[(string) $letter]),
                 ];
             }
-            usort($items, static fn (array $a, array $b): int => [$a['t'], $a['i'], $a['c']] <=> [$b['t'], $b['i'], $b['c']]);
+            usort($items, static fn (array $a, array $b): int => [$a['t'], $a['i'], $a['m'], $a['c']] <=> [$b['t'], $b['i'], $b['m'], $b['c']]);
             $payload['options'] = $items;
         } elseif ($type === 3) {
             $payload['mode'] = (string) ($q['answer_mode'] ?? 'exact');
@@ -217,5 +220,29 @@ class WordImportTriage
         }
 
         return $refs;
+    }
+
+    /**
+     * Mengekstrak struktur kanonik elemen `<math>...</math>` agar dua soal dengan
+     * teks identik tetapi struktur rumus berbeda (mis. `<msup>x,2</msup>` vs
+     * `<msub>x,2</msub>`) tidak mengalami tabrakan sidik jari akibat `strip_tags()`.
+     *
+     * @return string[]
+     */
+    private function extractMathSignatures(string $html): array
+    {
+        if ($html === '' || stripos($html, '<math') === false) {
+            return [];
+        }
+
+        $sigs = [];
+        if (preg_match_all('/<math\b[^>]*>.*?<\/math>/isu', $html, $matches)) {
+            foreach ($matches[0] as $rawMath) {
+                $normalized = preg_replace('/>\s+</u', '><', trim($rawMath)) ?? trim($rawMath);
+                $sigs[]     = strtolower(preg_replace('/\s+/u', ' ', $normalized) ?? $normalized);
+            }
+        }
+
+        return $sigs;
     }
 }

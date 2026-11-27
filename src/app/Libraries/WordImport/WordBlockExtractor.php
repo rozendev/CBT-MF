@@ -2,6 +2,11 @@
 
 namespace App\Libraries\WordImport;
 
+use App\Libraries\WordImport\RichContent\DocxTableSpanHelper;
+use App\Libraries\WordImport\RichContent\MathTokenVault;
+use App\Libraries\WordImport\RichContent\OmmlConversionResult;
+use App\Libraries\WordImport\RichContent\OmmlMathConverter;
+use App\Libraries\WordImport\RichContent\RichContentState;
 use PhpOffice\PhpWord\Element\Image;
 use PhpOffice\PhpWord\Element\ListItem;
 use PhpOffice\PhpWord\Element\ListItemRun;
@@ -124,11 +129,32 @@ class WordBlockExtractor
     /** Jumlah gambar yang sudah diproses pada ekstraksi berjalan. */
     private int $processedImageCount = 0;
 
-    public function __construct(?string $uploadDir = null, string $uploadUrlPrefix = '/uploads/questions/')
-    {
+    private RichContentState $richContentState;
+    private OmmlMathConverter $mathConverter;
+    private DocxTableSpanHelper $tableSpanHelper;
+    private MathTokenVault $activeVault;
+
+    /** @var array<int, array<string, mixed>> Diagnostik fail-closed (mis. E011 OMML). */
+    private array $richDiagnostics = [];
+
+    private int $paragraphCursor = 0;
+    private bool $circuitDiagnosticRecorded = false;
+
+    public function __construct(
+        ?string $uploadDir = null,
+        string $uploadUrlPrefix = '/uploads/questions/',
+        ?OmmlMathConverter $mathConverter = null,
+        ?DocxTableSpanHelper $tableSpanHelper = null
+    ) {
         $dir = $uploadDir ?? (defined('FCPATH') ? FCPATH . 'uploads/questions/' : sys_get_temp_dir() . '/uploads/questions/');
         $this->uploadDir = rtrim($dir, "/\\") . DIRECTORY_SEPARATOR;
         $this->uploadUrlPrefix = '/' . trim($uploadUrlPrefix, '/') . '/';
+
+        $sharedState = $mathConverter?->state() ?? new RichContentState();
+        $this->richContentState = $sharedState;
+        $this->mathConverter    = $mathConverter ?? new OmmlMathConverter($sharedState);
+        $this->tableSpanHelper  = $tableSpanHelper ?? new DocxTableSpanHelper($sharedState);
+        $this->activeVault      = new MathTokenVault();
     }
 
     /**
@@ -142,17 +168,43 @@ class WordBlockExtractor
     }
 
     /**
+     * Diagnostik terstruktur (mis. E011 kegagalan konversi OMML) pada ekstraksi terakhir.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getDiagnostics(): array
+    {
+        return $this->richDiagnostics;
+    }
+
+    public function getRichContentState(): RichContentState
+    {
+        return $this->richContentState;
+    }
+
+    /**
      * Mengekstrak blok langsung dari file .docx tanpa melalui PhpWord\Reader.
      * Ini jalur utama WordImporter agar seluruh gambar dan struktur OOXML
      * terbaca konsisten serta terlindungi dari SSRF, XXE, dan Zip Slip.
+     *
+     * Bila `$deferredVault` diberikan (oleh `WordImporter`), token rumus
+     * dipertahankan berbentuk placeholder bernonce selama `WordQuestionParser`
+     * lalu di-resolve kontekstual per slot sesudahnya. Bila `null` (pemanggil
+     * langsung), token langsung di-resolve ke `<math>` pada blok yang dikembalikan.
      *
      * @return array<int, array<string, mixed>>
      *
      * @throws WordImportException jika arsip .docx atau XML utamanya rusak/tidak valid
      */
-    public function extractFromDocx(string $docxPath): array
+    public function extractFromDocx(string $docxPath, ?MathTokenVault $deferredVault = null): array
     {
         $this->resetState();
+        if ($deferredVault !== null) {
+            $deferredVault->reset();
+            $this->activeVault = $deferredVault;
+        } else {
+            $this->activeVault = new MathTokenVault();
+        }
 
         $zip = new \ZipArchive();
         if ($zip->open($docxPath) !== true) {
@@ -193,7 +245,8 @@ class WordBlockExtractor
                 throw new WordImportException('Bagian isi dokumen Word (w:body) tidak ditemukan.');
             }
 
-            return $this->extractContainerNodes($body, $xpath, $zip);
+            $blocks = $this->extractContainerNodes($body, $xpath, $zip);
+            return $deferredVault !== null ? $blocks : $this->activeVault->resolveBlocks($blocks);
         } finally {
             $zip->close();
         }
@@ -235,6 +288,10 @@ class WordBlockExtractor
         $this->pendingImages = [];
         $this->imageWarnings = [];
         $this->processedImageCount = 0;
+        $this->richDiagnostics = [];
+        $this->paragraphCursor = 0;
+        $this->circuitDiagnosticRecorded = false;
+        $this->richContentState->resetDocumentCircuit();
     }
 
     // -------------------------------------------------------------------------
@@ -572,6 +629,7 @@ class WordBlockExtractor
      */
     private function extractContainerNodes(\DOMElement $container, \DOMXPath $xpath, \ZipArchive $zip): array
     {
+        $isBody = ($container->namespaceURI === self::W_NS && $container->localName === 'body');
         $blocks = [];
         foreach ($container->childNodes as $child) {
             if (!$child instanceof \DOMElement) {
@@ -579,9 +637,22 @@ class WordBlockExtractor
             }
             $name = $child->localName;
             if ($name === 'p') {
+                if ($isBody) {
+                    $this->paragraphCursor++;
+                }
                 $blocks = array_merge($blocks, $this->parseParagraphNode($child, $xpath, $zip));
             } elseif ($name === 'tbl') {
+                if ($isBody) {
+                    $this->paragraphCursor++;
+                }
                 $blocks[] = $this->parseTableNode($child, $xpath, $zip);
+            } elseif ($child->namespaceURI === self::M_NS && ($name === 'oMathPara' || $name === 'oMath')) {
+                if ($isBody) {
+                    $this->paragraphCursor++;
+                }
+                $tokens = [];
+                $this->collectMathToken($child, $xpath, $tokens);
+                $blocks = array_merge($blocks, $this->tokensToLineBlocks($tokens, false, 0, null, []));
             } elseif ($name === 'sdt') {
                 $sdtContent = $xpath->query('./w:sdtContent', $child)?->item(0);
                 if ($sdtContent instanceof \DOMElement) {
@@ -733,10 +804,7 @@ class WordBlockExtractor
             }
 
             if ($ns === self::M_NS && ($name === 'oMath' || $name === 'oMathPara')) {
-                $mathText = $this->extractOfficeMathText($child, $xpath);
-                if ($mathText !== '') {
-                    $tokens[] = ['type' => 'text', 'value' => $this->escapeRawText($mathText)];
-                }
+                $this->collectMathToken($child, $xpath, $tokens);
                 continue;
             }
 
@@ -975,6 +1043,65 @@ class WordBlockExtractor
         }
     }
 
+    /**
+     * Mengonversi `<m:oMath>` / `<m:oMathPara>` melalui `OmmlMathConverter` terisolasi:
+     * - `converted`: simpan MathML + teks linear di `MathTokenVault` dan sisipkan token bernonce.
+     * - `bypassed_disabled` (`CBT_WORD_RICH_CONTENT=0`): kembali ke ekstraksi teks datar legacy.
+     * - `failed`: catat diagnostik fail-closed `E011` (dengan dedup saat circuit breaker `tripped`).
+     *
+     * @param array<int, array{type: string, value: string}> $tokens
+     */
+    private function collectMathToken(\DOMElement $mathNode, \DOMXPath $xpath, array &$tokens): void
+    {
+        $result = $this->mathConverter->convert($mathNode);
+
+        if ($result->status === OmmlConversionResult::STATUS_CONVERTED) {
+            $placeholder = $this->activeVault->store($result->mathml, $result->linearText);
+            $tokens[]    = ['type' => 'text', 'value' => $placeholder];
+            return;
+        }
+
+        if ($result->status === OmmlConversionResult::STATUS_BYPASSED_DISABLED) {
+            $mathText = $this->extractOfficeMathText($mathNode, $xpath);
+            if ($mathText !== '') {
+                $tokens[] = ['type' => 'text', 'value' => $this->escapeRawText($mathText)];
+            }
+            return;
+        }
+
+        // STATUS_FAILED -> Fail-Closed E011
+        $snippet = $result->linearText !== ''
+            ? (mb_strlen($result->linearText, 'UTF-8') > 55 ? mb_substr($result->linearText, 0, 55, 'UTF-8') . '...' : $result->linearText)
+            : '(rumus Word Equation)';
+
+        if ($result->reasonCode === 'circuit_tripped') {
+            if (!$this->circuitDiagnosticRecorded) {
+                $this->circuitDiagnosticRecorded = true;
+                $this->richDiagnostics[] = [
+                    'code'      => 'E011',
+                    'severity'  => 'error',
+                    'paragraph' => $this->paragraphCursor > 0 ? $this->paragraphCursor : null,
+                    'snippet'   => $snippet,
+                    'message'   => $result->reasonMessage ?? 'Pemrosesan rumus dihentikan oleh circuit breaker setelah kegagalan beruntun.',
+                    'help'      => 'Perbaiki rumus Word Equation yang dilaporkan di atas terlebih dahulu, lalu unggah ulang dokumen.',
+                ];
+            }
+        } else {
+            $this->richDiagnostics[] = [
+                'code'      => 'E011',
+                'severity'  => 'error',
+                'paragraph' => $this->paragraphCursor > 0 ? $this->paragraphCursor : null,
+                'snippet'   => $snippet,
+                'message'   => $result->reasonMessage ?? 'Rumus Word Equation tidak dapat dikonversi penuh ke MathML.',
+                'help'      => 'Gunakan konstruksi Word Equation standar (pecahan, pangkat, akar, sigma/integral/limit, matriks), tulis dalam simbol Unicode bersih, atau sisipkan rumus tersebut sebagai gambar.',
+            ];
+        }
+
+        // Tetap masukkan penanda teks non-kosong agar opsi ber-rumus tidak memicu error sekunder E007 palsu di atas E011.
+        $fallbackLabel = $result->linearText !== '' ? $result->linearText : '[rumus tidak valid]';
+        $tokens[]      = ['type' => 'text', 'value' => $this->escapeRawText($fallbackLabel)];
+    }
+
     private function extractOfficeMathText(\DOMElement $mathNode, \DOMXPath $xpath): string
     {
         $parts = [];
@@ -1140,7 +1267,7 @@ class WordBlockExtractor
 
     private function parseTableNode(\DOMElement $tblNode, \DOMXPath $xpath, \ZipArchive $zip): array
     {
-        $htmlRows = [];
+        $cellMatrix = [];
         $rawRows = [];
         $tableWarnings = [];
 
@@ -1148,12 +1275,13 @@ class WordBlockExtractor
             if (!$trNode instanceof \DOMElement) {
                 continue;
             }
-            $htmlCells = [];
+            $matrixRow = [];
             $rawCells = [];
             foreach ($xpath->query('./w:tc | ./w:sdt/w:sdtContent/w:tc', $trNode) ?: [] as $tcNode) {
                 if (!$tcNode instanceof \DOMElement) {
                     continue;
                 }
+                $spanMeta = $this->tableSpanHelper->extractCellSpanMeta($tcNode, $xpath);
                 $cellBlocks = $this->extractContainerNodes($tcNode, $xpath, $zip);
                 $contentBlocks = [];
                 foreach ($cellBlocks as $cb) {
@@ -1164,11 +1292,16 @@ class WordBlockExtractor
                         $contentBlocks[] = $cb;
                     }
                 }
-                $htmlCells[] = implode('<br>', array_map(
+                $cellHtml = implode('<br>', array_map(
                     static fn (array $b): string => $b['kind'] === 'table' ? $b['html'] : $b['text'],
                     $contentBlocks
                 ));
-                $rawCells[] = trim(implode(' ', array_map(
+                $matrixRow[] = [
+                    'html'      => $cellHtml,
+                    'grid_span' => $spanMeta['grid_span'],
+                    'v_merge'   => $spanMeta['v_merge'],
+                ];
+                $rawCellText = trim(implode(' ', array_map(
                     static fn (array $b): string => html_entity_decode(
                         trim(strip_tags($b['kind'] === 'table' ? $b['html'] : $b['text'])),
                         ENT_QUOTES,
@@ -1176,26 +1309,28 @@ class WordBlockExtractor
                     ),
                     $contentBlocks
                 )));
+                $rawCells[] = trim($this->activeVault->resolveLinear($rawCellText));
             }
-            $htmlRows[] = $htmlCells;
+            $cellMatrix[] = $matrixRow;
             $rawRows[] = $rawCells;
         }
 
-        $html = '<div class="table-responsive my-3"><table class="table table-bordered table-sm" style="border-collapse: collapse; width: 100%;" border="1">';
-        foreach ($htmlRows as $htmlCells) {
-            $html .= '<tr>';
-            foreach ($htmlCells as $cellHtml) {
-                $html .= '<td style="padding: 8px; border: 1px solid #dee2e6;">' . $cellHtml . '</td>';
+        $rendered = $this->tableSpanHelper->renderHtmlTable($cellMatrix);
+        if ($rendered['warnings'] !== []) {
+            $tableWarnings = array_merge($tableWarnings, $rendered['warnings']);
+            foreach ($rendered['warnings'] as $tw) {
+                $this->imageWarnings[] = $tw;
             }
-            $html .= '</tr>';
         }
-        $html .= '</table></div>';
 
         $block = [
             'kind' => 'table',
-            'html' => $html,
+            'html' => $rendered['html'],
             'rows' => $rawRows,
         ];
+        if ($rendered['has_merged_cells']) {
+            $block['has_merged_cells'] = true;
+        }
         if ($tableWarnings !== []) {
             $block['warnings'] = array_values(array_unique($tableWarnings));
         }
