@@ -69,8 +69,8 @@ return [
     // Admin Banner — What's New
     'wn_eyebrow' => 'What\'s New',
     'wn_title' => 'What\'s New',
-    'wn_subtitle_admin' => 'Key upgrades for isolated backup & restore, TMF migration, A4 exam cards, and mobile-ready exams.',
-    'wn_subtitle_guru' => 'Key upgrades for 24-hour scheduling, faster essay grading, and mobile-friendly exams.',
+    'wn_subtitle_admin' => 'Major v2.0.0 update: resilient exam & scoring states, unified kiosk/session security, DB backup vault, TMF migration, A4 cards, and mobile exams.',
+    'wn_subtitle_guru' => 'Major v2.0.0 update: reliable autosave & scoring, Proctor Live auto-resync, 24h scheduling, faster essay grading, and mobile-friendly exams.',
     'wn_dismiss' => 'Got it, Dismiss',
     'wn_reopen' => 'What\'s New',
     'wn_close_aria' => 'Close What\'s New banner',
