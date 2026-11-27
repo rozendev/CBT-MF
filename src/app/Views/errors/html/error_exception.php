@@ -8,11 +8,57 @@ $errorId = uniqid('error', true);
 <html>
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex">
 
     <title><?= esc($title) ?></title>
     <style>
         <?= preg_replace('#[\r\n\t ]+#', ' ', file_get_contents(__DIR__ . DIRECTORY_SEPARATOR . 'debug.css')) ?>
+    </style>
+    <style>
+        body {
+            -webkit-font-smoothing: antialiased;
+            text-rendering: optimizeLegibility;
+            line-height: 1.55;
+        }
+        .environment,
+        .header h1,
+        .trace,
+        .source,
+        table,
+        code,
+        pre {
+            font-variant-numeric: tabular-nums;
+        }
+        .header h1 {
+            line-height: 1.2;
+            letter-spacing: -0.02em;
+            text-wrap: balance;
+        }
+        .header p {
+            max-width: 72ch;
+            line-height: 1.55;
+            text-wrap: pretty;
+        }
+        .source,
+        .args,
+        .tab-content .content {
+            overflow-x: auto;
+        }
+        .source,
+        .tab-content,
+        .alert {
+            border-radius: 10px;
+        }
+        pre,
+        code,
+        ul.tabs a {
+            border-radius: 6px;
+        }
+        :focus-visible {
+            outline: 2px solid #0e8a6b;
+            outline-offset: 2px;
+        }
     </style>
 
     <script>

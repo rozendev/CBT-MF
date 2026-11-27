@@ -4,185 +4,452 @@
 
 <?= $this->section('styles') ?>
 <style>
-    .tmf-shell {
+    /* ════════════════════════════════════════════════════════════
+       MIGRASI TMF / TCExam (.tm) — Scoped Design Tokens
+       Spacing: 4 · 8 · 12 · 16 · 24 · 32
+       Concentric Radii: micro 4px · control 8px · inner 12px · surface --tm-r
+       ════════════════════════════════════════════════════════════ */
+    .tm {
+        --s-1: 4px;  --s-2: 8px;  --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px;
+        --tm-r: var(--radius-lg, 20px);
+        --tm-inner-r: max(0px, calc(var(--tm-r) - var(--s-2)));
+        --tm-ctl-r: 8px;
+        --tm-micro-r: 4px;
+        --tm-ctl-h: 38px;
+        --tm-shadow:
+            0 0 0 1px var(--border-color),
+            0 1px 2px rgba(16, 24, 40, 0.05),
+            0 12px 32px -20px rgba(16, 24, 40, 0.18);
         max-width: 1080px;
         margin: 0 auto;
     }
-    .tmf-topbar {
-        display: flex;
+    [data-theme="dark"] .tm {
+        --tm-shadow:
+            0 0 0 1px var(--border-color),
+            inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+
+    .tm .tm-num,
+    .tm .mono,
+    .tm input[type="number"],
+    .tm .num-big,
+    .tm .tmf-type-pill b,
+    .tm .tmf-table td,
+    .tm .tmf-log-list {
+        font-variant-numeric: tabular-nums;
+    }
+
+    .tm .form-label {
+        font-size: 0.8125rem;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--text-primary);
+        margin-bottom: 6px;
+    }
+    .tm .form-control,
+    .tm .form-select {
+        height: var(--tm-ctl-h);
+        padding: 0 var(--s-3);
+        border-radius: var(--tm-ctl-r);
+        font-size: 0.875rem;
+        line-height: 1.35;
+    }
+    .tm .form-control-sm,
+    .tm .form-select-sm {
+        height: 32px;
+        padding: 0 var(--s-2);
+        border-radius: var(--tm-ctl-r);
+        font-size: 0.8125rem;
+    }
+    .tm input[type="file"].form-control {
+        height: auto;
+        min-height: var(--tm-ctl-h);
+        padding-block: 6px;
+    }
+    .tm .form-text {
+        font-size: 0.75rem;
+        line-height: 1.45;
+        color: var(--text-tertiary);
+        margin-top: 6px;
+    }
+    [data-theme="dark"] .tm .form-check-input:not(:checked) {
+        background-color: var(--bg-body);
+        border-color: var(--border-strong);
+    }
+    .tm .tm-btn {
+        height: var(--tm-ctl-h);
+        border-radius: var(--tm-ctl-r);
+        display: inline-flex;
         align-items: center;
+        justify-content: center;
+        gap: var(--s-2);
+        font-size: 0.875rem;
+    }
+    .tm .tm-btn-sm {
+        height: 34px;
+        border-radius: var(--tm-ctl-r);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.8125rem;
+    }
+
+    /* Topbar */
+    .tm .tmf-topbar {
+        display: flex;
+        align-items: flex-end;
         justify-content: space-between;
         flex-wrap: wrap;
-        gap: 1rem;
-        margin-bottom: 1.4rem;
+        gap: var(--s-4);
+        margin-bottom: var(--s-5);
     }
-    .tmf-kicker {
+    .tm .tmf-topbar h3 {
+        font-size: 1.375rem;
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: -0.025em;
+        margin: 0 0 var(--s-1);
+        text-wrap: balance;
+    }
+    .tm .tmf-topbar p {
+        font-size: 0.875rem;
+        line-height: 1.55;
+        color: var(--text-secondary);
+        max-width: 65ch;
+        text-wrap: pretty;
+        margin: 0;
+    }
+    .tm .tmf-kicker {
         font-family: var(--mono);
-        font-size: 0.68rem;
+        font-size: 0.6875rem;
+        line-height: 1.3;
         text-transform: uppercase;
-        letter-spacing: 0.16em;
+        letter-spacing: 0.08em;
         color: var(--brand-color);
         font-weight: 600;
-        margin-bottom: 0.2rem;
+        margin-bottom: var(--s-1);
     }
-    .tmf-strip {
+
+    /* Hairline-divided status strip */
+    .tm .tmf-strip {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 0.85rem;
-        margin-bottom: 1.4rem;
-    }
-    .tmf-tile {
         background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-md);
-        padding: 0.95rem 1.1rem;
-        box-shadow: var(--card-shadow);
+        border-radius: var(--tm-r);
+        box-shadow: var(--tm-shadow);
+        overflow: clip;
+        margin-bottom: var(--s-5);
     }
-    .tmf-tile-label {
+    [data-theme="dark"] .tm .tmf-strip { background: var(--bg-raised); }
+    .tm .tmf-tile {
+        padding: var(--s-4) var(--s-5);
+        min-width: 0;
+    }
+    .tm .tmf-tile + .tmf-tile {
+        border-left: 1px solid var(--border-color);
+    }
+    .tm .tmf-tile-label {
         font-family: var(--mono);
-        font-size: 0.65rem;
-        letter-spacing: 0.12em;
+        font-size: 0.6875rem;
+        line-height: 1.3;
+        letter-spacing: 0.06em;
         text-transform: uppercase;
         color: var(--text-tertiary);
-        margin-bottom: 0.3rem;
+        margin-bottom: var(--s-1);
     }
-    .tmf-tile-val {
+    .tm .tmf-tile-val {
         font-weight: 700;
-        font-size: 0.92rem;
+        font-size: 0.9375rem;
+        line-height: 1.3;
         color: var(--text-primary);
         display: flex;
         align-items: center;
-        gap: 0.45rem;
+        gap: var(--s-2);
     }
-    .tmf-card {
+    .tm .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .tm .status-dot.online { background: var(--ok); }
+    .tm .status-dot.offline { background: var(--danger); }
+
+    /* Cards */
+    .tm .tmf-card {
         background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-lg);
-        box-shadow: var(--card-shadow);
-        margin-bottom: 1.35rem;
-        overflow: hidden;
+        border-radius: var(--tm-r);
+        box-shadow: var(--tm-shadow);
+        margin-bottom: var(--s-5);
+        overflow: clip;
     }
-    .tmf-card-head {
-        padding: 1.15rem 1.4rem;
+    [data-theme="dark"] .tm .tmf-card { background: var(--bg-raised); }
+    .tm .tmf-card-head {
+        padding: var(--s-4) var(--s-5);
         border-bottom: 1px solid var(--border-color);
+        background: var(--bg-raised);
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 1rem;
+        gap: var(--s-4);
         flex-wrap: wrap;
     }
-    .tmf-card-head-left {
+    [data-theme="dark"] .tm .tmf-card-head { background: var(--bg-soft); }
+    .tm .tmf-card-head-left {
         display: flex;
-        align-items: center;
-        gap: 0.85rem;
+        align-items: flex-start;
+        gap: var(--s-3);
     }
-    .tmf-icon {
-        width: 40px;
-        height: 40px;
-        border-radius: 12px;
-        background: var(--brand-soft);
+    .tm .tmf-card-head h6 {
+        font-size: 0.9375rem;
+        font-weight: 700;
+        line-height: 1.25;
+        letter-spacing: -0.01em;
+    }
+    .tm .tmf-card-head small {
+        display: block;
+        margin-top: 2px;
+        font-size: 0.8125rem;
+        line-height: 1.45;
+    }
+    .tm .tmf-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: var(--tm-ctl-r);
+        background: var(--brand-softer);
         color: var(--brand-color);
         display: grid;
         place-items: center;
-        font-size: 1.15rem;
+        font-size: 1rem;
         flex-shrink: 0;
     }
-    .tmf-card-body {
-        padding: 1.4rem;
+    .tm .tmf-icon.ok {
+        background: var(--ok-soft);
+        color: var(--ok);
     }
-    .tmf-dropzone {
+    .tm .tmf-card-body {
+        padding: var(--s-5);
+    }
+
+    /* Concentric dropzone & scope panels */
+    .tm .tmf-dropzone {
         border: 1.5px dashed var(--border-strong);
-        border-radius: 16px;
-        padding: 1.35rem 1.25rem;
+        border-radius: var(--tm-inner-r);
+        padding: var(--s-4) var(--s-5);
         background: var(--bg-soft);
-        transition: border-color 0.2s var(--ease), background 0.2s var(--ease);
+        margin-bottom: var(--s-5);
+        transition: border-color 0.2s var(--ease), background-color 0.2s var(--ease);
     }
-    .tmf-dropzone.has-file {
+    .tm .tmf-dropzone.has-file {
         border-color: var(--brand-color);
         background: var(--brand-softer);
     }
-    .tmf-stat-grid {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 0.75rem;
-    }
-    .tmf-stat-box {
+    .tm .tmf-scope-box {
+        padding: var(--s-4);
+        border-radius: var(--tm-inner-r);
         background: var(--bg-soft);
         border: 1px solid var(--border-color);
-        border-radius: 14px;
-        padding: 0.9rem 1rem;
+        margin-bottom: var(--s-5);
     }
-    .tmf-stat-box .num-big {
+    .tm .tmf-scope-divider {
+        border-top: 1px solid var(--border-color);
+        padding-top: var(--s-4);
+    }
+    .tm .tmf-pw-box {
+        margin-top: var(--s-2);
+        padding: var(--s-3);
+        border-radius: var(--tm-ctl-r);
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+    }
+    [data-theme="dark"] .tm .tmf-pw-box { background: var(--bg-raised); }
+    .tm .tmf-pw-sample-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: var(--s-2);
+        padding-top: var(--s-2);
+        border-top: 1px solid var(--border-color);
+        font-size: 0.78rem;
+    }
+
+    /* Progress */
+    .tm .tmf-progress {
+        height: 8px;
+        border-radius: 9999px;
+        background: var(--bg-soft);
+        overflow: clip;
+    }
+    .tm .tmf-error-alert {
+        border-radius: var(--tm-r);
+        margin-bottom: var(--s-5);
+    }
+
+    /* Hairline-divided 4-col stat strip inside Preview & Result */
+    .tm .tmf-stat-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        border: 1px solid var(--border-color);
+        border-radius: var(--tm-inner-r);
+        background: var(--bg-soft);
+        overflow: clip;
+    }
+    .tm .tmf-stat-box {
+        padding: var(--s-4);
+        min-width: 0;
+    }
+    .tm .tmf-stat-box + .tmf-stat-box {
+        border-left: 1px solid var(--border-color);
+    }
+    .tm .tmf-stat-box .num-big {
         font-family: var(--mono);
         font-size: 1.35rem;
         font-weight: 700;
         color: var(--text-primary);
         line-height: 1.15;
     }
-    .tmf-stat-box .lbl-sm {
-        font-size: 0.76rem;
+    .tm .tmf-stat-box .lbl-sm {
+        font-size: 0.75rem;
+        line-height: 1.35;
         color: var(--text-secondary);
-        margin-top: 0.2rem;
+        margin-top: var(--s-1);
     }
-    .tmf-type-pills {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.5rem;
-    }
-    .tmf-type-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.45rem;
-        padding: 0.4rem 0.75rem;
-        border-radius: 999px;
+
+    .tm .tmf-breakdown-bar {
+        font-size: 0.8125rem;
+        line-height: 1.5;
+        color: var(--text-secondary);
+        margin-bottom: var(--s-4);
+        padding: var(--s-3) var(--s-4);
+        border-radius: var(--tm-ctl-r);
         background: var(--bg-soft);
         border: 1px solid var(--border-color);
-        font-size: 0.8rem;
+    }
+
+    .tm .tmf-section-kicker {
+        font-family: var(--mono);
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-tertiary);
+        margin-bottom: var(--s-2);
+    }
+
+    /* Type distribution pills */
+    .tm .tmf-type-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--s-2);
+    }
+    .tm .tmf-type-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 12px;
+        border-radius: 9999px;
+        background: var(--bg-soft);
+        border: 1px solid var(--border-color);
+        font-size: 0.8125rem;
+        line-height: 1.3;
         color: var(--text-primary);
     }
-    .tmf-type-pill b {
+    .tm .tmf-type-pill b {
         font-family: var(--mono);
         color: var(--brand-color);
     }
-    .tmf-log-list {
+
+    /* Dark-mode safe operational preview tables */
+    .tm .tmf-table-wrap {
+        max-height: 240px;
+        border: 1px solid var(--border-color);
+        border-radius: var(--tm-inner-r);
+        overflow: auto;
+    }
+    .tm .tmf-table {
+        margin: 0;
+        font-size: 0.84375rem;
+    }
+    .tm .tmf-table thead th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--bg-soft);
+        color: var(--text-tertiary);
+        font-family: var(--mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        padding: 10px var(--s-4);
+        border-bottom: 1px solid var(--border-color);
+        white-space: nowrap;
+    }
+    .tm .tmf-table tbody td {
+        padding: 10px var(--s-4);
+        border-color: var(--border-color);
+        vertical-align: middle;
+    }
+
+    .tm .tmf-log-list {
         max-height: 220px;
         overflow-y: auto;
-        font-size: 0.8rem;
+        font-size: 0.8125rem;
+        line-height: 1.5;
         background: var(--bg-soft);
         border: 1px solid var(--border-color);
-        border-radius: 12px;
-        padding: 0.75rem 1rem;
+        border-radius: var(--tm-ctl-r);
+        padding: var(--s-3) var(--s-4);
     }
+    .tm .tmf-commit-bar {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: var(--s-3);
+        padding-top: var(--s-4);
+        border-top: 1px solid var(--border-color);
+    }
+    .tm .tmf-cred-banner {
+        border-radius: var(--tm-inner-r);
+        padding: var(--s-4);
+        margin-bottom: var(--s-4);
+        background: var(--brand-softer);
+        border: 1px solid var(--brand-ring);
+        color: var(--text-primary);
+    }
+
     @media (max-width: 991.98px) {
-        .tmf-strip { grid-template-columns: 1fr; }
-        .tmf-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .tm .tmf-strip { grid-template-columns: minmax(0, 1fr); }
+        .tm .tmf-tile + .tmf-tile { border-left: 0; border-top: 1px solid var(--border-color); }
+        .tm .tmf-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .tm .tmf-stat-box:nth-child(odd) { border-left: 0; }
+        .tm .tmf-stat-box:nth-child(n+3) { border-top: 1px solid var(--border-color); }
     }
     @media (max-width: 575.98px) {
-        .tmf-stat-grid { grid-template-columns: 1fr; }
+        .tm .tmf-stat-grid { grid-template-columns: minmax(0, 1fr); }
+        .tm .tmf-stat-box + .tmf-stat-box { border-left: 0; border-top: 1px solid var(--border-color); }
+        .tm .tmf-card-head,
+        .tm .tmf-card-body { padding: var(--s-4); }
     }
 </style>
 <?= $this->endSection() ?>
 
 <?= $this->section('content') ?>
-<div class="tmf-shell">
+<div class="tmf-shell tm">
 
     <div class="tmf-topbar rise">
         <div>
             <div class="tmf-kicker">Pengaturan Sistem &middot; Migrasi TMF / TCExam</div>
-            <h3 class="mb-1 fw-bold" style="letter-spacing: -0.02em;">Migrasi Bank Soal &amp; Siswa dari TMF</h3>
-            <p class="mb-0 text-secondary" style="font-size: 0.88rem;">
+            <h3>Migrasi Bank Soal &amp; Siswa dari TMF</h3>
+            <p>
                 Impor arsip ekspor TMF/TCExam (<code>.xml</code>, <code>.json</code>) maupun dump database <code>.sql</code> secara aman (<em>read-only parser</em> tanpa eksekusi SQL).
             </p>
         </div>
-        <div class="d-flex gap-2">
-            <a href="<?= base_url('/admin/questions') ?>" class="btn btn-ghost btn-sm">
-                <i class="bi bi-journal-text me-1"></i> Bank Soal
+        <div class="d-flex flex-wrap gap-2">
+            <a href="<?= base_url('/admin/questions') ?>" class="btn btn-ghost btn-sm tm-btn-sm">
+                <i class="bi bi-journal-text" aria-hidden="true"></i> Bank Soal
             </a>
-            <a href="<?= base_url('/admin/groups') ?>" class="btn btn-ghost btn-sm">
-                <i class="bi bi-collection me-1"></i> Grup / Kelas
+            <a href="<?= base_url('/admin/groups') ?>" class="btn btn-ghost btn-sm tm-btn-sm">
+                <i class="bi bi-collection" aria-hidden="true"></i> Grup / Kelas
             </a>
-            <a href="<?= base_url('/admin/settings') ?>" class="btn btn-ghost btn-sm">
-                <i class="bi bi-arrow-left me-1"></i> Pengaturan
+            <a href="<?= base_url('/admin/settings') ?>" class="btn btn-ghost btn-sm tm-btn-sm">
+                <i class="bi bi-arrow-left" aria-hidden="true"></i> Pengaturan
             </a>
         </div>
     </div>
@@ -191,14 +458,14 @@
         <div class="tmf-tile">
             <div class="tmf-tile-label">Format Didukung</div>
             <div class="tmf-tile-val">
-                <i class="bi bi-filetype-json text-success"></i>
+                <i class="bi bi-filetype-json text-success" aria-hidden="true"></i>
                 <span>XML &middot; JSON &middot; SQL TMF</span>
             </div>
         </div>
         <div class="tmf-tile">
             <div class="tmf-tile-label">Keamanan Parser</div>
             <div class="tmf-tile-val">
-                <i class="bi bi-shield-check text-success"></i>
+                <i class="bi bi-shield-check text-success" aria-hidden="true"></i>
                 <span>Zero-Exec Literal Tokenizer</span>
             </div>
         </div>
@@ -220,28 +487,28 @@
     <div class="tmf-card rise" style="--d:80ms">
         <div class="tmf-card-head">
             <div class="tmf-card-head-left">
-                <div class="tmf-icon"><i class="bi bi-box-arrow-in-down"></i></div>
+                <div class="tmf-icon"><i class="bi bi-box-arrow-in-down" aria-hidden="true"></i></div>
                 <div>
-                    <h6 class="mb-0 fw-bold">1. Pilih Berkas TMF &amp; Aturan Pemetaan</h6>
+                    <h6 class="mb-0 fw-bold tm-num">1. Pilih Berkas TMF &amp; Aturan Pemetaan</h6>
                     <small class="text-secondary">Sistem akan menjalankan simulasi (<em>Dry-Run</em>) terlebih dahulu sebelum menyentuh database.</small>
                 </div>
             </div>
         </div>
         <div class="tmf-card-body">
             <form id="tmfMigrationForm" onsubmit="return false;">
-                <div class="tmf-dropzone mb-4" id="tmfDropzone">
+                <div class="tmf-dropzone" id="tmfDropzone">
                     <label for="tmfFileInput" class="form-label fw-bold mb-1">
-                        <i class="bi bi-cloud-arrow-up me-1" style="color: var(--brand-color);"></i>
+                        <i class="bi bi-cloud-arrow-up me-1" style="color: var(--brand-color);" aria-hidden="true"></i>
                         Berkas Ekspor TMF / TCExam (<code>.xml</code>, <code>.json</code>, atau <code>.sql</code>)
                     </label>
                     <input type="file" class="form-control mt-2" id="tmfFileInput" accept=".xml,.json,.sql,application/xml,text/xml,application/json,application/sql,text/plain" required>
-                    <div class="form-text mt-2" id="tmfFileHint">
+                    <div class="form-text tm-num mt-2" id="tmfFileHint">
                         Batas ukuran: <strong>32 MB</strong> untuk <code>.json</code> / <code>.xml</code>, atau hingga <strong>128 MB</strong> untuk <code>.sql</code> dump database TMF. Soal &amp; akun duplikat dilewati otomatis dalam satu kali impor.
                     </div>
                 </div>
 
                 <!-- Question Bank Mapping -->
-                <div class="row g-3 mb-3">
+                <div class="row g-3 mb-4">
                     <div class="col-md-6">
                         <label class="form-label" for="targetModuleSelect">Penempatan Modul Bank Soal</label>
                         <select class="form-select" id="targetModuleSelect">
@@ -270,7 +537,7 @@
                 </div>
 
                 <!-- Scope & Student/Group Shared State -->
-                <div class="p-3 rounded-3 mb-4" style="background: var(--bg-soft); border: 1px solid var(--border-color);">
+                <div class="tmf-scope-box">
                     <div class="row g-3">
                         <div class="col-md-12">
                             <div class="d-flex flex-wrap gap-4">
@@ -280,20 +547,20 @@
                                 </div>
                                 <div class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" id="chkImportStudents">
-                                    <label class="form-check-label fw-semibold" for="chkImportStudents">Migrasi Akun Siswa &amp; Grup Kelas (TMF Level 1–4)</label>
+                                    <label class="form-check-label fw-semibold tm-num" for="chkImportStudents">Migrasi Akun Siswa &amp; Grup Kelas (TMF Level 1–4)</label>
                                 </div>
                                 <div class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" id="chkImportTeachers">
-                                    <label class="form-check-label fw-semibold" for="chkImportTeachers">Migrasi Akun Guru &amp; Grup MGMP (TMF Level 5–9 &rarr; Role Guru)</label>
+                                    <label class="form-check-label fw-semibold tm-num" for="chkImportTeachers">Migrasi Akun Guru &amp; Grup MGMP (TMF Level 5–9 &rarr; Role Guru)</label>
                                 </div>
                             </div>
-                            <div class="form-text mt-1">
+                            <div class="form-text tm-num mt-1">
                                 Akun sistem/superadmin TMF (<code>level &ge; 10</code>, <code>admin</code>, <code>anonymous</code>, <code>livescore</code>) dilewati otomatis.
                             </div>
                         </div>
 
                         <!-- Shared Group State + Password Settings (shown when Students or Teachers checked) -->
-                        <div class="col-12 pt-2 border-top" id="userOptionsPanel" style="display: none; border-color: var(--border-color) !important;">
+                        <div class="col-12 tmf-scope-divider" id="userOptionsPanel" style="display: none;">
                             <div class="row g-3">
                                 <div class="col-md-6" id="studentGroupCol">
                                     <label class="form-label" for="targetGroupSelect">Penempatan Grup / Kelas Siswa</label>
@@ -325,7 +592,7 @@
                                     </select>
 
                                     <!-- Controlled Random Password Generator Panel -->
-                                    <div id="randomPwOptionsBox" class="mt-2 p-2 px-3 rounded-3" style="background: var(--bg-surface); border: 1px solid var(--border-color);">
+                                    <div id="randomPwOptionsBox" class="tmf-pw-box">
                                         <div class="row g-2 align-items-end">
                                             <div class="col-sm-6">
                                                 <label class="form-label small mb-1" for="pwPatternSelect">Pola Karakter</label>
@@ -344,10 +611,10 @@
                                                 <input type="text" class="form-control form-control-sm mono" id="pwPrefixInput" maxlength="12" placeholder="SAS-">
                                             </div>
                                         </div>
-                                        <div class="d-flex justify-content-between align-items-center mt-2 pt-1 border-top" style="border-color: var(--border-color) !important; font-size: 0.78rem;">
-                                            <span class="text-secondary">Contoh sandi: <code class="fw-bold" id="pwSampleText">MLP633</code></span>
+                                        <div class="tmf-pw-sample-row">
+                                            <span class="text-secondary">Contoh sandi: <code class="fw-bold tm-num" id="pwSampleText">MLP633</code></span>
                                             <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" id="btnRefreshPwSample" style="font-size: 0.76rem;">
-                                                <i class="bi bi-arrow-clockwise"></i> Acak contoh
+                                                <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Acak contoh
                                             </button>
                                         </div>
                                     </div>
@@ -366,12 +633,12 @@
 
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <div class="small text-secondary" id="uploadCacheBadge" style="display: none;">
-                        <i class="bi bi-check2-circle text-success me-1"></i>
+                        <i class="bi bi-check2-circle text-success me-1" aria-hidden="true"></i>
                         Berkas sudah siap di ruang tunggu sementara — ubah opsi kapan saja tanpa perlu mengunggah ulang.
                     </div>
                     <div class="ms-auto d-flex gap-2">
-                        <button type="button" class="btn btn-accent" id="btnPreview">
-                            <i class="bi bi-search me-1"></i> Analisis &amp; Pratinjau (Dry-Run)
+                        <button type="button" class="btn btn-accent tm-btn" id="btnPreview">
+                            <i class="bi bi-search" aria-hidden="true"></i> Analisis &amp; Pratinjau (Dry-Run)
                         </button>
                     </div>
                 </div>
@@ -384,19 +651,19 @@
         <div class="tmf-card-body">
             <div class="d-flex justify-content-between align-items-center mb-2">
                 <div class="fw-bold" id="tmfProgressTitle">Memproses berkas TMF...</div>
-                <span class="mono small text-secondary" id="tmfProgressPct">0%</span>
+                <span class="mono small text-secondary tm-num" id="tmfProgressPct">0%</span>
             </div>
-            <div class="progress mb-2" style="height: 9px;">
+            <div class="progress tmf-progress mb-2">
                 <div class="progress-bar progress-bar-striped progress-bar-animated" id="tmfProgressBar" role="progressbar" style="width: 5%"></div>
             </div>
-            <div class="small text-secondary" id="tmfProgressSub">Menyiapkan unggahan potongan berkas...</div>
+            <div class="small text-secondary tm-num" id="tmfProgressSub">Menyiapkan unggahan potongan berkas...</div>
         </div>
     </div>
 
     <!-- ══════════ ERROR ALERT ══════════ -->
-    <div class="alert alert-danger d-none mb-4" id="tmfErrorBox" role="alert">
+    <div class="alert alert-danger d-none tmf-error-alert" id="tmfErrorBox" role="alert">
         <div class="d-flex align-items-start gap-2">
-            <i class="bi bi-exclamation-octagon-fill fs-5"></i>
+            <i class="bi bi-exclamation-octagon-fill fs-5" aria-hidden="true"></i>
             <div>
                 <div class="fw-bold">Proses Migrasi TMF Terhenti</div>
                 <div id="tmfErrorText" class="small mt-1"></div>
@@ -408,16 +675,16 @@
     <div class="tmf-card" id="tmfPreviewCard" style="display: none;">
         <div class="tmf-card-head">
             <div class="tmf-card-head-left">
-                <div class="tmf-icon"><i class="bi bi-clipboard2-pulse"></i></div>
+                <div class="tmf-icon"><i class="bi bi-clipboard2-pulse" aria-hidden="true"></i></div>
                 <div>
-                    <h6 class="mb-0 fw-bold">2. Hasil Pratinjau Simulasi (Dry-Run)</h6>
+                    <h6 class="mb-0 fw-bold tm-num">2. Hasil Pratinjau Simulasi (Dry-Run)</h6>
                     <small class="text-secondary">Belum ada data yang ditulis ke database. Periksa ringkasan pemetaan di bawah ini.</small>
                 </div>
             </div>
             <span class="chip ok mono" id="pvFormatBadge">FORMAT: -</span>
         </div>
         <div class="tmf-card-body">
-            <div class="tmf-stat-grid mb-3">
+            <div class="tmf-stat-grid mb-4">
                 <div class="tmf-stat-box">
                     <div class="num-big" id="pvModSub">0 / 0</div>
                     <div class="lbl-sm">Modul / Subjek Terbaca</div>
@@ -432,36 +699,36 @@
                 </div>
                 <div class="tmf-stat-box">
                     <div class="num-big text-success" id="pvStuReady">0</div>
-                    <div class="lbl-sm" id="pvStuSubLabel">Siswa Baru (<span id="pvGrpCount">0</span> Grup)</div>
+                    <div class="lbl-sm tm-num" id="pvStuSubLabel">Siswa Baru (<span id="pvGrpCount">0</span> Grup)</div>
                 </div>
             </div>
 
-            <div class="small text-secondary mb-4 p-2 px-3 rounded-3" id="pvUserBreakdownBar" style="display: none; background: var(--bg-soft); border: 1px solid var(--border-color);"></div>
+            <div class="tmf-breakdown-bar tm-num" id="pvUserBreakdownBar" style="display: none;"></div>
 
             <div class="mb-4" id="pvQuestionTypeSection">
-                <div class="small fw-bold text-uppercase mb-2" style="letter-spacing: 0.08em; color: var(--text-tertiary); font-family: var(--mono);">
+                <div class="tmf-section-kicker">
                     Distribusi Tipe Soal CBT-MF
                 </div>
                 <div class="tmf-type-pills" id="pvTypePills"></div>
             </div>
 
-            <div class="alert alert-warning d-none mb-3" id="pvNeedPwAlert">
-                <i class="bi bi-key-fill me-1"></i>
-                <span id="pvNeedPwText"></span>
+            <div class="alert alert-warning d-none mb-3" id="pvNeedPwAlert" style="border-radius: var(--tm-ctl-r);">
+                <i class="bi bi-key-fill me-1" aria-hidden="true"></i>
+                <span id="pvNeedPwText" class="tm-num"></span>
             </div>
 
-            <div class="row g-3 mb-3">
+            <div class="row g-3 mb-4">
                 <div class="col-lg-6" id="pvModuleTableWrap" style="display: none;">
-                    <div class="small fw-bold text-uppercase mb-2" style="letter-spacing: 0.08em; color: var(--text-tertiary); font-family: var(--mono);">
+                    <div class="tmf-section-kicker">
                         Pratinjau Modul Tujuan
                     </div>
-                    <div class="table-responsive" style="max-height: 240px; border: 1px solid var(--border-color); border-radius: 12px;">
-                        <table class="table table-sm align-middle mb-0">
-                            <thead class="table-light">
+                    <div class="table-responsive tmf-table-wrap">
+                        <table class="table table-sm tmf-table align-middle mb-0">
+                            <thead>
                                 <tr>
-                                    <th class="ps-3">Nama Modul</th>
+                                    <th>Nama Modul</th>
                                     <th class="text-center">Subjek</th>
-                                    <th class="text-end pe-3">Soal Baru</th>
+                                    <th class="text-end">Soal Baru</th>
                                 </tr>
                             </thead>
                             <tbody id="pvModuleTbody"></tbody>
@@ -470,16 +737,16 @@
                 </div>
 
                 <div class="col-lg-6" id="pvGroupTableWrap" style="display: none;">
-                    <div class="small fw-bold text-uppercase mb-2" style="letter-spacing: 0.08em; color: var(--text-tertiary); font-family: var(--mono);">
+                    <div class="tmf-section-kicker">
                         Pratinjau Grup (Kelas Siswa / Guru)
                     </div>
-                    <div class="table-responsive" style="max-height: 240px; border: 1px solid var(--border-color); border-radius: 12px;">
-                        <table class="table table-sm align-middle mb-0">
-                            <thead class="table-light">
+                    <div class="table-responsive tmf-table-wrap">
+                        <table class="table table-sm tmf-table align-middle mb-0">
+                            <thead>
                                 <tr>
-                                    <th class="ps-3">Nama Grup</th>
+                                    <th>Nama Grup</th>
                                     <th class="text-center">Status</th>
-                                    <th class="text-end pe-3">Anggota Baru</th>
+                                    <th class="text-end">Anggota Baru</th>
                                 </tr>
                             </thead>
                             <tbody id="pvGroupTbody"></tbody>
@@ -489,25 +756,25 @@
             </div>
 
             <div id="pvWarningsWrap" class="mb-3" style="display: none;">
-                <div class="small fw-bold text-warning mb-1">
-                    <i class="bi bi-exclamation-triangle me-1"></i> Catatan Penyesuaian Otomatis (<span id="pvWarnCount">0</span>)
+                <div class="small fw-bold text-warning mb-1 tm-num">
+                    <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i> Catatan Penyesuaian Otomatis (<span id="pvWarnCount">0</span>)
                 </div>
                 <div class="tmf-log-list" id="pvWarningsList"></div>
             </div>
 
             <div id="pvSkippedWrap" class="mb-4" style="display: none;">
-                <div class="small fw-bold text-danger mb-1">
-                    <i class="bi bi-x-circle me-1"></i> Contoh Butir Soal yang Dilewati (<span id="pvSkipCount">0</span>)
+                <div class="small fw-bold text-danger mb-1 tm-num">
+                    <i class="bi bi-x-circle me-1" aria-hidden="true"></i> Contoh Butir Soal yang Dilewati (<span id="pvSkipCount">0</span>)
                 </div>
                 <div class="tmf-log-list" id="pvSkippedList"></div>
             </div>
 
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 pt-3 border-top" style="border-color: var(--border-color) !important;">
+            <div class="tmf-commit-bar">
                 <div class="small text-secondary">
                     Seluruh penyimpanan dijalankan secara idempoten melalui worker latar belakang.
                 </div>
-                <button type="button" class="btn btn-accent" id="btnCommitMigration">
-                    <i class="bi bi-check2-all me-1"></i> Konfirmasi &amp; Jalankan Migrasi Sekarang
+                <button type="button" class="btn btn-accent tm-btn" id="btnCommitMigration">
+                    <i class="bi bi-check2-all" aria-hidden="true"></i> Konfirmasi &amp; Jalankan Migrasi Sekarang
                 </button>
             </div>
         </div>
@@ -517,7 +784,7 @@
     <div class="tmf-card" id="tmfSuccessCard" style="display: none;">
         <div class="tmf-card-head">
             <div class="tmf-card-head-left">
-                <div class="tmf-icon" style="background: var(--ok-soft); color: var(--ok);"><i class="bi bi-check-lg"></i></div>
+                <div class="tmf-icon ok"><i class="bi bi-check-lg" aria-hidden="true"></i></div>
                 <div>
                     <h6 class="mb-0 fw-bold">Migrasi Data TMF Selesai</h6>
                     <small class="text-secondary">Data telah diverifikasi dan tersimpan ke basis data CBT-MF.</small>
@@ -540,41 +807,41 @@
                 </div>
                 <div class="tmf-stat-box">
                     <div class="num-big text-success" id="resStuInserted">0</div>
-                    <div class="lbl-sm" id="resUserSubLabel">Siswa Baru (<span id="resGrpCreated">0</span> Grup Baru)</div>
+                    <div class="lbl-sm tm-num" id="resUserSubLabel">Siswa Baru (<span id="resGrpCreated">0</span> Grup Baru)</div>
                 </div>
             </div>
 
-            <div class="alert d-none mb-4" id="tmfCredentialBanner" style="background: var(--brand-softer); border: 1px solid var(--brand-ring); color: var(--text-primary);">
+            <div class="alert d-none tmf-cred-banner" id="tmfCredentialBanner">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
                     <div>
-                        <div class="fw-bold">
-                            <i class="bi bi-file-earmark-spreadsheet-fill text-success me-1"></i>
+                        <div class="fw-bold tm-num">
+                            <i class="bi bi-file-earmark-spreadsheet-fill text-success me-1" aria-hidden="true"></i>
                             Daftar Sandi &amp; Kartu Peserta Siap Diunduh (<span id="resCredCount">0</span> Akun)
                         </div>
-                        <div class="small text-secondary mt-1">
+                        <div class="small text-secondary mt-1 tm-num">
                             Sandi teks biasa tidak disimpan di database. Simpan berkas <code>.xlsx</code> ini sekarang (tersedia 15 menit) dan unggah langsung di halaman <strong>Cetak Kartu Peserta</strong>.
                         </div>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
-                        <a href="#" class="btn btn-accent btn-sm" id="btnDownloadTmfCred">
-                            <i class="bi bi-download me-1"></i> Unduh Sandi (.xlsx)
+                        <a href="#" class="btn btn-accent btn-sm tm-btn-sm" id="btnDownloadTmfCred">
+                            <i class="bi bi-download" aria-hidden="true"></i> Unduh Sandi (.xlsx)
                         </a>
-                        <a href="<?= base_url('/admin/users/print-cards') ?>" class="btn btn-ghost btn-sm">
-                            <i class="bi bi-printer me-1"></i> Cetak Kartu Peserta
+                        <a href="<?= base_url('/admin/users/print-cards') ?>" class="btn btn-ghost btn-sm tm-btn-sm">
+                            <i class="bi bi-printer" aria-hidden="true"></i> Cetak Kartu Peserta
                         </a>
                     </div>
                 </div>
             </div>
 
             <div class="d-flex flex-wrap gap-2">
-                <a href="<?= base_url('/admin/questions') ?>" class="btn btn-accent btn-sm">
-                    <i class="bi bi-journal-text me-1"></i> Buka Bank Soal
+                <a href="<?= base_url('/admin/questions') ?>" class="btn btn-ghost btn-sm tm-btn-sm">
+                    <i class="bi bi-journal-text" aria-hidden="true"></i> Buka Bank Soal
                 </a>
-                <a href="<?= base_url('/admin/groups') ?>" class="btn btn-ghost btn-sm">
-                    <i class="bi bi-collection me-1"></i> Lihat Grup / Kelas
+                <a href="<?= base_url('/admin/groups') ?>" class="btn btn-ghost btn-sm tm-btn-sm">
+                    <i class="bi bi-collection" aria-hidden="true"></i> Lihat Grup / Kelas
                 </a>
-                <a href="<?= base_url('/admin/users') ?>" class="btn btn-ghost btn-sm">
-                    <i class="bi bi-people me-1"></i> Lihat Pengguna
+                <a href="<?= base_url('/admin/users') ?>" class="btn btn-ghost btn-sm tm-btn-sm">
+                    <i class="bi bi-people" aria-hidden="true"></i> Lihat Pengguna
                 </a>
             </div>
         </div>
@@ -1071,9 +1338,9 @@
             mods.forEach(function (m) {
                 const tr = document.createElement('tr');
                 tr.innerHTML =
-                    '<td class="ps-3 fw-semibold">' + escHtml(m.name) + '</td>' +
-                    '<td class="text-center mono">' + Number(m.subjects_count || 0) + '</td>' +
-                    '<td class="text-end pe-3 mono fw-bold text-success">+' + Number(m.questions_new || 0) + '</td>';
+                    '<td class="fw-semibold">' + escHtml(m.name) + '</td>' +
+                    '<td class="text-center mono tm-num">' + Number(m.subjects_count || 0) + '</td>' +
+                    '<td class="text-end mono tm-num fw-bold text-success">+' + Number(m.questions_new || 0) + '</td>';
                 modTbody.appendChild(tr);
             });
             modWrap.style.display = 'block';
@@ -1093,9 +1360,9 @@
                     : '<span class="chip ghost" style="font-size:0.68rem;padding:0.15rem 0.5rem;">Sudah Ada</span>';
                 const tr = document.createElement('tr');
                 tr.innerHTML =
-                    '<td class="ps-3 fw-semibold">' + escHtml(g.name) + '</td>' +
+                    '<td class="fw-semibold">' + escHtml(g.name) + '</td>' +
                     '<td class="text-center">' + badge + '</td>' +
-                    '<td class="text-end pe-3 mono fw-bold text-success">+' + Number(g.students_count || 0) + '</td>';
+                    '<td class="text-end mono tm-num fw-bold text-success">+' + Number(g.students_count || 0) + '</td>';
                 grpTbody.appendChild(tr);
             });
             grpWrap.style.display = 'block';

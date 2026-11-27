@@ -39,8 +39,8 @@
             return b;
         }
 
-        function backButton(label) {
-            return button(label || 'Kembali ke Beranda', 'k-btn k-btn--ghost', function () {
+        function backButton(label, primary) {
+            return button(label || 'Kembali ke Beranda', primary ? 'k-btn' : 'k-btn k-btn--ghost', function () {
                 location.href = 'dashboard.html';
             });
         }
@@ -49,9 +49,21 @@
             return !!window.CommsBridge;
         }
 
+        function showActionError(msg) {
+            var existing = document.getElementById('kioskExitNote');
+            if (existing) {
+                existing.textContent = msg;
+                return;
+            }
+            var note = el('div', 'k-note k-error', msg);
+            note.id = 'kioskExitNote';
+            note.setAttribute('role', 'alert');
+            actions.insertBefore(note, actions.firstChild);
+        }
+
         function exitKiosk(btn) {
             if (!window.CBTKioskRequestExit || !window.CBTKioskRequestExit()) {
-                alert('Aplikasi ujian tidak merespons. Panggil pengawas.');
+                showActionError('Aplikasi ujian tidak merespons. Panggil pengawas.');
                 return;
             }
             btn.disabled = true;
@@ -61,13 +73,12 @@
                 window.removeEventListener('exit_denied', onDenied);
                 btn.disabled = false;
                 btn.textContent = 'Keluar dari Ujian';
-                var note = el('div', 'k-note k-error', 'Kunci ujian belum bisa dilepas. Minta bantuan pengawas.');
-                actions.insertBefore(note, actions.firstChild);
+                showActionError('Kunci ujian belum bisa dilepas. Minta bantuan pengawas.');
             });
         }
 
-        function exitButton() {
-            var b = button('Keluar dari Ujian', 'k-btn', function () { exitKiosk(b); });
+        function exitButton(primary) {
+            var b = button('Keluar dari Ujian', primary === false ? 'k-btn k-btn--ghost' : 'k-btn', function () { exitKiosk(b); });
             return b;
         }
 
@@ -87,7 +98,7 @@
                 ['Kosong', summary.unanswered, 'var(--kiosk-muted)']
             ];
             if ((summary.pending || 0) > 0) {
-                statItems.push(['Menunggu', summary.pending, 'var(--kiosk-accent, #0284c7)']);
+                statItems.push(['Menunggu', summary.pending, 'var(--kiosk-warn)']);
             }
             statItems.forEach(function (s) {
                 var cell = el('div', 'k-score__stat');
@@ -101,8 +112,8 @@
             return wrap;
         }
 
-        function reviewButton() {
-            return button('Review Jawaban', 'k-btn', function () {
+        function reviewButton(primary) {
+            return button('Review Jawaban', primary === false ? 'k-btn k-btn--ghost' : 'k-btn', function () {
                 location.href = 'review.html?test_id=' + encodeURIComponent(testId);
             });
         }
@@ -114,8 +125,12 @@
 
             if (j.status !== 'success') {
                 box.appendChild(el('div', 'k-note k-error', j.message || 'Gagal memuat hasil.'));
-                if (justFinished && inKiosk()) actions.appendChild(exitButton());
-                actions.appendChild(backButton());
+                if (justFinished && inKiosk()) {
+                    actions.appendChild(exitButton(true));
+                    actions.appendChild(backButton(null, false));
+                } else {
+                    actions.appendChild(backButton(null, true));
+                }
                 return;
             }
 
@@ -125,7 +140,10 @@
                 document.getElementById('pageTitle').textContent = 'Ujian Selesai';
                 document.getElementById('pageSubtitle').textContent = 'Pilih tindakan sebelum keluar dari mode ujian.';
                 var completed = el('div', 'k-completion');
-                completed.appendChild(el('span', 'k-completion__mark', '✓'));
+                var mark = el('span', 'k-completion__mark');
+                mark.setAttribute('aria-hidden', 'true');
+                mark.innerHTML = '<svg class="k-svg-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l4 4 8-9"/></svg>';
+                completed.appendChild(mark);
                 completed.appendChild(el('p', null, 'Jawaban Anda sudah tersimpan.'));
                 box.appendChild(completed);
 
@@ -135,6 +153,7 @@
                     box.appendChild(el('p', 'k-muted', 'Pilih tindakan selanjutnya di bawah.'));
                 }
 
+                var hasPrimary = inKiosk();
                 if (j.show_score) {
                     var holder = el('div');
                     holder.style.marginTop = '16px';
@@ -142,16 +161,22 @@
                     holder.appendChild(scoreBlock(j.summary));
                     box.appendChild(holder);
 
-                    var seeScore = button('Lihat Nilai', 'k-btn', function () {
+                    var scorePrimary = !hasPrimary;
+                    if (scorePrimary) hasPrimary = true;
+                    var seeScore = button('Lihat Nilai', scorePrimary ? 'k-btn' : 'k-btn k-btn--ghost', function () {
                         holder.style.display = '';
                         seeScore.remove();
                     });
                     actions.appendChild(seeScore);
                 }
 
-                if (j.allow_review) actions.appendChild(reviewButton());
-                if (inKiosk()) actions.appendChild(exitButton());
-                else actions.appendChild(backButton('Kembali ke Beranda'));
+                if (j.allow_review) {
+                    var revPrimary = !hasPrimary;
+                    if (revPrimary) hasPrimary = true;
+                    actions.appendChild(reviewButton(revPrimary));
+                }
+                if (inKiosk()) actions.appendChild(exitButton(true));
+                else actions.appendChild(backButton('Kembali ke Beranda', !hasPrimary));
                 return;
             }
 
@@ -163,11 +188,16 @@
                 box.appendChild(el('p', 'k-muted', 'Nilai tidak ditampilkan untuk ujian ini.'));
             }
 
-            if (j.allow_review) actions.appendChild(reviewButton());
-            if (inKiosk() && window.CBTKioskHasFinishedExam && window.CBTKioskHasFinishedExam()) {
-                actions.appendChild(exitButton());
+            var hasOpenedPrimary = false;
+            if (j.allow_review) {
+                hasOpenedPrimary = true;
+                actions.appendChild(reviewButton(true));
             }
-            actions.appendChild(backButton());
+            if (inKiosk() && window.CBTKioskHasFinishedExam && window.CBTKioskHasFinishedExam()) {
+                actions.appendChild(exitButton(!hasOpenedPrimary));
+                hasOpenedPrimary = true;
+            }
+            actions.appendChild(backButton(null, !hasOpenedPrimary));
         }
 
         fetch(base + '/api/student/review?test_id=' + encodeURIComponent(testId), {

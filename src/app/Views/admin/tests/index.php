@@ -2,8 +2,384 @@
 
 <?= $this->section('page_title') ?>Manajemen Ujian<?= $this->endSection() ?>
 
+<?= $this->section('styles') ?>
+<style>
+    /* ════════════════════════════════════════════════════════════
+       TESTS INDEX — scoped tokens
+       Spacing: 4 · 8 · 12 · 16 · 24 · 32 · Radius: 4 · 8 · surface · pill
+       ════════════════════════════════════════════════════════════ */
+    .tests-page {
+        --s-1: 4px;  --s-2: 8px;  --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px;
+        --t-r: var(--radius-lg, 20px);
+        --t-ctl-r: 8px;
+        --t-micro-r: 4px;
+        --t-shadow:
+            0 0 0 1px var(--border-color),
+            0 1px 2px rgba(16, 24, 40, 0.05),
+            0 12px 32px -20px rgba(16, 24, 40, 0.18);
+    }
+    [data-theme="dark"] .tests-page {
+        --t-shadow:
+            0 0 0 1px var(--border-color),
+            inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+
+    .t-surface {
+        background: var(--bg-surface);
+        border-radius: var(--t-r);
+        box-shadow: var(--t-shadow);
+        overflow: clip;
+    }
+    [data-theme="dark"] .t-surface { background: var(--bg-raised); }
+
+    .t-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-3);
+        flex-wrap: wrap;
+        min-height: 58px;
+        padding: var(--s-3) var(--s-5);
+        border-bottom: 1px solid var(--border-color);
+    }
+    .t-title {
+        display: flex;
+        align-items: baseline;
+        gap: var(--s-2);
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 700;
+        line-height: 1.25;
+        color: var(--text-primary);
+    }
+    .t-count {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: var(--text-tertiary);
+    }
+
+    /* Operational table: compact density */
+    .t-table { margin: 0; }
+    .t-table thead th {
+        padding: 10px var(--s-4);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--text-tertiary);
+        background: var(--bg-raised) !important;
+        border-bottom: 1px solid var(--border-color);
+        white-space: nowrap;
+    }
+    [data-theme="dark"] .t-table thead th { background: var(--bg-soft) !important; }
+    .t-table td {
+        padding: 10px var(--s-4);
+        border-bottom: 1px solid var(--border-color);
+        vertical-align: middle;
+    }
+    .t-table tbody tr:last-child td { border-bottom: 0; }
+    .t-table th:first-child, .t-table td:first-child { padding-left: var(--s-5); }
+    .t-table th:last-child, .t-table td:last-child { padding-right: var(--s-5); }
+
+    .t-item { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
+    .t-item .avatar-tile {
+        width: 34px;
+        height: 34px;
+        border-radius: var(--t-ctl-r);
+        font-size: 0.9375rem;
+        flex: 0 0 auto;
+    }
+    .t-name {
+        font-size: 0.875rem;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--text-primary);
+    }
+    .t-meta {
+        display: flex;
+        align-items: center;
+        gap: var(--s-2);
+        flex-wrap: wrap;
+        margin-top: 2px;
+        font-size: 0.75rem;
+        line-height: 1.35;
+        color: var(--text-tertiary);
+    }
+    .t-id {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        color: var(--text-tertiary);
+    }
+    .t-meta .sep {
+        width: 3px;
+        height: 3px;
+        border-radius: 50%;
+        background: var(--border-strong);
+    }
+
+    /* Mode ujian: struktural netral, bukan pelangi warna */
+    .mode-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 0.75rem;
+        font-weight: 500;
+        line-height: 1.25;
+        color: var(--text-secondary);
+    }
+    .mode-tag i { font-size: 0.75rem; line-height: 1; color: var(--text-tertiary); }
+    .mode-tag.is-static { color: var(--text-primary); font-weight: 600; }
+    .mode-tag.is-static i { color: var(--brand-color); }
+
+    /* Jadwal & durasi: tabular-nums */
+    .t-sched {
+        display: grid;
+        gap: 2px;
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.75rem;
+        line-height: 1.4;
+        color: var(--text-secondary);
+        white-space: nowrap;
+    }
+    .t-sched-row { display: inline-flex; align-items: center; gap: 6px; }
+    .t-sched-row i { font-size: 0.75rem; line-height: 1; color: var(--text-tertiary); }
+    .t-sched-muted { color: var(--text-tertiary); font-size: 0.8125rem; }
+
+    .t-dur {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--text-primary);
+        white-space: nowrap;
+    }
+    .t-dur i { font-size: 0.8125rem; line-height: 1; color: var(--text-tertiary); }
+    .t-dur.is-open { font-family: inherit; font-weight: 500; color: var(--text-tertiary); }
+
+    /* Status: warna semantik hanya untuk sinyal live/nonaktif */
+    .st {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--s-2);
+        font-size: 0.8125rem;
+        font-weight: 500;
+        line-height: 1.3;
+        white-space: nowrap;
+    }
+    .st-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
+    .st.ok { color: var(--text-primary); }
+    .st.ok .st-dot { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+    .st.off { color: var(--text-tertiary); }
+    .st.off .st-dot { background: var(--border-strong); }
+
+    /* Aksi baris seragam .icon-btn 32px */
+    .row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; }
+    .icon-btn {
+        width: 32px;
+        height: 32px;
+        display: inline-grid;
+        place-items: center;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: var(--t-ctl-r);
+        background: transparent;
+        color: var(--text-tertiary);
+        font-size: 0.9375rem;
+        line-height: 1;
+        text-decoration: none;
+        cursor: pointer;
+        transition: color 0.15s var(--ease), background-color 0.15s var(--ease), border-color 0.15s var(--ease);
+    }
+    .icon-btn:hover { color: var(--text-primary); background: var(--bg-soft); }
+    .icon-btn:focus-visible { outline: 2px solid var(--brand-ring); outline-offset: 1px; }
+
+    /* Pagination footer */
+    .t-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-3);
+        flex-wrap: wrap;
+        padding: var(--s-3) var(--s-5);
+        border-top: 1px solid var(--border-color);
+    }
+    .t-foot .range {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.75rem;
+        color: var(--text-tertiary);
+    }
+    .t-foot .pagination { margin: 0; }
+    .t-foot .page-link {
+        font-variant-numeric: tabular-nums;
+        min-width: 32px;
+        text-align: center;
+        border-radius: var(--t-ctl-r) !important;
+    }
+
+    /* Offcanvas Action Sheet — override Bootstrap .offcanvas.offcanvas-bottom (30vh) specificity */
+    .offcanvas.offcanvas-bottom.t-sheet {
+        --sh-r: var(--t-r);
+        --bs-offcanvas-height: auto;
+        height: auto;
+        max-height: min(85dvh, 720px);
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        border-top: 1px solid var(--border-color);
+        border-top-left-radius: var(--sh-r);
+        border-top-right-radius: var(--sh-r);
+        box-shadow: 0 -12px 40px -12px rgba(16, 24, 40, 0.22);
+        overflow: hidden;
+    }
+    @media (min-width: 768px) {
+        .offcanvas.offcanvas-bottom.t-sheet {
+            max-width: 720px;
+            margin-inline: auto;
+            border-inline: 1px solid var(--border-color);
+        }
+    }
+    [data-theme="dark"] .offcanvas.offcanvas-bottom.t-sheet {
+        background: var(--bg-raised);
+        box-shadow: 0 -16px 48px -12px rgba(0, 0, 0, 0.55);
+    }
+    .t-sheet-handle {
+        width: 40px;
+        height: 4px;
+        margin: var(--s-2) auto var(--s-1);
+        border-radius: 9999px;
+        background: var(--border-strong);
+        flex: 0 0 auto;
+    }
+    .t-sheet-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-3);
+        padding: var(--s-2) var(--s-5) var(--s-3);
+        border-bottom: 1px solid var(--border-color);
+        flex: 0 0 auto;
+    }
+    .t-sheet-eyebrow {
+        font-family: var(--mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--text-tertiary);
+    }
+    .t-sheet-title {
+        margin: 2px 0 0;
+        font-size: 1rem;
+        font-weight: 700;
+        line-height: 1.25;
+        color: var(--text-primary);
+    }
+    .t-sheet-body {
+        flex: 1 1 auto;
+        min-height: 0;
+        padding: var(--s-4) var(--s-5) calc(var(--s-5) + env(safe-area-inset-bottom, 0px));
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+    .t-sheet-wrap { max-width: 660px; margin: 0 auto; display: grid; gap: var(--s-4); }
+    .t-sheet-group-label {
+        font-family: var(--mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--text-tertiary);
+        margin: 0 0 var(--s-2);
+    }
+    .t-sheet-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--s-2);
+    }
+    .t-sheet-grid.is-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .t-sheet-tile {
+        display: flex;
+        align-items: center;
+        gap: var(--s-3);
+        width: 100%;
+        padding: var(--s-3);
+        border: 1px solid var(--border-color);
+        border-radius: var(--t-ctl-r);
+        background: var(--bg-soft);
+        color: var(--text-primary);
+        text-decoration: none;
+        text-align: left;
+        cursor: pointer;
+        transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease);
+    }
+    .t-sheet-tile:hover {
+        background: var(--bg-surface);
+        border-color: var(--border-strong);
+        color: var(--text-primary);
+    }
+    [data-theme="dark"] .t-sheet-tile:hover { background: var(--bg-body); }
+    .t-sheet-tile:focus-visible { outline: 2px solid var(--brand-ring); outline-offset: 1px; }
+    .t-sheet-tile.is-full { grid-column: 1 / -1; }
+    .t-sheet-tile.is-danger:hover {
+        border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+        background: var(--danger-soft);
+        color: var(--danger);
+    }
+    .t-sheet-tile.is-danger:hover .t-sheet-ico { color: var(--danger); }
+    .t-sheet-ico {
+        width: 36px;
+        height: 36px;
+        border-radius: var(--t-micro-r);
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        color: var(--text-secondary);
+        display: inline-grid;
+        place-items: center;
+        font-size: 1rem;
+        flex: 0 0 auto;
+    }
+    [data-theme="dark"] .t-sheet-ico { background: var(--bg-raised); }
+    .t-sheet-tile-title { font-size: 0.84375rem; font-weight: 600; line-height: 1.25; }
+    .t-sheet-tile-sub { font-size: 0.75rem; line-height: 1.3; color: var(--text-tertiary); margin-top: 2px; }
+
+    /* Modal surface */
+    .t-modal .modal-content {
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        border: 1px solid var(--border-color);
+        border-radius: var(--t-r);
+        overflow: clip;
+    }
+    [data-theme="dark"] .t-modal .modal-content { background: var(--bg-raised); }
+    .t-modal .btn { border-radius: var(--t-ctl-r); height: 36px; display: inline-flex; align-items: center; padding-inline: 16px; }
+
+    @media (max-width: 767.98px) {
+        .t-head, .t-foot { padding-inline: var(--s-4); }
+        .t-table th:first-child, .t-table td:first-child { padding-left: var(--s-4); }
+        .t-table th:last-child, .t-table td:last-child { padding-right: var(--s-4); }
+        .t-sheet-head, .t-sheet-body { padding-inline: var(--s-4); }
+        .t-sheet-grid, .t-sheet-grid.is-3 { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .icon-btn, .t-sheet-tile { transition: none; }
+    }
+</style>
+<?= $this->endSection() ?>
+
 <?= $this->section('content') ?>
-<!-- Page Head -->
+<?php
+$totalTests = $pager ? (int) $pager->getTotal() : count($tests);
+$fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
+?>
+<div class="tests-page">
+
+<!-- Page Head (1 Primary CTA) -->
 <div class="page-head rise">
     <div>
         <div class="eyebrow">Manajemen Ujian</div>
@@ -11,252 +387,270 @@
         <p class="sub">Atur definisi ujian, jadwal pelaksanaan, durasi, dan mode pelaksanaan di satu tempat.</p>
     </div>
     <div class="actions">
-        <a href="<?= base_url('/admin/tests/create') ?>" class="btn btn-accent">
-            <i class="bi bi-plus-circle me-1"></i> Buat Ujian Baru
+        <a href="<?= base_url('/admin/tests/create') ?>" class="btn btn-accent btn-sm">
+            <i class="bi bi-plus-circle me-1" aria-hidden="true"></i> Buat Ujian Baru
         </a>
     </div>
 </div>
 
-<div class="card rise" style="--d:80ms">
-    <div class="card-body p-0">
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
+<section class="t-surface rise" style="--d:80ms" aria-labelledby="testsListTitle">
+    <header class="t-head">
+        <h2 class="t-title" id="testsListTitle">
+            Daftar Ujian
+            <span class="t-count"><?= $fmtNum($totalTests) ?></span>
+        </h2>
+    </header>
+
+    <div class="table-responsive" style="border-radius: 0;">
+        <table class="table table-hover align-middle t-table">
+            <thead>
+                <tr>
+                    <th scope="col">Nama Ujian</th>
+                    <th scope="col">Jadwal Pelaksanaan</th>
+                    <th scope="col">Durasi</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="text-end">Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php if (empty($tests)): ?>
                     <tr>
-                        <th class="ps-4">Nama Ujian</th>
-                        <th>Jadwal Pelaksanaan</th>
-                        <th>Durasi</th>
-                        <th>Status</th>
-                        <th class="text-end pe-4">Aksi</th>
+                        <td colspan="5">
+                            <div class="empty">
+                                <div class="empty-icon"><i class="bi bi-calendar-x" aria-hidden="true"></i></div>
+                                <h6>Belum ada ujian yang dibuat</h6>
+                                <p>Buat ujian pertama Anda untuk mulai menjadwalkan pelaksanaan dan mengundang peserta.</p>
+                            </div>
+                        </td>
                     </tr>
-                </thead>
-                <tbody>
-                    <?php if (empty($tests)): ?>
+                <?php else: ?>
+                    <?php foreach ($tests as $t): ?>
                         <tr>
-                            <td colspan="5">
-                                <div class="empty">
-                                    <div class="empty-icon"><i class="bi bi-calendar-x"></i></div>
-                                    <h6>Belum ada ujian yang dibuat</h6>
-                                    <p>Buat ujian pertama Anda untuk mulai menjadwalkan pelaksanaan dan mengundang peserta.</p>
-                                </div>
-                            </td>
-                        </tr>
-                    <?php else: ?>
-                        <?php foreach ($tests as $t): ?>
-                            <tr>
-                                <td class="ps-4">
-                                    <div class="d-flex align-items-center gap-3">
-                                        <div class="avatar-tile ink"><i class="bi bi-file-earmark-text"></i></div>
-                                        <div>
-                                            <div class="fw-bold" style="color: var(--text-primary);"><?= esc($t->name) ?></div>
+                            <td>
+                                <div class="t-item">
+                                    <div class="avatar-tile ink" aria-hidden="true"><i class="bi bi-file-earmark-text"></i></div>
+                                    <div style="min-width: 0;">
+                                        <div class="t-name"><?= esc($t->name) ?></div>
+                                        <div class="t-meta">
+                                            <span class="t-id">#<?= (int) $t->id ?></span>
+                                            <span class="sep" aria-hidden="true"></span>
                                             <?php if ($t->exam_mode == 'static'): ?>
-                                                <span class="chip info mt-1"><i class="bi bi-lightning-charge-fill"></i> Static Mode</span>
+                                                <span class="mode-tag is-static"><i class="bi bi-lightning-charge-fill" aria-hidden="true"></i> Static Mode</span>
                                             <?php else: ?>
-                                                <span class="chip ghost mt-1">Normal Mode</span>
+                                                <span class="mode-tag"><i class="bi bi-sliders2" aria-hidden="true"></i> Normal Mode</span>
                                             <?php endif; ?>
                                         </div>
                                     </div>
-                                </td>
-                                <td>
-                                    <?php if ($t->begin_time || $t->end_time): ?>
-                                        <div class="small">
-                                            <span class="text-success"><i class="bi bi-play-circle me-1"></i><?= $t->begin_time ? date('d/m/Y H:i', strtotime($t->begin_time)) : 'Kapan saja' ?></span><br>
-                                            <span class="text-danger"><i class="bi bi-stop-circle me-1"></i><?= $t->end_time ? date('d/m/Y H:i', strtotime($t->end_time)) : 'Tanpa batas' ?></span>
-                                        </div>
-                                    <?php else: ?>
-                                        <span class="chip ghost">Kapan saja</span>
-                                    <?php endif; ?>
-                                </td>
-                                <td>
-                                    <?php if ($t->duration_minutes > 0): ?>
-                                        <span class="chip info"><i class="bi bi-hourglass-split"></i> <?= $t->duration_minutes ?> Menit</span>
-                                    <?php else: ?>
-                                        <span class="chip ghost">Tanpa Batas</span>
-                                    <?php endif; ?>
-                                </td>
-                                <td>
-                                    <?php if ($t->is_enabled): ?>
-                                        <span class="chip ok"><span class="dot breathe"></span> Aktif</span>
-                                    <?php else: ?>
-                                        <span class="chip danger"><i class="bi bi-slash-circle"></i> Nonaktif</span>
-                                    <?php endif; ?>
-                                </td>
-                                <td class="text-end pe-4">
-                                    <div class="btn-group">
-                                        <a href="<?= base_url('/admin/tests/config/' . $t->id) ?>" class="btn btn-sm btn-ghost" title="Konfigurasi Soal & Peserta">
-                                            <i class="bi bi-gear me-1"></i> Konfig
-                                        </a>
-                                        <button type="button" class="btn btn-sm btn-ghost dropdown-toggle-split"
-                                            data-bs-toggle="offcanvas" data-bs-target="#actionSheet"
-                                            data-id="<?= $t->id ?>"
-                                            data-name="<?= esc($t->name) ?>"
-                                            data-mode="<?= $t->exam_mode ?>"
-                                            data-static-url="<?= $t->exam_mode == 'static' ? base_url($t->static_page_path) : '' ?>"
-                                            title="Aksi Lainnya">
-                                            <i class="bi bi-three-dots-vertical"></i>
-                                        </button>
+                                </div>
+                            </td>
+                            <td>
+                                <?php if ($t->begin_time || $t->end_time): ?>
+                                    <div class="t-sched">
+                                        <span class="t-sched-row">
+                                            <i class="bi bi-play-circle" aria-hidden="true"></i>
+                                            <?= $t->begin_time ? esc(date('d/m/Y H:i', strtotime($t->begin_time))) : 'Kapan saja' ?>
+                                        </span>
+                                        <span class="t-sched-row">
+                                            <i class="bi bi-stop-circle" aria-hidden="true"></i>
+                                            <?= $t->end_time ? esc(date('d/m/Y H:i', strtotime($t->end_time))) : 'Tanpa batas' ?>
+                                        </span>
                                     </div>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    <?php endif; ?>
-                </tbody>
-            </table>
-        </div>
+                                <?php else: ?>
+                                    <span class="t-sched-muted">Kapan saja</span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?php if ($t->duration_minutes > 0): ?>
+                                    <span class="t-dur">
+                                        <i class="bi bi-hourglass-split" aria-hidden="true"></i>
+                                        <?= (int) $t->duration_minutes ?> menit
+                                    </span>
+                                <?php else: ?>
+                                    <span class="t-dur is-open">Tanpa batas</span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?php if ($t->is_enabled): ?>
+                                    <span class="st ok"><span class="st-dot" aria-hidden="true"></span> Aktif</span>
+                                <?php else: ?>
+                                    <span class="st off"><span class="st-dot" aria-hidden="true"></span> Nonaktif</span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="text-end">
+                                <div class="row-actions">
+                                    <a href="<?= base_url('/admin/tests/config/' . $t->id) ?>"
+                                       class="icon-btn"
+                                       title="Konfigurasi Soal &amp; Peserta"
+                                       aria-label="Konfigurasi <?= esc($t->name, 'attr') ?>">
+                                        <i class="bi bi-gear" aria-hidden="true"></i>
+                                    </a>
+                                    <a href="<?= base_url('/admin/tests/edit/' . $t->id) ?>"
+                                       class="icon-btn"
+                                       title="Edit Dasar"
+                                       aria-label="Edit <?= esc($t->name, 'attr') ?>">
+                                        <i class="bi bi-pencil" aria-hidden="true"></i>
+                                    </a>
+                                    <button type="button"
+                                            class="icon-btn"
+                                            data-bs-toggle="offcanvas"
+                                            data-bs-target="#actionSheet"
+                                            data-id="<?= (int) $t->id ?>"
+                                            data-name="<?= esc($t->name, 'attr') ?>"
+                                            data-mode="<?= esc($t->exam_mode, 'attr') ?>"
+                                            data-static-url="<?= $t->exam_mode == 'static' ? esc(base_url($t->static_page_path), 'attr') : '' ?>"
+                                            title="Aksi Lainnya"
+                                            aria-label="Aksi lainnya untuk <?= esc($t->name, 'attr') ?>">
+                                        <i class="bi bi-three-dots-vertical" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </tbody>
+        </table>
     </div>
-    <?php if ($pager): ?>
-    <div class="card-footer py-3 border-top d-flex justify-content-end">
-        <?= $pager->links('default', 'bootstrap_pagination') ?>
-    </div>
+
+    <?php if ($pager && $totalTests > 0): ?>
+        <?php
+            $perPage = max(1, (int) $pager->getPerPage());
+            $page    = max(1, (int) $pager->getCurrentPage());
+            $from    = (($page - 1) * $perPage) + 1;
+            $to      = min($totalTests, $from + count($tests) - 1);
+        ?>
+        <footer class="t-foot">
+            <span class="range"><?php if (count($tests) > 0): ?><?= $fmtNum($from) ?>–<?= $fmtNum($to) ?> dari <?= $fmtNum($totalTests) ?><?php else: ?><?= $fmtNum($totalTests) ?> ujian<?php endif; ?></span>
+            <?= $pager->links('default', 'bootstrap_pagination') ?>
+        </footer>
     <?php endif; ?>
-</div>
+</section>
 
-<!-- Offcanvas Action Sheet (outside card to avoid overflow clipping) -->
-<div class="offcanvas offcanvas-bottom" tabindex="-1" id="actionSheet" style="height: auto; max-height: 75vh; border-top-left-radius: 20px; border-top-right-radius: 20px;">
-    <div class="mx-auto mt-2 mb-1" style="width:40px;height:4px;background:#dee2e6;border-radius:4px;"></div>
-    <div class="offcanvas-header border-bottom pb-2">
+<!-- Offcanvas Action Sheet (outside surface to avoid overflow clipping) -->
+<div class="offcanvas offcanvas-bottom t-sheet" tabindex="-1" id="actionSheet" aria-labelledby="actionSheetTitle">
+    <div class="t-sheet-handle" aria-hidden="true"></div>
+    <div class="t-sheet-head">
         <div>
-            <div class="small text-muted">Aksi untuk ujian</div>
-            <h5 class="offcanvas-title fw-bold mb-0" id="actionSheetTitle">—</h5>
+            <div class="t-sheet-eyebrow">Aksi untuk ujian</div>
+            <h5 class="t-sheet-title" id="actionSheetTitle">—</h5>
         </div>
-        <button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Tutup"></button>
     </div>
-    <div class="offcanvas-body p-3">
-        <div class="row g-2" style="max-width: 600px; margin: 0 auto;">
-            <!-- Edit & Proctor -->
-            <div class="col-6">
-                <a id="actionEdit" href="#" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-3 border-0 rounded-3 h-100">
-                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-primary bg-opacity-10 text-primary" style="width:44px;height:44px;flex-shrink:0;">
-                        <i class="bi bi-pencil-square fs-5"></i>
-                    </span>
-                    <div class="text-start">
-                        <div class="fw-semibold">Edit Dasar</div>
-                        <small class="text-muted">Pengaturan ujian</small>
-                    </div>
-                </a>
-            </div>
-            <div class="col-6">
-                <a id="actionProctor" href="#" target="_blank" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-3 border-0 rounded-3 h-100">
-                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-danger bg-opacity-10 text-danger" style="width:44px;height:44px;flex-shrink:0;">
-                        <i class="bi bi-broadcast fs-5"></i>
-                    </span>
-                    <div class="text-start">
-                        <div class="fw-semibold">Live Proctor</div>
-                        <small class="text-muted">Pantau real-time</small>
-                    </div>
-                </a>
-            </div>
-
-            <!-- Preview / Ikuti Ujian -->
-            <div class="col-12 mt-2">
-                <a id="actionPreview" href="#" target="_blank" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-3 border-0 rounded-3">
-                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-success bg-opacity-10 text-success" style="width:44px;height:44px;flex-shrink:0;">
-                        <i class="bi bi-play-circle fs-5"></i>
-                    </span>
-                    <div class="text-start">
-                        <div class="fw-semibold">Ikuti / Pratinjau Ujian</div>
-                        <small class="text-muted">Simulasi ujian sebagai peserta</small>
-                    </div>
-                </a>
+    <div class="t-sheet-body">
+        <div class="t-sheet-wrap">
+            <div>
+                <div class="t-sheet-group-label">Pengelolaan &amp; Pengawasan</div>
+                <div class="t-sheet-grid">
+                    <a id="actionEdit" href="#" class="t-sheet-tile">
+                        <span class="t-sheet-ico"><i class="bi bi-pencil-square" aria-hidden="true"></i></span>
+                        <div>
+                            <div class="t-sheet-tile-title">Edit Dasar</div>
+                            <div class="t-sheet-tile-sub">Pengaturan ujian</div>
+                        </div>
+                    </a>
+                    <a id="actionProctor" href="#" target="_blank" class="t-sheet-tile">
+                        <span class="t-sheet-ico"><i class="bi bi-broadcast" aria-hidden="true"></i></span>
+                        <div>
+                            <div class="t-sheet-tile-title">Live Proctor</div>
+                            <div class="t-sheet-tile-sub">Pantau real-time</div>
+                        </div>
+                    </a>
+                    <a id="actionPreview" href="#" target="_blank" class="t-sheet-tile is-full">
+                        <span class="t-sheet-ico"><i class="bi bi-play-circle" aria-hidden="true"></i></span>
+                        <div>
+                            <div class="t-sheet-tile-title">Ikuti / Pratinjau Ujian</div>
+                            <div class="t-sheet-tile-sub">Simulasi ujian sebagai peserta</div>
+                        </div>
+                    </a>
+                </div>
             </div>
 
-            <!-- Static Section -->
-            <div class="col-12 mt-2"><small class="text-muted fw-semibold text-uppercase" style="letter-spacing:0.5px;">Mode Statis</small></div>
-
-            <div class="col-6" id="actionStaticOpen">
-                <a href="#" target="_blank" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-3 border-0 rounded-3 h-100">
-                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-info bg-opacity-10 text-info" style="width:44px;height:44px;flex-shrink:0;">
-                        <i class="bi bi-box-arrow-up-right fs-5"></i>
-                    </span>
-                    <div class="text-start">
-                        <div class="fw-semibold">Buka Halaman</div>
-                        <small class="text-muted">Tab baru</small>
+            <div>
+                <div class="t-sheet-group-label">Mode Statis</div>
+                <div class="t-sheet-grid">
+                    <div id="actionStaticOpen">
+                        <a href="#" target="_blank" class="t-sheet-tile h-100">
+                            <span class="t-sheet-ico"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></span>
+                            <div>
+                                <div class="t-sheet-tile-title">Buka Halaman</div>
+                                <div class="t-sheet-tile-sub">Tab baru</div>
+                            </div>
+                        </a>
                     </div>
-                </a>
-            </div>
-            <div class="col-6" id="actionStaticGenerate">
-                <button type="button" onclick="doStaticAction('generate')" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-3 border-0 rounded-3 h-100">
-                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-success bg-opacity-10 text-success" style="width:44px;height:44px;flex-shrink:0;">
-                        <i class="bi bi-lightning-charge-fill fs-5" id="staticGenerateIcon"></i>
-                    </span>
-                    <div class="text-start">
-                        <div class="fw-semibold" id="staticGenerateLabel">Generate</div>
-                        <small class="text-muted" id="staticGenerateDesc">Buat HTML statis</small>
+                    <div id="actionStaticGenerate">
+                        <button type="button" onclick="doStaticAction('generate')" class="t-sheet-tile h-100">
+                            <span class="t-sheet-ico"><i class="bi bi-lightning-charge-fill" id="staticGenerateIcon" aria-hidden="true"></i></span>
+                            <div>
+                                <div class="t-sheet-tile-title" id="staticGenerateLabel">Generate</div>
+                                <div class="t-sheet-tile-sub" id="staticGenerateDesc">Buat HTML statis</div>
+                            </div>
+                        </button>
                     </div>
-                </button>
-            </div>
-            <div class="col-12" id="actionStaticDelete">
-                <button type="button" onclick="doStaticAction('delete')" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-3 border-0 rounded-3">
-                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-warning bg-opacity-10 text-warning" style="width:44px;height:44px;flex-shrink:0;">
-                        <i class="bi bi-x-circle fs-5"></i>
-                    </span>
-                    <div class="text-start">
-                        <div class="fw-semibold">Matikan Mode Statis</div>
-                        <small class="text-muted">Hapus file HTML, kembali ke Normal</small>
+                    <div class="is-full" style="grid-column: 1 / -1;" id="actionStaticDelete">
+                        <button type="button" onclick="doStaticAction('delete')" class="t-sheet-tile">
+                            <span class="t-sheet-ico"><i class="bi bi-x-circle" aria-hidden="true"></i></span>
+                            <div>
+                                <div class="t-sheet-tile-title">Matikan Mode Statis</div>
+                                <div class="t-sheet-tile-sub">Hapus file HTML, kembali ke Normal</div>
+                            </div>
+                        </button>
                     </div>
-                </button>
+                </div>
             </div>
 
-            <!-- Other Actions -->
-            <div class="col-12 mt-2"><small class="text-muted fw-semibold text-uppercase" style="letter-spacing:0.5px;">Lainnya</small></div>
-
-            <div class="col-4">
-                <button type="button" onclick="doExtendTime()" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-2 border-0 rounded-3 h-100">
-                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-success bg-opacity-10 text-success" style="width:40px;height:40px;flex-shrink:0;">
-                        <i class="bi bi-clock-history fs-5"></i>
-                    </span>
-                    <div class="text-start">
-                        <div class="fw-semibold">Tambah Waktu</div>
-                        <small class="text-muted">Perpanjang</small>
-                    </div>
-                </button>
-            </div>
-            <div class="col-4">
-                <button type="button" onclick="doResetAttempts()" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-2 border-0 rounded-3 h-100">
-                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-warning bg-opacity-10 text-warning" style="width:40px;height:40px;flex-shrink:0;">
-                        <i class="bi bi-arrow-counterclockwise fs-5"></i>
-                    </span>
-                    <div class="text-start">
-                        <div class="fw-semibold">Reset Peserta</div>
-                        <small class="text-muted">Ulangi ujian</small>
-                    </div>
-                </button>
-            </div>
-            <div class="col-4">
-                <button type="button" onclick="doDelete()" class="btn btn-light w-100 text-start py-3 px-3 d-flex align-items-center gap-2 border-0 rounded-3 h-100">
-                    <span class="d-flex align-items-center justify-content-center rounded-3 bg-danger bg-opacity-10 text-danger" style="width:40px;height:40px;flex-shrink:0;">
-                        <i class="bi bi-trash fs-5"></i>
-                    </span>
-                    <div class="text-start">
-                        <div class="fw-semibold">Hapus Ujian</div>
-                        <small class="text-muted">Hapus permanen</small>
-                    </div>
-                </button>
+            <div>
+                <div class="t-sheet-group-label">Lainnya</div>
+                <div class="t-sheet-grid is-3">
+                    <button type="button" onclick="doExtendTime()" class="t-sheet-tile">
+                        <span class="t-sheet-ico"><i class="bi bi-clock-history" aria-hidden="true"></i></span>
+                        <div>
+                            <div class="t-sheet-tile-title">Tambah Waktu</div>
+                            <div class="t-sheet-tile-sub">Perpanjang</div>
+                        </div>
+                    </button>
+                    <button type="button" onclick="doResetAttempts()" class="t-sheet-tile">
+                        <span class="t-sheet-ico"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i></span>
+                        <div>
+                            <div class="t-sheet-tile-title">Reset Peserta</div>
+                            <div class="t-sheet-tile-sub">Ulangi ujian</div>
+                        </div>
+                    </button>
+                    <button type="button" onclick="doDelete()" class="t-sheet-tile is-danger">
+                        <span class="t-sheet-ico"><i class="bi bi-trash" aria-hidden="true"></i></span>
+                        <div>
+                            <div class="t-sheet-tile-title">Hapus Ujian</div>
+                            <div class="t-sheet-tile-sub">Hapus permanen</div>
+                        </div>
+                    </button>
+                </div>
             </div>
         </div>
     </div>
 </div>
 
-<div class="modal fade" id="deleteModal" tabindex="-1">
+<!-- Delete Modal -->
+<div class="modal fade t-modal" id="deleteModal" tabindex="-1" aria-labelledby="deleteModalTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header border-0 pb-0">
-                <h5 class="modal-title fw-bold text-danger"><i class="bi bi-exclamation-triangle-fill me-2"></i>Konfirmasi Hapus</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <h5 class="modal-title fw-bold text-danger" id="deleteModalTitle">
+                    <i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i>Konfirmasi Hapus
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
             </div>
             <div class="modal-body py-4 text-center">
                 <p class="mb-0">Apakah Anda yakin ingin menghapus ujian <br><strong id="deleteTestName" class="fs-5 mt-2 d-block"></strong></p>
-                <p class="text-muted small mt-2">Data nilai ujian dan log ujian untuk peserta akan ikut terhapus.</p>
+                <p class="text-muted small mt-2 mb-0">Data nilai ujian dan log ujian untuk peserta akan ikut terhapus.</p>
             </div>
-            <div class="modal-footer border-0 pt-0 justify-content-center">
-                <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Batal</button>
+            <div class="modal-footer border-0 pt-0 justify-content-center gap-2">
+                <button type="button" class="btn btn-ghost" data-bs-dismiss="modal">Batal</button>
                 <form id="deleteForm" method="POST" class="d-inline">
                     <?= csrf_field() ?>
                     <input type="hidden" name="_method" value="DELETE">
-                    <button type="submit" class="btn btn-danger px-4">Ya, Hapus</button>
+                    <button type="submit" class="btn btn-danger">Ya, Hapus</button>
                 </form>
             </div>
         </div>
+    </div>
 </div>
 
 <form id="generateStaticForm" method="POST" class="d-none">
@@ -274,6 +668,8 @@
 <form id="resetAttemptsForm" method="POST" class="d-none">
     <?= csrf_field() ?>
 </form>
+
+</div>
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
@@ -296,6 +692,7 @@
         const isStatic = ctx.mode === 'static';
         document.getElementById('actionStaticOpen').style.display = isStatic ? '' : 'none';
         document.getElementById('actionStaticDelete').style.display = isStatic ? '' : 'none';
+        document.getElementById('actionStaticGenerate').style.gridColumn = isStatic ? '' : '1 / -1';
         if (isStatic) {
             document.getElementById('actionStaticOpen').querySelector('a').href = ctx.staticUrl;
         }
@@ -304,11 +701,11 @@
         const genLabel = document.getElementById('staticGenerateLabel');
         const genDesc = document.getElementById('staticGenerateDesc');
         if (isStatic) {
-            genIcon.className = 'bi bi-arrow-repeat fs-5';
+            genIcon.className = 'bi bi-arrow-repeat';
             genLabel.textContent = 'Update HTML';
             genDesc.textContent = 'Generate ulang';
         } else {
-            genIcon.className = 'bi bi-lightning-charge-fill fs-5';
+            genIcon.className = 'bi bi-lightning-charge-fill';
             genLabel.textContent = 'Generate Statis';
             genDesc.textContent = 'Buat HTML statis';
         }
@@ -323,13 +720,13 @@
         const url = action === 'generate'
             ? '<?= base_url('/admin/tests/static/generate') ?>/' + ctx.id
             : '<?= base_url('/admin/tests/static/delete') ?>/' + ctx.id;
-            
+
         Swal.fire({ title: 'Memproses...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
-        
+
         try {
             const formData = new FormData();
             formData.append('<?= csrf_token() ?>', '<?= csrf_hash() ?>');
-            
+
             const res = await fetch(url, {
                 method: 'POST',
                 body: formData,
@@ -338,11 +735,11 @@
                 }
             });
             const data = await res.json();
-            
+
             if (data.status === 'success') {
                 Swal.fire({
-                    title: 'Berhasil', 
-                    text: data.message, 
+                    title: 'Berhasil',
+                    text: data.message,
                     icon: 'success',
                     timer: 1500,
                     showConfirmButton: false
@@ -364,9 +761,12 @@
 
     function doResetAttempts() {
         closeSheet();
+        const safeName = String(ctx.name || '').replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[c]);
         Swal.fire({
             title: 'Reset Seluruh Peserta Ujian Ini?',
-            html: `Seluruh sesi, nilai, dan log jawaban peserta pada ujian <b>${ctx.name}</b> akan dihapus.<br><br><span class="text-muted small">Pengaturan ujian, jadwal, dan paket soal <b>tetap tersimpan</b> sehingga ujian siap dikerjakan ulang dari awal.</span>`,
+            html: `Seluruh sesi, nilai, dan log jawaban peserta pada ujian <b>${safeName}</b> akan dihapus.<br><br><span class="text-muted small">Pengaturan ujian, jadwal, dan paket soal <b>tetap tersimpan</b> sehingga ujian siap dikerjakan ulang dari awal.</span>`,
             icon: 'warning',
             showCancelButton: true,
             confirmButtonText: 'Ya, Reset Peserta',

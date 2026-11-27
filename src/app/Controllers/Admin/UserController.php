@@ -754,6 +754,7 @@ class UserController extends BaseController
         $sheet->setCellValue('C1', 'Nama Depan');
         $sheet->setCellValue('D1', 'Nama Belakang');
         $sheet->setCellValue('E1', 'Email');
+        $sheet->setCellValue('F1', 'GROUP');
 
         // Styles
         $headerStyle = [
@@ -761,10 +762,10 @@ class UserController extends BaseController
             'fill' => ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['rgb' => 'E2EFDA']],
             'borders' => ['allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN]]
         ];
-        $sheet->getStyle('A1:E1')->applyFromArray($headerStyle);
+        $sheet->getStyle('A1:F1')->applyFromArray($headerStyle);
         
         // Auto-size columns
-        foreach (range('A', 'E') as $col) {
+        foreach (range('A', 'F') as $col) {
             $sheet->getColumnDimension($col)->setAutoSize(true);
         }
 
@@ -803,9 +804,24 @@ class UserController extends BaseController
 
     public function printCardsIndex()
     {
+        $settingModel  = new \App\Models\SettingModel();
+        $appName       = trim((string) $settingModel->getValue('app_name', 'CBT-MF'));
+        $siteAuthor    = trim((string) $settingModel->getValue('site_author', ''));
+        $rawSchool     = trim((string) $settingModel->getValue('school_name', ''));
+        $defaultSchool = $rawSchool !== '' ? $rawSchool : ($siteAuthor !== '' ? $siteAuthor : $appName);
+
+        $yearNow       = (int) date('Y');
+        $academicYear  = ((int) date('n') >= 7)
+            ? ($yearNow . '/' . ($yearNow + 1))
+            : (($yearNow - 1) . '/' . $yearNow);
+
         $data = [
-            'title' => 'Cetak Kartu Ujian (Excel)',
-            'groups' => $this->groupModel->findAll()
+            'title'         => 'Cetak Kartu Peserta Ujian',
+            'groups'        => $this->groupModel->where('is_active', 1)->orderBy('name', 'ASC')->findAll(),
+            'defaultSchool' => $defaultSchool,
+            'appName'       => $appName,
+            'appLogo'       => (string) $settingModel->getValue('app_logo', ''),
+            'academicYear'  => 'Tahun Pelajaran ' . $academicYear,
         ];
         return view('admin/users/print_cards_form', $data);
     }
@@ -834,28 +850,56 @@ class UserController extends BaseController
         try {
             $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($file->getTempName());
             $sheet = $spreadsheet->getActiveSheet();
-            $rows = $sheet->toArray();
+            $rows = $sheet->toArray(null, true, true, false);
+            $spreadsheet->disconnectWorksheets();
 
-            // Skip header (row 0)
-            array_shift($rows);
+            // Extract header (row 0) to detect optional GROUP/Kelas & RUANG/Sesi columns
+            $headerRow = array_shift($rows) ?? [];
+            $groupColIndex = 5;
+            $roomColIndex  = null;
+            foreach ($headerRow as $colIdx => $headerLabel) {
+                $idx = (int) $colIdx;
+                if ($idx < 5) {
+                    continue;
+                }
+                $labelStr = (string) $headerLabel;
+                if (\App\Libraries\Import\StudentImporter::isGroupHeader($labelStr)) {
+                    $groupColIndex = $idx;
+                } else {
+                    $normHeader = mb_strtolower(trim($labelStr, " \t\r\n\"'"), 'UTF-8');
+                    if ($roomColIndex === null && in_array($normHeader, ['ruang', 'ruangan', 'room', 'ruang ujian', 'sesi', 'ruang / sesi', 'ruang/sesi'], true)) {
+                        $roomColIndex = $idx;
+                    }
+                }
+            }
+
+            $defaultRoom = mb_substr(trim((string) $this->request->getPost('default_room')), 0, 60);
 
             $students = [];
+            $groupSet = [];
             foreach ($rows as $row) {
-                $username  = trim((string)($row[0] ?? ''));
-                $password  = trim((string)($row[1] ?? ''));
-                $firstname = trim((string)($row[2] ?? ''));
-                $lastname  = trim((string)($row[3] ?? ''));
-                $groupName = trim((string)($row[5] ?? '')); // Group column if they added it, but not strictly necessary for print
+                $username  = trim((string) ($row[0] ?? ''));
+                $password  = trim((string) ($row[1] ?? ''));
+                $firstname = trim((string) ($row[2] ?? ''));
+                $lastname  = trim((string) ($row[3] ?? ''));
+                $rawGroup  = trim((string) ($row[$groupColIndex] ?? ''));
+                $groupName = implode(', ', \App\Libraries\Import\StudentImporter::parseGroupNames($rawGroup));
+                $rowRoom   = $roomColIndex !== null ? mb_substr(trim((string) ($row[$roomColIndex] ?? '')), 0, 60) : '';
 
-                if (empty($username) || empty($password) || empty($firstname)) {
+                if ($username === '' || $password === '' || $firstname === '') {
                     continue; // Skip invalid row
+                }
+
+                if ($groupName !== '') {
+                    $groupSet[$groupName] = true;
                 }
 
                 $students[] = [
                     'username' => $username,
                     'password' => $password,
-                    'name'     => trim($firstname . ' ' . $lastname),
+                    'name'     => (string) preg_replace('/\s+/u', ' ', trim($firstname . ' ' . $lastname)),
                     'group'    => $groupName,
+                    'room'     => $rowRoom !== '' ? $rowRoom : $defaultRoom,
                 ];
             }
 
@@ -863,13 +907,54 @@ class UserController extends BaseController
                 return redirect()->back()->with('error', 'Tidak ada data siswa yang valid di dalam file Excel.');
             }
 
-            $settingModel = new \App\Models\SettingModel();
-            
+            $availableGroups = array_keys($groupSet);
+            natcasesort($availableGroups);
+            $availableGroups = array_values($availableGroups);
+
+            $settingModel  = new \App\Models\SettingModel();
+            $appName       = trim((string) $settingModel->getValue('app_name', 'CBT-MF'));
+            $siteAuthor    = trim((string) $settingModel->getValue('site_author', ''));
+            $savedSchool   = trim((string) $settingModel->getValue('school_name', ''));
+            $fallbackSch   = $savedSchool !== '' ? $savedSchool : ($siteAuthor !== '' ? $siteAuthor : $appName);
+
+            $yearNow       = (int) date('Y');
+            $defaultPeriod = 'Tahun Pelajaran ' . (((int) date('n') >= 7) ? ($yearNow . '/' . ($yearNow + 1)) : (($yearNow - 1) . '/' . $yearNow));
+
+            $schoolName    = mb_substr(trim((string) $this->request->getPost('school_name')), 0, 120) ?: $fallbackSch;
+            $cardTitle     = mb_substr(trim((string) $this->request->getPost('card_title')), 0, 80) ?: 'KARTU PESERTA UJIAN';
+            $examSubtitle  = mb_substr(trim((string) $this->request->getPost('exam_subtitle')), 0, 100);
+            $academicYear  = mb_substr(trim((string) $this->request->getPost('academic_year')), 0, 60);
+            if ($examSubtitle === '' && $academicYear === '') {
+                $academicYear = $defaultPeriod;
+            }
+
+            $signerRole    = mb_substr(trim((string) $this->request->getPost('signer_role')), 0, 60) ?: 'Ketua Panitia Ujian';
+            $signerName    = mb_substr(trim((string) $this->request->getPost('signer_name')), 0, 80);
+            $signerId      = mb_substr(trim((string) $this->request->getPost('signer_id')), 0, 50);
+
+            $rawTheme      = (string) $this->request->getPost('card_theme');
+            $cardTheme     = in_array($rawTheme, ['emerald', 'navy', 'mono'], true) ? $rawTheme : 'emerald';
+            $rawDensity    = (int) ($this->request->getPost('grid_density') ?: 8);
+            $gridDensity   = $rawDensity === 10 ? 10 : 8;
+            $showPhoto     = $this->request->getPost('show_photo') !== '0';
+            $showCutlines  = $this->request->getPost('show_cutlines') !== '0';
+
             $data = [
-                'students'   => $students,
-                'appName'    => $settingModel->getValue('app_name', 'Sistem Ujian'),
-                'schoolName' => $settingModel->getValue('school_name', 'Sekolah Kita'),
-                'appLogo'    => $settingModel->getValue('app_logo', '')
+                'students'        => $students,
+                'availableGroups' => $availableGroups,
+                'appName'         => $appName,
+                'schoolName'      => $schoolName,
+                'appLogo'         => (string) $settingModel->getValue('app_logo', ''),
+                'cardTitle'       => $cardTitle,
+                'examSubtitle'    => $examSubtitle,
+                'academicYear'    => $academicYear,
+                'signerRole'      => $signerRole,
+                'signerName'      => $signerName,
+                'signerId'        => $signerId,
+                'cardTheme'       => $cardTheme,
+                'gridDensity'     => $gridDensity,
+                'showPhoto'       => $showPhoto,
+                'showCutlines'    => $showCutlines,
             ];
 
             return view('admin/users/print_cards_layout', $data);

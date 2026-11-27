@@ -259,7 +259,7 @@ class SettingController extends BaseController
         $db->table('settings')->truncate();
 
         $defaults = [
-            ['key' => 'app_name',            'value' => 'Sistem Ujian',    'type' => 'string',  'group' => 'general'],
+            ['key' => 'app_name',            'value' => 'CBT-MF',          'type' => 'string',  'group' => 'general'],
             ['key' => 'app_version',         'value' => '2.0.0',           'type' => 'string',  'group' => 'general'],
             ['key' => 'app_description',     'value' => 'Aplikasi Ujian Berbasis Komputer (CBT)', 'type' => 'string', 'group' => 'general'],
             ['key' => 'site_author',         'value' => 'Sekolah/Lembaga', 'type' => 'string',  'group' => 'general'],

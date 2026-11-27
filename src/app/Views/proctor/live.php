@@ -1,44 +1,453 @@
 <?= $this->extend('layouts/proctor') ?>
 
-<?= $this->section('title') ?>Live Proctor: <?= esc($test->name) ?><?= $this->endSection() ?>
+<?= $this->section('page_title') ?>Live Proctor: <?= esc($test->name) ?><?= $this->endSection() ?>
+
+<?= $this->section('styles') ?>
+<style>
+    /* ════════════════════════════════════════════════════════════
+       PROCTOR LIVE — high-frequency operational monitoring
+       Spacing: 4 · 8 · 12 · 16 · 24 · 32
+       Concentric radii: surface --pl-r (20px) -> toolbar 8px -> seg 12px -> btn 9px
+       ════════════════════════════════════════════════════════════ */
+    .proctor-live {
+        --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px;
+        --pl-r: var(--radius-lg, 20px);
+        --pl-ctl-r: 8px;
+        --pl-micro: 4px;
+        --pl-shadow:
+            0 0 0 1px var(--border-color),
+            0 1px 2px rgba(16, 24, 40, 0.05),
+            0 12px 32px -20px rgba(16, 24, 40, 0.18);
+    }
+    [data-theme="dark"] .proctor-live {
+        --pl-shadow:
+            0 0 0 1px var(--border-color),
+            inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+
+    .proctor-live .pl-mono {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+    }
+    .proctor-live .stat-value,
+    .proctor-live .stat-meta {
+        font-variant-numeric: tabular-nums;
+    }
+
+    .proctor-live .pl-surface {
+        background: var(--bg-surface);
+        border-radius: var(--pl-r);
+        box-shadow: var(--pl-shadow);
+        overflow: clip;
+    }
+    [data-theme="dark"] .proctor-live .pl-surface { background: var(--bg-raised); }
+
+    /* Status & schedule pills (9999px strictly for status chips) */
+    .proctor-live .pl-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 24px;
+        padding-inline: 8px 10px;
+        border-radius: 9999px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        line-height: 1;
+        white-space: nowrap;
+    }
+    .proctor-live .pl-pill.is-ok { background: var(--ok-soft); color: var(--ok); }
+    .proctor-live .pl-pill.is-warn { background: var(--warn-soft); color: var(--warn); }
+    .proctor-live .pl-pill.is-danger { background: var(--danger-soft); color: var(--danger); }
+    .proctor-live .pl-pill.is-info { background: var(--brand-soft); color: var(--brand-color); }
+    .proctor-live .pl-pill.is-muted { background: var(--bg-soft); color: var(--text-tertiary); }
+
+    .proctor-live .pl-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: currentColor;
+        flex: 0 0 auto;
+    }
+
+    /* Degraded transport banner */
+    .proctor-live .pl-banner {
+        border-radius: var(--pl-r);
+        padding: var(--s-3) var(--s-4);
+        margin-bottom: var(--s-4);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-3);
+        font-size: 0.875rem;
+        background: var(--warn-soft);
+        color: var(--text-primary);
+        border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+    }
+
+    /* Toolbar inside list surface */
+    .proctor-live .pl-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-3);
+        flex-wrap: wrap;
+        padding: var(--s-3) var(--s-5);
+        border-bottom: 1px solid var(--border-color);
+    }
+    .proctor-live .pl-title {
+        display: flex;
+        align-items: baseline;
+        gap: var(--s-2);
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 700;
+        line-height: 1.25;
+        color: var(--text-primary);
+    }
+    .proctor-live .pl-count {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: var(--text-tertiary);
+    }
+
+    .proctor-live .pl-toolbar {
+        --tb-p: var(--s-2);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-3);
+        flex-wrap: wrap;
+        padding: var(--tb-p);
+        border-bottom: 1px solid var(--border-color);
+        background: var(--bg-raised);
+    }
+    [data-theme="dark"] .proctor-live .pl-toolbar { background: var(--bg-soft); }
+
+    .proctor-live .seg {
+        --seg-r: max(0px, calc(var(--pl-r) - var(--tb-p)));
+        --seg-p: 3px;
+        display: inline-flex;
+        gap: 2px;
+        padding: var(--seg-p);
+        background: var(--bg-soft);
+        border-radius: var(--seg-r);
+        overflow-x: auto;
+        max-width: 100%;
+        scrollbar-width: none;
+    }
+    [data-theme="dark"] .proctor-live .seg { background: var(--bg-body); }
+    .proctor-live .seg button {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        padding-inline: var(--s-3);
+        border: 0;
+        background: transparent;
+        border-radius: max(0px, calc(var(--seg-r) - var(--seg-p)));
+        font-size: 0.8125rem;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--text-secondary);
+        white-space: nowrap;
+        cursor: pointer;
+        transition: color 0.15s var(--ease), background-color 0.15s var(--ease);
+    }
+    .proctor-live .seg button:hover { color: var(--text-primary); }
+    .proctor-live .seg button[aria-pressed="true"] {
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        box-shadow: 0 0 0 1px var(--border-color), 0 1px 2px rgba(16, 24, 40, 0.06);
+    }
+    [data-theme="dark"] .proctor-live .seg button[aria-pressed="true"] { background: var(--bg-raised); }
+    .proctor-live .seg button[aria-pressed="true"].is-alert { color: var(--danger); }
+    .proctor-live .seg button[aria-pressed="true"].is-warn { color: var(--warn); }
+    .proctor-live .seg .seg-num {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.75rem;
+        color: var(--text-tertiary);
+    }
+
+    .proctor-live .pl-search-field {
+        position: relative;
+        flex: 0 1 260px;
+        min-width: 180px;
+    }
+    .proctor-live .pl-search-field i {
+        position: absolute;
+        left: var(--s-3);
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 0.875rem;
+        line-height: 1;
+        color: var(--text-tertiary);
+        pointer-events: none;
+    }
+    .proctor-live .pl-search-field .form-control {
+        height: 36px;
+        padding: 0 var(--s-3) 0 calc(var(--s-3) + 14px + var(--s-2));
+        border-radius: max(0px, calc(var(--pl-r) - var(--tb-p) - 2px));
+        font-size: 0.8125rem;
+        background-color: var(--bg-surface);
+        border-color: var(--border-color);
+        color: var(--text-primary);
+    }
+    [data-theme="dark"] .proctor-live .pl-search-field .form-control {
+        background-color: var(--bg-body);
+        border-color: var(--border-strong);
+    }
+
+    /* Operational table: compact 10px 16px density */
+    .proctor-live .pl-table { margin: 0; }
+    .proctor-live .pl-table thead th {
+        padding: 10px var(--s-4);
+        font-size: 0.6875rem;
+        letter-spacing: 0.06em;
+        white-space: nowrap;
+        background: var(--bg-raised) !important;
+    }
+    [data-theme="dark"] .proctor-live .pl-table thead th { background: var(--bg-soft) !important; }
+    .proctor-live .pl-table td {
+        padding: 10px var(--s-4);
+        vertical-align: middle;
+    }
+    .proctor-live .pl-table th:first-child,
+    .proctor-live .pl-table td:first-child { padding-left: var(--s-5); }
+    .proctor-live .pl-table th:last-child,
+    .proctor-live .pl-table td:last-child { padding-right: var(--s-5); }
+
+    /* Row signal accent without full-row color flood */
+    .proctor-live .pl-row-flash > * {
+        background-color: var(--danger-soft) !important;
+    }
+    .proctor-live .pl-row-flash > td:first-child {
+        box-shadow: inset 3px 0 0 var(--danger);
+    }
+    .proctor-live .pl-row-warn > * {
+        background-color: color-mix(in srgb, var(--warn-soft) 55%, transparent) !important;
+    }
+    .proctor-live .pl-row-warn > td:first-child {
+        box-shadow: inset 3px 0 0 var(--warn);
+    }
+    .proctor-live .pl-row-done > td:first-child {
+        box-shadow: inset 3px 0 0 var(--ok);
+    }
+
+    /* Micro structural & signal tags (4px) */
+    .proctor-live .pl-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 22px;
+        padding-inline: var(--s-2);
+        border-radius: var(--pl-micro);
+        font-size: 0.725rem;
+        font-weight: 600;
+        line-height: 1;
+        white-space: nowrap;
+        border: 1px solid var(--border-color);
+        background: var(--bg-soft);
+        color: var(--text-secondary);
+    }
+    .proctor-live .pl-tag.is-danger {
+        background: var(--danger-soft);
+        color: var(--danger);
+        border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+    }
+    .proctor-live .pl-tag.is-warn {
+        background: var(--warn-soft);
+        color: var(--warn);
+        border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+    }
+    .proctor-live .pl-tag.is-ok {
+        background: var(--ok-soft);
+        color: var(--ok);
+        border-color: color-mix(in srgb, var(--ok) 25%, transparent);
+    }
+
+    .proctor-live .pl-strike-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 54px;
+        height: 24px;
+        padding-inline: var(--s-2);
+        border-radius: 9999px;
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.75rem;
+        font-weight: 600;
+        line-height: 1;
+        border: 1px solid var(--border-color);
+        background: var(--bg-soft);
+        color: var(--text-secondary);
+    }
+    .proctor-live .pl-strike-badge.is-warn {
+        background: var(--warn-soft);
+        color: var(--warn);
+        border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+    }
+    .proctor-live .pl-strike-badge.is-danger {
+        background: var(--danger-soft);
+        color: var(--danger);
+        border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+    }
+
+    /* Compact 32px row action buttons */
+    .proctor-live .pl-actions {
+        display: inline-flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: var(--s-1);
+    }
+    .proctor-live .pl-act-btn {
+        height: 32px;
+        padding-inline: 10px 12px;
+        border-radius: var(--pl-ctl-r);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.78125rem;
+        font-weight: 600;
+        line-height: 1;
+        white-space: nowrap;
+        border: 1px solid var(--border-color);
+        background: transparent;
+        color: var(--text-secondary);
+        text-decoration: none;
+        cursor: pointer;
+        transition: color 0.15s var(--ease), background-color 0.15s var(--ease), border-color 0.15s var(--ease);
+    }
+    .proctor-live .pl-act-btn:hover:not(:disabled) {
+        color: var(--text-primary);
+        background: var(--bg-soft);
+        border-color: var(--border-strong);
+    }
+    .proctor-live .pl-act-btn.is-warn:hover:not(:disabled) {
+        color: var(--warn);
+        background: var(--warn-soft);
+        border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+    }
+    .proctor-live .pl-act-btn.is-danger:hover:not(:disabled) {
+        color: var(--danger);
+        background: var(--danger-soft);
+        border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+    }
+    .proctor-live .pl-act-btn.is-report {
+        color: var(--text-primary);
+        background: var(--bg-raised);
+    }
+    .proctor-live .pl-act-btn.is-report:hover:not(:disabled) {
+        color: var(--warn);
+        background: var(--warn-soft);
+        border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+    }
+    .proctor-live .pl-act-btn:focus-visible {
+        outline: 2px solid var(--brand-ring);
+        outline-offset: 1px;
+    }
+    .proctor-live .pl-act-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    /* Concentric Modal */
+    .proctor-live .pl-modal .modal-content {
+        border-radius: 16px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        overflow: clip;
+    }
+    [data-theme="dark"] .proctor-live .pl-modal .modal-content {
+        background: var(--bg-raised);
+    }
+    .proctor-live .pl-modal .modal-header,
+    .proctor-live .pl-modal .modal-footer {
+        padding: var(--s-4) var(--s-5);
+        border-color: var(--border-color);
+    }
+    .proctor-live .pl-modal .modal-body {
+        padding: var(--s-5);
+    }
+    .proctor-live .pl-modal .form-control,
+    .proctor-live .pl-modal .form-select {
+        border-radius: var(--pl-ctl-r);
+        background-color: var(--bg-surface);
+        border-color: var(--border-color);
+        color: var(--text-primary);
+    }
+    [data-theme="dark"] .proctor-live .pl-modal .form-control,
+    [data-theme="dark"] .proctor-live .pl-modal .form-select {
+        background-color: var(--bg-body);
+        border-color: var(--border-strong);
+    }
+    .proctor-live .pl-modal .btn {
+        border-radius: var(--pl-ctl-r);
+        min-height: 36px;
+    }
+
+    @keyframes pl-spin { to { transform: rotate(360deg); } }
+    .proctor-live .spin { animation: pl-spin 0.9s linear infinite; }
+
+    @media (max-width: 767.98px) {
+        .proctor-live .pl-head { padding-inline: var(--s-4); }
+        .proctor-live .pl-search-field { flex: 1 1 100%; }
+        .proctor-live .pl-table th:first-child,
+        .proctor-live .pl-table td:first-child { padding-left: var(--s-4); }
+        .proctor-live .pl-table th:last-child,
+        .proctor-live .pl-table td:last-child { padding-right: var(--s-4); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .proctor-live .spin { animation: none; }
+        .proctor-live .seg button,
+        .proctor-live .pl-act-btn { transition: none; }
+    }
+</style>
+<?= $this->endSection() ?>
 
 <?= $this->section('content') ?>
 <?php
 $scheduleBadges = [
-    'scheduled'    => ['label' => 'Terjadwal', 'class' => 'bg-info'],
-    'running'      => ['label' => 'Sedang Berlangsung', 'class' => 'bg-success'],
-    'ended_recent' => ['label' => 'Baru Berakhir', 'class' => 'bg-warning'],
-    'ended'        => ['label' => 'Jadwal Berakhir', 'class' => 'bg-secondary'],
+    'scheduled'    => ['label' => 'Terjadwal', 'class' => 'is-info'],
+    'running'      => ['label' => 'Sedang Berlangsung', 'class' => 'is-ok'],
+    'ended_recent' => ['label' => 'Baru Berakhir', 'class' => 'is-warn'],
+    'ended'        => ['label' => 'Jadwal Berakhir', 'class' => 'is-muted'],
 ];
 $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['running'];
 ?>
-<div x-data="proctorLiveDashboard()" x-init="initDashboard()" class="pb-4">
+<div x-data="proctorLiveDashboard()" x-init="initDashboard()" class="proctor-live pb-4">
 
     <div class="page-head rise">
         <div>
             <div class="eyebrow">Live Monitoring · Proctor</div>
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <h1><?= esc($test->name) ?></h1>
-                <span class="badge <?= esc($schedMeta['class']) ?>" data-schedule-state="<?= esc($scheduleState ?? 'running') ?>">
-                    <?= esc($schedMeta['label']) ?>
+                <span class="pl-pill <?= esc($schedMeta['class']) ?>" data-schedule-state="<?= esc($scheduleState ?? 'running') ?>">
+                    <span class="pl-dot" aria-hidden="true"></span>
+                    <span><?= esc($schedMeta['label']) ?></span>
                 </span>
             </div>
             <p class="sub">Pantau kehadiran multi-sinyal, flag perangkat, pelanggaran, dan status attempt secara eksplisit.</p>
         </div>
         <div class="actions">
             <a href="<?= base_url('proctor') ?>" class="btn btn-sm btn-ghost">
-                <i class="bi bi-arrow-left me-1"></i>Daftar Ujian
+                <i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Daftar Ujian
             </a>
             <button type="button" @click="syncSnapshot({ manual: true })" class="btn btn-sm btn-ghost" :disabled="isSyncingSnapshot" title="Sinkronkan ulang snapshot peserta dari server">
-                <i class="bi bi-arrow-clockwise me-1" :class="isSyncingSnapshot ? 'spin' : ''"></i>
+                <i class="bi bi-arrow-clockwise me-1" :class="isSyncingSnapshot ? 'spin' : ''" aria-hidden="true"></i>
                 <span x-text="isSyncingSnapshot ? 'Menyinkronkan...' : 'Refresh'"></span>
             </button>
             <button type="button" @click="toggleAudio()" class="btn btn-sm" :class="audioEnabled ? 'btn-primary' : 'btn-ghost'" :aria-pressed="audioEnabled ? 'true' : 'false'" title="Nyalakan suara alarm">
-                <i class="bi me-1" :class="audioEnabled ? 'bi-volume-up-fill' : 'bi-volume-mute-fill'"></i>
+                <i class="bi me-1" :class="audioEnabled ? 'bi-volume-up-fill' : 'bi-volume-mute-fill'" aria-hidden="true"></i>
                 <span x-text="audioEnabled ? 'Sound On' : 'Sound Off'"></span>
             </button>
-            <span class="badge" :class="connectionBadgeClass" :title="connectionBadgeTitle">
-                <i class="bi me-1" :class="connectionBadgeIcon"></i>
+            <span class="pl-pill" :class="connectionPillClass" :title="connectionBadgeTitle">
+                <i class="bi" :class="connectionBadgeIcon" aria-hidden="true"></i>
                 <span x-text="connectionBadgeLabel"></span>
             </span>
         </div>
@@ -46,31 +455,31 @@ $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['ru
 
     <!-- Banner Degradasi Transport Eksplisit (x-show di wrapper luar agar tidak ditimpa .d-flex !important Bootstrap) -->
     <div x-show="connectionState === 'pubsub_degraded' || connectionState === 'polling_fallback'" x-cloak class="mb-4">
-        <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 px-3 mb-0" role="status">
+        <div class="pl-banner mb-0" role="status">
             <div>
-                <i class="bi bi-exclamation-triangle-fill me-2"></i>
+                <i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i>
                 <span x-text="connectionState === 'pubsub_degraded' ? 'Broker event Redis Pub/Sub sedang bermasalah. Dashboard otomatis menyinkronkan data via HTTP Polling agar event tidak hilang.' : 'Koneksi WebSocket tidak aktif — dashboard berjalan pada mode sinkronisasi HTTP Polling otomatis.'"></span>
             </div>
             <button type="button" class="btn btn-sm btn-ghost" @click="retryRealtimeUpgrade()">Coba Hubungkan WS</button>
         </div>
     </div>
 
-    <!-- Hairline Metric Grid (aligned with layouts/admin.php .statgrid) -->
+    <!-- Hairline Metric Grid -->
     <div class="statgrid mb-4 rise">
         <div class="stat">
-            <div class="stat-label"><i class="bi bi-people text-primary"></i>Peserta Aktif</div>
+            <div class="stat-label"><i class="bi bi-people text-primary" aria-hidden="true"></i>Peserta Aktif</div>
             <div class="stat-value" x-text="onlineCount">0</div>
-            <div class="stat-meta">Terhubung / aktif mengerjakan</div>
+            <div class="stat-meta" x-text="'Selesai: ' + completedCount + ' · Offline: ' + offlineCount">Selesai: 0 · Offline: 0</div>
         </div>
         <div class="stat">
-            <div class="stat-label"><i class="bi bi-exclamation-triangle text-warning"></i>Peringatan (Strikes)</div>
+            <div class="stat-label"><i class="bi bi-exclamation-triangle text-warning" aria-hidden="true"></i>Peringatan (Strikes)</div>
             <div class="stat-value text-warning" x-text="cheatAlertCount">0</div>
-            <div class="stat-meta">Peserta dengan catatan strike</div>
+            <div class="stat-meta">Akumulasi catatan pelanggaran</div>
         </div>
         <div class="stat">
-            <div class="stat-label"><i class="bi bi-shield-lock text-danger"></i>Ditangguhkan / Terkunci</div>
+            <div class="stat-label"><i class="bi bi-shield-lock text-danger" aria-hidden="true"></i>Ditangguhkan / Terkunci</div>
             <div class="stat-value text-danger" x-text="bannedCount">0</div>
-            <div class="stat-meta">Akun diblokir atau sesi terkunci</div>
+            <div class="stat-meta" x-text="'Dijeda: ' + pausedCount + ' · Terkunci: ' + lockedCount">Dijeda: 0 · Terkunci: 0</div>
         </div>
         <div class="stat stat-interactive"
              role="button"
@@ -81,145 +490,154 @@ $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['ru
              @keydown.enter.prevent="deviceFilter = (deviceFilter === 'flagged' ? 'all' : 'flagged')"
              @keydown.space.prevent="deviceFilter = (deviceFilter === 'flagged' ? 'all' : 'flagged')"
              title="Klik untuk filter peserta ber-flag">
-            <div class="stat-label"><i class="bi bi-phone-vibrate text-danger"></i>Flag Perangkat/Layar</div>
+            <div class="stat-label"><i class="bi bi-phone-vibrate text-danger" aria-hidden="true"></i>Flag Perangkat/Layar</div>
             <div class="stat-value" x-text="flaggedCount">0</div>
             <div class="stat-meta" x-text="'iPhone Non-Kiosk: ' + iphoneBypassCount + ' · Tanpa FS: ' + noFullscreenCount"></div>
         </div>
     </div>
 
-    <!-- Student Grid -->
-    <div class="card mb-4 rise">
-        <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-            <h5 class="mb-0 fw-bold d-flex align-items-center gap-2">
-                <i class="bi bi-people-fill text-primary"></i>
+    <!-- Student List Surface -->
+    <div class="pl-surface mb-4 rise">
+        <div class="pl-head">
+            <h2 class="pl-title">
                 <span>Daftar Peserta Ujian</span>
-            </h5>
-            <div class="filter-pills" role="group" aria-label="Filter perangkat">
-                <button type="button" class="btn btn-sm" :class="deviceFilter === 'all' ? 'btn-primary' : 'btn-ghost'" :aria-pressed="deviceFilter === 'all' ? 'true' : 'false'" @click="deviceFilter = 'all'">
-                    Semua (<span class="mono" x-text="students.length"></span>)
-                </button>
-                <button type="button" class="btn btn-sm" :class="deviceFilter === 'flagged' ? 'btn-danger' : 'btn-outline-danger'" :aria-pressed="deviceFilter === 'flagged' ? 'true' : 'false'" @click="deviceFilter = 'flagged'">
-                    Perlu Perhatian (<span class="mono" x-text="flaggedCount"></span>)
-                </button>
-                <button type="button" class="btn btn-sm" :class="deviceFilter === 'iphone_bypass' ? 'btn-warning' : 'btn-outline-warning'" :aria-pressed="deviceFilter === 'iphone_bypass' ? 'true' : 'false'" @click="deviceFilter = 'iphone_bypass'">
-                    iPhone (Non-Kiosk) (<span class="mono" x-text="iphoneBypassCount"></span>)
-                </button>
-                <button type="button" class="btn btn-sm" :class="deviceFilter === 'no_fullscreen' ? 'btn-warning' : 'btn-ghost'" :aria-pressed="deviceFilter === 'no_fullscreen' ? 'true' : 'false'" @click="deviceFilter = 'no_fullscreen'">
-                    Tanpa Fullscreen (<span class="mono" x-text="noFullscreenCount"></span>)
-                </button>
-                <button type="button" class="btn btn-sm" :class="deviceFilter === 'kiosk' ? 'btn-info' : 'btn-ghost'" :aria-pressed="deviceFilter === 'kiosk' ? 'true' : 'false'" @click="deviceFilter = 'kiosk'">
-                    Kiosk (<span class="mono" x-text="kioskCount"></span>)
-                </button>
-                <button type="button" class="btn btn-sm" :class="deviceFilter === 'seb' ? 'btn-success' : 'btn-ghost'" :aria-pressed="deviceFilter === 'seb' ? 'true' : 'false'" @click="deviceFilter = 'seb'">
-                    SEB (<span class="mono" x-text="sebCount"></span>)
-                </button>
-            </div>
+                <span class="pl-count" x-text="students.length">0</span>
+            </h2>
+            <span class="pl-mono small text-muted" x-text="'Menampilkan ' + filteredStudents.length + ' dari ' + students.length + ' peserta'"></span>
         </div>
-        <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th class="ps-4">Siswa</th>
-                            <th>Status &amp; Kehadiran</th>
-                            <th>Perangkat &amp; Layar</th>
-                            <th>Peringatan (Strikes)</th>
-                            <th class="text-end pe-4">Aksi</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <template x-for="student in filteredStudents" :key="student.user_id">
-                            <tr :class="{ 'table-danger': student.flashing, 'table-warning': !student.flashing && (student.banned || isStudentFlagged(student)), 'table-success': student.status === STATUS_COMPLETED && !student.flashing }">
-                                <td class="ps-4">
-                                    <div class="fw-semibold" x-text="student.name"></div>
-                                    <div class="text-muted small mono" x-text="student.username"></div>
-                                </td>
-                                <td>
-                                    <div class="d-flex flex-wrap gap-1 align-items-center">
-                                        <span class="badge" :class="statusBadgeClass(student)">
-                                            <i class="bi me-1" :class="statusBadgeIcon(student)"></i>
-                                            <span x-text="statusBadgeLabel(student)"></span>
-                                        </span>
-                                        <template x-if="student.status !== STATUS_COMPLETED && !student.banned && student.presence_state">
-                                            <span class="badge rounded-pill" :class="presenceBadgeClass(student)" x-text="presenceBadgeLabel(student)"></span>
-                                        </template>
-                                    </div>
-                                </td>
-                                <td>
-                                    <div class="d-flex flex-wrap gap-1 align-items-center">
-                                        <template x-if="deviceBadgeLabel(student)">
-                                            <span class="badge"
-                                                  :class="{
-                                                    'bg-danger text-white': student.device_class === 'iphone' && student.kiosk_bypass,
-                                                    'bg-info': student.device_class === 'iphone' && !student.kiosk_bypass,
-                                                    'bg-primary': student.device_class === 'kiosk',
-                                                    'bg-success text-white': student.device_class === 'seb',
-                                                    'bg-secondary': !['iphone', 'kiosk', 'seb'].includes(student.device_class)
-                                                  }">
-                                                <i class="bi me-1" :class="student.device_class === 'iphone' ? 'bi-phone' : ((student.device_class === 'kiosk' || student.device_class === 'seb') ? 'bi-shield-check' : 'bi-laptop')"></i>
-                                                <span x-text="deviceBadgeLabel(student)"></span>
-                                            </span>
-                                        </template>
-                                        <template x-if="fullscreenBadgeLabel(student)">
-                                            <span class="badge"
-                                                  :class="{
-                                                    'bg-success-subtle text-success border border-success-subtle': student.fullscreen_status === 'active',
-                                                    'bg-warning': ['denied', 'unsupported', 'exited'].includes(student.fullscreen_status)
-                                                  }">
-                                                <i class="bi me-1" :class="student.fullscreen_status === 'active' ? 'bi-fullscreen' : 'bi-fullscreen-exit'"></i>
-                                                <span x-text="fullscreenBadgeLabel(student)"></span>
-                                            </span>
-                                        </template>
-                                        <span class="text-muted small" x-show="!deviceBadgeLabel(student) && !fullscreenBadgeLabel(student)">—</span>
-                                    </div>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill bg-dark mono" x-text="student.strikes + ' / ' + maxStrikes"></span>
-                                </td>
-                                <td class="text-end pe-4">
-                                    <div class="d-inline-flex flex-wrap justify-content-end gap-1">
-                                        <?php if (!empty($canEject)): ?>
-                                        <button type="button"
-                                                class="btn btn-sm btn-outline-warning"
-                                                @click="ejectStudent(student)"
-                                                :disabled="student.status === STATUS_COMPLETED || student.status === STATUS_LOCKED || ejectingUserId === student.user_id"
-                                                title="Keluarkan peserta dari sesi ujian saat ini">
-                                            <i class="bi bi-door-open-fill me-1"></i>Eject
-                                        </button>
-                                        <?php endif; ?>
-                                        <?php if (!empty($canOpenSuspend)): ?>
-                                        <a :href="'<?= base_url('admin/suspend') ?>?search=' + encodeURIComponent(student.username)" class="btn btn-sm btn-outline-danger" title="Tindak Lanjut / Blokir via Suspend">
-                                            <i class="bi bi-shield-lock me-1"></i>Suspend Menu
-                                        </a>
-                                        <?php endif; ?>
-                                        <?php if (!empty($canReport)): ?>
-                                        <button type="button" class="btn btn-sm btn-warning" @click="openReportModal(student)" title="Laporkan Siswa ke Admin">
-                                            <i class="bi bi-flag-fill me-1"></i>Lapor Admin
-                                        </button>
-                                        <?php endif; ?>
-                                    </div>
-                                </td>
-                            </tr>
-                        </template>
-                        <tr x-show="filteredStudents.length === 0">
-                            <td colspan="5" class="text-center py-5 text-muted" x-text="students.length === 0 ? 'Belum ada peserta yang memulai ujian ini.' : 'Tidak ada peserta pada filter yang dipilih.'"></td>
-                        </tr>
-                    </tbody>
-                </table>
+
+        <div class="pl-toolbar">
+            <div class="seg" role="group" aria-label="Filter perangkat">
+                <button type="button" :aria-pressed="deviceFilter === 'all' ? 'true' : 'false'" @click="deviceFilter = 'all'">
+                    Semua <span class="seg-num" x-text="students.length">0</span>
+                </button>
+                <button type="button" class="is-alert" :aria-pressed="deviceFilter === 'flagged' ? 'true' : 'false'" @click="deviceFilter = 'flagged'">
+                    Perlu Perhatian <span class="seg-num" x-text="flaggedCount">0</span>
+                </button>
+                <button type="button" class="is-warn" :aria-pressed="deviceFilter === 'iphone_bypass' ? 'true' : 'false'" @click="deviceFilter = 'iphone_bypass'">
+                    iPhone (Non-Kiosk) <span class="seg-num" x-text="iphoneBypassCount">0</span>
+                </button>
+                <button type="button" class="is-warn" :aria-pressed="deviceFilter === 'no_fullscreen' ? 'true' : 'false'" @click="deviceFilter = 'no_fullscreen'">
+                    Tanpa Fullscreen <span class="seg-num" x-text="noFullscreenCount">0</span>
+                </button>
+                <button type="button" :aria-pressed="deviceFilter === 'kiosk' ? 'true' : 'false'" @click="deviceFilter = 'kiosk'">
+                    Kiosk <span class="seg-num" x-text="kioskCount">0</span>
+                </button>
+                <button type="button" :aria-pressed="deviceFilter === 'seb' ? 'true' : 'false'" @click="deviceFilter = 'seb'">
+                    SEB <span class="seg-num" x-text="sebCount">0</span>
+                </button>
             </div>
+
+            <label class="pl-search-field mb-0">
+                <span class="visually-hidden">Cari nama atau username siswa</span>
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <input type="search" class="form-control" x-model="searchQuery" placeholder="Cari nama atau username…" autocomplete="off">
+            </label>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-hover pl-table align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Siswa</th>
+                        <th>Status &amp; Kehadiran</th>
+                        <th>Perangkat &amp; Layar</th>
+                        <th>Peringatan (Strikes)</th>
+                        <th class="text-end">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="student in filteredStudents" :key="student.user_id">
+                        <tr :class="rowStateClass(student)">
+                            <td>
+                                <div class="fw-semibold" x-text="student.name"></div>
+                                <div class="text-muted small pl-mono" x-text="student.username"></div>
+                            </td>
+                            <td>
+                                <div class="d-flex flex-wrap gap-1 align-items-center">
+                                    <span class="pl-pill" :class="statusPillClass(student)">
+                                        <i class="bi" :class="statusBadgeIcon(student)" aria-hidden="true"></i>
+                                        <span x-text="statusBadgeLabel(student)"></span>
+                                    </span>
+                                    <template x-if="student.status !== STATUS_COMPLETED && !student.banned && student.presence_state">
+                                        <span class="pl-tag" :class="presenceTagClass(student)" x-text="presenceBadgeLabel(student)"></span>
+                                    </template>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="d-flex flex-wrap gap-1 align-items-center">
+                                    <template x-if="deviceBadgeLabel(student)">
+                                        <span class="pl-tag"
+                                              :class="{
+                                                'is-danger': student.device_class === 'iphone' && student.kiosk_bypass,
+                                                'is-ok': student.device_class === 'kiosk' || student.device_class === 'seb'
+                                              }">
+                                            <i class="bi" :class="student.device_class === 'iphone' ? 'bi-phone' : ((student.device_class === 'kiosk' || student.device_class === 'seb') ? 'bi-shield-check' : 'bi-laptop')" aria-hidden="true"></i>
+                                            <span x-text="deviceBadgeLabel(student)"></span>
+                                        </span>
+                                    </template>
+                                    <template x-if="fullscreenBadgeLabel(student)">
+                                        <span class="pl-tag"
+                                              :class="{
+                                                'is-ok': student.fullscreen_status === 'active',
+                                                'is-warn': ['denied', 'unsupported', 'exited'].includes(student.fullscreen_status)
+                                              }">
+                                            <i class="bi" :class="student.fullscreen_status === 'active' ? 'bi-fullscreen' : 'bi-fullscreen-exit'" aria-hidden="true"></i>
+                                            <span x-text="fullscreenBadgeLabel(student)"></span>
+                                        </span>
+                                    </template>
+                                    <span class="text-muted small" x-show="!deviceBadgeLabel(student) && !fullscreenBadgeLabel(student)">—</span>
+                                </div>
+                            </td>
+                            <td>
+                                <span class="pl-strike-badge" :class="strikeBadgeClass(student)" x-text="student.strikes + ' / ' + maxStrikes"></span>
+                            </td>
+                            <td class="text-end">
+                                <div class="pl-actions">
+                                    <?php if (!empty($canEject)): ?>
+                                    <button type="button"
+                                            class="pl-act-btn is-warn"
+                                            @click="ejectStudent(student)"
+                                            :disabled="student.status === STATUS_COMPLETED || student.status === STATUS_LOCKED || ejectingUserId === student.user_id"
+                                            title="Keluarkan peserta dari sesi ujian saat ini">
+                                        <i class="bi bi-door-open-fill" aria-hidden="true"></i>
+                                        <span>Eject</span>
+                                    </button>
+                                    <?php endif; ?>
+                                    <?php if (!empty($canOpenSuspend)): ?>
+                                    <a :href="'<?= base_url('admin/suspend') ?>?search=' + encodeURIComponent(student.username)" class="pl-act-btn is-danger" title="Tindak Lanjut / Blokir via Suspend">
+                                        <i class="bi bi-shield-lock" aria-hidden="true"></i>
+                                        <span>Suspend Menu</span>
+                                    </a>
+                                    <?php endif; ?>
+                                    <?php if (!empty($canReport)): ?>
+                                    <button type="button" class="pl-act-btn is-report" @click="openReportModal(student)" title="Laporkan Siswa ke Admin">
+                                        <i class="bi bi-flag-fill" aria-hidden="true"></i>
+                                        <span>Lapor Admin</span>
+                                    </button>
+                                    <?php endif; ?>
+                                </div>
+                            </td>
+                        </tr>
+                    </template>
+                    <tr x-show="filteredStudents.length === 0">
+                        <td colspan="5" class="text-center py-5 text-muted" x-text="students.length === 0 ? 'Belum ada peserta yang memulai ujian ini.' : 'Tidak ada peserta pada filter atau pencarian yang dipilih.'"></td>
+                    </tr>
+                </tbody>
+            </table>
         </div>
     </div>
 
     <!-- Modal Lapor Admin -->
-    <div class="modal fade" id="reportModal" tabindex="-1" aria-labelledby="reportModalLabel" aria-hidden="true" x-ref="reportModal">
+    <div class="modal fade pl-modal" id="reportModal" tabindex="-1" aria-labelledby="reportModalLabel" aria-hidden="true" x-ref="reportModal">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title fw-bold" id="reportModalLabel"><i class="bi bi-flag text-warning me-2"></i>Lapor Siswa ke Admin</h5>
+                    <h5 class="modal-title fw-bold" id="reportModalLabel"><i class="bi bi-flag text-warning me-2" aria-hidden="true"></i>Lapor Siswa ke Admin</h5>
                     <button type="button" class="btn-close" aria-label="Tutup modal laporan" @click="closeReportModal()"></button>
                 </div>
                 <div class="modal-body">
-                    <p class="text-muted small mb-3">Siswa terpilih: <strong class="text-body" x-text="reportData.studentName"></strong> (<span class="mono" x-text="reportData.studentUsername"></span>)</p>
+                    <p class="text-muted small mb-3">Siswa terpilih: <strong class="text-body" x-text="reportData.studentName"></strong> (<span class="pl-mono" x-text="reportData.studentUsername"></span>)</p>
                     <div class="mb-3">
                         <label class="form-label fw-semibold small" for="reportActionSelect">Saran Tindakan</label>
                         <select id="reportActionSelect" class="form-select" x-model="reportData.action">
@@ -300,6 +718,7 @@ function proctorLiveDashboard() {
         maxStrikes: initialMaxStrikes,
         students: [],
         deviceFilter: 'all',
+        searchQuery: '',
         audioEnabled: false,
         audioCtx: null,
         reportModalInstance: null,
@@ -330,6 +749,14 @@ function proctorLiveDashboard() {
             return 'bg-secondary';
         },
 
+        get connectionPillClass() {
+            if (this.connectionState === 'live_ws') return 'is-ok';
+            if (this.connectionState === 'pubsub_degraded') return 'is-warn';
+            if (this.connectionState === 'polling_fallback') return 'is-info';
+            if (this.connectionState === 'auth_required') return 'is-danger';
+            return 'is-muted';
+        },
+
         get connectionBadgeIcon() {
             if (this.connectionState === 'live_ws') return 'bi-wifi';
             if (this.connectionState === 'pubsub_degraded') return 'bi-exclamation-triangle-fill';
@@ -353,8 +780,20 @@ function proctorLiveDashboard() {
         get onlineCount() {
             return this.students.filter(s => s.is_online && !s.banned && this.isWorkableStatus(s.status)).length;
         },
+        get completedCount() {
+            return this.students.filter(s => Number(s.status) === STATUS_COMPLETED).length;
+        },
+        get offlineCount() {
+            return this.students.filter(s => !s.is_online && !s.banned && Number(s.status) !== STATUS_COMPLETED).length;
+        },
         get bannedCount() {
             return this.students.filter(s => s.banned).length;
+        },
+        get pausedCount() {
+            return this.students.filter(s => Number(s.status) === STATUS_PAUSED).length;
+        },
+        get lockedCount() {
+            return this.students.filter(s => Number(s.status) === STATUS_LOCKED).length;
         },
         get cheatAlertCount() {
             return this.students.reduce((sum, s) => sum + s.strikes, 0);
@@ -378,22 +817,42 @@ function proctorLiveDashboard() {
             return this.students.filter(s => s.device_class === 'seb').length;
         },
         get filteredStudents() {
+            let list = this.students;
             if (this.deviceFilter === 'flagged') {
-                return this.students.filter(s => this.isStudentFlagged(s));
+                list = list.filter(s => this.isStudentFlagged(s));
+            } else if (this.deviceFilter === 'iphone_bypass') {
+                list = list.filter(s => s.device_class === 'iphone' && Boolean(s.kiosk_bypass));
+            } else if (this.deviceFilter === 'no_fullscreen') {
+                list = list.filter(s => ['denied', 'unsupported', 'exited'].includes(s.fullscreen_status));
+            } else if (this.deviceFilter === 'kiosk') {
+                list = list.filter(s => s.device_class === 'kiosk');
+            } else if (this.deviceFilter === 'seb') {
+                list = list.filter(s => s.device_class === 'seb');
             }
-            if (this.deviceFilter === 'iphone_bypass') {
-                return this.students.filter(s => s.device_class === 'iphone' && Boolean(s.kiosk_bypass));
+            const q = String(this.searchQuery || '').trim().toLowerCase();
+            if (q) {
+                list = list.filter(s =>
+                    String(s.name || '').toLowerCase().includes(q) ||
+                    String(s.username || '').toLowerCase().includes(q)
+                );
             }
-            if (this.deviceFilter === 'no_fullscreen') {
-                return this.students.filter(s => ['denied', 'unsupported', 'exited'].includes(s.fullscreen_status));
-            }
-            if (this.deviceFilter === 'kiosk') {
-                return this.students.filter(s => s.device_class === 'kiosk');
-            }
-            if (this.deviceFilter === 'seb') {
-                return this.students.filter(s => s.device_class === 'seb');
-            }
-            return this.students;
+            return list;
+        },
+
+        rowStateClass(s) {
+            if (!s) return '';
+            if (s.flashing) return 'pl-row-flash';
+            if (s.banned || this.isStudentFlagged(s)) return 'pl-row-warn';
+            if (Number(s.status) === STATUS_COMPLETED) return 'pl-row-done';
+            return '';
+        },
+
+        strikeBadgeClass(s) {
+            if (!s) return '';
+            const st = Number(s.strikes || 0);
+            if (Number(s.status) === STATUS_LOCKED || st >= this.maxStrikes) return 'is-danger';
+            if (st > 0) return 'is-warn';
+            return '';
         },
 
         deviceBadgeLabel(s) {
@@ -430,6 +889,15 @@ function proctorLiveDashboard() {
             if (s.presence_state === 'unknown_degraded') return 'bg-warning text-dark';
             if (s.is_online) return 'bg-success';
             return 'bg-secondary';
+        },
+
+        statusPillClass(s) {
+            if (!s) return 'is-muted';
+            if (Number(s.status) === STATUS_COMPLETED) return 'is-info';
+            if (Number(s.status) === STATUS_LOCKED || s.banned) return 'is-danger';
+            if (s.presence_state === 'unknown_degraded') return 'is-warn';
+            if (s.is_online) return 'is-ok';
+            return 'is-muted';
         },
 
         statusBadgeIcon(s) {
@@ -470,6 +938,14 @@ function proctorLiveDashboard() {
             if (s.presence_state === 'http_recent') return 'bg-info-subtle text-info-emphasis border border-info-subtle';
             if (s.presence_state === 'unknown_degraded') return 'bg-warning-subtle text-warning-emphasis border border-warning-subtle';
             return 'bg-secondary-subtle text-secondary';
+        },
+
+        presenceTagClass(s) {
+            if (!s) return '';
+            if (s.presence_state === 'kiosk_only' && s.kiosk_heartbeat_state === 'stale') return 'is-warn';
+            if (s.presence_state === 'unknown_degraded') return 'is-warn';
+            if (s.presence_state === 'live_ws') return 'is-ok';
+            return '';
         },
 
         presenceBadgeLabel(s) {

@@ -8,7 +8,7 @@ $borderRadius = $settingModel->getValue('border_radius', '8');
 $appLogo = $settingModel->getValue('app_logo', '');
 $appFavicon = $settingModel->getValue('app_favicon', '');
 $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? base_url($appLogo) : base_url('favicon.ico'));
-$appName = $settingModel->getValue('app_name', 'Sistem Ujian');
+$appName = $settingModel->getValue('app_name', 'CBT-MF');
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -34,6 +34,7 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             --color-danger: #dc3545;
             --color-warning: #ffc107;
             --custom-radius: <?= esc($borderRadius) ?>px;
+            --control-radius: clamp(6px, var(--custom-radius), 10px);
         }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -43,14 +44,27 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             background: var(--color-background);
             color: var(--color-text);
             min-height: 100dvh;
+            display: flex;
+            flex-direction: column;
+            line-height: 1.5;
+            overflow-x: hidden;
         }
         h1, h2, h3, h4, .display-1, .display-2, .display-3 {
             text-wrap: balance;
         }
+        p { text-wrap: pretty; }
+        .num, .mono, .badge, .page-link, .table td, .exam-footer {
+            font-variant-numeric: tabular-nums;
+        }
+        .page-link {
+            border-radius: 8px !important;
+            margin: 0 2px;
+        }
         :focus-visible {
-            outline: 3px solid rgba(var(--color-primary-rgb), 0.35);
+            outline: 2px solid var(--color-primary);
             outline-offset: 2px;
-            border-radius: 4px;
+            box-shadow: 0 0 0 4px rgba(var(--color-primary-rgb), 0.28);
+            border-radius: 6px;
         }
         .skip-link {
             position: absolute;
@@ -79,6 +93,7 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             width: 100%;
             margin: 0;
             padding: 0;
+            flex: 1 0 auto;
         }
         .exam-topbar {
             background: var(--color-surface);
@@ -86,6 +101,20 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             position: sticky;
             top: 0;
             z-index: 1030;
+            min-height: 60px;
+        }
+        .exam-logout-btn {
+            border-radius: var(--control-radius) !important;
+            min-height: 36px;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            padding: 0.375rem 0.85rem;
+            font-weight: 600;
+        }
+        .exam-footer {
+            background: var(--color-surface);
+            border-top: 1px solid #e2e8f0;
         }
     </style>
     <?= $this->renderSection('styles') ?>
@@ -94,34 +123,35 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
 <body>
     <a class="skip-link" href="#main-content">Lewati ke konten</a>
 
-    <header class="exam-topbar d-flex justify-content-between align-items-center px-4 py-3">
-        <span class="fw-bold" style="color: var(--color-primary);"><?= esc($appName) ?></span>
-        <a href="#" onclick="event.preventDefault(); document.getElementById('logout-form').submit();" class="btn btn-sm btn-outline-primary rounded-pill">
-            <i class="bi bi-box-arrow-right me-1"></i>Keluar
-        </a>
+    <header class="exam-topbar d-flex justify-content-between align-items-center px-3 px-md-4 py-2">
+        <span class="fw-bold text-truncate me-2" style="color: var(--color-primary); letter-spacing: -0.015em;"><?= esc($appName) ?></span>
+        <button type="submit" form="logout-form" class="btn btn-sm btn-outline-primary exam-logout-btn flex-shrink-0">
+            <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
+            <span>Keluar</span>
+        </button>
     </header>
 
-    <div class="exam-content" id="main-content" tabindex="-1">
+    <main class="exam-content" id="main-content" tabindex="-1">
         <?php if (session()->getFlashdata('success')): ?>
-            <div class="alert alert-success alert-dismissible fade show mt-3">
-                <i class="bi bi-check-circle-fill me-1"></i>
+            <div class="alert alert-success alert-dismissible fade show mt-3 mx-3 mx-md-4" role="alert">
+                <i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>
                 <?= esc(session()->getFlashdata('success')) ?>
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
         <?php if (session()->getFlashdata('error')): ?>
-            <div class="alert alert-danger alert-dismissible fade show mt-3">
-                <i class="bi bi-exclamation-triangle-fill me-1"></i>
+            <div class="alert alert-danger alert-dismissible fade show mt-3 mx-3 mx-md-4" role="alert">
+                <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
                 <?= esc(session()->getFlashdata('error')) ?>
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
 
         <?= $this->renderSection('content') ?>
-    </div>
+    </main>
     
     <!-- Footer -->
-    <footer class="text-center mt-auto py-3">
+    <footer class="exam-footer text-center mt-auto py-3 px-3">
         <span class="text-muted small">
             &copy; <?= date('Y') ?> <strong><?= esc($appName) ?></strong>. All rights reserved. | Ver <?= esc(\App\Libraries\FrontendConfig::value('app_version', '2.0.0')) ?>
         </span>

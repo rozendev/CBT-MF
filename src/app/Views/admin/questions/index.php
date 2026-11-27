@@ -2,78 +2,413 @@
 
 <?= $this->section('page_title') ?>Bank Soal<?= $this->endSection() ?>
 
+<?= $this->section('styles') ?>
+<style>
+    /* ════════════════════════════════════════════════════════════
+       QUESTIONS INDEX — scoped tokens (Ink & Moss alignment)
+       Spacing: 4 · 8 · 12 · 16 · 24 · 32 · Radius: 4 · 8 · surface · pill
+       ════════════════════════════════════════════════════════════ */
+    .qb {
+        --s-1: 4px;  --s-2: 8px;  --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px;
+        --qb-r: var(--radius-lg, 20px);
+        --qb-ctl-r: 8px;
+        --qb-micro-r: 4px;
+        --qb-ctl-h: 36px;
+        --qb-shadow:
+            0 0 0 1px var(--border-color),
+            0 1px 2px rgba(16, 24, 40, 0.05),
+            0 12px 32px -20px rgba(16, 24, 40, 0.18);
+    }
+    [data-theme="dark"] .qb {
+        --qb-shadow:
+            0 0 0 1px var(--border-color),
+            inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+
+    .qb-surface {
+        background: var(--bg-surface);
+        border-radius: var(--qb-r);
+        box-shadow: var(--qb-shadow);
+        overflow: clip;
+    }
+    [data-theme="dark"] .qb-surface { background: var(--bg-raised); }
+
+    /* ── Toolbar filter konsentris ──────────────────────── */
+    .qb-toolbar {
+        --tb-p: var(--s-2);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-3);
+        flex-wrap: wrap;
+        padding: var(--tb-p);
+        margin-bottom: var(--s-5);
+    }
+    .qb-filter-form {
+        display: flex;
+        align-items: center;
+        gap: var(--s-2);
+        flex: 1 1 320px;
+        flex-wrap: wrap;
+    }
+    .qb-select-field {
+        position: relative;
+        flex: 0 1 400px;
+        min-width: 0;
+        width: 100%;
+    }
+    .qb-select-field i {
+        position: absolute;
+        left: var(--s-3);
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 0.875rem;
+        line-height: 1;
+        color: var(--text-tertiary);
+        pointer-events: none;
+    }
+    .qb-select-field .form-select {
+        height: var(--qb-ctl-h);
+        padding: 0 34px 0 calc(var(--s-3) + 14px + var(--s-2));
+        border-radius: max(0px, calc(var(--qb-r) - var(--tb-p)));
+        font-size: 0.875rem;
+        line-height: 1.3;
+    }
+    .qb-filter-reset {
+        height: var(--qb-ctl-h);
+        display: inline-flex;
+        align-items: center;
+        gap: var(--s-1);
+        padding-inline: var(--s-3);
+        border-radius: max(0px, calc(var(--qb-r) - var(--tb-p)));
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        text-decoration: none;
+    }
+    .qb-filter-reset:hover { color: var(--text-primary); background: var(--bg-soft); }
+
+    .qb-toolbar-meta {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--s-2);
+        padding-inline: var(--s-3);
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.75rem;
+        color: var(--text-tertiary);
+        margin-left: auto;
+    }
+
+    /* ── List card & operational table ─────────────────── */
+    .qb-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-3);
+        flex-wrap: wrap;
+        min-height: 60px;
+        padding: var(--s-3) var(--s-5);
+        border-bottom: 1px solid var(--border-color);
+    }
+    .qb-title {
+        display: flex;
+        align-items: baseline;
+        gap: var(--s-2);
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 700;
+        line-height: 1.25;
+        color: var(--text-primary);
+    }
+    .qb-count {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: var(--text-tertiary);
+    }
+    .qb-bulk { display: flex; align-items: center; gap: var(--s-2); }
+    .qb-bulk .btn {
+        height: 32px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding-inline: 10px 12px;
+        border-radius: var(--qb-ctl-r);
+        font-size: 0.8125rem;
+    }
+    .qb-bulk .num { font-variant-numeric: tabular-nums; }
+
+    .qb-table { margin: 0; }
+    .qb-table thead th {
+        padding: 10px var(--s-4);
+        font-size: 0.6875rem;
+        letter-spacing: 0.06em;
+        background: var(--bg-raised) !important;
+    }
+    [data-theme="dark"] .qb-table thead th { background: var(--bg-soft) !important; }
+    .qb-table td { padding: 10px var(--s-4); }
+    .qb-table th:first-child, .qb-table td:first-child { width: 48px; padding-left: var(--s-5); padding-right: 0; }
+    .qb-table th:last-child, .qb-table td:last-child { padding-right: var(--s-5); }
+    .qb-table .form-check-input { margin: 0; width: 16px; height: 16px; border-radius: var(--qb-micro-r); cursor: pointer; }
+    [data-theme="dark"] .qb-table .form-check-input:not(:checked) {
+        background-color: var(--bg-body);
+        border-color: var(--border-strong);
+    }
+    .qb-table tbody tr:has(.question-checkbox:checked) > * { background-color: var(--brand-softer) !important; }
+
+    /* Question stem cell */
+    .qb-stem-wrap { min-width: 0; max-width: 60ch; }
+    .qb-stem-text {
+        font-size: 0.875rem;
+        font-weight: 500;
+        line-height: 1.45;
+        color: var(--text-primary);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        text-wrap: pretty;
+    }
+    .qb-stem-meta {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--s-2);
+        margin-top: 2px;
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.72rem;
+        line-height: 1.3;
+        color: var(--text-tertiary);
+    }
+
+    /* Subject / Module neutral hierarchy */
+    .qb-subj {
+        font-size: 0.8125rem;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--text-primary);
+    }
+    .qb-mod {
+        font-family: var(--mono);
+        font-size: 0.72rem;
+        line-height: 1.35;
+        color: var(--text-tertiary);
+        margin-top: 2px;
+    }
+
+    /* Tipe soal: struktural netral (bukan pelangi warna) */
+    .qb-type-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 24px;
+        padding-inline: var(--s-2);
+        border: 1px solid var(--border-color);
+        border-radius: var(--qb-micro-r);
+        background: var(--bg-soft);
+        font-size: 0.75rem;
+        font-weight: 500;
+        line-height: 1;
+        color: var(--text-secondary);
+        white-space: nowrap;
+    }
+    .qb-type-tag i { font-size: 0.8125rem; line-height: 1; color: var(--text-tertiary); }
+
+    /* Level kesulitan: tabular-nums netral */
+    .qb-level {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 24px;
+        padding-inline: var(--s-2);
+        border: 1px solid var(--border-color);
+        border-radius: var(--qb-micro-r);
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        white-space: nowrap;
+    }
+
+    /* Status: warna semantik hanya untuk sinyal */
+    .st {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--s-2);
+        font-size: 0.8125rem;
+        font-weight: 500;
+        line-height: 1.3;
+        white-space: nowrap;
+    }
+    .st-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
+    .st.ok { color: var(--text-primary); }
+    .st.ok .st-dot { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+    .st.off { color: var(--text-tertiary); }
+    .st.off .st-dot { background: var(--border-strong); }
+
+    /* Aksi baris: tombol ikon 32px seragam, warna hanya saat hover */
+    .row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; }
+    .icon-btn {
+        width: 32px;
+        height: 32px;
+        display: inline-grid;
+        place-items: center;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: var(--qb-ctl-r);
+        background: transparent;
+        color: var(--text-tertiary);
+        font-size: 0.9375rem;
+        line-height: 1;
+        text-decoration: none;
+        cursor: pointer;
+        transition: color 0.15s var(--ease), background-color 0.15s var(--ease), border-color 0.15s var(--ease);
+    }
+    .icon-btn:hover { color: var(--text-primary); background: var(--bg-soft); }
+    .icon-btn:focus-visible { outline: 2px solid var(--brand-ring); outline-offset: 1px; }
+    .icon-btn.is-danger:hover { color: var(--danger); background: var(--danger-soft); }
+
+    /* Footer pagination */
+    .qb-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-3);
+        flex-wrap: wrap;
+        padding: var(--s-3) var(--s-5);
+        border-top: 1px solid var(--border-color);
+    }
+    .qb-foot .range {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.75rem;
+        color: var(--text-tertiary);
+    }
+    .qb-foot .pagination { margin: 0; }
+    .qb-foot .page-link {
+        font-variant-numeric: tabular-nums;
+        min-width: 32px;
+        text-align: center;
+        border-radius: var(--qb-ctl-r) !important;
+    }
+
+    @media (max-width: 767.98px) {
+        .qb-select-field { flex: 1 1 100%; }
+        .qb-toolbar-meta { display: none; }
+        .qb-head, .qb-foot { padding-inline: var(--s-4); }
+        .qb-table th:first-child, .qb-table td:first-child { padding-left: var(--s-4); }
+        .qb-table th:last-child, .qb-table td:last-child { padding-right: var(--s-4); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .icon-btn { transition: none; }
+    }
+    .qb-async-region { transition: opacity 0.14s var(--ease); }
+    .qb-async-region.is-loading { opacity: 0.55; pointer-events: none; }
+</style>
+<?= $this->endSection() ?>
+
 <?= $this->section('content') ?>
-<!-- Page Head -->
+<?php
+$types = [
+    1 => ['label' => 'PG Tunggal', 'icon' => 'bi-record-circle'],
+    2 => ['label' => 'PG Kompleks', 'icon' => 'bi-check2-square'],
+    3 => ['label' => 'Esai / Isian', 'icon' => 'bi-text-paragraph'],
+    4 => ['label' => 'Menjodohkan', 'icon' => 'bi-arrow-left-right'],
+    5 => ['label' => 'Benar / Salah', 'icon' => 'bi-toggle-on'],
+];
+$totalQuestions = $pager ? (int) $pager->getTotal() : count($questions);
+$fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
+?>
+
+<div class="qb">
+
+<!-- Page Head: tepat 1 CTA primer di header -->
 <div class="page-head rise">
     <div>
         <div class="eyebrow">Bank Soal</div>
         <h1>Daftar Soal</h1>
         <p class="sub">Kelola perpustakaan soal per subjek dan modul — filter, import dari Word, atau buat soal baru.</p>
     </div>
-</div>
-
-<div class="card mb-4 rise" style="--d:60ms">
-    <div class="card-body py-3">
-        <form action="<?= base_url('/admin/questions') ?>" method="GET" class="row g-3 align-items-center">
-            <div class="col-md-5">
-                <div class="input-group">
-                    <span class="input-group-text"><i class="bi bi-funnel"></i></span>
-                    <select name="subject_id" class="form-select" onchange="this.form.submit()" style="border-left: 0;">
-                        <option value="">Semua Subjek</option>
-                        <?php foreach ($subjectsByModule as $moduleName => $subjects): ?>
-                            <optgroup label="<?= esc($moduleName) ?>">
-                                <?php foreach ($subjects as $sub): ?>
-                                    <option value="<?= $sub->id ?>" <?= ($subjectId == $sub->id) ? 'selected' : '' ?>>
-                                        <?= esc($sub->name) ?>
-                                    </option>
-                                <?php endforeach; ?>
-                            </optgroup>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-            </div>
-            <div class="col-md-7 d-flex justify-content-end flex-wrap gap-2">
-                <?php if (session()->get('role') === 'admin'): ?>
-                <a href="<?= base_url('admin/settings/tmf-migration') ?>" class="btn btn-ghost btn-sm" title="Migrasi Bank Soal dari TMF / TCExam (.xml, .json, .sql)">
-                    <i class="bi bi-box-arrow-in-down me-1"></i> Migrasi TMF
-                </a>
-                <?php endif; ?>
-                <a href="<?= base_url('admin/questions/word-import') ?>" class="btn btn-ghost btn-sm">
-                    <i class="bi bi-file-earmark-word me-1"></i> Import Word
-                </a>
-                <a href="<?= base_url('/admin/questions/create') ?><?= $subjectId ? '?subject_id='.$subjectId : '' ?>" class="btn btn-accent btn-sm">
-                    <i class="bi bi-plus-circle me-1"></i> Tambah Soal
-                </a>
-            </div>
-        </form>
+    <div class="actions">
+        <?php if (session()->get('role') === 'admin'): ?>
+            <a href="<?= base_url('admin/settings/tmf-migration') ?>" class="btn btn-ghost btn-sm" title="Migrasi Bank Soal dari TMF / TCExam (.xml, .json, .sql)">
+                <i class="bi bi-box-arrow-in-down me-1" aria-hidden="true"></i> Migrasi TMF
+            </a>
+        <?php endif; ?>
+        <a href="<?= base_url('admin/questions/word-import') ?>" class="btn btn-ghost btn-sm">
+            <i class="bi bi-file-earmark-word me-1" aria-hidden="true"></i> Import Word
+        </a>
+        <a id="qbCreateBtn" href="<?= base_url('/admin/questions/create') ?><?= $subjectId ? '?subject_id=' . urlencode((string) $subjectId) : '' ?>" class="btn btn-accent btn-sm">
+            <i class="bi bi-plus-lg me-1" aria-hidden="true"></i> Tambah Soal
+        </a>
     </div>
 </div>
 
+<div id="qbAsyncRegion" class="qb-async-region">
+<!-- Toolbar filter konsentris -->
+<div class="qb-surface qb-toolbar rise" style="--d:60ms">
+    <form id="qbFilterForm" action="<?= base_url('/admin/questions') ?>" method="GET" class="qb-filter-form" role="search">
+        <label class="qb-select-field mb-0">
+            <span class="visually-hidden">Filter subjek soal</span>
+            <i class="bi bi-funnel" aria-hidden="true"></i>
+            <select id="qbSubjectSelect" name="subject_id" class="form-select" aria-label="Filter berdasarkan subjek">
+                <option value="">Semua Subjek</option>
+                <?php foreach ($subjectsByModule as $moduleName => $subjects): ?>
+                    <optgroup label="<?= esc($moduleName) ?>">
+                        <?php foreach ($subjects as $sub): ?>
+                            <option value="<?= (int) $sub->id ?>" <?= ((string) $subjectId === (string) $sub->id) ? 'selected' : '' ?>>
+                                <?= esc($sub->name) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </optgroup>
+                <?php endforeach; ?>
+            </select>
+        </label>
+        <?php if (!empty($subjectId)): ?>
+            <a href="<?= base_url('/admin/questions') ?>" class="qb-filter-reset">
+                <i class="bi bi-x-circle" aria-hidden="true"></i> Reset
+            </a>
+        <?php endif; ?>
+    </form>
+
+    <div class="qb-toolbar-meta" aria-label="Total butir soal">
+        <span>Total:</span>
+        <strong><?= $fmtNum($totalQuestions) ?> soal</strong>
+    </div>
+</div>
+
+<!-- Bulk Form membungkus tabel daftar soal saja (0 form bersarang) -->
 <form action="<?= base_url('/admin/questions/bulk-delete') ?>" method="POST" id="bulkDeleteForm">
     <?= csrf_field() ?>
-    <div class="card rise" style="--d:120ms">
-        <div class="card-body py-3 d-flex justify-content-between align-items-center">
-            <h6 class="m-0 fw-bold" style="letter-spacing:-0.01em;">Daftar Soal</h6>
-            <button type="button" class="btn btn-sm btn-danger-soft d-none" id="btnBulkDelete" onclick="confirmBulkDelete()">
-                <i class="bi bi-trash me-1"></i> Hapus Terpilih (<span id="bulkCount">0</span>)
-            </button>
-        </div>
-        <div class="card-body p-0">
-            <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
-                    <thead class="table-light">
-                        <tr>
-                            <th class="ps-3" style="width: 40px;">
-                                <div class="form-check">
-                                    <input class="form-check-input" type="checkbox" id="checkAll">
-                                </div>
-                            </th>
-                            <th style="width: 45%;">Pertanyaan</th>
-                        <th>Subjek (Modul)</th>
-                        <th>Tipe</th>
-                        <th>Level</th>
-                        <th>Status</th>
-                        <th class="text-end pe-4">Aksi</th>
+    <section class="qb-surface rise" style="--d:120ms" aria-labelledby="questionsListTitle">
+        <header class="qb-head">
+            <h2 class="qb-title" id="questionsListTitle">
+                Daftar Soal
+                <span class="qb-count"><?= $fmtNum($totalQuestions) ?></span>
+            </h2>
+            <div class="qb-bulk">
+                <button type="button" class="btn btn-danger-soft d-none" id="btnBulkDelete" onclick="confirmBulkDelete()">
+                    <i class="bi bi-trash" aria-hidden="true"></i> Hapus Terpilih (<span id="bulkCount" class="num">0</span>)
+                </button>
+            </div>
+        </header>
+
+        <div class="table-responsive" style="border-radius: 0;">
+            <table class="table table-hover align-middle qb-table">
+                <thead>
+                    <tr>
+                        <th scope="col">
+                            <input class="form-check-input" type="checkbox" id="checkAll" aria-label="Pilih semua soal di halaman ini">
+                        </th>
+                        <th scope="col" style="width: 44%;">Pertanyaan</th>
+                        <th scope="col">Subjek</th>
+                        <th scope="col">Tipe</th>
+                        <th scope="col">Level</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" class="text-end">Aksi</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -81,63 +416,66 @@
                         <tr>
                             <td colspan="7">
                                 <div class="empty">
-                                    <div class="empty-icon"><i class="bi bi-inbox"></i></div>
+                                    <div class="empty-icon"><i class="bi bi-inbox" aria-hidden="true"></i></div>
                                     <h6>Tidak ada soal ditemukan</h6>
                                     <p>Ubah filter subjek, atau tambahkan soal baru ke bank soal.</p>
                                 </div>
                             </td>
                         </tr>
                     <?php else: ?>
-                        <?php 
-                        $types = [
-                            1 => 'Pilihan Ganda (1 Jawaban)',
-                            2 => 'Pilihan Ganda Kompleks',
-                            3 => 'Esai / Teks Singkat',
-                            4 => 'Menjodohkan / Urutan',
-                            5 => 'Benar / Salah',
-                        ];
-                        foreach ($questions as $q): 
-                        ?>
+                        <?php foreach ($questions as $q): ?>
+                            <?php
+                                $typeMeta = $types[(int) $q->type] ?? ['label' => 'Lainnya', 'icon' => 'bi-question-circle'];
+                                $plainDesc = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags((string) $q->description), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+                            ?>
                             <tr>
-                                <td class="ps-3">
-                                    <div class="form-check">
-                                        <input class="form-check-input question-checkbox" type="checkbox" name="question_ids[]" value="<?= $q->id ?>">
+                                <td>
+                                    <input class="form-check-input question-checkbox" type="checkbox" name="question_ids[]" value="<?= (int) $q->id ?>" aria-label="Pilih soal #<?= (int) $q->id ?>">
+                                </td>
+                                <td>
+                                    <div class="qb-stem-wrap">
+                                        <div class="qb-stem-text">
+                                            <?= esc($plainDesc !== '' ? $plainDesc : '(Pertanyaan berisi media/rumus)') ?>
+                                        </div>
+                                        <div class="qb-stem-meta">
+                                            <span>#<?= (int) $q->id ?></span>
+                                        </div>
                                     </div>
                                 </td>
                                 <td>
-                                    <div class="mb-1" style="color: var(--text-primary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">
-                                        <?= strip_tags($q->description) ?>
-                                    </div>
+                                    <div class="qb-subj"><?= esc($q->subject_name) ?></div>
+                                    <div class="qb-mod"><?= esc($q->module_name) ?></div>
                                 </td>
                                 <td>
-                                    <span class="chip ghost d-block text-start mb-1" style="width: max-content;">
-                                        <?= esc($q->subject_name) ?>
+                                    <span class="qb-type-tag">
+                                        <i class="bi <?= $typeMeta['icon'] ?>" aria-hidden="true"></i>
+                                        <?= esc($typeMeta['label']) ?>
                                     </span>
-                                    <small class="row-meta"><?= esc($q->module_name) ?></small>
                                 </td>
-                                <td class="small" style="color: var(--text-secondary);"><?= $types[$q->type] ?? 'Unknown' ?></td>
                                 <td>
-                                    <span class="chip ghost num"><?= $q->difficulty ?></span>
+                                    <span class="qb-level" title="Tingkat kesulitan <?= (int) $q->difficulty ?> dari 10">Lv. <?= (int) $q->difficulty ?></span>
                                 </td>
                                 <td>
                                     <?php if ($q->is_enabled): ?>
-                                        <span class="chip ok"><span class="dot breathe"></span> Aktif</span>
+                                        <span class="st ok"><span class="st-dot" aria-hidden="true"></span> Aktif</span>
                                     <?php else: ?>
-                                        <span class="chip danger"><i class="bi bi-slash-circle"></i> Nonaktif</span>
+                                        <span class="st off"><span class="st-dot" aria-hidden="true"></span> Nonaktif</span>
                                     <?php endif; ?>
                                 </td>
-                                <td class="text-end pe-4">
-                                    <button type="button" class="btn btn-sm btn-outline-info" title="Preview" 
-                                            onclick="previewQuestion(<?= $q->id ?>)">
-                                        <i class="bi bi-eye"></i>
-                                    </button>
-                                    <a href="<?= base_url('/admin/questions/edit/' . $q->id) ?>" class="btn btn-sm btn-outline-primary" title="Edit">
-                                        <i class="bi bi-pencil"></i>
-                                    </a>
-                                    <button type="button" class="btn btn-sm btn-outline-danger" title="Hapus" 
-                                            onclick="confirmDelete(<?= $q->id ?>)">
-                                        <i class="bi bi-trash"></i>
-                                    </button>
+                                <td class="text-end">
+                                    <div class="row-actions">
+                                        <button type="button" class="icon-btn" title="Preview" aria-label="Preview soal #<?= (int) $q->id ?>"
+                                                onclick="previewQuestion(<?= (int) $q->id ?>)">
+                                            <i class="bi bi-eye" aria-hidden="true"></i>
+                                        </button>
+                                        <a href="<?= base_url('/admin/questions/edit/' . (int) $q->id) ?>" class="icon-btn" title="Edit" aria-label="Edit soal #<?= (int) $q->id ?>">
+                                            <i class="bi bi-pencil" aria-hidden="true"></i>
+                                        </a>
+                                        <button type="button" class="icon-btn is-danger" title="Hapus" aria-label="Hapus soal #<?= (int) $q->id ?>"
+                                                onclick="confirmDelete(<?= (int) $q->id ?>)">
+                                            <i class="bi bi-trash" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
@@ -145,28 +483,41 @@
                 </tbody>
             </table>
         </div>
-    </div>
-    <?php if ($pager): ?>
-    <div class="card-footer py-3 border-top d-flex justify-content-end">
-        <?= $pager->links('default', 'bootstrap_pagination') ?>
-    </div>
-    <?php endif; ?>
-</div>
-</form>
 
-<div class="modal fade" id="deleteModal" tabindex="-1">
+        <?php if ($pager && $totalQuestions > 0): ?>
+            <?php
+                $perPage = max(1, (int) $pager->getPerPage());
+                $page    = max(1, (int) $pager->getCurrentPage());
+                $from    = (($page - 1) * $perPage) + 1;
+                $to      = min($totalQuestions, $from + count($questions) - 1);
+            ?>
+            <footer class="qb-foot">
+                <span class="range"><?php if (count($questions) > 0): ?><?= $fmtNum($from) ?>–<?= $fmtNum($to) ?> dari <?= $fmtNum($totalQuestions) ?><?php else: ?><?= $fmtNum($totalQuestions) ?> soal<?php endif; ?></span>
+                <?= $pager->links('default', 'bootstrap_pagination') ?>
+            </footer>
+        <?php endif; ?>
+    </section>
+</form>
+</div><!-- /#qbAsyncRegion -->
+
+</div>
+
+<!-- Delete Modal (berada di luar #bulkDeleteForm agar tidak ada nested form) -->
+<div class="modal fade" id="deleteModal" tabindex="-1" aria-labelledby="deleteModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header border-0 pb-0">
-                <h5 class="modal-title fw-bold text-danger"><i class="bi bi-exclamation-triangle-fill me-2"></i>Konfirmasi Hapus</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <h5 class="modal-title fw-bold text-danger" id="deleteModalLabel">
+                    <i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i>Konfirmasi Hapus
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
             </div>
             <div class="modal-body py-4 text-center">
                 <p class="mb-0">Apakah Anda yakin ingin menghapus soal ini?</p>
-                <p class="text-muted small mt-2">Semua pilihan jawaban untuk soal ini juga akan terhapus secara permanen.</p>
+                <p class="small mt-2 mb-0" style="color: var(--text-secondary);">Semua pilihan jawaban untuk soal ini juga akan terhapus secara permanen.</p>
             </div>
-            <div class="modal-footer border-0 pt-0 justify-content-center">
-                <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Batal</button>
+            <div class="modal-footer border-0 pt-0 justify-content-center gap-2">
+                <button type="button" class="btn btn-ghost px-4" data-bs-dismiss="modal">Batal</button>
                 <form id="deleteForm" method="POST" class="d-inline">
                     <?= csrf_field() ?>
                     <input type="hidden" name="_method" value="DELETE">
@@ -177,41 +528,47 @@
     </div>
 </div>
 
-<div class="modal fade" id="bulkDeleteModal" tabindex="-1">
+<!-- Bulk Delete Modal -->
+<div class="modal fade" id="bulkDeleteModal" tabindex="-1" aria-labelledby="bulkDeleteModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header border-0 pb-0">
-                <h5 class="modal-title fw-bold text-danger"><i class="bi bi-exclamation-triangle-fill me-2"></i>Konfirmasi Bulk Delete</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <h5 class="modal-title fw-bold text-danger" id="bulkDeleteModalLabel">
+                    <i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i>Konfirmasi Hapus Massal
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
             </div>
             <div class="modal-body py-4 text-center">
-                <p class="mb-0">Apakah Anda yakin ingin menghapus <strong id="bulkDeleteCountText"></strong> soal sekaligus?</p>
-                <p class="text-muted small mt-2">Semua pilihan jawaban untuk soal-soal ini juga akan terhapus secara permanen. Tindakan ini tidak bisa dibatalkan.</p>
+                <p class="mb-0">Apakah Anda yakin ingin menghapus <strong id="bulkDeleteCountText" class="num"></strong> soal sekaligus?</p>
+                <p class="small mt-2 mb-0" style="color: var(--text-secondary);">Semua pilihan jawaban untuk soal-soal ini juga akan terhapus secara permanen. Tindakan ini tidak bisa dibatalkan.</p>
             </div>
-            <div class="modal-footer border-0 pt-0 justify-content-center">
-                <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Batal</button>
+            <div class="modal-footer border-0 pt-0 justify-content-center gap-2">
+                <button type="button" class="btn btn-ghost px-4" data-bs-dismiss="modal">Batal</button>
                 <button type="button" class="btn btn-danger px-4" onclick="document.getElementById('bulkDeleteForm').submit()">Ya, Hapus Semua</button>
             </div>
         </div>
     </div>
 </div>
 
-<div class="modal fade" id="previewModal" tabindex="-1">
+<!-- Preview Modal -->
+<div class="modal fade" id="previewModal" tabindex="-1" aria-labelledby="previewModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
         <div class="modal-content">
-            <div class="modal-header border-0 pb-0">
-                <h5 class="modal-title fw-bold text-dark"><i class="bi bi-eye text-primary me-2"></i>Preview Soal</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold" id="previewModalLabel" style="color: var(--text-primary);">
+                    <i class="bi bi-eye me-2" style="color: var(--brand-color);" aria-hidden="true"></i>Pratinjau Soal
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
             </div>
-            <div class="modal-body py-4 px-4" id="previewModalBody">
+            <div class="modal-body p-4" id="previewModalBody">
                 <div class="text-center py-5">
-                    <div class="spinner-border text-primary" role="status">
-                        <span class="visually-hidden">Loading...</span>
+                    <div class="spinner-border" style="color: var(--brand-color);" role="status">
+                        <span class="visually-hidden">Memuat...</span>
                     </div>
                 </div>
             </div>
-            <div class="modal-footer border-0 pt-0 justify-content-end">
-                <button type="button" class="btn btn-secondary px-4" data-bs-dismiss="modal">Tutup</button>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-ghost px-4" data-bs-dismiss="modal">Tutup</button>
             </div>
         </div>
     </div>
@@ -222,9 +579,8 @@
 <script>
     function previewQuestion(id) {
         const modalBody = document.getElementById('previewModalBody');
-        modalBody.innerHTML = '<div class="text-center py-5"><div class="spinner-border text-primary" role="status"><span class="visually-hidden">Loading...</span></div></div>';
-        
-        // Prevent creating multiple backdrops by using getOrCreateInstance
+        modalBody.innerHTML = '<div class="text-center py-5"><div class="spinner-border" style="color: var(--brand-color);" role="status"><span class="visually-hidden">Memuat...</span></div></div>';
+
         const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('previewModal'));
         modal.show();
 
@@ -235,51 +591,112 @@
             })
             .catch(error => {
                 console.error(error);
-                modalBody.innerHTML = '<div class="alert alert-danger"><i class="bi bi-exclamation-triangle-fill me-2"></i>Terjadi kesalahan saat memuat preview soal.</div>';
+                modalBody.innerHTML = '<div class="alert alert-danger mb-0"><i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i>Terjadi kesalahan saat memuat preview soal.</div>';
             });
     }
 
     function confirmDelete(id) {
         document.getElementById('deleteForm').action = '<?= base_url('/admin/questions/delete/') ?>' + id;
-        new bootstrap.Modal(document.getElementById('deleteModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('deleteModal')).show();
     }
 
     function confirmBulkDelete() {
-        new bootstrap.Modal(document.getElementById('bulkDeleteModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('bulkDeleteModal')).show();
     }
 
     document.addEventListener('DOMContentLoaded', function() {
-        const checkAll = document.getElementById('checkAll');
-        const checkboxes = document.querySelectorAll('.question-checkbox');
-        const btnBulkDelete = document.getElementById('btnBulkDelete');
-        const bulkCount = document.getElementById('bulkCount');
+        const region = document.getElementById('qbAsyncRegion');
+        const createBtn = document.getElementById('qbCreateBtn');
+        const createBase = '<?= base_url('/admin/questions/create') ?>';
         const bulkDeleteCountText = document.getElementById('bulkDeleteCountText');
+        let navCtrl = null;
 
         function updateBulkDeleteButton() {
+            const checkAll = document.getElementById('checkAll');
+            const checkboxes = document.querySelectorAll('.question-checkbox');
+            const btnBulkDelete = document.getElementById('btnBulkDelete');
+            const bulkCount = document.getElementById('bulkCount');
             const checkedBoxes = document.querySelectorAll('.question-checkbox:checked');
             const count = checkedBoxes.length;
-            bulkCount.textContent = count;
-            bulkDeleteCountText.textContent = count;
-            
-            if (count > 0) {
-                btnBulkDelete.classList.remove('d-none');
-            } else {
-                btnBulkDelete.classList.add('d-none');
-            }
-            
-            checkAll.checked = (count > 0 && count === checkboxes.length);
+
+            if (bulkCount) bulkCount.textContent = count;
+            if (bulkDeleteCountText) bulkDeleteCountText.textContent = count;
+            if (btnBulkDelete) btnBulkDelete.classList.toggle('d-none', count === 0);
+            if (checkAll) checkAll.checked = (count > 0 && count === checkboxes.length);
         }
 
-        if (checkAll) {
-            checkAll.addEventListener('change', function() {
-                checkboxes.forEach(cb => cb.checked = this.checked);
+        function syncCreateHref(urlStr) {
+            if (!createBtn) return;
+            try {
+                const u = new URL(urlStr, window.location.origin);
+                const sid = u.searchParams.get('subject_id');
+                createBtn.href = sid ? `${createBase}?subject_id=${encodeURIComponent(sid)}` : createBase;
+            } catch (_) {}
+        }
+
+        async function swapRegion(urlStr, pushHistory = true) {
+            if (!region) { window.location.href = urlStr; return; }
+            if (navCtrl) navCtrl.abort();
+            navCtrl = new AbortController();
+            region.classList.add('is-loading');
+
+            try {
+                const res = await fetch(urlStr, {
+                    signal: navCtrl.signal,
+                    credentials: 'same-origin',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const html = await res.text();
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const nextRegion = doc.getElementById('qbAsyncRegion');
+                if (!nextRegion) throw new Error('Region missing');
+
+                region.innerHTML = nextRegion.innerHTML;
+                if (pushHistory) history.pushState({ qbUrl: urlStr }, '', urlStr);
+                syncCreateHref(urlStr);
                 updateBulkDeleteButton();
+            } catch (err) {
+                if (err.name === 'AbortError') return;
+                window.location.href = urlStr;
+            } finally {
+                region.classList.remove('is-loading');
+            }
+        }
+
+        if (region) {
+            region.addEventListener('change', function(e) {
+                if (e.target.id === 'checkAll') {
+                    region.querySelectorAll('.question-checkbox').forEach(cb => cb.checked = e.target.checked);
+                    updateBulkDeleteButton();
+                } else if (e.target.classList.contains('question-checkbox')) {
+                    updateBulkDeleteButton();
+                } else if (e.target.id === 'qbSubjectSelect') {
+                    const form = e.target.closest('form');
+                    if (form) {
+                        const params = new URLSearchParams(new FormData(form));
+                        if (!params.get('subject_id')) params.delete('subject_id');
+                        const qs = params.toString();
+                        swapRegion(form.action + (qs ? '?' + qs : ''), true);
+                    }
+                }
+            });
+
+            region.addEventListener('click', function(e) {
+                const link = e.target.closest('a.qb-filter-reset, .qb-foot a.page-link');
+                if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                const href = link.getAttribute('href');
+                if (!href || href === '#') return;
+                e.preventDefault();
+                swapRegion(link.href, true);
             });
         }
 
-        checkboxes.forEach(cb => {
-            cb.addEventListener('change', updateBulkDeleteButton);
+        window.addEventListener('popstate', function() {
+            swapRegion(window.location.href, false);
         });
+
+        updateBulkDeleteButton();
     });
 </script>
 <?= $this->endSection() ?>

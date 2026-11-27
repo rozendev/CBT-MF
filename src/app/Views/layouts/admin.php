@@ -126,9 +126,10 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
         h1, h2, h3, h4, .display-1, .display-2, .display-3 { text-wrap: balance; }
         :focus-visible {
-            outline: 3px solid var(--brand-ring);
+            outline: 2px solid var(--brand-color);
             outline-offset: 2px;
-            border-radius: 4px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
+            border-radius: 6px;
         }
         .skip-link {
             position: absolute;
@@ -283,6 +284,12 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             background: var(--rail-hover);
             color: var(--rail-heading);
         }
+        .nav-item:focus-visible {
+            outline: 2px solid var(--rail-accent);
+            outline-offset: -2px;
+            box-shadow: inset 0 0 0 2px var(--brand-ring);
+            border-radius: 11px;
+        }
         .nav-item.active {
             background: var(--rail-active);
             color: var(--rail-active-text);
@@ -346,6 +353,12 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             transition: all 0.2s var(--ease);
         }
         .btn-toggle-sidebar:hover { color: var(--brand-color); border-color: var(--brand-ring); background: var(--brand-softer); }
+        .btn-toggle-sidebar:focus-visible {
+            outline: 2px solid var(--brand-color);
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
+            border-radius: 12px;
+        }
         .btn-toggle-sidebar:active { transform: scale(0.96); }
         .topbar-icon-btn {
             position: relative;
@@ -361,6 +374,12 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             font-size: 1.05rem;
         }
         .topbar-icon-btn:hover { color: var(--brand-color); background: var(--brand-softer); border-color: var(--brand-ring); }
+        .topbar-icon-btn:focus-visible {
+            outline: 2px solid var(--brand-color);
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
+            border-radius: 12px;
+        }
 
         /* ── Theme toggle ripple ── */
         #btnThemeToggle { overflow: hidden; }
@@ -402,21 +421,28 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         }
         .user-profile-btn {
             display: flex; align-items: center; gap: 0.65rem;
-            background: none; border: none; padding: 0; cursor: pointer;
+            background: none; border: none; padding: 2px 4px; cursor: pointer;
+            border-radius: 14px;
+        }
+        .user-profile-btn:focus-visible {
+            outline: 2px solid var(--brand-color);
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
             border-radius: 14px;
         }
         .user-avatar {
             width: 40px; height: 40px;
-            border-radius: 13px;
+            border-radius: 12px;
             background: linear-gradient(135deg, var(--brand-color), #4ad4ab);
             color: #06251c;
             display: flex; align-items: center; justify-content: center;
             font-weight: 700; font-size: 0.95rem;
             box-shadow: inset 0 1px 0 rgba(255,255,255,0.3);
         }
-        .greeting-text h5 { letter-spacing: -0.02em; }
+        .greeting-text h5 { letter-spacing: -0.02em; line-height: 1.25; }
         .greeting-text .date-mono {
             font-family: var(--mono);
+            font-variant-numeric: tabular-nums;
             font-size: 0.72rem;
             letter-spacing: 0.06em;
             color: var(--text-tertiary);
@@ -441,6 +467,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             padding-top: 1.4rem;
             color: var(--text-tertiary);
             font-size: 0.8rem;
+            font-variant-numeric: tabular-nums;
         }
 
         /* ── Page head ─────────────────────────────────────── */
@@ -472,10 +499,10 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             font-size: 1.72rem;
             font-weight: 700;
             letter-spacing: -0.03em;
-            line-height: 1.1;
+            line-height: 1.15;
             margin: 0;
         }
-        .page-head .sub { color: var(--text-secondary); font-size: 0.92rem; margin-top: 0.5rem; max-width: 56ch; }
+        .page-head .sub { color: var(--text-secondary); font-size: 0.92rem; line-height: 1.5; margin-top: 0.5rem; max-width: 60ch; text-wrap: pretty; }
         .page-head .actions { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
 
         /* ════════════════════════════════════════════════════════════
@@ -488,6 +515,9 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             box-shadow: var(--card-shadow);
             transition: background 0.3s, border-color 0.25s var(--ease), box-shadow 0.25s var(--ease);
         }
+        [data-theme="dark"] .card {
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), var(--card-shadow);
+        }
         .card:hover { border-color: var(--border-strong); }
         .card > .card-header { background: transparent; border-bottom: 1px solid var(--border-color); }
         .card > .card-footer { background: transparent; border-top: 1px solid var(--border-color); }
@@ -499,7 +529,10 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             background: var(--bg-surface);
             border: 1px solid var(--border-color);
             border-radius: var(--radius-lg);
-            overflow: hidden;
+            overflow: clip;
+        }
+        [data-theme="dark"] .statgrid {
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), var(--card-shadow);
         }
         .statgrid .stat {
             padding: 1.5rem 1.7rem;
@@ -549,7 +582,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         .sect::after { content: ""; flex: 1; height: 1px; background: var(--border-color); }
 
         /* Buttons */
-        .btn { border-radius: 11px; font-weight: 600; transition: all 0.2s var(--ease); }
+        .btn { border-radius: var(--radius-sm); font-weight: 600; transition: all 0.2s var(--ease); }
         .btn:active { transform: scale(0.97); }
         .btn-accent, .btn-primary {
             --bs-btn-bg: var(--brand-color);
@@ -597,7 +630,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         .btn-info:hover { background: #0f6792; border-color: #0f6792; color: #fff; }
 
         /* Chips / badges */
-        .badge { font-weight: 600; font-size: 0.72rem; padding: 0.34em 0.7em; border-radius: 999px; letter-spacing: 0.01em; }
+        .badge { font-weight: 600; font-size: 0.72rem; padding: 0.34em 0.7em; border-radius: 999px; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
         .chip {
             display: inline-flex; align-items: center; gap: 0.4rem;
             font-size: 0.74rem; font-weight: 600;
@@ -606,6 +639,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             border: 1px solid var(--border-color);
             background: var(--bg-soft);
             color: var(--text-secondary);
+            font-variant-numeric: tabular-nums;
         }
         .chip.ok   { background: var(--ok-soft);   border-color: transparent; color: var(--ok); }
         .chip.danger { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
@@ -624,13 +658,14 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             color: var(--text-tertiary);
             font-weight: 600;
             border-bottom: 1px solid var(--border-color);
-            padding: 0.9rem 1rem;
+            padding: 0.75rem 1rem;
             white-space: nowrap;
         }
         .table td {
             border-bottom: 1px solid var(--border-color);
-            padding: 1rem;
+            padding: 0.625rem 1rem;
             vertical-align: middle;
+            font-variant-numeric: tabular-nums;
         }
         .table tbody tr:last-child td { border-bottom: none; }
         .table > :not(caption) > * > * { background-color: transparent !important; border-bottom-color: var(--border-color); color: var(--text-primary); }
@@ -638,7 +673,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         .table-light th { background: var(--bg-soft) !important; color: var(--text-tertiary) !important; }
         [data-theme="dark"] .table-striped > tbody > tr:nth-of-type(odd) > * { background-color: rgba(255,255,255,0.02) !important; }
         .table-responsive { border-radius: var(--radius-md); }
-        .row-meta { font-family: var(--mono); font-size: 0.76rem; color: var(--text-tertiary); }
+        .row-meta { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 0.76rem; color: var(--text-tertiary); }
 
         /* Forms */
         .form-control, .form-select {
@@ -668,6 +703,10 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         }
         .form-check-input:checked { background-color: var(--brand-color); border-color: var(--brand-color); }
         .form-check-input:focus { box-shadow: 0 0 0 0.25rem var(--brand-ring); }
+        [data-theme="dark"] .form-check-input:not(:checked):not([role="switch"]) {
+            background-color: var(--bg-body);
+            border-color: var(--border-strong);
+        }
         .form-switch .form-check-input {
             width: 2.8rem; height: 1.55rem; cursor: pointer;
             background-color: var(--border-strong);
@@ -686,18 +725,26 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             border-radius: 22px;
             box-shadow: 0 40px 80px -30px rgba(0,0,0,0.35);
         }
+        [data-theme="dark"] .modal-content {
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 40px 80px -30px rgba(0,0,0,0.65);
+        }
         .modal-header, .modal-footer { border-color: var(--border-color); }
         .modal-backdrop.show { opacity: 0.55; }
         .dropdown-menu {
             background-color: var(--bg-surface);
             border: 1px solid var(--border-color);
-            border-radius: 16px;
-            box-shadow: 0 24px 48px -16px rgba(16, 24, 40, 0.18);
-            padding: 0.4rem;
+            border-radius: 14px;
+            box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 20px 44px -16px rgba(16, 24, 40, 0.18);
+            padding: 4px;
             color: var(--text-primary);
         }
+        [data-theme="dark"] .dropdown-menu {
+            background-color: var(--bg-raised);
+            box-shadow: 0 0 0 1px var(--border-strong), 0 20px 44px -16px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+        }
         .dropdown-item { color: var(--text-primary); border-radius: 10px; font-size: 0.88rem; }
-        .dropdown-item:hover { background-color: var(--bg-soft); color: var(--brand-color); }
+        .dropdown-item:hover, .dropdown-item:focus { background-color: var(--bg-soft); color: var(--brand-color); }
+        .dropdown-item.active, .dropdown-item:active { background-color: var(--brand-soft); color: var(--brand-color); font-weight: 600; }
         .dropdown-divider { border-color: var(--border-color); }
         .offcanvas { background-color: var(--bg-surface); color: var(--text-primary); border-color: var(--border-color); }
         .offcanvas-bottom { border-radius: 24px 24px 0 0; }
@@ -759,11 +806,11 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             margin-bottom: 1.1rem;
         }
         .empty h6 { font-weight: 650; letter-spacing: -0.01em; }
-        .empty p { color: var(--text-secondary); font-size: 0.87rem; max-width: 40ch; margin-bottom: 0; }
+        .empty p { color: var(--text-secondary); font-size: 0.87rem; line-height: 1.5; max-width: 40ch; margin-bottom: 0; text-wrap: pretty; }
 
         /* Pagination */
         .pagination { --bs-pagination-color: var(--text-secondary); --bs-pagination-bg: transparent; --bs-pagination-border-color: var(--border-color); --bs-pagination-hover-color: var(--brand-color); --bs-pagination-hover-bg: var(--brand-softer); --bs-pagination-hover-border-color: var(--brand-ring); --bs-pagination-focus-color: var(--brand-color); --bs-pagination-active-bg: var(--brand-color); --bs-pagination-active-border-color: var(--brand-color); }
-        .page-link { border-radius: 9px !important; margin: 0 2px; font-family: var(--mono); font-size: 0.78rem; }
+        .page-link { border-radius: 8px !important; margin: 0 2px; font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 0.78rem; }
 
         /* Progress */
         .progress { background-color: var(--bg-soft); border-radius: 999px; }
@@ -874,7 +921,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             ];
 
             if ($isAdminOrGuru) {
-                $mainNav[] = ['url' => '/student/dashboard', 'icon' => 'bi-mortarboard', 'label' => 'Student/Siswa'];
+                $mainNav[] = ['url' => '/student/dashboard', 'icon' => 'bi-mortarboard', 'label' => lang('App.menu_student_view')];
             }
 
             foreach ($mainNav as $item):
@@ -955,8 +1002,8 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
     <!-- Topbar — Glass Strip -->
     <header class="topbar d-flex justify-content-between align-items-center">
         <div class="d-flex align-items-center gap-3">
-            <button class="btn-toggle-sidebar" id="toggleSidebar" title="Toggle Sidebar">
-                <i class="bi bi-list"></i>
+            <button class="btn-toggle-sidebar" id="toggleSidebar" type="button" title="Toggle Sidebar" aria-label="Toggle Sidebar">
+                <i class="bi bi-list" aria-hidden="true"></i>
             </button>
             <div class="greeting-text d-none d-md-block">
                 <h5 class="mb-0 fw-bold" style="color: var(--text-primary);">Selamat <?= $greeting ?>, <?= esc(session()->get('firstname') ?? 'Admin') ?></h5>
@@ -967,22 +1014,22 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         <div class="d-flex align-items-center gap-2 gap-md-3">
             <!-- Language Dropdown -->
             <div class="dropdown">
-                <button class="topbar-icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="<?= lang('App.language') ?>">
-                    <i class="bi bi-globe2"></i>
+                <button class="topbar-icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="<?= esc(lang('App.language')) ?>" aria-label="<?= esc(lang('App.language')) ?>">
+                    <i class="bi bi-globe2" aria-hidden="true"></i>
                 </button>
-                <ul class="dropdown-menu dropdown-menu-end border-0 shadow-sm" style="border-radius: 14px; background: var(--bg-surface);">
-                    <li><a class="dropdown-item py-2 <?= (session('lang') == 'id' || !session('lang')) ? 'active' : '' ?>" href="<?= base_url('lang/id') ?>" style="color: var(--text-primary);">Indonesia</a></li>
-                    <li><a class="dropdown-item py-2 <?= session('lang') == 'en' ? 'active' : '' ?>" href="<?= base_url('lang/en') ?>" style="color: var(--text-primary);">English</a></li>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><a class="dropdown-item py-2 <?= (session('lang') == 'id' || !session('lang')) ? 'active' : '' ?>" href="<?= base_url('lang/id') ?>">Indonesia</a></li>
+                    <li><a class="dropdown-item py-2 <?= session('lang') == 'en' ? 'active' : '' ?>" href="<?= base_url('lang/en') ?>">English</a></li>
                 </ul>
             </div>
 
             <!-- Theme Toggle -->
-            <button class="topbar-icon-btn" id="btnThemeToggle" title="Toggle Theme">
-                <i class="bi bi-moon-stars" id="themeIcon"></i>
+            <button class="topbar-icon-btn" id="btnThemeToggle" type="button" title="Toggle Theme" aria-label="Toggle Theme">
+                <i class="bi bi-moon-stars" id="themeIcon" aria-hidden="true"></i>
             </button>
 
-            <a href="<?= base_url('/admin/results') ?>" class="topbar-icon-btn" title="Laporan">
-                <i class="bi bi-bell"></i>
+            <a href="<?= base_url('/admin/results') ?>" class="topbar-icon-btn" title="<?= esc(lang('App.menu_results')) ?>" aria-label="<?= esc(lang('App.menu_results')) ?>">
+                <i class="bi bi-bar-chart-line" aria-hidden="true"></i>
             </a>
 
             <!-- User Profile Dropdown -->
@@ -992,16 +1039,16 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
                         <div class="fw-bold" style="font-size: 0.88rem; color: var(--text-primary); line-height:1.2;"><?= esc(session()->get('firstname') ?? 'User') ?></div>
                         <small style="font-size: 0.72rem; color: var(--text-tertiary); font-family: var(--mono);">@<?= esc(session()->get('username')) ?></small>
                     </div>
-                    <div class="user-avatar">
+                    <div class="user-avatar" aria-hidden="true">
                         <?= strtoupper(substr(session()->get('firstname') ?? 'A', 0, 1)) ?>
                     </div>
                 </button>
-                <ul class="dropdown-menu dropdown-menu-end border-0 shadow-sm" style="border-radius: 14px; background: var(--bg-surface);">
-                    <li><a class="dropdown-item py-2" href="<?= base_url('/admin/tests') ?>" style="color: var(--text-primary);"><i class="bi bi-file-earmark-text me-2 text-muted"></i> <?= lang('App.exam_management') ?></a></li>
-                    <li><a class="dropdown-item py-2" href="<?= base_url('/admin/results') ?>" style="color: var(--text-primary);"><i class="bi bi-bar-chart-fill me-2 text-muted"></i> <?= lang('App.exam_reports') ?></a></li>
-                    <li><a class="dropdown-item py-2" href="<?= base_url('/admin/reports') ?>" style="color: var(--text-primary);"><i class="bi bi-file-earmark-spreadsheet-fill me-2 text-success"></i> <?= lang('App.menu_reports') ?></a></li>
-                    <li><hr class="dropdown-divider" style="border-color: var(--border-color);"></li>
-                    <li><a class="dropdown-item py-2 text-danger fw-semibold" href="#" onclick="event.preventDefault(); document.getElementById('logout-form').submit();"><i class="bi bi-box-arrow-right me-2"></i> <?= lang('App.logout') ?></a></li>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><a class="dropdown-item py-2" href="<?= base_url('/admin/tests') ?>"><i class="bi bi-file-earmark-text me-2 text-muted" aria-hidden="true"></i> <?= lang('App.exam_management') ?></a></li>
+                    <li><a class="dropdown-item py-2" href="<?= base_url('/admin/results') ?>"><i class="bi bi-bar-chart-fill me-2 text-muted" aria-hidden="true"></i> <?= lang('App.exam_reports') ?></a></li>
+                    <li><a class="dropdown-item py-2" href="<?= base_url('/admin/reports') ?>"><i class="bi bi-file-earmark-spreadsheet-fill me-2 text-success" aria-hidden="true"></i> <?= lang('App.menu_reports') ?></a></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li><a class="dropdown-item py-2 text-danger fw-semibold" href="#" onclick="event.preventDefault(); document.getElementById('logout-form').submit();"><i class="bi bi-box-arrow-right me-2" aria-hidden="true"></i> <?= lang('App.logout') ?></a></li>
                 </ul>
             </div>
         </div>
@@ -1011,17 +1058,24 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
     <main class="main-content" id="main-content" tabindex="-1">
         <!-- Flash Messages -->
         <?php if (session()->getFlashdata('success')): ?>
-            <div class="alert alert-success alert-dismissible fade show d-flex align-items-center" role="alert" style="border-radius: 16px;">
-                <i class="bi bi-check-circle-fill me-2"></i>
+            <div class="alert alert-success alert-dismissible fade show d-flex align-items-center" role="alert">
+                <i class="bi bi-check-circle-fill me-2" aria-hidden="true"></i>
                 <span><?= esc(session()->getFlashdata('success')) ?></span>
-                <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert"></button>
+                <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
         <?php if (session()->getFlashdata('error')): ?>
-            <div class="alert alert-danger alert-dismissible fade show d-flex align-items-center" role="alert" style="border-radius: 16px;">
-                <i class="bi bi-exclamation-triangle-fill me-2"></i>
+            <div class="alert alert-danger alert-dismissible fade show d-flex align-items-center" role="alert">
+                <i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i>
                 <span><?= esc(session()->getFlashdata('error')) ?></span>
-                <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert"></button>
+                <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        <?php endif; ?>
+        <?php if (session()->getFlashdata('warning')): ?>
+            <div class="alert alert-warning alert-dismissible fade show d-flex align-items-center" role="alert">
+                <i class="bi bi-exclamation-circle-fill me-2" aria-hidden="true"></i>
+                <span><?= esc(session()->getFlashdata('warning')) ?></span>
+                <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
 

@@ -51,15 +51,14 @@
 
                 row.appendChild(el('div', 'k-muted', p.left));
 
-                var val = el('div', null, answered ? p.user : '(tidak dijawab)');
-                val.style.cssText = 'font-weight:600' + (answered ? '' : ';color:var(--kiosk-muted)');
+                var val = el('div', 'k-review-pair__value', answered ? p.user : '(tidak dijawab)');
+                if (!answered) val.style.color = 'var(--kiosk-muted)';
                 row.appendChild(val);
 
                 // Kunci hanya ditampilkan pada pasangan yang memang salah —
                 // membocorkan semuanya membuat blok ini sulit dibaca.
                 if (showCorrect && p.correct !== null && !p.is_correct) {
-                    var key = el('div', null, 'Seharusnya: ' + p.correct);
-                    key.style.cssText = 'font-size:15px;color:var(--kiosk-ok);margin-top:2px';
+                    var key = el('div', 'k-review-pair__key', 'Seharusnya: ' + p.correct);
                     row.appendChild(key);
                 }
                 box.appendChild(row);
@@ -114,8 +113,7 @@
                         var key = el('div', 'k-review-answer');
                         key.style.borderLeftColor = 'var(--kiosk-ok)';
                         key.appendChild(el('div', 'k-muted', 'Kunci jawaban'));
-                        var keyVal = el('div');
-                        keyVal.style.cssText = 'font-weight:600;color:var(--kiosk-ok)';
+                        var keyVal = el('div', 'k-review-answer__key');
                         keyVal.innerHTML = correct.join(', ');
                         key.appendChild(keyVal);
                         comparison.appendChild(key);

@@ -1,6 +1,6 @@
 # Catatan Pengembangan `v2.0.0` — `what-improve.md`
 
-**Tanggal:** 26 November 2026  
+**Tanggal:** 26–27 November 2026  
 **Branch Aktif:** `v2.0.0`  
 **Versi Aplikasi:** `2.0.0`
 
@@ -12,7 +12,7 @@ Dokumen ini merangkum seluruh fitur baru, arsitektur keamanan, perbaikan bug, se
 
 Mulai siklus ini, pengembangan menggunakan penamaan versi rilis secara konsisten (`v2.0.0`) menggantikan branch per-fitur yang terpisah-pisah.
 
-- **Migrasi & Seeder Versi:** Menambahkan migrasi database `2026-11-26-000001_BumpAppVersionTo200.php` serta memperbarui `InitialSeeder.php`, `SettingController.php`, `FrontendConfig.php`, dan seluruh layout (`admin`, `student`, `proctor`, `exam`) ke versi **`2.0.0`**.
+- **Migrasi & Seeder Versi:** Menambahkan migrasi database `2026-11-26-000001_BumpAppVersionTo200.php` dan `2026-11-26-000002_SetDefaultAppNameToCbtMf.php`, serta memperbarui `InitialSeeder.php`, `SettingController.php`, `ReportController.php`, `UiBundleBuilder.php`, `FrontendConfig.php`, dan seluruh layout/view (`admin`, `student`, `proctor`, `exam`, `auth`) ke versi **`2.0.0`** dengan nama aplikasi bawaan **`CBT-MF`**.
 
 ---
 
@@ -125,7 +125,79 @@ Penambahan 3 kartu ringkasan utama pada bagian atas **Dashboard Admin (`/admin/d
 
 ---
 
-## 6. Riwayat Commit pada Branch `v2.0.0`
+## 6. Standarisasi Auto-Grouping Kolom `GROUP` / `Kelas` pada Impor Siswa (`/admin/users`)
+
+Menyatukan standar pengelolaan grup/kelas pada fitur **Import Siswa Excel** agar berbagi state tabel `groups` secara otomatis tanpa menyentuh alur migrasi TMF:
+- **Deteksi Header Eksplisit & Aman (`StudentImporter.php`):**
+  - Mendeteksi kolom grup secara *case-insensitive* pada baris header (`GROUP`, `group`, `Grup`, `Kelas`, `Grup / Kelas`, `Rombel`, `Class`, `Group Name`) mulai dari kolom ke-6 (`F`) ke kanan, sehingga berkas lama 5 kolom (termasuk yang memakai rumus bantu di luar `A..E` tanpa header grup) tetap 100% *backward-compatible*.
+  - Mendukung multi-grup dalam satu sel dengan pemisah koma/titik-koma (mis. `XII TKJ 1, Ekskul Robotik`), merapikan spasi/kutip berlebih, mengaktifkan kembali grup *soft-deleted* atau nonaktif bila namanya sama, serta membuat grup baru secara otomatis (`is_active = 1`) tanpa perlu membuat grup manual terlebih dahulu.
+- **Kombinasi Prioritas Kolom & Fallback Manual:**
+  - Grouping manual melalui dropdown modal tetap tersedia sebagai **grup cadangan (*fallback*)**: apabila sel `GROUP` pada suatu baris diisi, nilai kolom `GROUP` diprioritaskan; apabila sel `GROUP` kosong atau berkas tidak memiliki kolom `GROUP`, siswa otomatis dimasukkan ke grup pilihan dropdown.
+- **Sinkronisasi Template Excel & Cetak Kartu (`UserController.php`):**
+  - `Template_Import_Siswa.xlsx` kini menyertakan kolom ke-6 `GROUP` yang kompatibel 1:1 dengan berkas hasil `CredentialSheetExporter` maupun menu **Cetak Kartu Peserta (`/admin/users/print-cards`)**.
+
+---
+
+## 7. Desain Institusional & Studio Cetak Kartu Peserta (`/admin/users/print-cards`)
+
+Perombakan penuh halaman konfigurasi dan tata letak kartu peserta ujian agar berstandar institusi resmi, presisi pada kertas A4, serta fleksibel diatur oleh panitia tanpa perlu mengunggah ulang berkas Excel:
+- **Desain Kartu Ujian A4 Presisi (`print_cards_layout.php`):**
+  - Kop resmi beraksen ganda dengan logo instansi (atau monogram otomatis bila logo kosong), nama sekolah yang terambil cerdas dari pengaturan sistem (`school_name` / `site_author` / `app_name`), lencana judul ujian, subjudul/tahun pelajaran, serta nomor urut kartu (`NO. 001`).
+  - Kotak khusus kredensial (*Credential Vault Box*) berfont *tabular monospace* kontras tinggi untuk **Username / NISN** (angka `0` di depan terjaga utuh) dan **Password / PIN**, dilengkapi dukungan kolom opsional `GROUP`/`Kelas` dan `RUANG`/`Sesi`, kotak pas foto `3×4` proporsional, serta blok pengesahan pejabat/panitia (jabatan, nama terang, NIP/NIY).
+- **Studio Pratinjau Interaktif (*Screen-Only Toolbar*):**
+  - Menyediakan bilah kontrol di atas lembar pratinjau (otomatis disembunyikan saat `@media print`) untuk **Filter per Kelas** secara instan disertai *re-pagination* halaman A4 otomatis, pilihan **Tema Kop** (*Emerald Resmi*, *Biru Akademik Navy*, atau *Hitam-Putih Hemat Tinta*), pilihan kepadatan **8 Kartu / A4 (`2×4`)** atau **10 Kartu / A4 (`2×5`)**, saklar **Kotak Foto `3×4`** & **Garis Bantu Potong (`✂`)**, serta editor teks kop langsung di tempat.
+- **Form Konfigurasi selaras Desain *Ink & Moss* (`print_cards_form.php`):**
+  - Mendukung penuh *Light/Dark Mode* dengan **Pratinjau Kartu Interaktif (*Live Sample Card*)** yang langsung berubah saat Admin mengatur nama instansi, tema warna, atau penandatangan.
+
+---
+
+## 8. Harmonisasi Konsistensi UI Seluruh Aplikasi (*Ink & Moss Design Alignment*)
+
+Penyeragaman antarmuka lintas peran (Admin, Pengawas, Siswa, Kiosk Bundle, Auth, dan Error Pages) agar tidak ada tampilan yang belang atau pecah di Mode Gelap:
+- **Keseragaman Judul Tab & Penghapusan Flash Alert Ganda:**
+  - Menstandarkan `section('page_title')` pada `word_import.php`, `kiosk/index.php`, `proctor/dashboard.php`, dan `proctor/live.php` (dengan fallback aman di `layouts/proctor.php`), serta memusatkan alert `success`/`error`/`warning` di `layouts/admin.php` sehingga tidak muncul ganda.
+- **Standarisasi Kepala Halaman (`.page-head`), `.chip`, & *Empty State*:**
+  - Memperbarui sub-halaman Hasil Ujian (`view`, `detail`, `grade`, `analysis`), Konfigurasi & Form CRUD Admin (`users`, `groups`, `modules`, `subjects`, `tests`, `questions`, `word_import`, `kiosk`) ke pola `.page-head` + `.eyebrow` + `.chip` + `.empty`.
+- **Kepatuhan *Dark Mode* pada Editor & Pratinjau Soal:**
+  - Menyelaraskan toolbar/area ketik Quill di `questions/form.php` serta kartu/daftar jawaban di `questions/preview.php` ke token permukaan dinamis (`var(--bg-surface)`, `var(--bg-soft)`, `var(--ok-soft)`).
+- **Penghapusan Pop-up Browser Kaku & Penyatuan Palet Hijau Zamrud:**
+  - Mengganti dialog `alert()`/`confirm()`/`prompt()` bawaan browser pada Manajemen Pengguna, Suspend IP, Login, Dashboard Siswa, dan Bundle Kiosk dengan modal konfirmasi terpadu.
+  - Menyelaraskan banner `student/exam/review.php`, `student/exam/result.php`, `auth/queue.php`, `auth/maintenance.php`, serta halaman error `403`, `404`, dan `500` (`production.php` berbahasa Indonesia) ke palet *Ink & Moss* (`#0e8a6b`), disertai perbaikan ikon topbar dan terjemahan menu `Mode Siswa` / `Student View`.
+
+---
+
+## 9. Peningkatan Ergonomi Mobile Ujian, Pemilih Jam 24 Jam, & Poles UI Menyeluruh
+
+Peningkatan pengalaman harian bagi **Siswa**, **Guru**, **Pengawas**, dan **Admin** dengan fokus pada kenyamanan layar ponsel, kejelasan jadwal ujian, serta responsivitas antarmuka:
+
+### A. Halaman Pengerjaan Ujian Siswa *Mobile-Friendly* (Web, *Static Mode*, & Kiosk Bundle)
+Diterapkan konsisten pada `student/exam/take.php`, `admin/static/static_exam_template.php` (termasuk mode *fallback* ringan), serta `bundle/exam.php` + `public/assets/kiosk-bundle.css`:
+- **0% Ketergantungan CDN Eksternal di Seluruh Aplikasi (`src/app/Views/`):** Memindahkan seluruh aset eksternal (`bootstrap-icons`, `katex`, `sweetalert2`, `chart.js`, `select2`, `jquery`) ke direktori lokal `public/vendor/` — termasuk pada `take.php`, `admin/dashboard.php`, `admin/analytics.php`, `admin/reports/index.php`, `admin/questions/form.php`, dan `auth/queue.php` — agar ujian maupun panel guru/admin di jaringan LAN tertutup tanpa internet tetap berjalan utuh.
+- **Navigasi Bawah Jelas, Penyelarasan Ikon Statis, & Dukungan *Safe-Area*:** Mengembalikan label teks eksplisit (`Sebelumnya`, `Ragu`, `Selanjutnya` / `Selesai`) di layar ponsel `<576px`, menambahkan `viewport-fit=cover` serta `env(safe-area-inset-bottom)` agar tombol tidak tertutup bilah gestur Android/iOS, menyatukan header + *progress bar* sticky lengkap dengan tombol daftar soal `1/N`, menaruh tombol **Akhiri Ujian** di bagian bawah drawer daftar soal mobile, serta menyelaraskan warna `--bs-primary` dan ikon pada `static_exam_template.php` (`bi-check2`/`bi-x-lg` pada Benar/Salah, `bi-check2-circle` pada Akhiri Ujian, `bi-exclamation-triangle-fill` pada overlay suspend) agar identik dengan `take.php`.
+- **Kontrol Ukuran Huruf `A- / A / A+` & Proteksi Rumus/Tabel:** Siswa dapat memperbesar atau memperkecil teks soal (tersimpan di `localStorage['cbt_exam_font_scale']`); rumus `.katex-display` dan tabel lebar otomatis memiliki scroll horizontal internal agar halaman ujian tidak melebar keluar layar.
+- **Ergonomi 5 Tipe Soal di Ponsel:**
+  - **PG Tunggal (Tipe 1):** Badge huruf `[A]`–`[E]` (`30px`) dengan radio tersembunyi secara visual agar ruang teks opsi lebih lega; **PG Kompleks (Tipe 2)** tetap menampilkan kotak centang + petunjuk eksplisit.
+  - **Benar / Salah (Tipe 5):** Mengubah tabel 3 kolom sempit menjadi kartu responsif dengan tombol `Benar | Salah` setinggi `44px`.
+  - **Esai & Menjodohkan (Tipe 3 & 4):** Menetapkan `font-size: 16px` pada `textarea` dan `select` untuk mencegah *forced auto-zoom* di iOS Safari / SEB WKWebView.
+
+### B. Pemilih Jadwal Ujian Format 24 Jam, Pelindung Form, & Action Sheet Proporsional (`/admin/tests`)
+- **Format Jam 24 Jam Eksplisit + Nama Hari Indonesia (`tests/form.php`):** Mengganti `<input type="datetime-local">` (yang tampil sebagai `AM/PM` pada browser/OS berbahasa Inggris) menjadi pemilih **Tanggal + Jam `00–23` : Menit `00–59`**, lengkap dengan pratinjau langsung rentang **`Jumat, 27 Nov 2026 · 13:30 → 15:00`** otomatis berdasarkan durasi (termasuk jadwal lintas tengah malam).
+- **Pelindung Perubahan Belum Disimpan (*Dirty-Form Guard*):** Menambahkan proteksi `beforeunload` di `tests/form.php` dan `questions/form.php` (mendeteksi ketikan di editor Quill maupun input form) agar guru tidak kehilangan data saat salah klik navigasi atau menutup tab; dilepas otomatis saat form disimpan.
+- **Action Sheet Ujian Tidak Terpotong (`tests/index.php`):** Mengatasi aturan `height: 30vh` bawaan Bootstrap `.offcanvas-bottom` sehingga seluruh grup aksi ujian tampil utuh baik di desktop (terpusat `max-width: 720px`) maupun mobile (`max-height: 85dvh`).
+
+### C. Alur Harian Tanpa Refresh & Percepatan Koreksi Guru (`/admin/users`, `/admin/questions`, `/admin/results/grade`)
+- **Filter Peran Tanpa Reload (`users/index.php`):** Tab filter (`Semua | Siswa | Guru | Proctor | Admin`), pencarian, dan paginasi berpindah secara asinkron dengan indikator geser halus (`.seg-thumb`) serta mendukung tombol *Back/Forward* browser (`popstate`).
+- **Filter Subjek & Paginasi Tanpa Reload di Bank Soal (`questions/index.php`):** Perpindahan filter subjek, tombol reset, paginasi, dan tombol *Back/Forward* menukar daftar soal secara asinkron sembari menjaga sinkronisasi tautan `Tambah Soal?subject_id=...` dan seleksi hapus massal.
+- **Input Nilai Eksak `Simpan & Lanjut` di Koreksi Esai (`results/grade.php`):** Menambahkan kotak nilai kustom + tombol **Simpan & Lanjut** (`Enter` / `Ctrl+Enter`), pembaruan langsung hitungan `[X belum]` pada dropdown soal, serta rotasi `X-CSRF-TOKEN` otomatis dari respons server.
+- **Perbaikan Form Pengguna & Poles 65+ View Lintas Peran:** Memperbaiki bug `<form>` bersarang (`unlockForm-{id}`) dan preservasi `old('is_active')` di `users/form.php`, menambahkan generator sandi 1-klik (`#btnGenPw`) & filter grup kelas, merapikan kartu ringkasan `2×2` mobile di `student/dashboard.php` (+19 kunci lokalisasi `sd_*` ID/EN), memisahkan warna lencana `Terjadwal` vs `Sedang Berlangsung` di `proctor/dashboard.php`, serta meningkatkan kontras checkbox/input pada *Dark Mode*.
+
+> **Catatan Pasca-`git pull`:**
+> 1. Bila menggunakan aplikasi **Kiosk Bundle**, jalankan `php spark cbt:build-ui-bundle` agar perubahan `bundle/exam.php` dan `kiosk-bundle.css` ikut terkompilasi ke `public/ui-bundle/`.
+> 2. Untuk ujian yang sudah aktif dalam **Static Mode**, klik **Update HTML / Generate ulang** di menu Manajemen Ujian agar berkas HTML statis peserta memakai template mobile terbaru.
+
+---
+
+## 10. Riwayat Commit pada Branch `v2.0.0`
 
 | Commit | Ringkasan Perubahan |
 | :--- | :--- |
@@ -141,12 +213,16 @@ Penambahan 3 kartu ringkasan utama pada bagian atas **Dashboard Admin (`/admin/d
 
 ---
 
-## 7. Cakupan Pengujian & Verifikasi
+## 11. Cakupan Pengujian & Verifikasi
 
-- **Unit Tests (`src/tests/Resilience/`):**
+- **Unit Tests (`src/tests/Resilience/` & `src/tests/Import/`):**
   - `BackupVaultUnitTest.php` — Validasi kriptografi token, tanda tangan HMAC, dan aturan keamanan brankas cadangan.
   - `TmfMigrationUnitTest.php` — Sanitasi XSS, dekode entitas bertingkat, ekstraksi marker TMF, pemetaan 5 tipe soal, deduplikasi lintas mode, ekstraksi grup skalar JSON, hash sandi kartu `ssn`, dan parser tuple `.sql`.
   - `PasswordGeneratorUnitTest.php` — Pembatasan panjang & sanitasi prefix, ketiadaan karakter ambigu (`I/O/0/1`), isolasi kepemilikan berkas `.xlsx` (`0600`), serta pelestarian angka nol di depan (*leading zeros*).
+  - `StudentImporterTest.php` & `ImportProcessorTest.php` — Deteksi alias header `GROUP`/`Kelas`, pemisahan multi-grup koma/titik-koma, *auto-create* & reaktivasi grup *soft-deleted*, serta aturan prioritas kolom `GROUP` terhadap *fallback* dropdown manual.
+- **Verifikasi DOM & Render UI (Lightpanda + Playwright):**
+  - Pemeriksaan DOM dengan **Lightpanda** dan render antarmuka dengan **Playwright** pada viewport desktop (`1440×900`), mobile (`390×844` & `360×640`), *Light/Dark Mode*, dan locale `en-US` untuk halaman Admin, Proctor, Dashboard Siswa, Pengerjaan Ujian (`take.php` & `static_exam_template.php`), tab filter tanpa refresh, Action Sheet ujian, serta pemilih jam 24 jam.
+  - Pemeriksaan sintaks parser (`php -l` PHP 8.3) pada seluruh view & berkas bahasa yang diubah (terbatas pada validasi sintaks; pengujian integrasi penuh terhadap server produksi/perangkat fisik tetap disarankan saat *staging*).
 - **End-to-End (E2E) Runtime Verification:**
   - Pengujian penuh *Backup $\rightarrow$ Reinstall $\rightarrow$ Restore* pada lingkungan Docker aktif.
   - Pengujian HTTP + Worker untuk impor soal TMF (`1.408` soal pada `35` modul/subjek), grup kondisional (`477` siswa pada `17` kelas + `29` guru pada `17` grup MGMP), unduhan `.xlsx` otomatis, *Quick Reset* 1-klik, dan uji cetak kartu langsung di `/admin/users/print-cards`.

@@ -46,7 +46,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
-    <title><?= $this->renderSection('title') ?> — <?= esc($appName) ?></title>
+    <title><?= $this->renderSection('page_title') ?: $this->renderSection('title') ?> — <?= esc($appName) ?></title>
     <meta name="csrf-header" content="<?= csrf_header() ?>">
     <meta name="csrf-token" content="<?= csrf_hash() ?>">
     <link rel="icon" href="<?= esc($faviconUrl) ?>">
@@ -162,9 +162,10 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
         h1, h2, h3, h4, .display-1, .display-2, .display-3 { text-wrap: balance; }
         ::selection { background: var(--brand-soft); color: var(--brand-strong); }
         :focus-visible {
-            outline: 3px solid var(--brand-ring);
+            outline: 2px solid var(--brand-color);
             outline-offset: 2px;
-            border-radius: 4px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
+            border-radius: 6px;
         }
         .skip-link {
             position: absolute;
@@ -310,6 +311,12 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             background: var(--brand-soft);
             border-color: var(--brand-ring);
         }
+        .topbar-nav-link:focus-visible {
+            outline: 2px solid var(--brand-color);
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
+            border-radius: var(--radius-sm);
+        }
 
         .topbar-icon-btn {
             position: relative;
@@ -331,6 +338,12 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             color: var(--brand-color);
             background: var(--brand-softer);
             border-color: var(--brand-ring);
+        }
+        .topbar-icon-btn:focus-visible {
+            outline: 2px solid var(--brand-color);
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
+            border-radius: var(--radius-sm);
         }
         .topbar-icon-btn:active { transform: scale(0.94); }
 
@@ -365,6 +378,12 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             border: none;
             padding: 0.15rem 0.25rem;
             cursor: pointer;
+            border-radius: var(--radius-md);
+        }
+        .user-profile-btn:focus-visible {
+            outline: 2px solid var(--brand-color);
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
             border-radius: var(--radius-md);
         }
         .user-avatar {
@@ -430,9 +449,11 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
         .page-head .sub {
             color: var(--text-secondary);
             font-size: 0.9rem;
+            line-height: 1.5;
             margin-top: 0.45rem;
             margin-bottom: 0;
             max-width: 64ch;
+            text-wrap: pretty;
         }
         .page-head .actions {
             display: flex;
@@ -450,6 +471,9 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             border-radius: var(--radius-lg);
             box-shadow: var(--card-shadow);
             transition: background-color 0.25s var(--ease), border-color 0.25s var(--ease), box-shadow 0.25s var(--ease);
+        }
+        [data-theme="dark"] .card {
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), var(--card-shadow);
         }
         .card:hover { border-color: var(--border-strong); }
         .card > .card-header {
@@ -470,7 +494,10 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             border: 1px solid var(--border-color);
             border-radius: var(--radius-lg);
             box-shadow: var(--card-shadow);
-            overflow: hidden;
+            overflow: clip;
+        }
+        [data-theme="dark"] .statgrid {
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), var(--card-shadow);
         }
         .statgrid .stat {
             padding: 1.35rem 1.5rem;
@@ -585,6 +612,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             padding: 0.36em 0.72em;
             border-radius: 999px;
             letter-spacing: 0.01em;
+            font-variant-numeric: tabular-nums;
         }
         .chip {
             display: inline-flex;
@@ -597,6 +625,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             border: 1px solid var(--border-color);
             background: var(--bg-soft);
             color: var(--text-secondary);
+            font-variant-numeric: tabular-nums;
         }
 
         /* Tables — hairline discipline + Dark Mode safe row highlights */
@@ -610,13 +639,14 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             font-weight: 600;
             background: var(--bg-soft) !important;
             border-bottom: 1px solid var(--border-color);
-            padding: 0.85rem 1rem;
+            padding: 0.75rem 1rem;
             white-space: nowrap;
         }
         .table td {
             border-bottom: 1px solid var(--border-color);
-            padding: 0.95rem 1rem;
+            padding: 0.625rem 1rem;
             vertical-align: middle;
+            font-variant-numeric: tabular-nums;
         }
         .table tbody tr:last-child td { border-bottom: none; }
         .table > :not(caption) > * > * {
@@ -646,6 +676,12 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             box-shadow: 0 0 0 3px var(--brand-ring);
         }
         .form-control::placeholder { color: var(--text-tertiary); }
+        .form-check-input:checked { background-color: var(--brand-color); border-color: var(--brand-color); }
+        .form-check-input:focus { border-color: var(--brand-color); box-shadow: 0 0 0 0.25rem var(--brand-ring); }
+        [data-theme="dark"] .form-check-input:not(:checked):not([role="switch"]) {
+            background-color: var(--bg-body);
+            border-color: var(--border-strong);
+        }
         .modal-content {
             background-color: var(--bg-surface);
             color: var(--text-primary);
@@ -653,20 +689,27 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             border-radius: var(--radius-lg);
             box-shadow: 0 40px 80px -30px rgba(0, 0, 0, 0.35);
         }
+        [data-theme="dark"] .modal-content {
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 40px 80px -30px rgba(0, 0, 0, 0.65);
+        }
         .modal-header, .modal-footer { border-color: var(--border-color); }
         [data-theme="dark"] .btn-close { filter: invert(1) grayscale(1) brightness(1.6); }
 
         .dropdown-menu {
             background-color: var(--bg-surface);
             border: 1px solid var(--border-color);
-            border-radius: var(--radius-md);
-            box-shadow: 0 24px 48px -16px rgba(16, 24, 40, 0.18);
-            padding: 0.4rem;
+            border-radius: 14px;
+            box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 20px 44px -16px rgba(16, 24, 40, 0.18);
+            padding: 4px;
             color: var(--text-primary);
+        }
+        [data-theme="dark"] .dropdown-menu {
+            background-color: var(--bg-raised);
+            box-shadow: 0 0 0 1px var(--border-strong), 0 20px 44px -16px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
         }
         .dropdown-item {
             color: var(--text-primary);
-            border-radius: var(--radius-sm);
+            border-radius: 10px;
             font-size: 0.88rem;
         }
         .dropdown-item:hover, .dropdown-item:focus {
@@ -758,6 +801,10 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             color: #fff !important;
         }
 
+        /* Pagination */
+        .pagination { --bs-pagination-color: var(--text-secondary); --bs-pagination-bg: transparent; --bs-pagination-border-color: var(--border-color); --bs-pagination-hover-color: var(--brand-color); --bs-pagination-hover-bg: var(--brand-softer); --bs-pagination-hover-border-color: var(--brand-ring); --bs-pagination-focus-color: var(--brand-color); --bs-pagination-active-bg: var(--brand-color); --bs-pagination-active-border-color: var(--brand-color); }
+        .page-link { border-radius: 8px !important; margin: 0 2px; font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 0.78rem; }
+
         /* Footer */
         footer.main-footer {
             border-top: 1px solid var(--border-color);
@@ -765,6 +812,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             padding-top: 1.25rem;
             color: var(--text-tertiary);
             font-size: 0.8rem;
+            font-variant-numeric: tabular-nums;
         }
 
         /* Responsive */
@@ -829,8 +877,8 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
 
                 <!-- Language Dropdown -->
                 <div class="dropdown">
-                    <button class="topbar-icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="<?= esc(lang('App.language')) ?>">
-                        <i class="bi bi-globe2"></i>
+                    <button class="topbar-icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="<?= esc(lang('App.language')) ?>" aria-label="<?= esc(lang('App.language')) ?>">
+                        <i class="bi bi-globe2" aria-hidden="true"></i>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end">
                         <li><a class="dropdown-item py-2 <?= (session('lang') == 'id' || !session('lang')) ? 'active' : '' ?>" href="<?= base_url('lang/id') ?>">Indonesia</a></li>

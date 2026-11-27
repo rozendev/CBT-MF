@@ -48,7 +48,7 @@ class InitialSeeder extends Seeder
 
         // 5. Default settings
         $settings = [
-            ['key' => 'app_name',            'value' => 'Sistem Ujian',    'type' => 'string',  'group' => 'general',  'description' => 'Nama aplikasi'],
+            ['key' => 'app_name',            'value' => 'CBT-MF',          'type' => 'string',  'group' => 'general',  'description' => 'Nama aplikasi'],
             ['key' => 'app_version',         'value' => '2.0.0',           'type' => 'string',  'group' => 'general',  'description' => 'Versi aplikasi'],
             ['key' => 'institution_name',    'value' => 'Sekolah',         'type' => 'string',  'group' => 'general',  'description' => 'Nama institusi'],
             ['key' => 'timezone',            'value' => 'Asia/Jakarta',    'type' => 'string',  'group' => 'general',  'description' => 'Zona waktu'],

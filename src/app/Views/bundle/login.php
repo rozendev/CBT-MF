@@ -28,13 +28,13 @@
             <h2 id="loginTitle">Masuk ke akun</h2>
             <p>Gunakan akun yang diberikan sekolah.</p>
         </div>
-        <div id="err" class="k-note k-error" role="alert" style="display:none;margin-bottom:14px"></div>
-        <div id="accessReqWrap" style="display:none;margin-bottom:18px">
-            <button type="button" id="btnAccessReq" class="k-btn" style="width:100%;background:#B91C1C;border-color:#B91C1C;font-size:13.5px;padding:10px 14px">
+        <div id="err" class="k-note k-error k-access-req-status" role="alert" style="display:none"></div>
+        <div id="accessReqWrap" class="k-access-req-wrap" style="display:none">
+            <button type="button" id="btnAccessReq" class="k-btn k-btn--danger-soft">
                 Ajukan Request Unban ke Pengawas
             </button>
         </div>
-        <div id="accessReqStatus" class="k-note" style="display:none;margin-bottom:18px;font-weight:500"></div>
+        <div id="accessReqStatus" class="k-note k-access-req-status" style="display:none"></div>
         <form id="loginForm" class="k-stack" novalidate>
             <div>
                 <label class="k-label" for="username">Nama pengguna</label>
@@ -50,29 +50,31 @@
             <button class="k-btn" id="btn" type="submit">Masuk</button>
         </form>
         <div class="k-server-info"><span>Server sekolah</span><strong id="serverInfo">&nbsp;</strong></div>
-        <p style="margin:12px 0 0;font-size:12.5px;color:#475569;text-align:center">
-            Terkendala masuk / akun terkunci? <a href="#" id="helpLink" style="color:#1D4ED8;font-weight:600">Minta Bantuan Pengawas</a>
+        <p class="k-help-row">
+            Terkendala masuk / akun terkunci? <a href="#" id="helpLink" class="k-help-link">Minta Bantuan Pengawas</a>
         </p>
-        <div id="helpHint" style="display:none;margin-top:10px;padding:12px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;font-size:12.5px;color:#475569">
-            <div style="margin-bottom:8px;color:#334155;font-weight:500">
+        <div id="helpHint" class="k-help-hint" style="display:none">
+            <div class="k-help-hint__lead">
                 Masukkan Username dan Password Anda pada form di atas terlebih dahulu, lalu pilih bantuan:
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <button type="button" class="k-btn btn-kiosk-access-req" data-request-type="unban" style="flex:1;min-width:130px;background:#B91C1C;border-color:#B91C1C;font-size:12.5px;padding:9px 10px">
-                    Request Unban
+            <div class="k-help-actions">
+                <button type="button" class="k-btn k-btn--danger-soft btn-kiosk-access-req" data-request-type="unban">
+                    <svg class="k-svg-icon k-svg-icon--sm" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true"><path d="M11 1a2 2 0 0 0-2 2v4a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h5V3a3 3 0 0 1 6 0v4a.5.5 0 0 1-1 0V3a2 2 0 0 0-2-2M3 8a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1z"/></svg>
+                    <span>Request Unban</span>
                 </button>
-                <button type="button" class="k-btn btn-kiosk-access-req" data-request-type="reset_session" style="flex:1;min-width:130px;background:#1D4ED8;border-color:#1D4ED8;font-size:12.5px;padding:9px 10px">
-                    Request Reset Sesi
+                <button type="button" class="k-btn k-btn--ok-soft btn-kiosk-access-req" data-request-type="reset_session">
+                    <svg class="k-svg-icon k-svg-icon--sm" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true"><path d="M11.534 7h3.932a.25.25 0 0 1 .192.41l-1.966 2.36a.25.25 0 0 1-.384 0l-1.966-2.36a.25.25 0 0 1 .192-.41m-11 2h3.932a.25.25 0 0 0 .192-.41L2.692 6.23a.25.25 0 0 0-.384 0L.342 8.59A.25.25 0 0 0 .534 9"/><path fill-rule="evenodd" d="M8 3c-1.552 0-2.94.707-3.857 1.818a.5.5 0 1 1-.771-.636A6.002 6.002 0 0 1 13.917 7H12.9A5 5 0 0 0 8 3M3.1 9a5.002 5.002 0 0 0 8.757 2.182.5.5 0 1 1 .771.636A6.002 6.002 0 0 1 2.083 9z"/></svg>
+                    <span>Request Reset Sesi</span>
                 </button>
             </div>
         </div>
         <p class="k-form-help">Jaga kerahasiaan akun Anda selama ujian.</p>
-        <div id="kioskExitWrap" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid #E2E8F0;text-align:center">
-            <div id="kioskExitErr" class="k-note k-error" role="alert" style="display:none;margin-bottom:10px;text-align:left"></div>
-            <button type="button" id="btnKioskLoginExit" class="k-btn k-btn--ghost" style="width:100%;font-size:13.5px;padding:10px 14px;color:#B91C1C;border-color:#FECACA;background:#FEF2F2">
+        <div id="kioskExitWrap" class="k-login-exit" style="display:none">
+            <div id="kioskExitErr" class="k-note k-error k-access-req-status" role="alert" style="display:none;text-align:left"></div>
+            <button type="button" id="btnKioskLoginExit" class="k-btn k-btn--ghost k-btn--danger-soft">
                 Keluar dari Aplikasi Kiosk
             </button>
-            <p style="margin:6px 0 0;font-size:11.5px;color:#64748B">
+            <p class="k-login-exit__note">
                 Salah perangkat atau tidak jadi ujian? Lepas kunci kiosk bila tidak ada ujian berjalan.
             </p>
         </div>
@@ -136,42 +138,27 @@
                 activeReqType = rType || 'unban';
                 btnReq.disabled = false;
                 btnReq.textContent = activeReqType === 'reset_session'
-                    ? '🔄 Ajukan Request Reset Sesi ke Pengawas/Admin'
-                    : '🔓 Ajukan Request Unban ke Pengawas/Admin';
+                    ? 'Ajukan Request Reset Sesi ke Pengawas/Admin'
+                    : 'Ajukan Request Unban ke Pengawas/Admin';
                 reqWrap.style.display = 'block';
             }
         }
 
         function setReqStatus(state, text) {
             if (!reqStatus) return;
+            var clsMap = { approved: 'k-ok', pending: 'k-info', info: 'k-warning', error: 'k-error' };
+            reqStatus.className = 'k-note k-access-req-status ' + (clsMap[state] || 'k-error');
             reqStatus.style.display = 'block';
-            if (state === 'approved') {
-                reqStatus.style.background = '#DCFCE7';
-                reqStatus.style.borderColor = '#86EFAC';
-                reqStatus.style.color = '#15803D';
-            } else if (state === 'pending') {
-                reqStatus.style.background = '#EFF6FF';
-                reqStatus.style.borderColor = '#93C5FD';
-                reqStatus.style.color = '#1E40AF';
-            } else if (state === 'info') {
-                reqStatus.style.background = '#FEF3C7';
-                reqStatus.style.borderColor = '#FCD34D';
-                reqStatus.style.color = '#92400E';
-            } else {
-                reqStatus.style.background = '#FEF2F2';
-                reqStatus.style.borderColor = '#FCA5A5';
-                reqStatus.style.color = '#B91C1C';
-            }
             reqStatus.textContent = text;
         }
 
-        function resetReqBtn(triggerBtn, origText) {
+        function resetReqBtn(triggerBtn, origHtml) {
             if (!triggerBtn) return;
             triggerBtn.disabled = false;
-            if (origText) triggerBtn.textContent = origText;
+            if (origHtml) triggerBtn.innerHTML = origHtml;
         }
 
-        function startPolling(reqId, pollToken, triggerBtn, origText) {
+        function startPolling(reqId, pollToken, triggerBtn, origHtml) {
             if (pollTimer) clearInterval(pollTimer);
             var token = pollToken || '';
             if (!reqId || !token) return;
@@ -195,13 +182,13 @@
                         pollTimer = null;
                         err.style.display = 'none';
                         if (reqWrap) reqWrap.style.display = 'none';
-                        resetReqBtn(triggerBtn, origText);
-                        setReqStatus('approved', '✅ ' + (d.message || 'Permintaan disetujui! Silakan langsung klik Masuk.'));
+                        resetReqBtn(triggerBtn, origHtml);
+                        setReqStatus('approved', d.message || 'Permintaan disetujui! Silakan langsung klik Masuk.');
                     } else if (d.request_status === 'rejected') {
                         clearInterval(pollTimer);
                         pollTimer = null;
-                        resetReqBtn(triggerBtn, origText);
-                        setReqStatus('error', '❌ ' + (d.message || 'Permintaan ditolak oleh Pengawas/Admin.'));
+                        resetReqBtn(triggerBtn, origHtml);
+                        setReqStatus('error', d.message || 'Permintaan ditolak oleh Pengawas/Admin.');
                     }
                 })
                 .catch(function () {});
@@ -223,7 +210,7 @@
                 if (pEl) pEl.focus();
                 return;
             }
-            var origText = triggerBtn.textContent;
+            var origHtml = triggerBtn.innerHTML || triggerBtn.textContent;
             triggerBtn.disabled = true;
             triggerBtn.textContent = 'Mengirim permintaan…';
 
@@ -247,27 +234,24 @@
             .then(function (resp) {
                 var res = resp && resp.body;
                 if (res && res.status === 'not_required') {
-                    setReqStatus('info', 'ℹ️ ' + res.message);
-                    triggerBtn.disabled = false;
-                    triggerBtn.textContent = origText;
+                    setReqStatus('info', res.message);
+                    resetReqBtn(triggerBtn, origHtml);
                     return;
                 }
                 if (res && res.status === 'success') {
-                    setReqStatus('pending', '⏳ ' + res.message);
+                    setReqStatus('pending', res.message);
                     triggerBtn.textContent = 'Menunggu Persetujuan Pengawas…';
                     if (res.request && res.request.id) {
-                        startPolling(res.request.id, res.request.poll_token || '', triggerBtn, origText);
+                        startPolling(res.request.id, res.request.poll_token || '', triggerBtn, origHtml);
                     }
                 } else {
                     setReqStatus('error', (res && res.message) || ('Gagal mengirim permintaan (HTTP ' + (resp ? resp.status : 'error') + ').'));
-                    triggerBtn.disabled = false;
-                    triggerBtn.textContent = origText;
+                    resetReqBtn(triggerBtn, origHtml);
                 }
             })
             .catch(function () {
                 setReqStatus('error', 'Tidak dapat terhubung ke server.');
-                triggerBtn.disabled = false;
-                triggerBtn.textContent = origText;
+                resetReqBtn(triggerBtn, origHtml);
             });
         }
 
@@ -360,8 +344,61 @@
                     kioskExitErr.style.display = 'block';
                 }
             });
+            function askBundleExitConfirm(onYes) {
+                var old = document.getElementById('cbtBdlConfirm');
+                if (old) old.remove();
+                var bd = document.createElement('div');
+                bd.id = 'cbtBdlConfirm';
+                bd.className = 'k-confirm-backdrop';
+                bd.setAttribute('role', 'dialog');
+                bd.setAttribute('aria-modal', 'true');
+                var box = document.createElement('div');
+                box.className = 'k-confirm-dialog';
+
+                var ttl = document.createElement('div');
+                ttl.className = 'k-confirm-dialog__title';
+                ttl.textContent = 'Keluar dari Aplikasi Kiosk?';
+
+                var sub = document.createElement('div');
+                sub.className = 'k-confirm-dialog__sub';
+                sub.textContent = 'Pastikan tidak ada sesi ujian aktif di perangkat ini.';
+
+                var act = document.createElement('div');
+                act.className = 'k-confirm-actions';
+
+                var btnNo = document.createElement('button');
+                btnNo.type = 'button';
+                btnNo.className = 'k-btn k-btn--ghost';
+                btnNo.textContent = 'Batal';
+
+                var btnYes = document.createElement('button');
+                btnYes.type = 'button';
+                btnYes.className = 'k-btn';
+                btnYes.textContent = 'Ya, Keluar';
+
+                act.appendChild(btnNo);
+                act.appendChild(btnYes);
+                box.appendChild(ttl);
+                box.appendChild(sub);
+                box.appendChild(act);
+                bd.appendChild(box);
+                document.body.appendChild(bd);
+
+                function close() {
+                    document.removeEventListener('keydown', onKey);
+                    bd.remove();
+                }
+                function onKey(e) {
+                    if (e.key === 'Escape') close();
+                }
+                document.addEventListener('keydown', onKey);
+                btnNo.onclick = close;
+                bd.onclick = function (e) { if (e.target === bd) close(); };
+                btnYes.onclick = function () { close(); onYes(); };
+                btnNo.focus();
+            }
             kioskExitBtn.addEventListener('click', function () {
-                if (!confirm('Keluar dari aplikasi CBT Kiosk?')) return;
+                askBundleExitConfirm(function () {
                 kioskExitBtn.disabled = true;
                 kioskExitBtn.textContent = 'Memeriksa status perangkat…';
                 if (kioskExitErr) kioskExitErr.style.display = 'none';
@@ -396,6 +433,7 @@
                         kioskExitErr.textContent = 'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.';
                         kioskExitErr.style.display = 'block';
                     }
+                });
                 });
             });
         }

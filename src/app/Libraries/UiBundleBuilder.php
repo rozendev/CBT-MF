@@ -133,7 +133,7 @@ class UiBundleBuilder
         $settings = new \App\Models\SettingModel();
 
         return [
-            'name'    => trim((string) $settings->getValue('app_name', 'CBT')) ?: 'CBT',
+            'name'    => trim((string) $settings->getValue('app_name', 'CBT-MF')) ?: 'CBT-MF',
             'tagline' => trim((string) $settings->getValue('app_description', '')),
             // kiosk_logo menang; app_logo jadi cadangan supaya instalasi yang
             // sudah berjalan tidak kehilangan logonya tanpa menyetel apa pun.

@@ -149,7 +149,7 @@ class ReportController extends BaseController
             $schoolName = 'SATUAN PENDIDIKAN';
         }
 
-        $appName        = trim((string) $settingModel->getValue('app_name', 'Computer Based Test'));
+        $appName        = trim((string) $settingModel->getValue('app_name', 'CBT-MF'));
         $appDescription = trim((string) $settingModel->getValue('app_description', 'Aplikasi Ujian Berbasis Komputer (CBT)'));
         $logoRel        = trim((string) ($settingModel->getValue('app_logo', '') ?: $settingModel->getValue('kiosk_logo', '')));
         $customHeader   = trim((string) $settingModel->getValue('report_institution_header', ''));

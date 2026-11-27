@@ -1,14 +1,14 @@
 <?php
 $settingModel = new \App\Models\SettingModel();
-$primaryColor = $settingModel->getValue('primary_color', '#0d6efd');
-$secondaryColor = $settingModel->getValue('secondary_color', '#f4f6f9');
-$textColor = $settingModel->getValue('text_color', '#212529');
-$fontFamily = $settingModel->getValue('font_family', 'Inter');
-$borderRadius = $settingModel->getValue('border_radius', '8');
+$primaryColor = $settingModel->getValue('primary_color', '#0e8a6b');
+$secondaryColor = $settingModel->getValue('secondary_color', '#f4f5f6');
+$textColor = $settingModel->getValue('text_color', '#131517');
+$fontFamily = $settingModel->getValue('font_family', 'Outfit');
+$borderRadius = $settingModel->getValue('border_radius', '12');
 $appLogo = $settingModel->getValue('app_logo', '');
 $appFavicon = $settingModel->getValue('app_favicon', '');
 $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? base_url($appLogo) : base_url('favicon.ico'));
-$appName = $settingModel->getValue('app_name', 'Sistem Ujian');
+$appName = $settingModel->getValue('app_name', 'CBT-MF');
 $appDescription = $settingModel->getValue('app_description', 'Aplikasi Ujian Berbasis Komputer');
 $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
 ?>
@@ -17,7 +17,7 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= $this->renderSection('page_title') ?> - <?= esc($appName) ?></title>
+    <title><?= $this->renderSection('page_title') ?> — <?= esc($appName) ?></title>
     <link rel="icon" href="<?= $faviconUrl ?>">
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
     <!-- Dynamic Font -->
@@ -26,6 +26,7 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <!-- Load icons synchronously for student dashboard -->
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
+    <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
     <!-- Custom CSS -->
     <style>
         :root {
@@ -39,22 +40,35 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
             --color-danger: #dc3545;
             --color-warning: #ffc107;
             --custom-radius: <?= esc($borderRadius) ?>px;
+            --control-radius: clamp(6px, var(--custom-radius), 10px);
         }
         body {
             background-color: var(--color-background);
             color: var(--color-text);
             font-family: '<?= esc($fontFamily) ?>', sans-serif;
             font-size: 0.95rem;
+            line-height: 1.5;
             -webkit-font-smoothing: antialiased;
             text-rendering: optimizeLegibility;
+            overflow-x: hidden;
         }
         h1, h2, h3, h4, .display-1, .display-2, .display-3 {
             text-wrap: balance;
         }
+        p { text-wrap: pretty; }
+        .num, .mono, .badge, .page-link, .table td, .footer {
+            font-variant-numeric: tabular-nums;
+        }
         :focus-visible {
-            outline: 3px solid rgba(var(--color-primary-rgb), 0.35);
+            outline: 2px solid var(--color-primary);
             outline-offset: 2px;
-            border-radius: 4px;
+            box-shadow: 0 0 0 4px rgba(var(--color-primary-rgb), 0.28);
+            border-radius: 6px;
+        }
+        .navbar :focus-visible {
+            outline: 2px solid #ffffff;
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.28);
         }
         .skip-link {
             position: absolute;
@@ -74,6 +88,28 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
         .btn, .card, .modal-content, .form-control, .form-select, .alert, .badge {
             border-radius: var(--custom-radius);
         }
+        .card {
+            border: 1px solid rgba(16, 24, 40, 0.08);
+            box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 12px 28px -18px rgba(16, 24, 40, 0.14);
+        }
+        .dropdown-menu {
+            border: 1px solid rgba(16, 24, 40, 0.08);
+            border-radius: 14px;
+            padding: 4px;
+            box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 16px 36px -14px rgba(16, 24, 40, 0.18);
+        }
+        .dropdown-item {
+            border-radius: 10px;
+            font-size: 0.88rem;
+        }
+        .dropdown-item.active, .dropdown-item:active {
+            background-color: var(--color-primary);
+            color: #fff;
+        }
+        .page-link {
+            border-radius: 8px !important;
+            margin: 0 2px;
+        }
         .bg-primary { background-color: var(--color-primary) !important; }
         .text-primary { color: var(--color-primary) !important; }
         .btn-primary { background-color: var(--color-primary); border-color: var(--color-primary); color: #fff; }
@@ -81,20 +117,83 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
         .btn-outline-primary:hover { background-color: var(--color-primary); color: #fff; }
         .navbar-brand {
             font-weight: 700;
-            letter-spacing: 0.5px;
+            letter-spacing: -0.015em;
+        }
+        .student-nav-user {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            color: rgba(255, 255, 255, 0.92);
+            font-size: 0.88rem;
+            font-weight: 500;
+            padding: 0.375rem 0.5rem;
+        }
+        .student-nav-lang {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            color: rgba(255, 255, 255, 0.94) !important;
+            font-size: 0.84rem;
+            font-weight: 600;
+            padding: 0.4rem 0.75rem;
+            border-radius: var(--control-radius);
+            border: 1px solid rgba(255, 255, 255, 0.24);
+            background-color: rgba(255, 255, 255, 0.06);
+            transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+        .student-nav-lang:hover, .student-nav-lang:focus-visible {
+            color: #ffffff !important;
+            background-color: rgba(255, 255, 255, 0.16);
+            border-color: rgba(255, 255, 255, 0.48);
+        }
+        .student-nav-admin {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            border-radius: var(--control-radius) !important;
+            background-color: #fbbf24;
+            border: 1px solid rgba(0, 0, 0, 0.1);
+            color: #131517;
+            font-size: 0.84rem;
+            font-weight: 700;
+            padding: 0.42rem 0.85rem;
+            text-decoration: none;
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+            transition: background-color 0.15s ease;
+        }
+        .student-nav-admin:hover, .student-nav-admin:focus-visible {
+            background-color: #f59e0b;
+            color: #131517;
+        }
+        .student-nav-logout {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            border-radius: var(--control-radius) !important;
+            border: 1px solid rgba(255, 255, 255, 0.42);
+            background-color: rgba(255, 255, 255, 0.08);
+            color: #ffffff;
+            font-size: 0.84rem;
+            font-weight: 600;
+            padding: 0.42rem 0.85rem;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+        .student-nav-logout:hover, .student-nav-logout:focus-visible {
+            background-color: rgba(255, 255, 255, 0.18);
+            border-color: #ffffff;
+            color: #ffffff;
         }
         .main-content {
-            min-height: calc(100dvh - 140px);
+            flex: 1 0 auto;
             padding: 2rem 0;
         }
         .footer {
-            background-color: #fff;
-            border-top: 1px solid #e9ecef;
-            padding: 1.5rem 0;
+            background-color: var(--color-surface);
+            border-top: 1px solid rgba(16, 24, 40, 0.08);
+            padding: 1rem 0;
             margin-top: auto;
         }
     </style>
-    <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
     <?= $this->renderSection('styles') ?>
     <?php include __DIR__ . '/_frontend_config.php'; ?>
 </head>
@@ -106,40 +205,46 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
         <div class="container">
             <a class="navbar-brand d-flex align-items-center" href="<?= base_url('/student') ?>">
                 <?php if ($appLogo): ?>
-                    <img src="<?= base_url($appLogo) ?>" alt="Logo" style="height: 30px; margin-right: 10px;">
+                    <img src="<?= base_url($appLogo) ?>" alt="Logo" style="height: 30px; margin-right: 10px; border-radius: 6px;">
                 <?php else: ?>
-                    <i class="bi bi-mortarboard-fill me-2 fs-4"></i>
+                    <i class="bi bi-mortarboard-fill me-2 fs-4" aria-hidden="true"></i>
                 <?php endif; ?>
-                <?= esc($appName) ?>
+                <span><?= esc($appName) ?></span>
             </a>
-            <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#navbarStudent">
+            <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#navbarStudent" aria-controls="navbarStudent" aria-expanded="false" aria-label="Toggle navigation">
                 <span class="navbar-toggler-icon"></span>
             </button>
             <div class="collapse navbar-collapse" id="navbarStudent">
-                <ul class="navbar-nav ms-auto align-items-center">
+                <ul class="navbar-nav ms-auto align-items-lg-center gap-2 mt-3 mt-lg-0">
                     <?php if (in_array(session('role'), ['admin', 'guru'])): ?>
-                    <li class="nav-item me-3">
-                        <a href="<?= base_url('admin/dashboard') ?>" class="btn btn-warning btn-sm rounded-pill px-3 fw-bold shadow-sm">
-                            <i class="bi bi-shield-lock-fill me-1"></i> Admin Panel
+                    <li class="nav-item">
+                        <a href="<?= base_url('admin/dashboard') ?>" class="btn btn-sm student-nav-admin">
+                            <i class="bi bi-shield-lock-fill" aria-hidden="true"></i>
+                            <span>Admin Panel</span>
                         </a>
                     </li>
                     <?php endif; ?>
-                    <li class="nav-item dropdown me-3">
-                        <a class="nav-link dropdown-toggle text-white-50" href="#" id="langDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-                            <i class="bi bi-globe"></i> <?= strtoupper(session('lang') ?? config('App')->defaultLocale) ?>
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropdown-toggle student-nav-lang" href="#" id="langDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                            <i class="bi bi-globe" aria-hidden="true"></i>
+                            <span><?= strtoupper(session('lang') ?? config('App')->defaultLocale) ?></span>
                         </a>
-                        <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0" aria-labelledby="langDropdown">
-                            <li><a class="dropdown-item <?= (session('lang') == 'id' || !session('lang')) ? 'active' : '' ?>" href="<?= base_url('lang/id') ?>">Indonesia</a></li>
-                            <li><a class="dropdown-item <?= session('lang') == 'en' ? 'active' : '' ?>" href="<?= base_url('lang/en') ?>">English</a></li>
+                        <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="langDropdown">
+                            <li><a class="dropdown-item py-2 <?= (session('lang') == 'id' || !session('lang')) ? 'active' : '' ?>" href="<?= base_url('lang/id') ?>">Indonesia</a></li>
+                            <li><a class="dropdown-item py-2 <?= session('lang') == 'en' ? 'active' : '' ?>" href="<?= base_url('lang/en') ?>">English</a></li>
                         </ul>
                     </li>
-                    <li class="nav-item me-3">
-                        <span class="nav-link text-white-50"><i class="bi bi-person-circle me-1"></i> <?= esc(session('firstname') . ' ' . session('lastname')) ?></span>
+                    <li class="nav-item">
+                        <span class="student-nav-user">
+                            <i class="bi bi-person-circle" aria-hidden="true"></i>
+                            <span><?= esc(session('firstname') . ' ' . session('lastname')) ?></span>
+                        </span>
                     </li>
                     <li class="nav-item">
-                        <a href="#" onclick="event.preventDefault(); document.getElementById('logout-form').submit();" class="btn btn-outline-light btn-sm rounded-pill px-3">
-                            <?= lang('App.logout') ?> <i class="bi bi-box-arrow-right ms-1"></i>
-                        </a>
+                        <button type="submit" form="logout-form" class="btn btn-sm student-nav-logout">
+                            <span><?= lang('App.logout') ?></span>
+                            <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
+                        </button>
                     </li>
                 </ul>
             </div>
@@ -147,18 +252,20 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
     </nav>
 
     <!-- Main Content -->
-    <div class="main-content" id="main-content" tabindex="-1">
+    <main class="main-content" id="main-content" tabindex="-1">
         <div class="container">
             <?= $this->renderSection('content') ?>
         </div>
-    </div>
+    </main>
 
     <!-- Footer -->
-    <footer class="footer text-center mt-auto py-3">
-        <div class="container">
+    <footer class="footer mt-auto">
+        <div class="container d-flex flex-column flex-sm-row justify-content-between align-items-center gap-2 text-center text-sm-start">
             <span class="text-muted small">
-                &copy; <?= date('Y') ?> <strong><?= esc($siteAuthor ?? 'CBT-MF') ?></strong>. All rights reserved.<br>
-                <?= esc($appDescription ?? 'Computer Based Test') ?> | Ver <?= esc(\App\Libraries\FrontendConfig::value('app_version', '2.0.0')) ?>
+                &copy; <?= date('Y') ?> <strong><?= esc($siteAuthor ?? 'CBT-MF') ?></strong>. All rights reserved.
+            </span>
+            <span class="text-muted small">
+                <?= esc($appDescription ?? 'Computer Based Test') ?> &middot; Ver <?= esc(\App\Libraries\FrontendConfig::value('app_version', '2.0.0')) ?>
             </span>
         </div>
     </footer>

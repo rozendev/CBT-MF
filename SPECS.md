@@ -1,3 +1,27 @@
+# Banner First-Visit: "What's New / Apa yang Baru" (Admin) & "Bagaimana" (Siswa) — 2026-11-27
+
+- **Tujuan**: menampilkan banner onboarding berbasis `what-improve.md` (`v2.0.0`) saat pengguna pertama kali masuk setelah login, menggunakan `localStorage` ter-versi & per-user agar tidak muncul berulang setelah ditutup namun tetap dapat dibuka kembali sewaktu-waktu, tanpa mengubah skema DB, Redis, autentikasi, atau Railway.
+- **Keputusan Desain**:
+  1. **Banner Admin/Guru — "What's New · Apa yang Baru" (`views/admin/_whats_new_banner.php`, `views/admin/dashboard.php`)**:
+     - Disimpan di `localStorage` dengan kunci `cbt_whats_new_dismissed_v{app_version}_u{user_id}` (fallback aman jika storage diblokir).
+     - Anti-flicker: elemen di-render `hidden` secara default lalu langsung dievaluasi lewat skrip inline sinkron sebelum paint; tombol ghost **Apa yang Baru** di `.page-head .actions` muncul saat banner ditutup agar bisa dibuka ulang.
+     - Konten *role-aware* dari `what-improve.md`: role `admin` menampilkan 4 highlight utama + tautan cepat (Brankas Backup & Restore, Wizard Migrasi TMF/TCExam, Sandi Acak/Auto-Group/Kartu A4, Jadwal 24 Jam & Ujian Mobile 0% CDN); role `guru` hanya menampilkan 4 highlight sesuai hak aksesnya tanpa tautan khusus admin agar tidak memicu `403`.
+     - Selaras desain *Ink & Moss* (Light & Dark Mode, radius konsentris, Bootstrap Icons tanpa emoji).
+  2. **Banner Siswa — "Bagaimana Cara Mengerjakan Ujian?" (`views/student/_howto_banner.php`, `views/student/dashboard.php`)**:
+     - Disimpan di `localStorage` dengan kunci `cbt_student_howto_dismissed_v{app_version}_u{user_id}`.
+     - Menyajikan 4 langkah praktis bernomor (`01`–`04`, `tabular-nums`) yang mencerminkan UX ujian `v2.0.0`: (1) Pilih & Mulai Ujian, (2) Navigasi Bawah & Daftar Soal `1/N`, (3) Atur Ukuran Huruf `A-/A/A+` & Geser Rumus/Tabel, (4) Menjawab 5 Tipe Soal & Mengakhiri Ujian.
+     - Tombol pemicu ringan **Panduan Ujian** di `.sd-hero` saat banner ditutup; selaras token `--sd-*` & warna tema kustom `--color-primary`, nyaman di layar ponsel (`360px+`).
+  3. **Lokalisasi (`Language/id/App.php`, `Language/en/App.php`)**:
+     - Menambahkan kunci terjemahan ID & EN untuk judul, subjudul, tombol tutup/buka ulang, dan konten kedua banner.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: hanya di-include pada `views/admin/dashboard.php` (dipanggil `Admin\DashboardController::index()`) dan `views/student/dashboard.php` (dipanggil `Student\DashboardController::index()`). Tidak menyentuh controller, model, route, skema DB, Redis, autentikasi, ujian (`take.php`), Kiosk APK, maupun Railway.
+  - *Shared state*: hanya membaca `session('role')`, `session('user_id')`, `FrontendConfig::value('app_version')`, serta menulis 1 kunci `localStorage` terisolasi per versi & per user di browser klien.
+- **Trade-off & Batasan Validasi**:
+  - Memakai `localStorage` di sisi klien membuat fitur 0-overhead pada database/server, dengan *trade-off* banner akan muncul kembali jika pengguna berpindah perangkat/browser atau menghapus data situs (perilaku yang wajar untuk panduan onboarding).
+  - Validasi dilakukan via `php -l` (hanya memeriksa sintaks parser PHP, bukan eksekusi runtime browser), inspeksi manual alur logika & lokalisasi, serta pengujian rendering/DOM jika runtime tersedia; verifikasi visual akhir di browser fisik (Light/Dark Mode & mobile) tetap disarankan.
+
+---
+
 # Delimiter Soal Panjang (`/ ... \`), Diagnostik Gaya `rustc`, Deteksi Anomali & Konfirmasi Impor Word — disetujui 2026-11-23
 
 - **Tujuan**: membuat soal paragraf panjang/berantakan di `.docx` (wacana multi-paragraf, sub-poin `1) 2)`, bullet, dialog `A. Yani`, tabel di tengah soal) terbaca secara konsisten tanpa menambah kompleksitas format bagi guru, dengan validasi *fail-closed* bergaya `rustc`, deteksi anomali ber-threshold tinggi, dan gerbang konfirmasi jumlah soal sebelum disimpan ke DB, pada branch fitur lokal `feat/word-import-delimiter-diagnostics` dari `main` (commit lokal saja).

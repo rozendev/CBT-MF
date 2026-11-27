@@ -6,8 +6,8 @@ $textColor = $settingModel->getValue('text_color', '#212529');
 $appLogo = $settingModel->getValue('app_logo', '');
 $appFavicon = $settingModel->getValue('app_favicon', '');
 $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? base_url($appLogo) : base_url('favicon.ico'));
-$appName = $settingModel->getValue('app_name', 'Sistem Ujian');
-$antiCheatTitle = $settingModel->getValue('anti_cheat_title', '⚠️ Peringatan Kecurangan!');
+$appName = $settingModel->getValue('app_name', 'CBT-MF');
+$antiCheatTitle = $settingModel->getValue('anti_cheat_title', 'Peringatan Kecurangan!');
 $antiCheatMessage = $settingModel->getValue('anti_cheat_message', 'Sistem mendeteksi Anda meninggalkan halaman ujian.');
 $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
 ?>
@@ -15,16 +15,16 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Ujian: <?= esc($test->name) ?> - <?= esc($appName) ?></title>
     <link rel="icon" href="<?= $faviconUrl ?>">
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
-    <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css') ?>" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+    <link rel="stylesheet" href="<?= base_url('vendor/katex/katex.min.css') ?>">
+    <script defer src="<?= base_url('vendor/katex/katex.min.js') ?>"></script>
+    <script defer src="<?= base_url('vendor/katex/auto-render.min.js') ?>"></script>
     <script>
         window.renderMath = () => {
             const container = document.querySelector('.question-container');
@@ -71,15 +71,30 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             --color-text-muted: #6c757d;
             --color-danger: #dc3545;
             --color-warning: #ffc107;
+            --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px;
+            --exam-r: 16px;
+            --exam-card-p: 24px;
+            --exam-opt-r: max(8px, calc(var(--exam-r) - 6px));
+            --exam-badge-r: max(4px, calc(var(--exam-opt-r) - 4px));
+            --exam-ctl-r: 10px;
+            --exam-line: rgba(16, 24, 40, 0.09);
+            --exam-line-strong: rgba(16, 24, 40, 0.16);
+            --exam-shadow: 0 0 0 1px var(--exam-line), 0 1px 2px rgba(16, 24, 40, 0.05), 0 12px 28px -20px rgba(16, 24, 40, 0.16);
         }
         body {
+            --q-font-size: 16px;
+            --a-font-size: 15px;
             background-color: var(--color-background); 
             color: var(--color-text);
             font-family: 'Outfit', sans-serif;
             -webkit-font-smoothing: antialiased;
             text-rendering: optimizeLegibility;
-            padding-bottom: 80px; /* Space for bottom nav */
+            padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+            overflow-x: hidden;
         }
+        body[data-font-scale="sm"] { --q-font-size: 14.5px; --a-font-size: 14px; }
+        body[data-font-scale="lg"] { --q-font-size: 18px; --a-font-size: 16.5px; }
+        .num { font-variant-numeric: tabular-nums; }
 
         /* Sidebar Layout */
         .exam-layout {
@@ -91,13 +106,13 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             min-width: 0;
         }
         
-        /* Beautiful Desktop Drawer */
+        /* Desktop Drawer */
         .desktop-drawer-wrapper {
             position: fixed;
             right: 0;
             top: 0;
             height: 100vh;
-            width: 40px; /* Trigger area */
+            width: 40px;
             z-index: 1040;
         }
         .desktop-drawer-trigger {
@@ -106,11 +121,11 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             top: 50%;
             transform: translateY(-50%);
             background: var(--color-surface);
-            border: 1px solid rgba(0,0,0,0.08);
+            border: 1px solid var(--exam-line);
             border-right: none;
-            border-radius: 16px 0 0 16px;
+            border-radius: var(--exam-r) 0 0 var(--exam-r);
             padding: 20px 8px;
-            box-shadow: -4px 0 15px rgba(0,0,0,0.05);
+            box-shadow: -4px 0 16px rgba(16, 24, 40, 0.06);
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -124,24 +139,24 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         }
         .desktop-drawer {
             position: absolute;
-            right: -360px; /* Hidden */
+            right: -360px;
             top: 0;
             width: 360px;
             height: 100vh;
             background: var(--color-surface);
-            box-shadow: -10px 0 30px rgba(0,0,0,0.1);
+            box-shadow: -10px 0 30px rgba(16, 24, 40, 0.10);
             transition: right 0.4s cubic-bezier(0.16, 1, 0.3, 1);
             display: flex;
             flex-direction: column;
-            padding: 30px 24px;
+            padding: 24px;
             overflow-y: auto;
-            border-left: 1px solid rgba(0,0,0,0.05);
+            border-left: 1px solid var(--exam-line);
         }
         .desktop-drawer-wrapper:hover .desktop-drawer {
-            right: 0; /* Slide in on hover */
+            right: 0;
         }
         .desktop-drawer-wrapper:hover {
-            width: 360px; /* Expand hover area so drawer stays open */
+            width: 360px;
         }
         
         .noselect { -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none; }
@@ -149,32 +164,45 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         /* Anti Cheat Overlay */
         .suspend-overlay {
             position: fixed; inset: 0; z-index: 99998;
-            background: #000000;
+            background: #0f172a;
             display: flex; flex-direction: column; align-items: center; justify-content: center;
             color: white; text-align: center;
+            padding: 24px;
+        }
+        #suspendTimerDisplay,
+        #strikeCount,
+        #maxStrikes {
+            font-variant-numeric: tabular-nums;
         }
 
-        /* Top Navigation */
-        .exam-topbar {
+        /* Unified Sticky Top Header (Topbar + Progress) */
+        .exam-header-sticky {
             position: sticky;
             top: 0;
             z-index: 1020;
             background: var(--color-surface);
-            border-bottom: 1px solid rgba(0,0,0,0.08);
-            padding: 12px 16px;
+        }
+        .exam-topbar {
+            background: var(--color-surface);
+            border-bottom: 1px solid var(--exam-line);
+            padding: 10px 16px;
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 10px;
         }
         .exam-title-area {
             display: flex;
             flex-direction: column;
             overflow: hidden;
-            max-width: 60%;
+            min-width: 0;
+            flex: 1;
         }
         .exam-title-text {
             font-weight: 700;
-            font-size: 16px;
+            font-size: 15px;
+            line-height: 1.25;
+            letter-spacing: -0.015em;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -182,35 +210,56 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         }
         .exam-student-text {
             font-size: 12px;
+            line-height: 1.3;
             color: var(--color-text-muted);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
         .exam-timer-chip {
-            background: rgba(var(--color-primary-rgb), 0.1);
+            background: rgba(var(--color-primary-rgb), 0.10);
             color: var(--color-primary);
-            padding: 6px 12px;
+            height: 36px;
+            padding: 0 12px;
             border-radius: 9999px;
             font-weight: 700;
-            font-size: 14px;
-            display: flex;
+            font-size: 13.5px;
+            line-height: 1;
+            font-variant-numeric: tabular-nums;
+            display: inline-flex;
             align-items: center;
             gap: 6px;
+            white-space: nowrap;
+            flex-shrink: 0;
         }
         .exam-timer-chip.danger {
-            background: rgba(220,53,69,0.1);
+            background: rgba(220, 53, 69, 0.12);
             color: var(--color-danger);
         }
+        .btn-grid-trigger {
+            height: 36px;
+            padding: 0 10px;
+            border-radius: 8px;
+            border: 1px solid var(--exam-line-strong);
+            background: var(--color-surface);
+            color: var(--color-text);
+            font-size: 13px;
+            font-weight: 700;
+            line-height: 1;
+            font-variant-numeric: tabular-nums;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        .btn-grid-trigger:active { background: rgba(16, 24, 40, 0.05); }
         
         /* Progress Bar */
         .progress-wrapper {
             width: 100%;
-            height: 4px;
-            background: rgba(0,0,0,0.05);
-            position: sticky;
-            top: 61px; /* approximate height of topbar */
-            z-index: 1019;
+            height: 3px;
+            background: rgba(16, 24, 40, 0.06);
         }
         .progress-fill {
             height: 100%;
@@ -221,201 +270,432 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         /* Question Area */
         .question-container {
             padding: 24px 32px;
-            max-width: 900px;
+            max-width: 880px;
             margin: 0 auto;
         }
+        .question-card {
+            background: var(--color-surface);
+            border-radius: var(--exam-r);
+            padding: var(--exam-card-p);
+            box-shadow: var(--exam-shadow);
+            overflow: clip;
+        }
+        .question-card-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 16px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid var(--exam-line);
+        }
         .question-label {
-            font-size: 13px;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            line-height: 1.3;
             color: var(--color-text-muted);
-            font-weight: 600;
-            margin-bottom: 12px;
+            font-weight: 700;
+            margin: 0;
             text-transform: uppercase;
-            letter-spacing: 0.5px;
+            letter-spacing: 0.06em;
+            font-variant-numeric: tabular-nums;
+        }
+        .question-label span {
+            font-variant-numeric: tabular-nums;
+            color: var(--color-text);
+        }
+        .font-sizer {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+            padding: 2px;
+            border-radius: 8px;
+            background: rgba(16, 24, 40, 0.04);
+            border: 1px solid var(--exam-line);
+        }
+        .font-sizer button {
+            height: 26px;
+            min-width: 28px;
+            padding: 0 6px;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: var(--color-text-muted);
+            font-size: 11.5px;
+            font-weight: 700;
+            line-height: 1;
+            cursor: pointer;
+        }
+        .font-sizer button.is-active {
+            background: var(--color-surface);
+            color: var(--color-text);
+            box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
         }
         .question-text {
-            font-size: 16px;
-            line-height: 1.6;
-            margin-bottom: 16px;
+            font-size: var(--q-font-size, 16px);
+            line-height: 1.65;
+            margin-bottom: 20px;
             color: var(--color-text);
+            max-width: 68ch;
+            text-wrap: pretty;
+            overflow-wrap: break-word;
         }
         .question-text img {
             max-width: 100%;
             height: auto;
+            border-radius: var(--exam-opt-r);
+        }
+        .question-text .katex-display,
+        .answer-content .katex-display {
+            overflow-x: auto;
+            overflow-y: hidden;
+            max-width: 100%;
+            padding-block: 4px;
+        }
+        .question-text table,
+        .answer-content table {
+            display: block;
+            max-width: 100%;
+            overflow-x: auto;
+        }
+        .question-type-hint {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--color-text-muted);
+            margin-bottom: 10px;
         }
         
-        /* Answer Options */
+        /* Answer Options — konsentris: kartu (16px) -> opsi (10px) -> badge huruf (6px) */
         .answer-option {
             display: flex;
             align-items: flex-start;
             gap: 12px;
             padding: 12px 14px;
             margin-bottom: 8px;
-            border: 2px solid rgba(0,0,0,0.08);
-            border-radius: 10px;
+            border: 1.5px solid var(--exam-line);
+            border-radius: var(--exam-opt-r);
             background: var(--color-surface);
             cursor: pointer;
-            transition: all 150ms ease;
+            transition: border-color 150ms ease, background-color 150ms ease;
             min-height: 48px;
+            -webkit-tap-highlight-color: transparent;
         }
+        .answer-option:last-child { margin-bottom: 0; }
         .answer-option:hover {
-            border-color: rgba(var(--color-primary-rgb), 0.3);
+            border-color: rgba(var(--color-primary-rgb), 0.35);
+            background: rgba(var(--color-primary-rgb), 0.02);
         }
         .answer-option.selected {
             border-color: var(--color-primary);
-            background: rgba(var(--color-primary-rgb), 0.05);
+            background: rgba(var(--color-primary-rgb), 0.06);
         }
         .answer-option .form-check-input {
-            margin-top: 3px;
-            transform: scale(1.2);
+            margin-top: 5px;
+            width: 18px;
+            height: 18px;
+            border-radius: 4px;
             cursor: pointer;
+            flex-shrink: 0;
+        }
+        .answer-letter-badge {
+            width: 30px;
+            height: 30px;
+            border-radius: var(--exam-badge-r);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 13px;
+            font-weight: 700;
+            line-height: 1;
+            font-variant-numeric: tabular-nums;
+            background: rgba(16, 24, 40, 0.05);
+            color: var(--color-text-muted);
+            border: 1px solid var(--exam-line);
+            flex-shrink: 0;
+            transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+        }
+        .answer-option.selected .answer-letter-badge {
+            background: var(--color-primary);
+            border-color: var(--color-primary);
+            color: #ffffff;
         }
         .answer-content {
-            font-size: 15px;
-            line-height: 1.5;
+            font-size: var(--a-font-size, 15px);
+            line-height: 1.55;
             color: var(--color-text);
             flex-grow: 1;
+            min-width: 0;
+            padding-top: 3px;
+            text-wrap: pretty;
+            overflow-wrap: break-word;
         }
+        .answer-content p:last-child { margin-bottom: 0; }
         .answer-content img {
             max-width: 100%;
             height: auto;
+            border-radius: var(--exam-badge-r);
         }
 
-        /* Bottom Navigation */
+        /* 16px mencegah auto-zoom paksa di iOS Safari / SEB WKWebView */
+        .exam-essay-input {
+            border-radius: var(--exam-opt-r) !important;
+            border-color: var(--exam-line-strong);
+            font-size: 16px;
+            line-height: 1.6;
+            padding: 12px 14px;
+        }
+        .exam-essay-input:focus {
+            border-color: var(--color-primary);
+            box-shadow: 0 0 0 3px rgba(var(--color-primary-rgb), 0.18);
+        }
+
+        .exam-match-row {
+            border-radius: var(--exam-opt-r);
+            background: rgba(16, 24, 40, 0.025);
+            border: 1px solid var(--exam-line);
+            padding: 12px 14px;
+            margin-bottom: 10px;
+        }
+        .exam-match-row .form-select {
+            border-radius: var(--exam-badge-r);
+            min-height: 44px;
+            font-size: 16px;
+            border-color: var(--exam-line-strong);
+        }
+
+        /* Benar / Salah responsif: sebaris di desktop, tumpuk 2 tombol 44px penuh di mobile */
+        .exam-tf-list {
+            display: grid;
+            gap: 10px;
+        }
+        .exam-tf-item {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            align-items: center;
+            gap: 12px;
+            padding: 12px 14px;
+            border: 1px solid var(--exam-line);
+            border-radius: var(--exam-opt-r);
+            background: rgba(16, 24, 40, 0.02);
+        }
+        .exam-tf-stmt {
+            font-size: var(--a-font-size, 15px);
+            line-height: 1.5;
+            color: var(--color-text);
+            min-width: 0;
+            overflow-wrap: break-word;
+        }
+        .exam-tf-stmt p:last-child { margin-bottom: 0; }
+        .exam-tf-choices {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(88px, 1fr));
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .exam-tf-choice {
+            height: 42px;
+            padding: 0 12px;
+            border-radius: var(--exam-badge-r);
+            border: 1.5px solid var(--exam-line-strong);
+            background: var(--color-surface);
+            color: var(--color-text);
+            font-size: 14px;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            cursor: pointer;
+            user-select: none;
+            transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+        }
+        .exam-tf-choice.is-true.is-selected {
+            border-color: var(--color-primary);
+            background: rgba(var(--color-primary-rgb), 0.10);
+            color: var(--color-primary);
+        }
+        .exam-tf-choice.is-false.is-selected {
+            border-color: var(--color-danger);
+            background: rgba(220, 53, 69, 0.09);
+            color: var(--color-danger);
+        }
+
+        /* Bottom Navigation — ramah jempol di mobile + safe-area inset */
         .bottom-nav {
             position: fixed;
             bottom: 0;
             left: 0;
             right: 0;
             background: var(--color-surface);
-            border-top: 1px solid rgba(0,0,0,0.08);
-            padding: 12px 16px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
+            border-top: 1px solid var(--exam-line);
+            padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
             z-index: 1020;
-            box-shadow: 0 -4px 12px rgba(0,0,0,0.05);
+            box-shadow: 0 -4px 16px rgba(16, 24, 40, 0.05);
+        }
+        .bottom-nav-inner {
+            max-width: 880px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+            align-items: center;
+            gap: 8px;
         }
         .btn-nav {
-            height: 48px;
-            border-radius: 9999px;
+            height: 46px;
+            border-radius: var(--exam-ctl-r);
             font-weight: 600;
-            padding: 0 24px;
+            font-size: 14.5px;
+            padding: 0 16px;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            gap: 8px;
+            gap: 6px;
             transition: all 150ms ease;
-            border: none;
+            border: 1px solid transparent;
             cursor: pointer;
+            white-space: nowrap;
+            -webkit-tap-highlight-color: transparent;
         }
+        .btn-nav.is-prev { justify-self: start; }
+        .btn-nav.is-next { justify-self: end; }
+        .btn-nav:disabled { opacity: 0.36; cursor: not-allowed; pointer-events: none; }
         .btn-nav.ghost {
             background: transparent;
-            color: var(--color-text-muted);
+            border-color: var(--exam-line-strong);
+            color: var(--color-text);
         }
-        .btn-nav.ghost:active { background: rgba(0,0,0,0.05); }
+        .btn-nav.ghost:hover { background: rgba(16, 24, 40, 0.04); }
+        .btn-nav.ghost:active { background: rgba(16, 24, 40, 0.08); }
         .btn-nav.filled {
             background: var(--color-primary);
-            color: #fff;
+            color: #ffffff;
         }
-        .btn-nav.filled:active { transform: scale(0.96); }
+        .btn-nav.filled:hover { background: var(--color-primary-dark); }
+        .btn-nav.filled:active { transform: scale(0.98); }
         
         .btn-flag {
-            width: 48px;
-            height: 48px;
-            border-radius: 50%;
-            border: 2px solid rgba(0,0,0,0.08);
+            height: 46px;
+            padding: 0 14px;
+            border-radius: var(--exam-ctl-r);
+            border: 1.5px solid var(--exam-line-strong);
             background: var(--color-surface);
             color: var(--color-text-muted);
-            display: flex;
+            display: inline-flex;
             align-items: center;
             justify-content: center;
-            font-size: 20px;
+            gap: 6px;
+            font-size: 13.5px;
+            font-weight: 600;
             transition: all 150ms ease;
             cursor: pointer;
+            flex-shrink: 0;
+            -webkit-tap-highlight-color: transparent;
         }
+        .btn-flag i { font-size: 15px; line-height: 1; }
         .btn-flag.active {
-            border-color: var(--color-warning);
-            color: var(--color-warning);
-            background: rgba(255,193,7,0.1);
+            border-color: #d97706;
+            color: #92400e;
+            background: rgba(245, 158, 11, 0.14);
         }
 
         /* End Exam Button */
         .end-exam-container {
-            margin-top: 48px;
-            padding-top: 32px;
-            border-top: 1px dashed rgba(0,0,0,0.1);
+            margin-top: 32px;
+            padding-top: 24px;
+            border-top: 1px dashed var(--exam-line-strong);
             text-align: center;
         }
         .btn-end-exam {
-            background: transparent;
-            border: 2px solid var(--color-text-muted);
-            color: var(--color-text-muted);
+            background: var(--color-surface);
+            border: 1.5px solid var(--exam-line-strong);
+            color: var(--color-text);
             height: 48px;
-            border-radius: 9999px;
-            padding: 0 32px;
+            border-radius: var(--exam-ctl-r);
+            padding: 0 28px;
             font-weight: 600;
             transition: all 150ms ease;
+            cursor: pointer;
         }
         .btn-end-exam:hover {
             border-color: var(--color-danger);
             color: var(--color-danger);
+            background: rgba(220, 53, 69, 0.05);
         }
 
         /* Sidebar Offcanvas (Mobile) */
         .offcanvas-end {
-            width: 300px;
+            width: min(336px, 88vw) !important;
+        }
+        .offcanvas-foot {
+            padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+            border-top: 1px solid var(--exam-line);
+            background: var(--color-surface);
         }
         .q-grid-container {
             display: grid;
-            grid-template-columns: repeat(5, 1fr);
+            grid-template-columns: repeat(5, minmax(0, 1fr));
             gap: 8px;
         }
         .q-grid-btn {
             width: 100%;
-            height: 48px;
+            height: 44px;
             padding: 0;
             display: flex;
             align-items: center;
             justify-content: center;
             font-weight: 700;
-            border-radius: 12px;
-            border: 2px solid transparent;
+            font-variant-numeric: tabular-nums;
+            border-radius: 8px;
+            border: 1.5px solid transparent;
             font-size: 14px;
             transition: all 150ms ease;
             cursor: pointer;
         }
         .q-grid-btn.answered {
             background-color: var(--color-primary);
-            color: white;
+            color: #ffffff;
         }
         .q-grid-btn.flagged {
-            background-color: var(--color-warning);
-            color: #000;
+            background-color: #fef3c7;
+            border-color: #f59e0b;
+            color: #92400e;
         }
         .q-grid-btn.unanswered {
-            background-color: rgba(0,0,0,0.04);
-            border-color: rgba(0,0,0,0.12);
+            background-color: rgba(16, 24, 40, 0.04);
+            border-color: var(--exam-line-strong);
             color: var(--color-text-muted);
         }
         .q-grid-btn.current {
             border-color: var(--color-text) !important;
+            box-shadow: 0 0 0 2px rgba(var(--color-primary-rgb), 0.25);
         }
         /* Sidebar legend */
         .sidebar-legend {
             display: flex;
             flex-direction: column;
             gap: 8px;
-            font-size: 12px;
+            font-size: 13px;
             margin-top: 16px;
             padding: 12px;
-            background: rgba(0,0,0,0.03);
-            border-radius: 12px;
+            background: rgba(16, 24, 40, 0.025);
+            border: 1px solid var(--exam-line);
+            border-radius: var(--exam-ctl-r);
         }
         .sidebar-legend-item {
             display: flex;
             align-items: center;
             gap: 8px;
             color: var(--color-text-muted);
+        }
+        .sidebar-legend-item strong {
+            font-variant-numeric: tabular-nums;
+            color: var(--color-text);
+            margin-left: auto;
         }
         .legend-dot {
             width: 12px;
@@ -427,19 +707,46 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         /* Auto-save chip */
         .autosave-chip {
             position: fixed;
-            bottom: 80px;
+            bottom: calc(80px + env(safe-area-inset-bottom, 0px));
             left: 16px;
             background: var(--color-surface);
             color: var(--color-text);
+            border: 1px solid var(--exam-line);
             padding: 6px 12px;
             border-radius: 9999px;
             font-size: 12px;
             font-weight: 600;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            box-shadow: 0 4px 12px rgba(16, 24, 40, 0.10);
             display: flex;
             align-items: center;
             gap: 6px;
             z-index: 1010;
+        }
+
+        /* Overlays & Modals konsentris */
+        .exam-overlay-card {
+            background: var(--color-surface);
+            border-radius: var(--exam-r);
+            box-shadow: 0 24px 48px -12px rgba(16, 24, 40, 0.28);
+            padding: 28px 24px;
+            width: 100%;
+            text-align: center;
+        }
+        .exam-overlay-btn {
+            height: 48px;
+            border-radius: var(--exam-ctl-r) !important;
+            font-weight: 600;
+        }
+        .exam-modal-content {
+            border-radius: var(--exam-r) !important;
+            border: 0;
+            overflow: clip;
+            box-shadow: 0 24px 48px -12px rgba(16, 24, 40, 0.25);
+        }
+        .exam-modal-btn {
+            height: 48px;
+            border-radius: var(--exam-ctl-r) !important;
+            font-weight: 600;
         }
         
         /* Hide sidebar toggle on desktop */
@@ -448,28 +755,48 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 display: none !important;
             }
         }
+        @media (max-width: 575.98px) {
+            .exam-topbar { padding: 8px 12px; }
+            .exam-student-text { display: none; }
+            .question-container { padding: 12px; }
+            .question-card { padding: 16px; --exam-card-p: 16px; }
+            .answer-option { padding: 11px 12px; gap: 10px; }
+            .exam-tf-item { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+            .exam-tf-choices { width: 100%; }
+            .exam-tf-choice { height: 44px; }
+            .bottom-nav-inner { grid-template-columns: 1fr auto 1fr; gap: 6px; }
+            .btn-nav { width: 100%; padding: 0 10px; font-size: 13.5px; }
+            .btn-flag { padding: 0 10px; font-size: 12.5px; }
+            #finishModal .modal-footer { flex-direction: column-reverse; }
+            #finishModal .modal-footer .btn { width: 100%; margin: 0; }
+        }
+        @media (max-width: 359.98px) {
+            .btn-flag .flag-label { display: none; }
+        }
 
         /* Image Lightbox Overlay */
         .image-lightbox {
             position: fixed; inset: 0; z-index: 1050;
             background: rgba(0,0,0,0.9);
             display: none; flex-direction: column; align-items: center; justify-content: center;
-            backdrop-filter: blur(5px);
         }
         .image-lightbox.active { display: flex; }
         .image-lightbox img {
-            max-width: 90vw; max-height: 90vh;
+            max-width: 92vw; max-height: 88vh;
             border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
             object-fit: contain;
         }
         .image-lightbox-close {
-            position: absolute; top: 20px; right: 20px;
-            color: white; font-size: 40px; line-height: 1; cursor: pointer;
-            text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+            position: absolute; top: 16px; right: 16px;
+            width: 44px; height: 44px;
+            border-radius: 10px;
+            background: rgba(255,255,255,0.14);
+            display: inline-flex; align-items: center; justify-content: center;
+            color: white; font-size: 28px; line-height: 1; cursor: pointer;
         }
         .question-container img { cursor: zoom-in; }
     </style>
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
     <?php include __DIR__ . '/../../layouts/_frontend_config.php'; ?>
 </head>
 <body class="noselect">
@@ -486,33 +813,33 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             <img src="<?= base_url($antiCheatLogo) ?>" alt="Warning Logo" class="mb-4" style="max-height: 120px;">
         <?php endif; ?>
         
-        <h2 class="fw-bold text-danger mb-3"><?= esc($antiCheatTitle) ?></h2>
-        <p class="fs-5 px-4 mb-4" style="max-width: 600px;"><?= esc($antiCheatMessage) ?></p>
+        <h2 class="fw-bold text-danger mb-3"><i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i><?= esc(trim(str_replace(["\u{26A0}\u{FE0F}", "\u{26A0}"], '', $antiCheatTitle))) ?></h2>
+        <p class="fs-5 px-4 mb-4" style="max-width: 60ch; line-height: 1.55;"><?= esc($antiCheatMessage) ?></p>
         
         <div class="mb-4">
-            <span class="fs-1 fw-bold text-white" id="suspendTimerDisplay" style="font-size: 5rem !important;">30</span>
+            <span class="fs-1 fw-bold text-white num" id="suspendTimerDisplay" style="font-size: 5rem !important;">30</span>
         </div>
         
-        <p class="mb-2 text-warning">Pelanggaran: <span id="strikeCount" class="fw-bold fs-5">1</span> / <span id="maxStrikes" class="fw-bold fs-5">2</span></p>
+        <p class="mb-2 text-warning">Pelanggaran: <span id="strikeCount" class="fw-bold fs-5 num">1</span> / <span id="maxStrikes" class="fw-bold fs-5 num">2</span></p>
     </div>
     <!-- /suspendOverlay -->
 
     <!-- ▼ FULLSCREEN CONSENT OVERLAY (Web / iPhone) ▼ -->
     <div id="fullscreenConsentOverlay" style="display:none; position:fixed; inset:0; z-index:99990; background:rgba(15, 23, 42, 0.88); backdrop-filter:blur(6px); align-items:center; justify-content:center; padding:1rem;">
-        <div class="bg-white rounded-4 shadow-lg p-4 p-md-5 text-center" style="max-width:480px; width:100%;">
+        <div class="exam-overlay-card" style="max-width:480px;">
             <div class="mb-3">
                 <span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-primary bg-opacity-10 text-primary" style="width:64px; height:64px;">
-                    <i class="bi bi-arrows-fullscreen fs-2"></i>
+                    <i class="bi bi-arrows-fullscreen fs-2" aria-hidden="true"></i>
                 </span>
             </div>
-            <h4 class="fw-bold text-dark mb-2" id="fsConsentTitle">Aktifkan Mode Layar Penuh</h4>
-            <p class="text-muted small mb-3" id="fsConsentMessage">Untuk menjaga ketertiban ujian, aktifkan mode layar penuh sebelum memulai atau melanjutkan soal.</p>
-            <div class="alert alert-warning text-start small mb-3" id="fsConsentAlert" style="display:none;"></div>
+            <h4 class="fw-bold mb-2" style="color: var(--color-text);" id="fsConsentTitle">Aktifkan Mode Layar Penuh</h4>
+            <p class="small mb-3" style="color: var(--color-text-muted); line-height: 1.55;" id="fsConsentMessage">Untuk menjaga ketertiban ujian, aktifkan mode layar penuh sebelum memulai atau melanjutkan soal.</p>
+            <div class="alert alert-warning text-start small mb-3" id="fsConsentAlert" style="display:none; border-radius: var(--exam-opt-r);"></div>
             <div class="d-grid gap-2">
-                <button type="button" class="btn btn-primary btn-lg rounded-pill fw-bold" id="btnFsConsentEnter">
-                    <i class="bi bi-fullscreen me-2"></i>Aktifkan Layar Penuh &amp; Lanjutkan
+                <button type="button" class="btn btn-primary exam-overlay-btn" id="btnFsConsentEnter">
+                    <i class="bi bi-fullscreen me-2" aria-hidden="true"></i>Aktifkan Layar Penuh &amp; Lanjutkan
                 </button>
-                <button type="button" class="btn btn-outline-danger rounded-pill fw-semibold" id="btnFsConsentWaive" style="display:none;">
+                <button type="button" class="btn btn-outline-danger exam-overlay-btn" id="btnFsConsentWaive" style="display:none;">
                     Lanjutkan Tanpa Layar Penuh (Dilaporkan ke Pengawas)
                 </button>
             </div>
@@ -523,20 +850,20 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
     <!-- ▼ EXAM CONTENT ▼ -->
     <div id="examContent" style="display:block;" x-data="examApp()">
         <!-- Offline Overlay -->
-        <div x-show="isOffline" style="display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(8px); align-items: center; justify-content: center; flex-direction: column;" :class="{'d-flex': isOffline}">
-            <div class="bg-white rounded-4 shadow-lg p-5 text-center" style="max-width: 450px; width: 90%;">
+        <div x-show="isOffline" style="display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(8px); align-items: center; justify-content: center; flex-direction: column; padding: 1rem;" :class="{'d-flex': isOffline}">
+            <div class="exam-overlay-card" style="max-width: 450px;">
                 <div class="mb-4 d-flex justify-content-center">
-                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 80px; height: 80px; background: rgba(220, 53, 69, 0.1);">
-                        <i class="bi bi-wifi-off text-danger" style="font-size: 2.5rem;"></i>
+                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 72px; height: 72px; background: rgba(220, 53, 69, 0.1);">
+                        <i class="bi bi-wifi-off text-danger" style="font-size: 2.25rem;" aria-hidden="true"></i>
                     </div>
                 </div>
-                <h3 class="fw-bold text-dark mb-3">Koneksi Terputus!</h3>
-                <p class="text-secondary mb-4">Sistem mendeteksi Anda sedang offline. Ujian dihentikan sementara hingga koneksi internet Anda kembali. Harap segera sambungkan ulang perangkat Anda ke jaringan.</p>
-                <div class="alert alert-success border-success-subtle py-3 text-start d-flex align-items-center">
-                    <i class="bi bi-shield-check text-success fs-3 me-3"></i>
+                <h3 class="fw-bold mb-2" style="color: var(--color-text);">Koneksi Terputus!</h3>
+                <p class="mb-4" style="color: var(--color-text-muted); line-height: 1.55;">Sistem mendeteksi Anda sedang offline. Ujian dihentikan sementara hingga koneksi internet Anda kembali. Harap segera sambungkan ulang perangkat Anda ke jaringan.</p>
+                <div class="alert alert-success border-success-subtle py-3 text-start d-flex align-items-center mb-0" style="border-radius: var(--exam-opt-r);">
+                    <i class="bi bi-shield-check text-success fs-3 me-3" aria-hidden="true"></i>
                     <div>
                         <strong class="text-success d-block">Jangan Khawatir!</strong>
-                        <span class="text-success small">Jawaban Anda sebelumnya sudah tersimpan dengan aman di dalam perangkat.</span>
+                        <span class="text-success small">Jawaban Anda sebelumnya sudah tersimpan di dalam perangkat.</span>
                     </div>
                 </div>
             </div>
@@ -547,61 +874,63 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
              Redis yang tumbang siswa tidak akan bisa login kembali. Dengan
              bertahan di sini, jawaban di memori utuh dan menyusul sendiri
              begitu server pulih. -->
-        <div x-show="storageDown" style="display: none; position: fixed; inset: 0; z-index: 100000; background: rgba(15, 23, 42, 0.97); backdrop-filter: blur(8px); align-items: center; justify-content: center; flex-direction: column;" :class="{'d-flex': storageDown}">
-            <div class="bg-white rounded-4 shadow-lg p-5 text-center" style="max-width: 480px; width: 90%;">
+        <div x-show="storageDown" style="display: none; position: fixed; inset: 0; z-index: 100000; background: rgba(15, 23, 42, 0.97); backdrop-filter: blur(8px); align-items: center; justify-content: center; flex-direction: column; padding: 1rem;" :class="{'d-flex': storageDown}">
+            <div class="exam-overlay-card" style="max-width: 480px;">
                 <div class="mb-4 d-flex justify-content-center">
-                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 80px; height: 80px; background: rgba(255, 193, 7, 0.15);">
-                        <i class="bi bi-database-exclamation text-warning" style="font-size: 2.5rem;"></i>
+                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 72px; height: 72px; background: rgba(255, 193, 7, 0.15);">
+                        <i class="bi bi-database-exclamation text-warning" style="font-size: 2.25rem;" aria-hidden="true"></i>
                     </div>
                 </div>
-                <h3 class="fw-bold text-dark mb-3">Ujian Dihentikan Sementara</h3>
-                <p class="text-secondary mb-2" x-text="storageDownMsg"></p>
-                <p class="text-secondary mb-4"><strong>Jangan tutup atau muat ulang halaman ini.</strong> Segera panggil pengawas.</p>
-                <div class="alert alert-success border-success-subtle py-3 text-start d-flex align-items-center mb-3">
-                    <i class="bi bi-shield-check text-success fs-3 me-3"></i>
+                <h3 class="fw-bold mb-2" style="color: var(--color-text);">Ujian Dihentikan Sementara</h3>
+                <p class="mb-2" style="color: var(--color-text-muted); line-height: 1.55;" x-text="storageDownMsg"></p>
+                <p class="mb-4" style="color: var(--color-text-muted); line-height: 1.55;"><strong>Jangan tutup atau muat ulang halaman ini.</strong> Segera panggil pengawas.</p>
+                <div class="alert alert-success border-success-subtle py-3 text-start d-flex align-items-center mb-3" style="border-radius: var(--exam-opt-r);">
+                    <i class="bi bi-shield-check text-success fs-3 me-3" aria-hidden="true"></i>
                     <div>
                         <strong class="text-success d-block">Jawaban Anda tidak hilang</strong>
                         <span class="text-success small">Jawaban tetap ada di perangkat ini. Pengiriman otomatis sudah berhenti; coba simpan lagi setelah server pulih.</span>
                     </div>
                 </div>
-                <div class="d-flex align-items-center justify-content-center text-secondary small">
+                <div class="d-flex flex-column align-items-center justify-content-center gap-2 small" style="color: var(--color-text-muted);">
                     <span x-show="storageRetrying">Mencoba menyimpan kembali…</span>
-                    <button type="button" class="btn btn-primary" :disabled="storageRetrying" @click="retryStorage()">Coba Simpan Lagi</button>
+                    <button type="button" class="btn btn-primary w-100 exam-overlay-btn" :disabled="storageRetrying" @click="retryStorage()">Coba Simpan Lagi</button>
                 </div>
             </div>
         </div>
     <div class="exam-layout">
     <div class="exam-main">
         
-        <!-- Top Navigation -->
-        <div class="exam-topbar">
-            <div class="exam-title-area">
-                <div class="exam-title-text"><?= esc($test->name) ?></div>
-                <div class="exam-student-text"><?= esc(session('firstname') . ' ' . session('lastname')) ?></div>
+        <!-- Unified Sticky Top Header (Topbar + Progress) -->
+        <header class="exam-header-sticky">
+            <div class="exam-topbar">
+                <div class="exam-title-area">
+                    <div class="exam-title-text"><?= esc($test->name) ?></div>
+                    <div class="exam-student-text"><?= esc(session('firstname') . ' ' . session('lastname')) ?></div>
+                </div>
+                <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                    <?php if ($test->duration_minutes > 0): ?>
+                        <div class="exam-timer-chip num" :class="{'danger': timeLeft <= ((window.APP_CONFIG||{}).warning_threshold_ms || 300000)}">
+                            <i class="bi bi-clock-history" aria-hidden="true"></i> <span x-text="formatTime(timeLeft)">--:--:--</span>
+                        </div>
+                    <?php endif; ?>
+                    <button type="button" class="btn-grid-trigger btn-sidebar-toggle" data-bs-toggle="offcanvas" data-bs-target="#questionGridSheet" aria-label="Buka navigasi soal">
+                        <i class="bi bi-grid-3x3-gap-fill text-primary" aria-hidden="true"></i>
+                        <span class="num" x-text="(currentIndex + 1) + '/' + questions.length"></span>
+                    </button>
+                </div>
             </div>
-            <div class="d-flex align-items-center gap-3">
-                <?php if ($test->duration_minutes > 0): ?>
-                    <div class="exam-timer-chip" :class="{'danger': timeLeft <= ((window.APP_CONFIG||{}).warning_threshold_ms || 300000)}">
-                        <i class="bi bi-clock-history"></i> <span x-text="formatTime(timeLeft)">--:--:--</span>
-                    </div>
-                <?php endif; ?>
-                <button type="button" class="btn text-dark border-0 p-1 btn-sidebar-toggle" data-bs-toggle="offcanvas" data-bs-target="#questionGridSheet">
-                    <i class="bi bi-grid-fill fs-3"></i>
-                </button>
-            </div>
-        </div>
 
-        <!-- Progress Bar -->
-        <div class="progress-wrapper">
-            <div class="progress-fill" :style="'width: ' + ((questions && questions.length > 0) ? ((countAnswered() / questions.length) * 100) : 0) + '%'"></div>
-        </div>
+            <div class="progress-wrapper">
+                <div class="progress-fill" :style="'width: ' + ((questions && questions.length > 0) ? ((countAnswered() / questions.length) * 100) : 0) + '%'"></div>
+            </div>
+        </header>
 
         <!-- Autosave Indicator -->
         <div class="autosave-chip" x-show="showSavedToast" x-transition.opacity.duration.300ms style="display: none;">
-            <i class="bi bi-check-circle-fill" style="color: #198754;"></i> Tersimpan
+            <i class="bi bi-check-circle-fill" style="color: #15803d;" aria-hidden="true"></i> Tersimpan
         </div>
-        <div class="autosave-chip" x-show="showErrorToast" x-transition.opacity.duration.300ms style="display: none; background-color: rgba(220, 53, 69, 0.9);">
-            <i class="bi bi-x-circle-fill" style="color: #fff;"></i> <span style="color: #fff;">Koneksi Gagal (Offline)</span>
+        <div class="autosave-chip" x-show="showErrorToast" x-transition.opacity.duration.300ms style="display: none; background-color: #b91c1c; border-color: #b91c1c;">
+            <i class="bi bi-x-circle-fill" style="color: #fff;" aria-hidden="true"></i> <span style="color: #fff;">Koneksi Gagal (Offline)</span>
         </div>
         <div class="autosave-chip" x-show="isSaving" x-transition.opacity.duration.150ms style="display: none;">
             <span class="spinner-border spinner-border-sm text-primary" role="status" style="width: 1rem; height: 1rem;"></span> Menyimpan...
@@ -609,130 +938,144 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
 
         <!-- Main Content -->
         <div class="question-container">
-            <div class="question-label">Soal No. <span x-text="currentIndex + 1"></span> dari <?= count($questions) ?></div>
-            
-            <div class="question-text" x-html="currentQuestion.question_text"></div>
-            
-            <template x-if="currentQuestion.question_type == 1">
-                <div>
-                    <template x-for="(answer, i) in currentAnswers" :key="answer.answer_id">
-                        <label class="answer-option" :class="{'selected': answer.is_selected == 1}" @click="selectRadio(answer.answer_id)">
-                            <input type="radio" :name="'q_' + currentQuestion.log_id" class="form-check-input flex-shrink-0" :checked="answer.is_selected == 1">
-                            <div class="answer-content" x-html="answer.answer_text"></div>
-                        </label>
-                    </template>
-                </div>
-            </template>
-            
-            <template x-if="currentQuestion.question_type == 2">
-                <div>
-                    <template x-for="(answer, i) in currentAnswers" :key="answer.answer_id">
-                        <label class="answer-option" :class="{'selected': answer.is_selected == 1}">
-                            <input type="checkbox" class="form-check-input flex-shrink-0" :checked="answer.is_selected == 1" @change="toggleCheckbox(answer.answer_id, $event.target.checked)">
-                            <div class="answer-content" x-html="answer.answer_text"></div>
-                        </label>
-                    </template>
-                </div>
-            </template>
-            
-            <template x-if="currentQuestion.question_type == 3">
-                <div>
-                    <textarea class="form-control" rows="8" style="border-radius:12px;" x-model="currentQuestion.answer_text" @input="_typingQid = currentQuestion.log_id" @input.debounce.500ms="saveAnswer(_typingQid)" placeholder="Tulis jawaban Anda di sini..."></textarea>
-                </div>
-            </template>
-            
-            <template x-if="currentQuestion.question_type == 4">
-                <div>
-                    <div class="alert alert-info border-0 rounded-3 mb-4" style="font-size:14px;">
-                        <i class="bi bi-info-circle me-1"></i> Jodohkan Kiri (Premis) dengan Kanan (Jawaban) yang tepat.
+            <div class="question-card">
+                <div class="question-card-head">
+                    <div class="question-label">Soal No. <span class="num" x-text="currentIndex + 1"></span> dari <span class="num"><?= count($questions) ?></span></div>
+                    <div class="font-sizer" role="group" aria-label="Ukuran teks soal">
+                        <button type="button" :class="{'is-active': fontScale === 'sm'}" @click="setFontScale('sm')" aria-label="Teks kecil">A-</button>
+                        <button type="button" :class="{'is-active': fontScale === 'md'}" @click="setFontScale('md')" aria-label="Teks normal">A</button>
+                        <button type="button" :class="{'is-active': fontScale === 'lg'}" @click="setFontScale('lg')" aria-label="Teks besar">A+</button>
                     </div>
-                    <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
-                        <div class="row align-items-center mb-3 p-3 rounded-3" style="background: rgba(0,0,0,0.03); border: 1px solid rgba(0,0,0,0.05);">
-                            <div class="col-12 col-md-6 fw-bold mb-2 mb-md-0" x-html="pair.left"></div>
-                            <div class="col-12 col-md-6">
-                                <select class="form-select border-primary" style="border-radius:8px;" :value="pair.selected" @change="updateMatching(i, $event.target.value)">
-                                    <option value="" :selected="pair.selected === ''">-- Pilih Jawaban --</option>
-                                    <template x-for="opt in currentQuestion.matchingOptions" :key="opt">
-                                        <option :value="opt" x-text="opt" :selected="pair.selected === opt"></option>
-                                    </template>
-                                </select>
-                            </div>
+                </div>
+                
+                <div class="question-text" x-html="currentQuestion.question_text"></div>
+                
+                <template x-if="currentQuestion.question_type == 1">
+                    <div>
+                        <template x-for="(answer, i) in currentAnswers" :key="answer.answer_id">
+                            <label class="answer-option" :class="{'selected': answer.is_selected == 1}" @click="selectRadio(answer.answer_id)">
+                                <input type="radio" :name="'q_' + currentQuestion.log_id" class="visually-hidden" :checked="answer.is_selected == 1" @change="selectRadio(answer.answer_id)">
+                                <span class="answer-letter-badge" aria-hidden="true" x-text="i < 26 ? String.fromCharCode(65 + i) : (i + 1)"></span>
+                                <div class="answer-content" x-html="answer.answer_text"></div>
+                            </label>
+                        </template>
+                    </div>
+                </template>
+                
+                <template x-if="currentQuestion.question_type == 2">
+                    <div>
+                        <div class="question-type-hint">
+                            <i class="bi bi-check2-square" aria-hidden="true"></i> Pilih satu atau lebih jawaban yang tepat
                         </div>
-                    </template>
-                </div>
-            </template>
-            
-            <template x-if="currentQuestion.question_type == 5">
-                <div>
-                    <div class="alert alert-info border-0 rounded-3 mb-4" style="font-size:14px;">
-                        <i class="bi bi-info-circle me-1"></i> Pilih Benar atau Salah untuk setiap pernyataan di bawah ini.
+                        <template x-for="(answer, i) in currentAnswers" :key="answer.answer_id">
+                            <label class="answer-option" :class="{'selected': answer.is_selected == 1}">
+                                <input type="checkbox" class="form-check-input flex-shrink-0" :checked="answer.is_selected == 1" @change="toggleCheckbox(answer.answer_id, $event.target.checked)">
+                                <span class="answer-letter-badge" aria-hidden="true" x-text="i < 26 ? String.fromCharCode(65 + i) : (i + 1)"></span>
+                                <div class="answer-content" x-html="answer.answer_text"></div>
+                            </label>
+                        </template>
                     </div>
-                    <div class="table-responsive">
-                        <table class="table align-middle">
-                            <thead class="text-center" style="font-size:14px; opacity:0.8;">
-                                <tr>
-                                    <th class="text-start border-bottom">Pernyataan</th>
-                                    <th class="border-bottom" style="width: 80px;">Benar</th>
-                                    <th class="border-bottom" style="width: 80px;">Salah</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
-                                    <tr>
-                                        <td x-html="pair.left" class="fs-6 py-3 border-bottom"></td>
-                                        <td class="text-center py-3 border-bottom">
-                                            <input type="radio" :name="'tf_' + currentQuestion.log_id + '_' + i" value="Benar" :checked="pair.selected === 'Benar'" class="form-check-input" style="transform: scale(1.5);" @change="updateMatching(i, 'Benar')">
-                                        </td>
-                                        <td class="text-center py-3 border-bottom">
-                                            <input type="radio" :name="'tf_' + currentQuestion.log_id + '_' + i" value="Salah" :checked="pair.selected === 'Salah'" class="form-check-input" style="transform: scale(1.5);" @change="updateMatching(i, 'Salah')">
-                                        </td>
-                                    </tr>
-                                </template>
-                            </tbody>
-                        </table>
+                </template>
+                
+                <template x-if="currentQuestion.question_type == 3">
+                    <div>
+                        <textarea class="form-control exam-essay-input" rows="7" x-model="currentQuestion.answer_text" @input="_typingQid = currentQuestion.log_id" @input.debounce.500ms="saveAnswer(_typingQid)" placeholder="Tulis jawaban Anda di sini..."></textarea>
                     </div>
-                </div>
-            </template>
+                </template>
+                
+                <template x-if="currentQuestion.question_type == 4">
+                    <div>
+                        <div class="alert alert-info border-0 mb-3" style="font-size:13.5px; border-radius: var(--exam-opt-r);">
+                            <i class="bi bi-info-circle me-1" aria-hidden="true"></i> Jodohkan Kiri (Premis) dengan Kanan (Jawaban) yang tepat.
+                        </div>
+                        <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
+                            <div class="row align-items-center mx-0 exam-match-row">
+                                <div class="col-12 col-md-6 fw-bold mb-2 mb-md-0 ps-0" x-html="pair.left"></div>
+                                <div class="col-12 col-md-6 px-0">
+                                    <select class="form-select" :value="pair.selected" @change="updateMatching(i, $event.target.value)">
+                                        <option value="" :selected="pair.selected === ''">-- Pilih Jawaban --</option>
+                                        <template x-for="opt in currentQuestion.matchingOptions" :key="opt">
+                                            <option :value="opt" x-text="opt" :selected="pair.selected === opt"></option>
+                                        </template>
+                                    </select>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+                
+                <template x-if="currentQuestion.question_type == 5">
+                    <div>
+                        <div class="alert alert-info border-0 mb-3" style="font-size:13.5px; border-radius: var(--exam-opt-r);">
+                            <i class="bi bi-info-circle me-1" aria-hidden="true"></i> Pilih Benar atau Salah untuk setiap pernyataan di bawah ini.
+                        </div>
+                        <div class="exam-tf-list">
+                            <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
+                                <div class="exam-tf-item">
+                                    <div class="exam-tf-stmt" x-html="pair.left"></div>
+                                    <div class="exam-tf-choices" role="radiogroup">
+                                        <label class="exam-tf-choice is-true" :class="{'is-selected': pair.selected === 'Benar'}" @click="updateMatching(i, 'Benar')">
+                                            <input type="radio" class="visually-hidden" :name="'tf_' + currentQuestion.log_id + '_' + i" value="Benar" :checked="pair.selected === 'Benar'" @change="updateMatching(i, 'Benar')">
+                                            <i class="bi bi-check2" aria-hidden="true"></i> Benar
+                                        </label>
+                                        <label class="exam-tf-choice is-false" :class="{'is-selected': pair.selected === 'Salah'}" @click="updateMatching(i, 'Salah')">
+                                            <input type="radio" class="visually-hidden" :name="'tf_' + currentQuestion.log_id + '_' + i" value="Salah" :checked="pair.selected === 'Salah'" @change="updateMatching(i, 'Salah')">
+                                            <i class="bi bi-x-lg" aria-hidden="true"></i> Salah
+                                        </label>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+            </div>
             
             <div class="end-exam-container" x-show="currentIndex === questions.length - 1">
                 <button type="button" class="btn-end-exam" @click="confirmFinish()">
-                    Akhiri Ujian
+                    <i class="bi bi-check2-circle me-1" aria-hidden="true"></i> Akhiri Ujian
                 </button>
             </div>
         </div>
 
         <!-- Bottom Navigation -->
         <div class="bottom-nav">
-            <button class="btn-nav ghost" @click="prevQuestion()" :style="currentIndex === 0 ? 'visibility: hidden;' : ''">
-                <i class="bi bi-chevron-left"></i> <span class="d-none d-sm-inline">Sebelumnya</span>
-            </button>
-            <button class="btn-flag" :class="{'active': currentQuestion.is_flagged}" @click="toggleFlag()">
-                <i class="bi bi-flag-fill"></i>
-            </button>
-            <button class="btn-nav filled" @click="nextQuestion()">
-                <span class="d-none d-sm-inline" x-text="currentIndex === questions.length - 1 ? 'Selesai' : 'Selanjutnya'"></span>
-                <i class="bi bi-chevron-right" x-show="currentIndex !== questions.length - 1"></i>
-                <i class="bi bi-check-lg" x-show="currentIndex === questions.length - 1"></i>
-            </button>
+            <div class="bottom-nav-inner">
+                <button type="button" class="btn-nav ghost is-prev" @click="prevQuestion()" :disabled="currentIndex === 0">
+                    <i class="bi bi-chevron-left" aria-hidden="true"></i> <span>Sebelumnya</span>
+                </button>
+                <button type="button" class="btn-flag" :class="{'active': currentQuestion.is_flagged}" :aria-pressed="currentQuestion.is_flagged ? 'true' : 'false'" @click="toggleFlag()" aria-label="Tandai ragu-ragu">
+                    <i class="bi bi-flag-fill" aria-hidden="true"></i> <span class="flag-label">Ragu</span>
+                </button>
+                <button type="button" class="btn-nav filled is-next" @click="nextQuestion()">
+                    <span x-text="currentIndex === questions.length - 1 ? 'Selesai' : 'Selanjutnya'"></span>
+                    <i class="bi bi-chevron-right" x-show="currentIndex !== questions.length - 1" aria-hidden="true"></i>
+                    <i class="bi bi-check-lg" x-show="currentIndex === questions.length - 1" aria-hidden="true"></i>
+                </button>
+            </div>
         </div>
 
         <!-- Mobile Offcanvas Sidebar (only visible on small screens) -->
         <div class="offcanvas offcanvas-end" tabindex="-1" id="questionGridSheet" aria-labelledby="questionGridSheetLabel">
             <div class="offcanvas-header border-bottom">
                 <h5 class="offcanvas-title fw-bold" id="questionGridSheetLabel">Navigasi Soal</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Tutup"></button>
             </div>
             <div class="offcanvas-body">
                 <div class="q-grid-container">
                     <template x-for="(q, idx) in questions" :key="q.log_id">
-                        <button class="q-grid-btn" :class="getGridButtonClass(idx)" @click="goToQuestion(idx); closeMobileSidebar()" x-text="idx + 1"></button>
+                        <button type="button" class="q-grid-btn num" :class="getGridButtonClass(idx)" @click="goToQuestion(idx); closeMobileSidebar()" x-text="idx + 1"></button>
                     </template>
                 </div>
                 <div class="sidebar-legend">
-                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-primary);"></span> Dijawab: <strong x-text="countAnswered()"></strong></div>
-                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-warning);"></span> Ditandai: <strong x-text="countFlagged()"></strong></div>
-                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(0,0,0,0.08); border: 1px solid rgba(0,0,0,0.15);"></span> Belum: <strong x-text="questions.length - countAnswered()"></strong></div>
+                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-primary);"></span> Dijawab <strong class="num" x-text="countAnswered()"></strong></div>
+                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> Ditandai <strong class="num" x-text="countFlagged()"></strong></div>
+                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(16,24,40,0.06); border: 1px solid rgba(16,24,40,0.16);"></span> Belum <strong class="num" x-text="questions.length - countAnswered()"></strong></div>
                 </div>
+            </div>
+            <div class="offcanvas-foot">
+                <button type="button" class="btn-end-exam w-100" @click="closeMobileSidebar(); confirmFinish()">
+                    <i class="bi bi-check2-circle me-1" aria-hidden="true"></i> Akhiri Ujian
+                </button>
             </div>
         </div>
 
@@ -740,7 +1083,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         </div><!-- /exam-main -->
         <div class="desktop-drawer-wrapper d-none d-lg-block">
             <div class="desktop-drawer-trigger">
-                <i class="bi bi-grid-3x3-gap-fill text-primary mb-2 fs-5"></i>
+                <i class="bi bi-grid-3x3-gap-fill text-primary mb-2 fs-5" aria-hidden="true"></i>
                 <div style="writing-mode: vertical-rl; text-orientation: mixed; font-size: 13px; font-weight: 700; letter-spacing: 2px; color: var(--color-text-muted);">
                     SOAL
                 </div>
@@ -748,24 +1091,24 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             
             <div class="desktop-drawer">
                 <div class="drawer-header border-bottom pb-3 mb-4">
-                    <h5 class="fw-bold mb-0 text-primary"><i class="bi bi-grid-3x3-gap-fill me-2"></i>Navigasi Soal</h5>
+                    <h5 class="fw-bold mb-0 text-primary"><i class="bi bi-grid-3x3-gap-fill me-2" aria-hidden="true"></i>Navigasi Soal</h5>
                 </div>
                 
                 <div class="q-grid-container mb-4">
                     <template x-for="(q, idx) in questions" :key="q.log_id">
-                        <button class="q-grid-btn shadow-sm" :class="getGridButtonClass(idx)" @click="goToQuestion(idx)" x-text="idx + 1"></button>
+                        <button class="q-grid-btn num" :class="getGridButtonClass(idx)" @click="goToQuestion(idx)" x-text="idx + 1"></button>
                     </template>
                 </div>
                 
                 <div class="sidebar-legend mb-4">
-                    <div class="sidebar-legend-item"><span class="legend-dot shadow-sm" style="background:var(--color-primary);"></span> Dijawab: <strong x-text="countAnswered()"></strong></div>
-                    <div class="sidebar-legend-item"><span class="legend-dot shadow-sm" style="background:var(--color-warning);"></span> Ditandai: <strong x-text="countFlagged()"></strong></div>
-                    <div class="sidebar-legend-item"><span class="legend-dot shadow-sm" style="background:rgba(0,0,0,0.04); border: 1px solid rgba(0,0,0,0.1);"></span> Belum: <strong x-text="questions.length - countAnswered()"></strong></div>
+                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-primary);"></span> Dijawab <strong class="num" x-text="countAnswered()"></strong></div>
+                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> Ditandai <strong class="num" x-text="countFlagged()"></strong></div>
+                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(16,24,40,0.06); border: 1px solid rgba(16,24,40,0.16);"></span> Belum <strong class="num" x-text="questions.length - countAnswered()"></strong></div>
                 </div>
                 
                 <div class="mt-auto pt-3 border-top">
-                    <button type="button" class="btn btn-danger w-100 rounded-3 fw-bold py-2 shadow-sm" style="height: 48px;" @click="confirmFinish()">
-                        <i class="bi bi-stop-circle-fill me-2"></i>Akhiri Ujian
+                    <button type="button" class="btn btn-danger w-100 exam-modal-btn" @click="confirmFinish()">
+                        <i class="bi bi-stop-circle-fill me-2" aria-hidden="true"></i>Akhiri Ujian
                     </button>
                 </div>
             </div>
@@ -775,22 +1118,22 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         <!-- Finish Confirmation Modal -->
         <div class="modal fade" id="finishModal" tabindex="-1" data-bs-backdrop="static">
             <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content rounded-3 border-0 shadow">
+                <div class="modal-content exam-modal-content">
                     <div class="modal-header border-bottom-0 pb-0">
-                        <h5 class="modal-title fw-bold"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Konfirmasi Selesai</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        <h5 class="modal-title fw-bold"><i class="bi bi-exclamation-triangle-fill text-warning me-2" aria-hidden="true"></i>Konfirmasi Selesai</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
                     </div>
                     <div class="modal-body py-4 text-center">
-                        <div x-show="countAnswered() < questions.length" class="alert alert-warning border-0">
-                            <i class="bi bi-exclamation-triangle-fill fs-4 d-block mb-2"></i>
-                            Masih ada <strong><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab!
+                        <div x-show="countAnswered() < questions.length" class="alert alert-warning border-0" style="border-radius: var(--exam-opt-r);">
+                            <i class="bi bi-exclamation-triangle-fill fs-4 d-block mb-2" aria-hidden="true"></i>
+                            Masih ada <strong class="num"><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab!
                         </div>
                         <p class="mb-0 fs-5">Apakah Anda yakin ingin mengakhiri ujian ini?</p>
                         <p class="text-muted small mt-2">Anda tidak dapat mengubah jawaban lagi setelah ini.</p>
                     </div>
-                    <div class="modal-footer border-top-0 pt-0 justify-content-center">
-                        <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Batal, Lanjut Kerjakan</button>
-                        <button type="button" class="btn btn-success px-5 fw-bold" @click="submitFinish()">Ya, Selesai</button>
+                    <div class="modal-footer border-top-0 pt-0 justify-content-center gap-2">
+                        <button type="button" class="btn btn-outline-secondary px-4 exam-modal-btn" data-bs-dismiss="modal">Batal, Lanjut Kerjakan</button>
+                        <button type="button" class="btn btn-success px-4 exam-modal-btn" @click="submitFinish()">Ya, Selesai</button>
                     </div>
                 </div>
             </div>
@@ -799,20 +1142,20 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         <!-- Warning Minimum Score Modal -->
         <div class="modal fade" id="warningFinishModal" tabindex="-1" data-bs-backdrop="static">
             <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content rounded-3 border-0 shadow">
+                <div class="modal-content exam-modal-content">
                     <div class="modal-header bg-danger text-white border-bottom-0 pb-3">
-                        <h5 class="modal-title fw-bold"><i class="bi bi-x-octagon-fill me-2"></i>Peringatan Nilai Minimum</h5>
-                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                        <h5 class="modal-title fw-bold"><i class="bi bi-x-octagon-fill me-2" aria-hidden="true"></i>Peringatan Nilai Minimum</h5>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
                     </div>
                     <div class="modal-body py-4 text-center">
-                        <i class="bi bi-exclamation-triangle text-danger" style="font-size: 4rem;"></i>
+                        <i class="bi bi-exclamation-triangle text-danger" style="font-size: 3.5rem;" aria-hidden="true"></i>
                         <h4 class="fw-bold mt-3">Belum Memenuhi Syarat!</h4>
-                        <p class="mb-0 fs-5">Nilai ujian Anda saat ini belum memenuhi kriteria batas kelulusan.</p>
-                        <p class="text-danger fw-bold mt-2">Anda diwajibkan untuk melanjutkan pengerjaan ujian!</p>
+                        <p class="mb-0 fs-6" style="line-height: 1.55;">Nilai ujian Anda saat ini belum memenuhi kriteria batas kelulusan.</p>
+                        <p class="text-danger fw-bold mt-2 mb-0">Anda diwajibkan untuk melanjutkan pengerjaan ujian!</p>
                     </div>
-                    <div class="modal-footer border-top-0 pt-0 flex-column">
-                        <button type="button" class="btn btn-primary w-100 py-2 fw-bold mb-2" data-bs-dismiss="modal">
-                            <i class="bi bi-pencil-square me-2"></i>Kembali Mengerjakan
+                    <div class="modal-footer border-top-0 pt-0 flex-column gap-2">
+                        <button type="button" class="btn btn-primary w-100 exam-modal-btn" data-bs-dismiss="modal">
+                            <i class="bi bi-pencil-square me-2" aria-hidden="true"></i>Kembali Mengerjakan
                         </button>
                         <button type="button" class="btn btn-link text-danger w-100 text-decoration-none" @click="forceSubmit()">
                             Akhiri sekarang juga (Nyerah)
@@ -825,20 +1168,20 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         <!-- Unanswered Required Modal (allow_noanswer = 0) -->
         <div class="modal fade" id="unansweredRequiredModal" tabindex="-1" data-bs-backdrop="static">
             <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content rounded-3 border-0 shadow">
+                <div class="modal-content exam-modal-content">
                     <div class="modal-header bg-warning border-bottom-0 pb-3">
-                        <h5 class="modal-title fw-bold text-dark"><i class="bi bi-exclamation-circle-fill me-2"></i>Soal Belum Lengkap</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        <h5 class="modal-title fw-bold text-dark"><i class="bi bi-exclamation-circle-fill me-2" aria-hidden="true"></i>Soal Belum Lengkap</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
                     </div>
                     <div class="modal-body py-4 text-center">
-                        <i class="bi bi-clipboard-x text-warning" style="font-size: 4rem;"></i>
+                        <i class="bi bi-clipboard-x text-warning" style="font-size: 3.5rem;" aria-hidden="true"></i>
                         <h4 class="fw-bold mt-3">Jawab Semua Soal!</h4>
-                        <p class="mb-0 fs-5">Anda masih memiliki <strong><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab.</p>
-                        <p class="text-muted mt-2">Ujian ini mewajibkan semua soal dijawab sebelum dapat diselesaikan.</p>
+                        <p class="mb-0 fs-6">Anda masih memiliki <strong class="num"><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab.</p>
+                        <p class="text-muted small mt-2 mb-0">Ujian ini mewajibkan semua soal dijawab sebelum dapat diselesaikan.</p>
                     </div>
                     <div class="modal-footer border-top-0 pt-0">
-                        <button type="button" class="btn btn-primary w-100 py-2 fw-bold" data-bs-dismiss="modal">
-                            <i class="bi bi-pencil-square me-2"></i>Kembali Mengerjakan
+                        <button type="button" class="btn btn-primary w-100 exam-modal-btn" data-bs-dismiss="modal">
+                            <i class="bi bi-pencil-square me-2" aria-hidden="true"></i>Kembali Mengerjakan
                         </button>
                     </div>
                 </div>
@@ -1034,10 +1377,11 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             let pollTimer = null;
             if (accessToken) window.__lastAccessRequestToken = accessToken;
             const safeMsg = String(message || 'Ujian Anda dihentikan.').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const unbanBtnHtml = `<i class="bi bi-unlock me-1"></i> Ajukan Request Unban ke Pengawas/Admin`;
             return Swal.fire({
                 title: title,
                 html: `<div style="margin-bottom:14px;">${safeMsg}</div>` +
-                      `<button type="button" id="swalBtnReqUnban" style="width:100%;padding:10px 14px;border:none;border-radius:8px;background:#b91c1c;color:#fff;font-weight:700;font-size:13.5px;cursor:pointer;">🔓 Ajukan Request Unban ke Pengawas/Admin</button>` +
+                      `<button type="button" id="swalBtnReqUnban" style="width:100%;padding:10px 14px;border:none;border-radius:8px;background:#b91c1c;color:#fff;font-weight:700;font-size:13.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;">${unbanBtnHtml}</button>` +
                       `<div id="swalReqUnbanStatus" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;font-size:13px;font-weight:600;"></div>`,
                 icon: 'error',
                 allowOutsideClick: false,
@@ -1061,22 +1405,22 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                             if (res && res.status === 'already_resolved') {
                                 st.style.background = '#dcfce7';
                                 st.style.color = '#15803d';
-                                st.textContent = '✅ ' + res.message;
+                                st.textContent = res.message;
                                 setTimeout(() => window.location.reload(), 1000);
                                 return;
                             }
                             if (res && res.status === 'not_required') {
                                 st.style.background = '#fef3c7';
                                 st.style.color = '#92400e';
-                                st.textContent = 'ℹ️ ' + res.message;
+                                st.textContent = res.message;
                                 btn.disabled = false;
-                                btn.textContent = '🔓 Ajukan Request Unban ke Pengawas/Admin';
+                                btn.innerHTML = unbanBtnHtml;
                                 return;
                             }
                             if (res && res.status === 'success') {
                                 st.style.background = '#eff6ff';
                                 st.style.color = '#1e40af';
-                                st.textContent = '⏳ ' + res.message;
+                                st.textContent = res.message;
                                 btn.textContent = 'Menunggu Persetujuan Pengawas...';
                                 if (res.request && res.request.id && res.request.poll_token) {
                                     pollTimer = setInterval(() => {
@@ -1089,13 +1433,13 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                                                 clearInterval(pollTimer);
                                                 st.style.background = '#dcfce7';
                                                 st.style.color = '#15803d';
-                                                st.textContent = '✅ ' + (d.message || 'Disetujui! Memuat ulang ujian...');
+                                                st.textContent = d.message || 'Disetujui! Memuat ulang ujian...';
                                                 setTimeout(() => window.location.reload(), 1200);
                                             } else if (d.request_status === 'rejected') {
                                                 clearInterval(pollTimer);
                                                 st.style.background = '#fee2e2';
                                                 st.style.color = '#b91c1c';
-                                                st.textContent = '❌ ' + (d.message || 'Permintaan ditolak oleh Pengawas.');
+                                                st.textContent = d.message || 'Permintaan ditolak oleh Pengawas.';
                                             }
                                         }).fail((xhr2) => {
                                             if (xhr2 && (xhr2.status === 403 || xhr2.status === 404)) {
@@ -1109,7 +1453,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                                 st.style.color = '#b91c1c';
                                 st.textContent = (res && res.message) || 'Gagal mengirim permintaan.';
                                 btn.disabled = false;
-                                btn.textContent = '🔓 Ajukan Request Unban ke Pengawas/Admin';
+                                btn.innerHTML = unbanBtnHtml;
                             }
                         }).fail((xhr) => {
                             let parsed = xhr && xhr.responseJSON ? xhr.responseJSON : null;
@@ -1121,7 +1465,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                             st.style.color = '#b91c1c';
                             st.textContent = (parsed && parsed.message) || 'Gagal terhubung ke server.';
                             btn.disabled = false;
-                            btn.textContent = '🔓 Ajukan Request Unban ke Pengawas/Admin';
+                            btn.innerHTML = unbanBtnHtml;
                         });
                     });
                 },
@@ -1175,6 +1519,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 questions: Array.isArray(RAW_QUESTIONS) ? RAW_QUESTIONS : [],
                 allAnswers: (RAW_ANSWERS && typeof RAW_ANSWERS === 'object') ? RAW_ANSWERS : {},
                 currentIndex: 0,
+                fontScale: 'md',
                 isSaving: false,
                 showSavedToast: false,
                 showErrorToast: false,
@@ -1219,6 +1564,12 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 pausedSaves: {},
 
                 init() {
+                    try {
+                        const savedScale = localStorage.getItem('cbt_exam_font_scale');
+                        if (savedScale === 'sm' || savedScale === 'md' || savedScale === 'lg') {
+                            this.setFontScale(savedScale);
+                        }
+                    } catch (_) {}
                     window.addEventListener('offline', () => this.isOffline = true);
                     window.addEventListener('online', () => this.isOffline = false);
                     
@@ -1665,6 +2016,13 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         localStorage.setItem('current_question_index_' + ATTEMPT_ID, idx);
                     }
                 },
+                setFontScale(scale) {
+                    const next = (scale === 'sm' || scale === 'lg') ? scale : 'md';
+                    this.fontScale = next;
+                    document.body.setAttribute('data-font-scale', next);
+                    try { localStorage.setItem('cbt_exam_font_scale', next); } catch (_) {}
+                },
+
                 closeMobileSidebar() {
                     const el = document.getElementById('questionGridSheet');
                     if (el) {

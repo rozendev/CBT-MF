@@ -224,7 +224,7 @@ if (!in_array($currentRole, $notifierRoles, true) || !\App\Libraries\RolePolicy:
 
         activePopupRequestId = null;
         Swal.fire({
-            title: '❌ Permintaan Tidak Valid',
+            title: 'Permintaan Sudah Ditangani',
             html: `<div style="padding:12px 14px;border-radius:12px;background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;font-size:14px;line-height:1.5;">` +
                   `<strong>SUDAH DITANGANI</strong><br>${msg}` +
                   `</div>`,
@@ -380,8 +380,8 @@ if (!in_array($currentRole, $notifierRoles, true) || !\App\Libraries\RolePolicy:
 
         const isResetSession = req.request_type === 'reset_session';
         const badgeHtml = isResetSession
-            ? `<span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#DBEAFE;color:#1D4ED8;font-weight:700;font-size:12px;">🔄 PERMINTAAN RESET SESI LOGIN</span>`
-            : `<span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#FEE2E2;color:#B91C1C;font-weight:700;font-size:12px;">🔓 PERMINTAAN UNBAN / BUKA BLOKIR</span>`;
+            ? `<span style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:#ECFDF5;color:#0B7259;font-weight:700;font-size:12px;"><i class="bi bi-arrow-repeat"></i> PERMINTAAN RESET SESI LOGIN</span>`
+            : `<span style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:#FEE2E2;color:#B91C1C;font-weight:700;font-size:12px;"><i class="bi bi-unlock"></i> PERMINTAAN UNBAN / BUKA BLOKIR</span>`;
 
         const studentLabel = `${escapeHtml(req.student_name || req.student_username)} <span class="text-muted">(${escapeHtml(req.student_username)})</span>`;
         const testLabel    = escapeHtml(req.test_name || '-');

@@ -2,7 +2,213 @@
 
 <?= $this->section('page_title') ?>Web Analytics<?= $this->endSection() ?>
 
+<?= $this->section('styles') ?>
+<style>
+    /* ════════════════════════════════════════════════════════════
+       ANALYTICS — scoped tokens (konsisten dengan dashboard/users)
+       Spacing: 4 · 8 · 12 · 16 · 24 · 32 · 48
+       Radius: micro 4px · control 8px · surface --an-r · pill
+       ════════════════════════════════════════════════════════════ */
+    .an {
+        --s-1: 4px;  --s-2: 8px;  --s-3: 12px; --s-4: 16px;
+        --s-5: 24px; --s-6: 32px; --s-7: 48px;
+        --an-r: var(--radius-lg, 20px);
+        --an-ctl-r: 8px;
+        --an-ctl-h: 36px;
+        --an-shadow:
+            0 0 0 1px var(--border-color),
+            0 1px 2px rgba(16, 24, 40, 0.05),
+            0 12px 32px -20px rgba(16, 24, 40, 0.18);
+    }
+    [data-theme="dark"] .an {
+        --an-shadow:
+            0 0 0 1px var(--border-color),
+            inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+
+    .an-surface {
+        background: var(--bg-surface);
+        border-radius: var(--an-r);
+        box-shadow: var(--an-shadow);
+        overflow: clip;
+    }
+    [data-theme="dark"] .an-surface { background: var(--bg-raised); }
+
+    /* Toolbar controls di Page Head */
+    .an-actions .form-select {
+        height: var(--an-ctl-h);
+        padding: 0 var(--s-6) 0 var(--s-3);
+        border-radius: var(--an-ctl-r);
+        font-size: 0.8125rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        width: auto;
+    }
+    .an-refresh-btn {
+        width: var(--an-ctl-h);
+        height: var(--an-ctl-h);
+        padding: 0;
+        display: inline-grid;
+        place-items: center;
+        border-radius: var(--an-ctl-r) !important;
+    }
+    @keyframes an-spin { to { transform: rotate(360deg); } }
+    .an-spinning { animation: an-spin 0.8s linear infinite; }
+
+    /* Micro-label */
+    .an-label {
+        font-family: var(--mono);
+        font-size: 0.6875rem;
+        line-height: 1.3;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--text-tertiary);
+        display: inline-flex;
+        align-items: center;
+        gap: var(--s-2);
+        margin: 0;
+    }
+    .an-label i { font-size: 0.8125rem; line-height: 1; color: var(--text-secondary); }
+
+    /* KPI strip: 4 kolom dengan pemisah hairline */
+    .an-statgrid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .an-stat {
+        padding: var(--s-5);
+        min-width: 0;
+    }
+    .an-stat + .an-stat { border-left: 1px solid var(--border-color); }
+    .an-stat-val {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: clamp(1.5rem, 2.2vw, 2rem);
+        font-weight: 600;
+        line-height: 1.1;
+        letter-spacing: -0.03em;
+        color: var(--text-primary);
+        margin-top: var(--s-2);
+    }
+    @media (max-width: 991.98px) {
+        .an-statgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .an-stat + .an-stat { border-left: none; }
+        .an-stat:nth-child(2n) { border-left: 1px solid var(--border-color); }
+        .an-stat:nth-child(n+3) { border-top: 1px solid var(--border-color); }
+    }
+    @media (max-width: 575.98px) {
+        .an-statgrid { grid-template-columns: minmax(0, 1fr); }
+        .an-stat:nth-child(2n) { border-left: none; }
+        .an-stat + .an-stat { border-top: 1px solid var(--border-color); }
+    }
+
+    /* Topologi asimetris 8fr + 4fr */
+    .an-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 8fr) minmax(min(100%, 280px), 4fr);
+        gap: var(--s-5);
+        margin-top: var(--s-5);
+        align-items: stretch;
+    }
+    @media (max-width: 991.98px) {
+        .an-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    .an-panel { display: flex; flex-direction: column; }
+    .an-panel-head {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: var(--s-3);
+        padding: var(--s-5) var(--s-5) 0;
+    }
+    .an-panel-title {
+        font-size: 1rem;
+        font-weight: 700;
+        line-height: 1.25;
+        letter-spacing: -0.015em;
+        color: var(--text-primary);
+        margin: var(--s-1) 0 0;
+        text-wrap: balance;
+    }
+    .an-panel-body { padding: var(--s-5); flex: 1 1 auto; }
+    .an-chart-area { position: relative; height: 320px; width: 100%; }
+    .an-chart-pie { position: relative; height: 240px; width: 100%; }
+
+    .an-panel-foot {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--s-5);
+        flex-wrap: wrap;
+        padding: var(--s-3) var(--s-5);
+        border-top: 1px solid var(--border-color);
+        background: var(--bg-raised);
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+    }
+    [data-theme="dark"] .an-panel-foot { background: var(--bg-soft); }
+    .an-legend-item { display: inline-flex; align-items: center; gap: var(--s-2); }
+    .an-legend-item .status-dot { margin-right: 0; }
+
+    /* Empty / Setup state */
+    .an-empty-wrap { padding: var(--s-6) var(--s-5); }
+    .an-empty-wrap .empty { padding: var(--s-4) var(--s-3); }
+    .an-empty-wrap p { max-width: 60ch; text-wrap: pretty; }
+    .an-guide {
+        border-top: 1px solid var(--border-color);
+        background: var(--bg-raised);
+        padding: var(--s-5);
+    }
+    [data-theme="dark"] .an-guide { background: var(--bg-soft); }
+    .an-guide-inner { max-width: 65ch; margin-inline: auto; }
+    .an-guide-title {
+        font-size: 0.9375rem;
+        font-weight: 700;
+        line-height: 1.3;
+        color: var(--text-primary);
+        display: flex;
+        align-items: center;
+        gap: var(--s-2);
+        margin-bottom: var(--s-3);
+    }
+    .an-guide-title i { color: var(--brand-color); }
+    .an-guide ol {
+        margin: 0;
+        padding-left: 1.25rem;
+        line-height: 1.65;
+        color: var(--text-secondary);
+        font-size: 0.875rem;
+    }
+    .an-guide li + li { margin-top: var(--s-1); }
+    .an-code {
+        display: block;
+        margin: var(--s-2) 0;
+        padding: var(--s-3);
+        border-radius: var(--an-ctl-r);
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        color: var(--text-primary);
+        font-family: var(--mono);
+        font-size: 0.8125rem;
+        line-height: 1.5;
+        overflow-x: auto;
+    }
+    [data-theme="dark"] .an-code { background: var(--bg-body); }
+
+    .an-loading { padding: var(--s-7) var(--s-4); text-align: center; }
+    .an-alert { border-radius: var(--an-r); margin-top: var(--s-4); }
+
+    @media (max-width: 575.98px) {
+        .an-panel-head, .an-panel-body, .an-panel-foot, .an-stat { padding-inline: var(--s-4); }
+    }
+</style>
+<?= $this->endSection() ?>
+
 <?= $this->section('content') ?>
+<div class="an">
 <!-- Page Head -->
 <div class="page-head rise">
     <div>
@@ -11,118 +217,116 @@
         <p class="sub">Statistik permintaan, tampilan halaman, bandwidth, dan ancaman yang diblokir Cloudflare.</p>
     </div>
     <?php if ($hasConfig): ?>
-    <div class="actions">
-        <select id="periodSelector" class="form-select form-select-sm" style="width: auto;" onchange="fetchAnalyticsData()">
+    <div class="actions an-actions">
+        <select id="periodSelector" class="form-select form-select-sm" aria-label="Pilih periode waktu" onchange="fetchAnalyticsData()">
             <option value="24h" selected>24 Jam Terakhir</option>
             <option value="7d">7 Hari Terakhir</option>
             <option value="30d">30 Hari Terakhir</option>
         </select>
-        <button onclick="fetchAnalyticsData()" class="btn btn-ghost btn-sm">
-            <i class="bi bi-arrow-clockwise" id="refreshIcon"></i>
+        <button type="button" onclick="fetchAnalyticsData()" class="btn btn-ghost btn-sm an-refresh-btn" aria-label="Muat ulang data analytics" title="Muat ulang">
+            <i class="bi bi-arrow-clockwise" id="refreshIcon" aria-hidden="true"></i>
         </button>
     </div>
     <?php endif; ?>
 </div>
 
 <?php if (!$hasConfig): ?>
-<div class="card rise" style="--d:80ms">
-    <div class="card-body p-5">
+<section class="an-surface rise" style="--d:80ms" aria-label="Panduan konfigurasi Cloudflare Analytics">
+    <div class="an-empty-wrap">
         <div class="empty">
-            <div class="empty-icon"><i class="bi bi-cloud-slash"></i></div>
+            <div class="empty-icon"><i class="bi bi-cloud-slash" aria-hidden="true"></i></div>
             <h4 class="mt-2 fw-bold">Cloudflare Analytics Belum Dikonfigurasi</h4>
             <p class="mx-auto">
                 Sistem ujian Anda belum terhubung dengan API Cloudflare. Anda perlu mendapatkan API Token dan Zone ID dari Dasbor Cloudflare Anda untuk melihat statistik lalu lintas dan performa.
             </p>
         </div>
-        <hr class="my-4" style="border-color: var(--border-color);">
-        <div class="mx-auto p-4 rounded-4" style="max-width: 700px; background: var(--bg-soft); border: 1px solid var(--border-color);">
-            <h6 class="fw-bold mb-3"><i class="bi bi-info-circle-fill me-2" style="color: var(--brand-color);"></i>Cara Mengatur API Cloudflare:</h6>
-            <ol class="mb-0" style="line-height: 1.8; color: var(--text-secondary);">
+    </div>
+    <div class="an-guide">
+        <div class="an-guide-inner">
+            <h6 class="an-guide-title"><i class="bi bi-info-circle-fill" aria-hidden="true"></i> Cara Mengatur API Cloudflare</h6>
+            <ol>
                 <li>Login ke Dasbor Cloudflare dan pilih domain/zona Anda.</li>
                 <li>Di sidebar kanan bawah dasbor, salin <strong>Zone ID</strong>.</li>
-                <li>Buka menu profil Anda di sudut kanan atas > <strong>My Profile</strong> > <strong>API Tokens</strong>.</li>
-                <li>Klik <strong>Create Token</strong> > pilih <strong>Custom Token</strong>.</li>
+                <li>Buka menu profil Anda di sudut kanan atas &gt; <strong>My Profile</strong> &gt; <strong>API Tokens</strong>.</li>
+                <li>Klik <strong>Create Token</strong> &gt; pilih <strong>Custom Token</strong>.</li>
                 <li>Beri nama token. Pada <strong>Permissions</strong>, pilih <strong>Zone</strong> - <strong>Analytics</strong> - <strong>Read</strong>.</li>
                 <li>Pada <strong>Zone Resources</strong>, pilih <strong>Include</strong> - <strong>Specific Zone</strong> - (Pilih Domain Anda).</li>
                 <li>Lanjutkan ke ringkasan dan buat token. Salin <strong>API Token</strong> tersebut.</li>
-                <li>Buka file <code>.env</code> di root folder proyek ini, dan tambahkan baris berikut:<br>
-                    <code class="p-2 rounded d-block mt-2 mb-2 font-monospace" style="background: var(--rail); color: #d5e8e0;">
-                        CLOUDFLARE_API_TOKEN="token_anda_disini"<br>
-                        CLOUDFLARE_ZONE_ID="zone_id_anda_disini"
-                    </code>
+                <li>Buka file <code>.env</code> di root folder proyek ini, dan tambahkan baris berikut:
+                    <code class="an-code">CLOUDFLARE_API_TOKEN="token_anda_disini"<br>CLOUDFLARE_ZONE_ID="zone_id_anda_disini"</code>
                 </li>
                 <li>Refresh halaman ini.</li>
             </ol>
         </div>
     </div>
-</div>
+</section>
 <?php else: ?>
 
 <!-- Dashboard Analytics -->
 <div id="analyticsDashboard" style="display: none;">
     <!-- KPI strip -->
-    <div class="statgrid rise" style="--d:60ms">
-        <div class="stat">
-            <div class="stat-label"><i class="bi bi-hdd-network"></i> Total Requests</div>
-            <div class="stat-value" id="stat-requests">0</div>
+    <div class="an-surface an-statgrid rise" style="--d:60ms">
+        <div class="an-stat">
+            <div class="an-label"><i class="bi bi-hdd-network" aria-hidden="true"></i> Total Requests</div>
+            <div class="an-stat-val" id="stat-requests">0</div>
         </div>
-        <div class="stat">
-            <div class="stat-label"><i class="bi bi-file-earmark-text"></i> Tampilan Halaman</div>
-            <div class="stat-value" id="stat-visits">0</div>
+        <div class="an-stat">
+            <div class="an-label"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Tampilan Halaman</div>
+            <div class="an-stat-val" id="stat-visits">0</div>
         </div>
-        <div class="stat">
-            <div class="stat-label"><i class="bi bi-cloud-download"></i> Bandwidth Data</div>
-            <div class="stat-value" id="stat-bandwidth">0 MB</div>
+        <div class="an-stat">
+            <div class="an-label"><i class="bi bi-cloud-download" aria-hidden="true"></i> Bandwidth Data</div>
+            <div class="an-stat-val" id="stat-bandwidth">0 MB</div>
         </div>
-        <div class="stat">
-            <div class="stat-label"><i class="bi bi-shield-exclamation"></i> Ancaman &amp; Error</div>
-            <div class="stat-value" id="stat-threats">0</div>
+        <div class="an-stat">
+            <div class="an-label"><i class="bi bi-shield-exclamation" aria-hidden="true"></i> Ancaman &amp; Error</div>
+            <div class="an-stat-val" id="stat-threats">0</div>
         </div>
     </div>
 
-    <div class="row g-4 mt-1">
+    <div class="an-grid">
         <!-- Area Chart -->
-        <div class="col-xl-8 col-lg-7">
-            <div class="card h-100 rise" style="--d:120ms">
-                <div class="card-body p-4">
-                    <div class="d-flex justify-content-between align-items-center mb-3">
-                        <div>
-                            <div class="stat-label mb-1"><i class="bi bi-graph-up me-1"></i> Grafik Trafik</div>
-                            <h6 class="fw-bold mb-0" style="letter-spacing:-0.02em;">Permintaan per Periode</h6>
-                        </div>
-                    </div>
-                    <div class="chart-area" style="height: 320px;">
-                        <canvas id="trafficChart"></canvas>
-                    </div>
+        <section class="an-surface an-panel rise" style="--d:120ms" aria-label="Grafik Trafik">
+            <div class="an-panel-head">
+                <div>
+                    <div class="an-label"><i class="bi bi-graph-up" aria-hidden="true"></i> Grafik Trafik</div>
+                    <h2 class="an-panel-title">Permintaan per Periode</h2>
                 </div>
             </div>
-        </div>
+            <div class="an-panel-body">
+                <div class="an-chart-area">
+                    <canvas id="trafficChart"></canvas>
+                </div>
+            </div>
+        </section>
 
         <!-- Info / Security Chart -->
-        <div class="col-xl-4 col-lg-5">
-            <div class="card h-100 rise" style="--d:180ms">
-                <div class="card-body p-4">
-                    <div class="stat-label mb-1"><i class="bi bi-shield-check me-1"></i> WAF</div>
-                    <h6 class="fw-bold mb-3" style="letter-spacing:-0.02em;">Keamanan (WAF)</h6>
-                    <div class="chart-pie pt-2 pb-2" style="height: 240px;">
-                        <canvas id="securityChart"></canvas>
-                    </div>
-                    <div class="mt-4 d-flex justify-content-center gap-4 small fw-semibold" style="color: var(--text-secondary);">
-                        <span>
-                            <span class="status-dot online" style="margin-right: 5px;"></span> Requests Aman
-                        </span>
-                        <span>
-                            <span class="status-dot offline" style="margin-right: 5px;"></span> Ancaman Diblokir
-                        </span>
-                    </div>
+        <section class="an-surface an-panel rise" style="--d:180ms" aria-label="Keamanan WAF">
+            <div class="an-panel-head">
+                <div>
+                    <div class="an-label"><i class="bi bi-shield-check" aria-hidden="true"></i> WAF</div>
+                    <h2 class="an-panel-title">Keamanan (WAF)</h2>
                 </div>
             </div>
-        </div>
+            <div class="an-panel-body d-flex align-items-center justify-content-center">
+                <div class="an-chart-pie">
+                    <canvas id="securityChart"></canvas>
+                </div>
+            </div>
+            <div class="an-panel-foot">
+                <span class="an-legend-item">
+                    <span class="status-dot online" aria-hidden="true"></span> Requests Aman
+                </span>
+                <span class="an-legend-item">
+                    <span class="status-dot offline" aria-hidden="true"></span> Ancaman Diblokir
+                </span>
+            </div>
+        </section>
     </div>
 </div>
 
 <!-- Loading Skeleton -->
-<div id="loadingSpinner" class="text-center py-5">
+<div id="loadingSpinner" class="an-loading">
     <div class="d-inline-flex align-items-center gap-2 chip ghost px-3 py-2">
         <span class="spinner-border spinner-border-sm" role="status" style="color: var(--brand-color); width: 1rem; height: 1rem;"></span>
         Mengambil data dari Cloudflare...
@@ -130,52 +334,76 @@
 </div>
 
 <!-- Error Message -->
-<div id="errorMessage" class="alert alert-danger d-none" role="alert">
-    <i class="bi bi-exclamation-triangle-fill me-2"></i> <span id="errorText">Terjadi kesalahan</span>
+<div id="errorMessage" class="alert alert-danger an-alert d-none" role="alert">
+    <i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i> <span id="errorText">Terjadi kesalahan</span>
 </div>
 
 <?php endif; ?>
-
+</div>
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
 <?php if ($hasConfig): ?>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="<?= base_url('vendor/chartjs/chart.umd.min.js') ?>"></script>
 <script>
     let trafficChartInstance = null;
     let securityChartInstance = null;
+    let lastAnalyticsData = null;
 
     document.addEventListener('DOMContentLoaded', function() {
         fetchAnalyticsData();
+
+        const themeObserver = new MutationObserver((mutations) => {
+            for (const m of mutations) {
+                if (m.attributeName === 'data-theme' && lastAnalyticsData) {
+                    renderDashboard(lastAnalyticsData);
+                    break;
+                }
+            }
+        });
+        themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     });
+
+    function colorWithAlpha(color, alpha) {
+        const c = (color || '').trim();
+        if (c.startsWith('#') && (c.length === 7 || c.length === 4)) {
+            let hex = c.slice(1);
+            if (hex.length === 3) hex = hex.split('').map(ch => ch + ch).join('');
+            const r = parseInt(hex.slice(0, 2), 16);
+            const g = parseInt(hex.slice(2, 4), 16);
+            const b = parseInt(hex.slice(4, 6), 16);
+            return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+        }
+        const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+        if (m) return `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${alpha})`;
+        return c;
+    }
 
     function fetchAnalyticsData() {
         const period = document.getElementById('periodSelector').value;
         const icon = document.getElementById('refreshIcon');
-        
-        icon.classList.add('fa-spin'); // if using fontawesome, or just add a custom spin class
-        icon.style.transform = "rotate(180deg)";
-        icon.style.transition = "transform 0.5s ease";
-        
+
+        icon.classList.add('an-spinning');
         document.getElementById('analyticsDashboard').style.display = 'none';
         document.getElementById('loadingSpinner').style.display = 'block';
         document.getElementById('errorMessage').classList.add('d-none');
 
-        fetch(`<?= base_url('/admin/analytics/data') ?>?period=${period}`)
+        fetch(`<?= base_url('/admin/analytics/data') ?>?period=${encodeURIComponent(period)}`)
             .then(response => response.json())
             .then(data => {
-                icon.style.transform = "rotate(0deg)";
+                icon.classList.remove('an-spinning');
                 if (data.status === 400 || data.status === 500) {
                     throw new Error(data.messages?.error || data.message || 'Gagal mengambil data');
                 }
-                
+
+                lastAnalyticsData = data;
                 renderDashboard(data);
-                
+
                 document.getElementById('loadingSpinner').style.display = 'none';
                 document.getElementById('analyticsDashboard').style.display = 'block';
             })
             .catch(error => {
-                icon.style.transform = "rotate(0deg)";
+                icon.classList.remove('an-spinning');
                 document.getElementById('loadingSpinner').style.display = 'none';
                 document.getElementById('errorMessage').classList.remove('d-none');
                 document.getElementById('errorText').textContent = error.message;
@@ -186,17 +414,21 @@
         const totals = data.totals;
         const chartData = data.chart;
 
-        // Theme-aware palette from CSS tokens
         const rootStyle = getComputedStyle(document.documentElement);
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
         const accent = rootStyle.getPropertyValue('--brand-color').trim() || '#0e8a6b';
         const danger = rootStyle.getPropertyValue('--danger').trim() || '#d64550';
         const gridColor = rootStyle.getPropertyValue('--border-color').trim() || 'rgba(230,232,234,1)';
+        const textPrimary = rootStyle.getPropertyValue('--text-primary').trim() || '#131517';
+        const textTertiary = rootStyle.getPropertyValue('--text-tertiary').trim() || '#9aa0a8';
+        const bgSurface = rootStyle.getPropertyValue('--bg-surface').trim() || '#ffffff';
+        const monoFont = rootStyle.getPropertyValue('--mono').trim() || 'monospace';
 
         // Update Stats
-        document.getElementById('stat-requests').textContent = totals.requests.toLocaleString();
-        document.getElementById('stat-visits').textContent = totals.pageViews.toLocaleString();
+        document.getElementById('stat-requests').textContent = Number(totals.requests || 0).toLocaleString();
+        document.getElementById('stat-visits').textContent = Number(totals.pageViews || 0).toLocaleString();
         document.getElementById('stat-bandwidth').textContent = totals.bytesFormatted;
-        document.getElementById('stat-threats').textContent = totals.threats.toLocaleString();
+        document.getElementById('stat-threats').textContent = Number(totals.threats || 0).toLocaleString();
 
         // Render Traffic Chart
         const trafficCtx = document.getElementById("trafficChart").getContext('2d');
@@ -210,16 +442,16 @@
                 labels: chartData.labels,
                 datasets: [{
                     label: "Requests",
-                    lineTension: 0.35,
-                    backgroundColor: accent + '14',
+                    tension: 0.35,
+                    backgroundColor: colorWithAlpha(accent, isDark ? 0.16 : 0.09),
                     borderColor: accent,
                     borderWidth: 2,
                     pointRadius: 3,
                     pointBackgroundColor: accent,
-                    pointBorderColor: accent,
+                    pointBorderColor: bgSurface,
                     pointHoverRadius: 5,
                     pointHitRadius: 10,
-                    pointBorderWidth: 2,
+                    pointBorderWidth: 1.5,
                     data: chartData.requests,
                     fill: true
                 }]
@@ -228,22 +460,30 @@
                 maintainAspectRatio: false,
                 responsive: true,
                 scales: {
-                    x: { grid: { display: false }, border: { color: gridColor } },
+                    x: {
+                        grid: { display: false },
+                        border: { color: gridColor },
+                        ticks: { color: textTertiary, font: { family: monoFont, size: 11 } }
+                    },
                     y: {
                         beginAtZero: true,
-                        grid: { color: gridColor, borderDash: [3], drawBorder: false },
-                        border: { display: false }
+                        grid: { color: gridColor },
+                        border: { display: false },
+                        ticks: { color: textTertiary, font: { family: monoFont, size: 11 } }
                     }
                 },
                 plugins: {
                     legend: { display: false },
                     tooltip: {
-                        backgroundColor: 'rgba(16, 18, 20, 0.92)',
-                        titleColor: '#f2f4f6',
-                        borderColor: 'rgba(255,255,255,0.08)',
+                        backgroundColor: isDark ? '#16191d' : 'rgba(19, 21, 23, 0.94)',
+                        titleColor: '#eceef0',
+                        bodyColor: '#eceef0',
+                        borderColor: gridColor,
                         borderWidth: 1,
-                        padding: 12,
-                        cornerRadius: 12
+                        padding: 10,
+                        cornerRadius: 8,
+                        titleFont: { family: monoFont, size: 11 },
+                        bodyFont: { family: monoFont, size: 12 }
                     }
                 }
             }
@@ -255,27 +495,38 @@
             securityChartInstance.destroy();
         }
 
-        const safeRequests = totals.requests - totals.threats;
+        const safeRequests = Math.max(0, Number(totals.requests || 0) - Number(totals.threats || 0));
 
         securityChartInstance = new Chart(securityCtx, {
             type: 'doughnut',
             data: {
                 labels: ["Aman", "Ancaman"],
                 datasets: [{
-                    data: [safeRequests, totals.threats],
+                    data: [safeRequests, Number(totals.threats || 0)],
                     backgroundColor: [accent, danger],
-                    hoverOffset: 6,
-                    borderWidth: 0,
-                }],
+                    hoverOffset: 4,
+                    borderWidth: 2,
+                    borderColor: isDark ? (rootStyle.getPropertyValue('--bg-raised').trim() || '#16191d') : bgSurface
+                }]
             },
             options: {
                 maintainAspectRatio: false,
-                cutout: '75%',
-                animation: { animateRotate: true, duration: 900, easing: 'easeOutQuart' },
+                cutout: '76%',
+                animation: { animateRotate: true, duration: 750, easing: 'easeOutQuart' },
                 plugins: {
-                    legend: { display: false }
+                    legend: { display: false },
+                    tooltip: {
+                        backgroundColor: isDark ? '#16191d' : 'rgba(19, 21, 23, 0.94)',
+                        titleColor: '#eceef0',
+                        bodyColor: '#eceef0',
+                        borderColor: gridColor,
+                        borderWidth: 1,
+                        padding: 10,
+                        cornerRadius: 8,
+                        bodyFont: { family: monoFont, size: 12 }
+                    }
                 }
-            },
+            }
         });
     }
 </script>

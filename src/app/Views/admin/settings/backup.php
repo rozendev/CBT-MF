@@ -4,218 +4,450 @@
 
 <?= $this->section('styles') ?>
 <style>
-    .vault-shell {
+    /* ════════════════════════════════════════════════════════════
+       CADANGAN & PEMULIHAN BASIS DATA (.bk) — Scoped Tokens
+       Spacing: 4 · 8 · 12 · 16 · 24 · 32
+       Concentric Radii: micro 4px · control 8px · inner 12px · surface --bk-r
+       ════════════════════════════════════════════════════════════ */
+    .bk {
+        --s-1: 4px;  --s-2: 8px;  --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px;
+        --bk-r: var(--radius-lg, 20px);
+        --bk-inner-r: max(0px, calc(var(--bk-r) - var(--s-2)));
+        --bk-ctl-r: 8px;
+        --bk-micro-r: 4px;
+        --bk-ctl-h: 38px;
+        --bk-shadow:
+            0 0 0 1px var(--border-color),
+            0 1px 2px rgba(16, 24, 40, 0.05),
+            0 12px 32px -20px rgba(16, 24, 40, 0.18);
         max-width: 1080px;
         margin: 0 auto;
     }
+    [data-theme="dark"] .bk {
+        --bk-shadow:
+            0 0 0 1px var(--border-color),
+            inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+
+    .bk .bk-num,
+    .bk .mono {
+        font-variant-numeric: tabular-nums;
+    }
+
+    .bk .form-label {
+        font-size: 0.8125rem;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--text-primary);
+        margin-bottom: 6px;
+    }
+    .bk .form-control {
+        height: var(--bk-ctl-h);
+        padding: 0 var(--s-3);
+        border-radius: var(--bk-ctl-r);
+        font-size: 0.875rem;
+        line-height: 1.35;
+    }
+    .bk input[type="file"].form-control {
+        height: auto;
+        min-height: var(--bk-ctl-h);
+        padding-block: 6px;
+    }
+    .bk .form-text {
+        font-size: 0.75rem;
+        line-height: 1.45;
+        color: var(--text-tertiary);
+        margin-top: 6px;
+    }
+    [data-theme="dark"] .bk .form-check-input:not(:checked) {
+        background-color: var(--bg-body);
+        border-color: var(--border-strong);
+    }
+    .bk .bk-back-btn {
+        height: 34px;
+        border-radius: var(--bk-ctl-r);
+        display: inline-flex;
+        align-items: center;
+        gap: var(--s-2);
+    }
 
     /* ── Locked Gate Card ───────────────────────────────────── */
-    .vault-gate-wrap {
-        max-width: 480px;
-        margin: 2.5rem auto;
+    .bk .vault-gate-wrap {
+        max-width: 460px;
+        margin: var(--s-6) auto;
     }
-    .vault-gate-card {
+    .bk .vault-gate-card {
         background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-lg);
-        box-shadow: var(--card-shadow);
-        overflow: hidden;
+        border-radius: var(--bk-r);
+        box-shadow: var(--bk-shadow);
+        overflow: clip;
     }
-    .vault-gate-head {
-        padding: 1.75rem 1.75rem 1.25rem;
+    [data-theme="dark"] .bk .vault-gate-card { background: var(--bg-raised); }
+
+    .bk .vault-gate-head {
+        padding: var(--s-6) var(--s-5) var(--s-5);
         border-bottom: 1px solid var(--border-color);
         text-align: center;
     }
-    .vault-shield {
-        width: 58px;
-        height: 58px;
-        margin: 0 auto 1rem;
-        border-radius: 18px;
-        background: var(--brand-soft);
+    .bk .vault-gate-head h4 {
+        font-size: 1.25rem;
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+        margin: 0 0 var(--s-2);
+        text-wrap: balance;
+    }
+    .bk .vault-gate-head p {
+        font-size: 0.84375rem;
+        line-height: 1.5;
+        color: var(--text-secondary);
+        margin: 0 auto;
+        max-width: 42ch;
+        text-wrap: pretty;
+    }
+    .bk .vault-shield {
+        width: 52px;
+        height: 52px;
+        margin: 0 auto var(--s-4);
+        border-radius: var(--bk-inner-r);
+        background: var(--brand-softer);
         color: var(--brand-color);
         display: grid;
         place-items: center;
-        font-size: 1.55rem;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+        font-size: 1.4rem;
     }
-    .vault-gate-body {
-        padding: 1.5rem 1.75rem 1.75rem;
+    .bk .vault-gate-body {
+        padding: var(--s-5);
     }
-    .vault-pill-note {
+    .bk .vault-pill-note {
         display: flex;
         align-items: flex-start;
-        gap: 0.65rem;
-        padding: 0.75rem 0.9rem;
-        border-radius: 12px;
+        gap: var(--s-3);
+        padding: var(--s-3) var(--s-4);
+        border-radius: var(--bk-ctl-r);
         background: var(--bg-soft);
         border: 1px solid var(--border-color);
-        font-size: 0.8rem;
+        font-size: 0.8125rem;
+        line-height: 1.45;
         color: var(--text-secondary);
-        margin-bottom: 1.2rem;
+        margin-bottom: var(--s-4);
     }
-    .vault-pill-note i {
+    .bk .vault-pill-note i {
         color: var(--brand-color);
         font-size: 1rem;
-        margin-top: 1px;
+        margin-top: 2px;
+        flex-shrink: 0;
+    }
+    .bk .bk-gate-submit {
+        height: 44px;
+        border-radius: var(--bk-ctl-r);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--s-2);
+        font-weight: 600;
+        font-size: 0.9rem;
     }
 
     /* ── Unlocked Vault Surface ─────────────────────────────── */
-    .vault-topbar {
+    .bk .vault-topbar {
         display: flex;
-        align-items: center;
+        align-items: flex-end;
         justify-content: space-between;
         flex-wrap: wrap;
-        gap: 1rem;
-        margin-bottom: 1.4rem;
+        gap: var(--s-4);
+        margin-bottom: var(--s-5);
     }
-    .vault-kicker {
+    .bk .vault-topbar h4 {
+        font-size: 1.375rem;
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: -0.025em;
+        margin: 0 0 var(--s-1);
+        text-wrap: balance;
+    }
+    .bk .vault-topbar p {
+        font-size: 0.875rem;
+        line-height: 1.5;
+        color: var(--text-secondary);
+        max-width: 65ch;
+        text-wrap: pretty;
+        margin: 0;
+    }
+    .bk .vault-kicker {
         font-family: var(--mono);
-        font-size: 0.68rem;
+        font-size: 0.6875rem;
+        line-height: 1.3;
         text-transform: uppercase;
-        letter-spacing: 0.16em;
+        letter-spacing: 0.08em;
         color: var(--brand-color);
         font-weight: 600;
-        margin-bottom: 0.2rem;
+        margin-bottom: var(--s-1);
     }
-    .vault-status-strip {
+    .bk .vault-lock-btn {
+        height: 34px;
+        border-radius: var(--bk-ctl-r);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    /* Hairline-divided 4-col status strip */
+    .bk .vault-status-strip {
         display: grid;
         grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 0.85rem;
-        margin-bottom: 1.4rem;
-    }
-    .vs-tile {
         background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-md);
-        padding: 0.95rem 1.1rem;
-        box-shadow: var(--card-shadow);
+        border-radius: var(--bk-r);
+        box-shadow: var(--bk-shadow);
+        overflow: clip;
+        margin-bottom: var(--s-5);
     }
-    .vs-label {
+    [data-theme="dark"] .bk .vault-status-strip { background: var(--bg-raised); }
+    .bk .vs-tile {
+        padding: var(--s-4) var(--s-5);
+        min-width: 0;
+    }
+    .bk .vs-tile + .vs-tile {
+        border-left: 1px solid var(--border-color);
+    }
+    .bk .vs-label {
         font-family: var(--mono);
-        font-size: 0.66rem;
-        letter-spacing: 0.12em;
+        font-size: 0.6875rem;
+        line-height: 1.3;
+        letter-spacing: 0.06em;
         text-transform: uppercase;
         color: var(--text-tertiary);
-        margin-bottom: 0.35rem;
+        margin-bottom: var(--s-1);
     }
-    .vs-val {
+    .bk .vs-val {
         font-weight: 700;
-        font-size: 0.95rem;
+        font-size: 0.9375rem;
+        line-height: 1.3;
         color: var(--text-primary);
         display: flex;
         align-items: center;
-        gap: 0.4rem;
+        gap: 6px;
     }
+    .bk .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .bk .status-dot.online { background: var(--ok); }
+    .bk .status-dot.offline { background: var(--danger); }
 
-    .vault-card {
+    /* Cards */
+    .bk .vault-card {
         background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-lg);
-        box-shadow: var(--card-shadow);
-        margin-bottom: 1.35rem;
-        overflow: hidden;
+        border-radius: var(--bk-r);
+        box-shadow: var(--bk-shadow);
+        margin-bottom: var(--s-5);
+        overflow: clip;
     }
-    .vault-card-head {
-        padding: 1.15rem 1.4rem;
+    [data-theme="dark"] .bk .vault-card { background: var(--bg-raised); }
+
+    .bk .vault-card-head {
+        padding: var(--s-4) var(--s-5);
         border-bottom: 1px solid var(--border-color);
+        background: var(--bg-raised);
         display: flex;
-        align-items: center;
-        gap: 0.85rem;
+        align-items: flex-start;
+        gap: var(--s-3);
     }
-    .vc-icon {
-        width: 40px;
-        height: 40px;
-        border-radius: 12px;
+    [data-theme="dark"] .bk .vault-card-head { background: var(--bg-soft); }
+
+    .bk .vc-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: var(--bk-ctl-r);
         display: grid;
         place-items: center;
-        font-size: 1.1rem;
-        background: var(--brand-soft);
+        font-size: 1rem;
+        background: var(--brand-softer);
         color: var(--brand-color);
         flex-shrink: 0;
     }
-    .vc-icon.danger {
+    .bk .vc-icon.danger {
         background: var(--danger-soft);
         color: var(--danger);
     }
-    .vc-icon.info {
+    .bk .vc-icon.info {
         background: var(--info-soft);
         color: var(--info);
     }
-    .vault-card-head h6 {
+    .bk .vault-card-head h6 {
         margin: 0;
         font-weight: 700;
-        font-size: 0.96rem;
+        font-size: 0.9375rem;
+        line-height: 1.25;
+        letter-spacing: -0.01em;
     }
-    .vault-card-head p {
-        margin: 2px 0 0;
-        font-size: 0.8rem;
+    .bk .vault-card-head p {
+        margin: var(--s-1) 0 0;
+        font-size: 0.8125rem;
+        line-height: 1.45;
         color: var(--text-secondary);
+        max-width: 62ch;
+        text-wrap: pretty;
     }
-    .vault-card-body {
-        padding: 1.35rem 1.4rem;
+    .bk .vault-card-body {
+        padding: var(--s-5);
+    }
+    .bk .bk-submit-btn {
+        height: 40px;
+        border-radius: var(--bk-ctl-r);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--s-2);
+        font-weight: 600;
+        font-size: 0.875rem;
     }
 
-    .pw-field-wrap {
-        position: relative;
+    .bk .bk-warn-box {
+        border-radius: var(--bk-ctl-r);
+        padding: var(--s-3) var(--s-4);
+        margin-bottom: var(--s-3);
+        font-size: 0.8125rem;
+        line-height: 1.45;
     }
-    .pw-field-wrap .form-control {
-        padding-right: 2.6rem;
-    }
-    .pw-eye-btn {
+
+    /* Password field eye button: concentric R = max(0, 8px - 4px) = 4px */
+    .bk .pw-field-wrap { position: relative; }
+    .bk .pw-field-wrap .form-control { padding-right: 40px; }
+    .bk .pw-eye-btn {
         position: absolute;
-        right: 0.55rem;
-        top: 50%;
-        transform: translateY(-50%);
+        top: 4px;
+        right: 4px;
+        bottom: 4px;
+        width: 30px;
+        display: inline-grid;
+        place-items: center;
+        padding: 0;
         border: 0;
         background: transparent;
         color: var(--text-tertiary);
-        padding: 0.25rem 0.4rem;
-        border-radius: 8px;
+        border-radius: max(0px, calc(var(--bk-ctl-r) - 4px));
+        font-size: 0.9375rem;
+        line-height: 1;
         cursor: pointer;
+        transition: color 0.15s var(--ease), background-color 0.15s var(--ease);
     }
-    .pw-eye-btn:hover {
-        color: var(--text-primary);
+    .bk .pw-eye-btn:hover { color: var(--text-primary); background: var(--bg-soft); }
+    .bk .pw-eye-btn:focus-visible { outline: 2px solid var(--brand-ring); outline-offset: 0; }
+
+    /* Operational Snapshot Table */
+    .bk .bk-table {
+        margin: 0;
+        font-size: 0.84375rem;
+    }
+    .bk .bk-table thead th {
+        background: var(--bg-soft);
+        color: var(--text-tertiary);
+        font-family: var(--mono);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        padding: 10px var(--s-4);
+        border-bottom: 1px solid var(--border-color);
+        white-space: nowrap;
+    }
+    .bk .bk-table tbody td {
+        padding: 10px var(--s-4);
+        border-color: var(--border-color);
+        vertical-align: middle;
+    }
+    .bk .bk-row-btn {
+        height: 32px;
+        border-radius: var(--bk-ctl-r);
+        padding: 0 var(--s-3);
+        font-size: 0.8125rem;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .bk .bk-icon-btn {
+        width: 32px;
+        height: 32px;
+        border-radius: var(--bk-ctl-r);
+        border: 1px solid var(--border-color);
+        background: transparent;
+        color: var(--text-secondary);
+        display: inline-grid;
+        place-items: center;
+        padding: 0;
+        cursor: pointer;
+        transition: background-color 0.15s var(--ease), color 0.15s var(--ease), border-color 0.15s var(--ease);
+    }
+    .bk .bk-icon-btn:hover,
+    .bk .bk-icon-btn:focus-visible {
+        background: var(--danger-soft);
+        color: var(--danger);
+        border-color: transparent;
+        outline: none;
     }
 
-    .phase-step {
+    /* Restore Progress Modal */
+    .bk .bk-modal-content {
+        background: var(--bg-surface);
+        border: 0;
+        border-radius: var(--bk-r);
+        box-shadow: var(--bk-shadow);
+        overflow: clip;
+    }
+    [data-theme="dark"] .bk .bk-modal-content { background: var(--bg-raised); }
+    .bk .bk-modal-content .modal-header,
+    .bk .bk-modal-content .modal-footer {
+        border-color: var(--border-color);
+        padding: var(--s-4) var(--s-5);
+    }
+    .bk .bk-modal-content .modal-body {
+        padding: var(--s-5);
+    }
+    .bk .bk-progress {
+        height: 8px;
+        border-radius: 9999px;
+        background: var(--bg-soft);
+        overflow: clip;
+    }
+    .bk .phase-step {
         display: flex;
         align-items: center;
-        gap: 0.7rem;
-        padding: 0.5rem 0;
-        font-size: 0.85rem;
+        gap: var(--s-3);
+        padding: 6px 0;
+        font-size: 0.84375rem;
+        line-height: 1.35;
         color: var(--text-tertiary);
+        font-variant-numeric: tabular-nums;
     }
-    .phase-step.active {
-        color: var(--brand-color);
-        font-weight: 600;
-    }
-    .phase-step.done {
-        color: var(--ok);
-    }
-    .phase-step.failed {
-        color: var(--danger);
-        font-weight: 600;
-    }
+    .bk .phase-step.active { color: var(--brand-color); font-weight: 600; }
+    .bk .phase-step.done { color: var(--ok); }
+    .bk .phase-step.failed { color: var(--danger); font-weight: 600; }
 
     @media (max-width: 991.98px) {
-        .vault-status-strip {
+        .bk .vault-status-strip {
             grid-template-columns: repeat(2, minmax(0, 1fr));
         }
+        .bk .vs-tile:nth-child(odd) { border-left: 0; }
+        .bk .vs-tile:nth-child(n+3) { border-top: 1px solid var(--border-color); }
     }
     @media (max-width: 575.98px) {
-        .vault-status-strip {
-            grid-template-columns: 1fr;
+        .bk .vault-status-strip {
+            grid-template-columns: minmax(0, 1fr);
         }
+        .bk .vs-tile + .vs-tile {
+            border-left: 0;
+            border-top: 1px solid var(--border-color);
+        }
+        .bk .vault-card-head,
+        .bk .vault-card-body { padding: var(--s-4); }
     }
 </style>
 <?= $this->endSection() ?>
 
 <?= $this->section('content') ?>
-<div class="vault-shell">
+<div class="vault-shell bk">
 
     <div class="mb-3">
-        <a href="<?= base_url('/admin/settings') ?>" class="btn btn-ghost btn-sm">
-            <i class="bi bi-arrow-left me-1"></i> Kembali ke Pengaturan
+        <a href="<?= base_url('/admin/settings') ?>" class="btn btn-ghost btn-sm bk-back-btn">
+            <i class="bi bi-arrow-left" aria-hidden="true"></i> Kembali ke Pengaturan
         </a>
     </div>
 
@@ -225,18 +457,18 @@
             <div class="vault-gate-card">
                 <div class="vault-gate-head">
                     <div class="vault-shield">
-                        <i class="bi bi-database-fill-lock"></i>
+                        <i class="bi bi-database-fill-lock" aria-hidden="true"></i>
                     </div>
-                    <div class="vault-kicker">Zona Terproteksi · Admin Only</div>
-                    <h4 class="fw-bold mb-1">Verifikasi Ulang Administrator</h4>
-                    <p class="text-secondary mb-0" style="font-size: 0.85rem;">
-                        Masukkan ulang username dan kata sandi akun Administrator aktif (<code>@<?= esc($adminUsername) ?></code>) untuk membuka Brankas Cadangan &amp; Pemulihan selama 5 menit.
+                    <div class="vault-kicker">Zona Terproteksi &middot; Admin Only</div>
+                    <h4>Verifikasi Ulang Administrator</h4>
+                    <p>
+                        Masukkan ulang username dan kata sandi akun Administrator aktif (<code>@<?= esc($adminUsername) ?></code>) untuk membuka Brankas Cadangan &amp; Pemulihan selama <span class="bk-num">5</span> menit.
                     </p>
                 </div>
 
                 <div class="vault-gate-body">
                     <div class="vault-pill-note">
-                        <i class="bi bi-shield-check"></i>
+                        <i class="bi bi-shield-check" aria-hidden="true"></i>
                         <div>
                             <strong>Isolasi Non-PHP:</strong> Eksekusi perintah shell di PHP tetap dinonaktifkan. Ekspor &amp; pemulihan dijalankan oleh layanan Python terisolasi melalui autentikasi HMAC internal.
                         </div>
@@ -253,12 +485,12 @@
                             <div class="pw-field-wrap">
                                 <input type="password" class="form-control" id="stepupPassword" name="password" required autocomplete="current-password" placeholder="Masukkan kata sandi saat ini">
                                 <button type="button" class="pw-eye-btn" data-pw-toggle="stepupPassword" aria-label="Tampilkan sandi">
-                                    <i class="bi bi-eye"></i>
+                                    <i class="bi bi-eye" aria-hidden="true"></i>
                                 </button>
                             </div>
                         </div>
-                        <button type="submit" class="btn btn-accent w-100 py-2">
-                            <i class="bi bi-unlock-fill me-1"></i> Buka Brankas Database
+                        <button type="submit" class="btn btn-accent w-100 bk-gate-submit">
+                            <i class="bi bi-unlock-fill" aria-hidden="true"></i> Buka Brankas Database
                         </button>
                     </form>
                 </div>
@@ -277,29 +509,29 @@
 
         <div class="vault-topbar">
             <div>
-                <div class="vault-kicker">Pengaturan Sistem · Brankas Basis Data</div>
-                <h4 class="fw-bold mb-1">Cadangan &amp; Pemulihan Terenkripsi</h4>
-                <p class="text-secondary mb-0" style="font-size: 0.86rem;">
+                <div class="vault-kicker">Pengaturan Sistem &middot; Brankas Basis Data</div>
+                <h4>Cadangan &amp; Pemulihan Terenkripsi</h4>
+                <p>
                     Arsip <code>.cbtbak</code> dilindungi enkripsi <strong>AES-256-CTR + HMAC-SHA256</strong> dan diuji pada Shadow Database sebelum diterapkan.
                 </p>
             </div>
             <div class="d-flex align-items-center gap-2">
                 <span class="chip ok" id="vaultTimerChip">
                     <span class="dot"></span>
-                    <span>Terbuka · <strong class="mono" id="vaultCountdown">--:--</strong></span>
+                    <span>Terbuka &middot; <strong class="mono bk-num" id="vaultCountdown">--:--</strong></span>
                 </span>
                 <form action="<?= base_url('/admin/settings/backup/lock') ?>" method="POST" class="d-inline">
                     <?= csrf_field() ?>
-                    <button type="submit" class="btn btn-ghost btn-sm">
-                        <i class="bi bi-lock-fill me-1"></i> Kunci Sekarang
+                    <button type="submit" class="btn btn-ghost btn-sm vault-lock-btn">
+                        <i class="bi bi-lock-fill" aria-hidden="true"></i> Kunci Sekarang
                     </button>
                 </form>
             </div>
         </div>
 
         <?php if ($sidecarError !== null): ?>
-            <div class="alert alert-danger d-flex align-items-center gap-2 mb-4">
-                <i class="bi bi-exclamation-octagon-fill fs-5"></i>
+            <div class="alert alert-danger d-flex align-items-center gap-2 mb-4" style="border-radius: var(--bk-inner-r);">
+                <i class="bi bi-exclamation-octagon-fill fs-5" aria-hidden="true"></i>
                 <div>
                     <strong>Layanan Sidecar Backup Belum Terjangkau:</strong> <?= esc($sidecarError) ?>
                 </div>
@@ -316,21 +548,21 @@
             </div>
             <div class="vs-tile">
                 <div class="vs-label">Ujian Sedang Berjalan</div>
-                <div class="vs-val">
+                <div class="vs-val bk-num">
                     <?php if ($activeAttempts === 0): ?>
-                        <span class="text-success"><i class="bi bi-check-circle-fill me-1"></i>0 Peserta Aktif</span>
+                        <span class="text-success"><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>0 Peserta Aktif</span>
                     <?php else: ?>
-                        <span class="text-warning"><i class="bi bi-exclamation-triangle-fill me-1"></i><?= $activeAttempts ?> Peserta Aktif</span>
+                        <span class="text-warning"><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i><?= $activeAttempts ?> Peserta Aktif</span>
                     <?php endif; ?>
                 </div>
             </div>
             <div class="vs-tile">
                 <div class="vs-label">Ruang Disk Tersedia</div>
-                <div class="vs-val mono"><?= esc($diskFreeGb) ?></div>
+                <div class="vs-val mono bk-num"><?= esc($diskFreeGb) ?></div>
             </div>
             <div class="vs-tile">
                 <div class="vs-label">Isolasi Eksekusi PHP</div>
-                <div class="vs-val text-success"><i class="bi bi-shield-lock-fill"></i> Non-Exec (IPC)</div>
+                <div class="vs-val text-success"><i class="bi bi-shield-lock-fill" aria-hidden="true"></i> Non-Exec (IPC)</div>
             </div>
         </div>
 
@@ -339,7 +571,7 @@
             <div class="col-lg-6">
                 <div class="vault-card h-100 mb-0">
                     <div class="vault-card-head">
-                        <div class="vc-icon"><i class="bi bi-cloud-arrow-down-fill"></i></div>
+                        <div class="vc-icon"><i class="bi bi-cloud-arrow-down-fill" aria-hidden="true"></i></div>
                         <div>
                             <h6>Buat &amp; Unduh Cadangan (<code>.cbtbak</code>)</h6>
                             <p>Snapshot konsisten tanpa mengunci tabel ujian (<code>--single-transaction</code>).</p>
@@ -350,7 +582,7 @@
                             <?= csrf_field() ?>
 
                             <div class="vault-pill-note">
-                                <i class="bi bi-key-fill"></i>
+                                <i class="bi bi-key-fill" aria-hidden="true"></i>
                                 <div>
                                     <strong>Penting bila hardisk mati:</strong> Simpan Passphrase Cadangan ini baik-baik. Anda akan membutuhkannya saat memulihkan berkas <code>.cbtbak</code> di server baru.
                                 </div>
@@ -361,7 +593,7 @@
                                 <div class="pw-field-wrap">
                                     <input type="password" class="form-control" id="exportPassphrase" name="backup_passphrase" minlength="8" maxlength="256" required autocomplete="new-password" placeholder="Minimal 8 karakter">
                                     <button type="button" class="pw-eye-btn" data-pw-toggle="exportPassphrase" aria-label="Tampilkan passphrase">
-                                        <i class="bi bi-eye"></i>
+                                        <i class="bi bi-eye" aria-hidden="true"></i>
                                     </button>
                                 </div>
                             </div>
@@ -371,13 +603,13 @@
                                 <div class="pw-field-wrap">
                                     <input type="password" class="form-control" id="exportPassphraseConfirm" name="backup_passphrase_confirm" minlength="8" maxlength="256" required autocomplete="new-password" placeholder="Ketik ulang passphrase yang sama">
                                     <button type="button" class="pw-eye-btn" data-pw-toggle="exportPassphraseConfirm" aria-label="Tampilkan konfirmasi passphrase">
-                                        <i class="bi bi-eye"></i>
+                                        <i class="bi bi-eye" aria-hidden="true"></i>
                                     </button>
                                 </div>
                             </div>
 
-                            <button type="submit" class="btn btn-accent w-100 py-2" id="btnExportBackup" <?= ! $sidecarOk ? 'disabled' : '' ?>>
-                                <i class="bi bi-download me-1"></i> Buat &amp; Unduh Cadangan Terenkripsi
+                            <button type="submit" class="btn btn-accent w-100 bk-submit-btn" id="btnExportBackup" <?= ! $sidecarOk ? 'disabled' : '' ?>>
+                                <i class="bi bi-download" aria-hidden="true"></i> Buat &amp; Unduh Cadangan Terenkripsi
                             </button>
                         </form>
                     </div>
@@ -388,7 +620,7 @@
             <div class="col-lg-6">
                 <div class="vault-card h-100 mb-0">
                     <div class="vault-card-head">
-                        <div class="vc-icon danger"><i class="bi bi-cloud-arrow-up-fill"></i></div>
+                        <div class="vc-icon danger"><i class="bi bi-cloud-arrow-up-fill" aria-hidden="true"></i></div>
                         <div>
                             <h6>Pulihkan Basis Data dari <code>.cbtbak</code></h6>
                             <p>Verifikasi HMAC &rarr; Uji di Shadow DB &rarr; Snapshot Undo &rarr; Swap &amp; Flush Redis.</p>
@@ -409,16 +641,16 @@
                                 <div class="pw-field-wrap">
                                     <input type="password" class="form-control" id="restorePassphrase" minlength="8" maxlength="256" required autocomplete="off" placeholder="Masukkan passphrase saat cadangan dibuat">
                                     <button type="button" class="pw-eye-btn" data-pw-toggle="restorePassphrase" aria-label="Tampilkan passphrase">
-                                        <i class="bi bi-eye"></i>
+                                        <i class="bi bi-eye" aria-hidden="true"></i>
                                     </button>
                                 </div>
                             </div>
 
                             <?php if ($activeAttempts > 0): ?>
-                                <div class="alert alert-warning py-2 px-3 mb-3" style="font-size: 0.8rem;">
+                                <div class="alert alert-warning bk-warn-box">
                                     <div class="form-check mb-0">
                                         <input class="form-check-input" type="checkbox" id="forceAbortActive" value="1">
-                                        <label class="form-check-label fw-semibold" for="forceAbortActive">
+                                        <label class="form-check-label fw-semibold bk-num" for="forceAbortActive">
                                             Paksa pulihkan meskipun ada <?= $activeAttempts ?> peserta sedang mengerjakan ujian
                                         </label>
                                     </div>
@@ -427,13 +659,13 @@
 
                             <div class="form-check mb-4">
                                 <input class="form-check-input" type="checkbox" id="confirmReplace" value="1" required>
-                                <label class="form-check-label" for="confirmReplace" style="font-size: 0.82rem;">
+                                <label class="form-check-label" for="confirmReplace" style="font-size: 0.8125rem; line-height: 1.45;">
                                     Saya memahami seluruh data saat ini akan digantikan oleh isi cadangan ini (snapshot cadangan darurat dibuat otomatis sebelum penggantian).
                                 </label>
                             </div>
 
-                            <button type="submit" class="btn btn-danger w-100 py-2" id="btnRestoreBackup" <?= ! $sidecarOk ? 'disabled' : '' ?>>
-                                <i class="bi bi-arrow-repeat me-1"></i> Verifikasi &amp; Pulihkan Basis Data
+                            <button type="submit" class="btn btn-danger w-100 bk-submit-btn" id="btnRestoreBackup" <?= ! $sidecarOk ? 'disabled' : '' ?>>
+                                <i class="bi bi-arrow-repeat" aria-hidden="true"></i> Verifikasi &amp; Pulihkan Basis Data
                             </button>
                         </form>
                     </div>
@@ -444,47 +676,53 @@
         <!-- ── PANEL 3: AUTO PRE-RESTORE SNAPSHOTS ── -->
         <div class="vault-card mt-4">
             <div class="vault-card-head">
-                <div class="vc-icon info"><i class="bi bi-clock-history"></i></div>
+                <div class="vc-icon info"><i class="bi bi-clock-history" aria-hidden="true"></i></div>
                 <div>
                     <h6>Titik Pemulihan Otomatis (Pre-Restore Snapshots)</h6>
-                    <p>Dibuat otomatis tepat sebelum setiap pemulihan menggunakan passphrase yang sama (maksimal 3 terbaru disimpan di server).</p>
+                    <p>Dibuat otomatis tepat sebelum setiap pemulihan menggunakan passphrase yang sama (maksimal <span class="bk-num">3</span> terbaru disimpan di server).</p>
                 </div>
             </div>
             <div class="vault-card-body p-0">
                 <?php if (empty($rollbacks)): ?>
-                    <div class="p-4 text-center text-secondary" style="font-size: 0.86rem;">
+                    <div class="p-4 text-center text-secondary" style="font-size: 0.875rem;">
                         Belum ada snapshot pra-pemulihan lokal di server ini.
                     </div>
                 <?php else: ?>
                     <div class="table-responsive">
-                        <table class="table table-hover mb-0 align-middle">
+                        <table class="table table-hover bk-table mb-0 align-middle">
                             <thead>
                                 <tr>
                                     <th>Nama Berkas Snapshot</th>
                                     <th>Waktu Dibuat</th>
-                                    <th>Ukuran</th>
+                                    <th class="text-end">Ukuran</th>
                                     <th class="text-end">Aksi</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <?php foreach ($rollbacks as $rb): ?>
+                                    <?php
+                                        $sizeBytes = (int) $rb['size_bytes'];
+                                        $sizeLabel = $sizeBytes >= 1048576
+                                            ? number_format($sizeBytes / 1048576, 2) . ' MB'
+                                            : number_format($sizeBytes / 1024, 1) . ' KB';
+                                    ?>
                                     <tr>
-                                        <td class="mono" style="font-size: 0.82rem;"><?= esc($rb['filename']) ?></td>
-                                        <td style="font-size: 0.84rem;"><?= esc(date('d M Y · H:i:s', (int) $rb['created_at'])) ?></td>
-                                        <td class="mono" style="font-size: 0.82rem;"><?= esc(number_format(((int) $rb['size_bytes']) / 1024, 1)) ?> KB</td>
+                                        <td class="mono bk-num" style="font-size: 0.8125rem;"><?= esc($rb['filename']) ?></td>
+                                        <td class="bk-num" style="font-size: 0.84375rem;"><?= esc(date('d M Y · H:i:s', (int) $rb['created_at'])) ?></td>
+                                        <td class="mono bk-num text-end" style="font-size: 0.8125rem;"><?= esc($sizeLabel) ?></td>
                                         <td class="text-end">
-                                            <div class="d-inline-flex gap-2">
-                                                <a href="<?= base_url('/admin/settings/backup/rollback/' . rawurlencode((string) $rb['filename'])) ?>" class="btn btn-ghost btn-sm">
-                                                    <i class="bi bi-download me-1"></i> Unduh
+                                            <div class="d-inline-flex align-items-center gap-2">
+                                                <a href="<?= base_url('/admin/settings/backup/rollback/' . rawurlencode((string) $rb['filename'])) ?>" class="btn btn-ghost btn-sm bk-row-btn">
+                                                    <i class="bi bi-download" aria-hidden="true"></i> Unduh
                                                 </a>
-                                                <button type="button" class="btn btn-outline-primary btn-sm btn-restore-snapshot" data-filename="<?= esc($rb['filename']) ?>">
-                                                    <i class="bi bi-arrow-counterclockwise me-1"></i> Pulihkan
+                                                <button type="button" class="btn btn-outline-primary btn-sm bk-row-btn btn-restore-snapshot" data-filename="<?= esc($rb['filename']) ?>">
+                                                    <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Pulihkan
                                                 </button>
                                                 <form action="<?= base_url('/admin/settings/backup/rollback/delete') ?>" method="POST" class="d-inline form-delete-rb">
                                                     <?= csrf_field() ?>
                                                     <input type="hidden" name="filename" value="<?= esc($rb['filename']) ?>">
-                                                    <button type="submit" class="btn btn-danger-soft btn-sm" title="Hapus snapshot">
-                                                        <i class="bi bi-trash3"></i>
+                                                    <button type="submit" class="bk-icon-btn" title="Hapus snapshot" aria-label="Hapus snapshot">
+                                                        <i class="bi bi-trash3" aria-hidden="true"></i>
                                                     </button>
                                                 </form>
                                             </div>
@@ -501,7 +739,7 @@
         <!-- ── NON-DISMISSIBLE LIVE RESTORE MODAL ── -->
         <div class="modal fade" id="restoreProgressModal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content">
+                <div class="modal-content bk-modal-content">
                     <div class="modal-header">
                         <h6 class="modal-title fw-bold" id="restoreModalTitle">
                             <span class="spinner-border spinner-border-sm text-primary me-2" id="restoreModalSpinner"></span>
@@ -509,21 +747,21 @@
                         </h6>
                     </div>
                     <div class="modal-body">
-                        <div class="progress mb-3" style="height: 10px;">
+                        <div class="progress bk-progress mb-3">
                             <div class="progress-bar progress-bar-striped progress-bar-animated" id="restoreProgressBar" role="progressbar" style="width: 5%"></div>
                         </div>
-                        <p class="fw-semibold mb-3" id="restoreStatusMsg" style="font-size: 0.88rem;">Mengunggah berkas cadangan...</p>
+                        <p class="fw-semibold mb-3" id="restoreStatusMsg" style="font-size: 0.875rem;">Mengunggah berkas cadangan...</p>
 
-                        <div id="restorePhaseList" class="border-top pt-2">
-                            <div class="phase-step" data-phase="uploading"><i class="bi bi-circle"></i> <span>1. Unggah arsip terenkripsi (<code>.cbtbak</code>)</span></div>
-                            <div class="phase-step" data-phase="verifying"><i class="bi bi-circle"></i> <span>2. Verifikasi segel kriptografi HMAC &amp; dekripsi</span></div>
-                            <div class="phase-step" data-phase="staging_import"><i class="bi bi-circle"></i> <span>3. Uji impor penuh pada Shadow Database</span></div>
-                            <div class="phase-step" data-phase="snapshot"><i class="bi bi-circle"></i> <span>4. Simpan titik pemulihan darurat (Undo Point)</span></div>
-                            <div class="phase-step" data-phase="applying"><i class="bi bi-circle"></i> <span>5. Terapkan basis data &amp; sinkronkan Redis</span></div>
+                        <div id="restorePhaseList" class="border-top pt-2" style="border-color: var(--border-color) !important;">
+                            <div class="phase-step" data-phase="uploading"><i class="bi bi-circle" aria-hidden="true"></i> <span>1. Unggah arsip terenkripsi (<code>.cbtbak</code>)</span></div>
+                            <div class="phase-step" data-phase="verifying"><i class="bi bi-circle" aria-hidden="true"></i> <span>2. Verifikasi segel kriptografi HMAC &amp; dekripsi</span></div>
+                            <div class="phase-step" data-phase="staging_import"><i class="bi bi-circle" aria-hidden="true"></i> <span>3. Uji impor penuh pada Shadow Database</span></div>
+                            <div class="phase-step" data-phase="snapshot"><i class="bi bi-circle" aria-hidden="true"></i> <span>4. Simpan titik pemulihan darurat (Undo Point)</span></div>
+                            <div class="phase-step" data-phase="applying"><i class="bi bi-circle" aria-hidden="true"></i> <span>5. Terapkan basis data &amp; sinkronkan Redis</span></div>
                         </div>
                     </div>
                     <div class="modal-footer d-none" id="restoreModalFooter">
-                        <button type="button" class="btn btn-ghost" data-bs-dismiss="modal">Tutup</button>
+                        <button type="button" class="btn btn-ghost bk-row-btn" data-bs-dismiss="modal">Tutup</button>
                     </div>
                 </div>
             </div>
@@ -832,12 +1070,17 @@
     });
 
     // Restore from local Pre-Restore Snapshot
+    function escHtml(str) {
+        const d = document.createElement('div');
+        d.textContent = str == null ? '' : String(str);
+        return d.innerHTML;
+    }
     document.querySelectorAll('.btn-restore-snapshot').forEach(function(btn) {
         btn.addEventListener('click', function() {
             const fname = this.getAttribute('data-filename');
             Swal.fire({
                 title: 'Pulihkan dari Snapshot Ini?',
-                html: '<p class="mb-2" style="font-size:0.86rem;">Masukkan passphrase enkripsi untuk membuka <code>' + fname + '</code>:</p>',
+                html: '<p class="mb-2" style="font-size:0.86rem;">Masukkan passphrase enkripsi untuk membuka <code>' + escHtml(fname) + '</code>:</p>',
                 input: 'password',
                 inputPlaceholder: 'Passphrase cadangan (min. 8 karakter)',
                 inputAttributes: { autocapitalize: 'off', autocorrect: 'off' },
