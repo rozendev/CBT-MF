@@ -151,6 +151,22 @@ class WebSocketServe extends BaseCommand
             $wsHandler->pruneStaleConnections();
         });
 
+        // Graceful shutdown on SIGTERM/SIGINT: clear active ws_presence hashes before exit.
+        if (function_exists('pcntl_signal') && defined('SIGTERM') && defined('SIGINT')) {
+            $shutdownHandler = static function () use ($loop, $wsHandler): void {
+                try {
+                    $syncRedis = \App\Libraries\RedisClient::getInstance();
+                    $cleared   = $wsHandler->clearAllWsPresenceSync($syncRedis);
+                    CLI::write("Cleaning up ws_presence for {$cleared} test(s) before shutdown...", 'yellow');
+                } catch (\Throwable $e) {
+                    log_message('warning', 'WebSocketServe shutdown cleanup error: ' . $e->getMessage());
+                }
+                $loop->stop();
+            };
+            $loop->addSignal(SIGTERM, $shutdownHandler);
+            $loop->addSignal(SIGINT, $shutdownHandler);
+        }
+
         CLI::write("WebSocket Server listening on port 8060...", 'yellow');
         $server->run();
     }

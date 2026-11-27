@@ -10,7 +10,7 @@ class SettingController extends BaseController
     protected SettingModel $settingModel;
 
     private const BOOLEAN_KEYS = [
-        'anti_cheat_enabled', 'prevent_multi_login', 'anti_cheat_force_logout',
+        'anti_cheat_enabled', 'prevent_multi_login', 'session_match_ip', 'anti_cheat_force_logout',
         'auto_submit', 'mcma_partial_score',
         'show_score_after_exam', 'show_correct_answers', 'allow_review',
         'maintenance_mode', 'default_random_questions', 'default_random_answers',
@@ -18,7 +18,7 @@ class SettingController extends BaseController
 
     private const INTEGER_KEYS = [
         'max_cheat_strikes', 'suspend_timer_seconds', 'max_concurrent_connections',
-        'max_login_attempts', 'lockout_duration',
+        'max_login_attempts', 'lockout_duration', 'login_ip_max_attempts', 'login_pair_max_attempts',
         'default_duration', 'default_passing_grade',
         'default_score_right', 'default_score_wrong', 'default_score_unanswered',
     ];
@@ -27,6 +27,7 @@ class SettingController extends BaseController
         'app_name'                  => ['group' => 'general',  'type' => 'string'],
         'app_description'           => ['group' => 'general',  'type' => 'string'],
         'site_author'               => ['group' => 'general',  'type' => 'string'],
+        'school_name'               => ['group' => 'general',  'type' => 'string'],
         'timezone'                  => ['group' => 'general',  'type' => 'string'],
         'app_logo'                  => ['group' => 'logo',     'type' => 'string'],
         'app_favicon'               => ['group' => 'logo',     'type' => 'string'],
@@ -38,6 +39,7 @@ class SettingController extends BaseController
         'text_color'                => ['group' => 'logo',     'type' => 'string'],
         'anti_cheat_enabled'        => ['group' => 'security', 'type' => 'boolean'],
         'prevent_multi_login'       => ['group' => 'security', 'type' => 'boolean'],
+        'session_match_ip'          => ['group' => 'security', 'type' => 'boolean'],
         'anti_cheat_force_logout'   => ['group' => 'security', 'type' => 'boolean'],
         'anti_cheat_title'          => ['group' => 'security', 'type' => 'string'],
         'anti_cheat_message'        => ['group' => 'security', 'type' => 'string'],
@@ -45,7 +47,10 @@ class SettingController extends BaseController
         'max_cheat_strikes'         => ['group' => 'security', 'type' => 'integer'],
         'suspend_timer_seconds'     => ['group' => 'security', 'type' => 'integer'],
         'max_concurrent_connections'=> ['group' => 'security', 'type' => 'integer'],
+        'max_login_attempts'        => ['group' => 'security', 'type' => 'integer'],
+        'lockout_duration'          => ['group' => 'security', 'type' => 'integer'],
         'login_ip_max_attempts'     => ['group' => 'security', 'type' => 'integer'],
+        'login_pair_max_attempts'   => ['group' => 'security', 'type' => 'integer'],
         'queue_waiting_message'     => ['group' => 'security', 'type' => 'string'],
         'maintenance_mode'          => ['group' => 'security', 'type' => 'boolean'],
         'maintenance_message'       => ['group' => 'security', 'type' => 'string'],
@@ -135,11 +140,25 @@ class SettingController extends BaseController
 
         foreach (self::BOOLEAN_KEYS as $boolKey) {
             if (!isset($settings[$boolKey])) {
+                $meta     = self::KEY_META[$boolKey] ?? ['group' => 'general', 'type' => 'boolean'];
                 $existing = $this->settingModel->where('key', $boolKey)->first();
                 if ($existing) {
                     $this->settingModel->update($existing['id'], ['value' => '0']);
+                } else {
+                    $this->settingModel->setValue($boolKey, '0', 'boolean', $meta['group']);
                 }
             }
+        }
+
+        // Sinkronkan flag .session_match_ip_off untuk dibaca oleh Config\Session::__construct()
+        $matchIpFlag = rtrim(WRITEPATH, '/') . '/.session_match_ip_off';
+        $matchIpOn   = (isset($settings['session_match_ip']) && ($settings['session_match_ip'] === '1' || $settings['session_match_ip'] === 'on'));
+        if ($matchIpOn) {
+            if (is_file($matchIpFlag)) {
+                @unlink($matchIpFlag);
+            }
+        } else {
+            @file_put_contents($matchIpFlag, '0');
         }
 
         // Sync the manual maintenance flag consumed by nginx.
@@ -271,10 +290,15 @@ class SettingController extends BaseController
             ['key' => 'border_radius',       'value' => '8',               'type' => 'string',  'group' => 'logo'],
             ['key' => 'anti_cheat_enabled',  'value' => '1',               'type' => 'boolean', 'group' => 'security'],
             ['key' => 'prevent_multi_login',  'value' => '1',              'type' => 'boolean', 'group' => 'security'],
+            ['key' => 'session_match_ip',     'value' => '1',              'type' => 'boolean', 'group' => 'security'],
             ['key' => 'max_cheat_strikes',   'value' => '2',               'type' => 'integer', 'group' => 'security'],
             ['key' => 'suspend_timer_seconds','value' => '180',            'type' => 'integer', 'group' => 'security'],
             ['key' => 'max_concurrent_connections', 'value' => '1000',     'type' => 'integer', 'group' => 'security'],
+            ['key' => 'max_login_attempts',  'value' => '5',               'type' => 'integer', 'group' => 'security'],
+            ['key' => 'lockout_duration',    'value' => '15',              'type' => 'integer', 'group' => 'security'],
             ['key' => 'login_ip_max_attempts', 'value' => '50',            'type' => 'integer', 'group' => 'security'],
+            ['key' => 'login_pair_max_attempts', 'value' => '10',          'type' => 'integer', 'group' => 'security'],
+            ['key' => 'allow_registration',  'value' => '0',               'type' => 'boolean', 'group' => 'security'],
             ['key' => 'default_duration',    'value' => '90',              'type' => 'integer', 'group' => 'exam'],
             ['key' => 'default_passing_grade','value' => '75',             'type' => 'integer', 'group' => 'exam'],
             ['key' => 'default_score_right', 'value' => '1',               'type' => 'integer', 'group' => 'exam'],
@@ -308,6 +332,22 @@ class SettingController extends BaseController
             $d['created_at'] = $now;
             $d['updated_at'] = $now;
             $db->table('settings')->insert($d);
+        }
+
+        // Bersihkan cache setting di CI4/Redis dan flag filesystem terkait
+        try {
+            service('cache')->clean();
+        } catch (\Throwable $e) {
+            // abaikan kegagalan cache driver saat reset
+        }
+        try {
+            \App\Libraries\MaintenanceFlag::clear(\App\Libraries\MaintenanceFlag::MODE_MANUAL);
+        } catch (\Throwable $e) {
+            // abaikan kegagalan hapus flag
+        }
+        $matchIpFlag = rtrim(WRITEPATH, '/') . '/.session_match_ip_off';
+        if (is_file($matchIpFlag)) {
+            @unlink($matchIpFlag);
         }
 
         return $this->response->setJSON([

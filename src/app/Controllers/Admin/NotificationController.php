@@ -84,12 +84,23 @@ class NotificationController extends BaseController
         $resolvedRequests = [];
 
         try {
+            $nowDb      = date('Y-m-d H:i:s');
+            $expiredAt  = date('Y-m-d H:i:s', strtotime('-2 hours'));
+            $db->table('student_access_requests')
+                ->where('status', StudentAccessRequestService::STATUS_PENDING)
+                ->where('created_at <', $expiredAt)
+                ->update([
+                    'status'          => StudentAccessRequestService::STATUS_EXPIRED,
+                    'resolved_action' => 'ttl_expired',
+                    'resolved_at'     => $nowDb,
+                ]);
+
             $pendingQuery = $db->table('student_access_requests sar')
                 ->select('sar.*, u.username as student_username, u.firstname, u.lastname, t.name as test_name')
                 ->join('users u', 'u.id = sar.user_id', 'inner')
                 ->join('tests t', 't.id = sar.test_id', 'left')
                 ->where('sar.status', StudentAccessRequestService::STATUS_PENDING)
-                ->where('sar.created_at >=', date('Y-m-d H:i:s', strtotime('-2 hours')));
+                ->where('sar.created_at >=', $expiredAt);
 
             if ($isOwnerScoped) {
                 $pendingQuery->where('t.deleted_at IS NULL', null, false)

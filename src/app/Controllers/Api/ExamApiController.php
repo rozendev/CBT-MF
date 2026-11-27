@@ -181,15 +181,24 @@ class ExamApiController extends BaseController
                     foreach ($questions as &$q) {
                         if (isset($redisAnswers[$q->log_id])) {
                             $saved = json_decode($redisAnswers[$q->log_id], true);
+                            if (is_array($saved) && array_key_exists('is_unsure', $saved)) {
+                                $q->is_unsure = ((int) $saved['is_unsure']) === 1 ? 1 : 0;
+                            }
                             if ($q->question_type == 3) {
-                                $q->answer_text = $saved['answer_text'] ?? '';
+                                if (is_array($saved) && array_key_exists('answer_text', $saved)) {
+                                    $q->answer_text = $saved['answer_text'];
+                                }
                             } elseif ($q->question_type == 4 || $q->question_type == 5) {
-                                $q->answer_text = json_encode($saved['matching_answers'] ?? []);
+                                if (is_array($saved) && array_key_exists('matching_answers', $saved)) {
+                                    $q->answer_text = json_encode($saved['matching_answers'] ?? []);
+                                }
                             } else {
-                                $selectedIds = $saved['selected_answers'] ?? [];
-                                if (isset($answers[$q->log_id])) {
-                                    foreach ($answers[$q->log_id] as &$ans) {
-                                        $ans->is_selected = in_array($ans->answer_id, $selectedIds) ? 1 : 0;
+                                if (is_array($saved) && array_key_exists('selected_answers', $saved)) {
+                                    $selectedIds = $saved['selected_answers'] ?? [];
+                                    if (isset($answers[$q->log_id])) {
+                                        foreach ($answers[$q->log_id] as &$ans) {
+                                            $ans->is_selected = in_array($ans->answer_id, $selectedIds) ? 1 : 0;
+                                        }
                                     }
                                 }
                             }
@@ -274,6 +283,8 @@ class ExamApiController extends BaseController
             $loginTok
         );
 
+        $hbDeviceId = trim((string) ($this->request->getHeaderLine('X-Kiosk-Device-Id') ?: ($this->request->getPost('device_id') ?? $this->request->getGet('device_id') ?? '')));
+
         $hbToken = \App\Libraries\WebSocketToken::issueHeartbeatToken(
             (int) $userId,
             (int) $attempt->id,
@@ -281,7 +292,8 @@ class ExamApiController extends BaseController
             $normAuthVer,
             null,
             true,
-            $loginTok
+            $loginTok,
+            $hbDeviceId !== '' ? $hbDeviceId : null
         );
 
         return $this->response->setJSON([
@@ -324,7 +336,10 @@ class ExamApiController extends BaseController
                 'max_strikes' => (int)$settingModel->getValue('max_cheat_strikes', 2),
                 'suspend_timer' => (int)$settingModel->getValue('suspend_timer_seconds', 30),
                 'current_strikes' => (int)($attempt->cheat_strikes ?? 0),
-                'is_banned' => (int)($attempt->cheat_strikes ?? 0) >= (int)$settingModel->getValue('max_cheat_strikes', 2),
+                'is_banned' => (\App\Libraries\AttemptStatus::fromRaw($attempt->status) === \App\Libraries\AttemptStatus::LOCKED)
+                    || !(int) ($user->is_active ?? 1)
+                    || ((bool) $settingModel->getValue('anti_cheat_enabled', false)
+                        && (int) ($attempt->cheat_strikes ?? 0) >= max(1, (int) $settingModel->getValue('max_cheat_strikes', 2))),
                 'unbanned_at_ms' => $unbannedAtMs,
                 'title' => $settingModel->getValue('anti_cheat_title', '⚠️ Peringatan Kecurangan!'),
                 'message' => $settingModel->getValue('anti_cheat_message', 'Sistem mendeteksi Anda meninggalkan halaman ujian.'),
@@ -332,6 +347,7 @@ class ExamApiController extends BaseController
             ],
             'questions' => $questionsData,
             'answers' => $answersData,
+            'app_config' => \App\Libraries\FrontendConfig::get(),
             'csrf_token' => csrf_hash(),
             'csrf_name' => csrf_token(),
         ]);
@@ -454,7 +470,6 @@ class ExamApiController extends BaseController
         $logId = $this->request->getPost('log_id');
         $questionId = $this->request->getPost('question_id');
         $attemptIdParam = $this->request->getPost('attempt_id');
-        $questionType = $this->request->getPost('question_type');
 
         $testLogModel = new TestLogModel();
         
@@ -485,6 +500,7 @@ class ExamApiController extends BaseController
         
         if (!$log) return $this->response->setJSON(['status' => 'error']);
         $logId = $log->id ?? $log->log_id;
+        $questionType = (int) ($log->question_type ?? 1);
 
         $attempt = $this->attemptModel->find($log->test_attempt_id);
         if (!$attempt || (string)$attempt->user_id !== (string)$userId) {
@@ -537,18 +553,31 @@ class ExamApiController extends BaseController
         }
 
         $payload = [];
-        if ($questionType == 3) {
-            $answerText = $this->request->getPost('answer_text') ?? '';
-            $sanitized = strip_tags($answerText);
-            $payload['answer_text'] = mb_substr($sanitized, 0, 5000);
-        } elseif ($questionType == 4 || $questionType == 5) {
-            $jsonStr = (string)($this->request->getPost('matching_answers_json') ?? '{}');
-            if (strlen($jsonStr) > 10000) $jsonStr = '{}';
-            $payload['matching_answers'] = json_decode($jsonStr, true, 50) ?: [];
+        $hasUnsureParam = $this->request->getPost('is_unsure') !== null;
+        if ($questionType === 3) {
+            $answerText = $this->request->getPost('answer_text');
+            if ($answerText !== null) {
+                $payload['answer_text'] = mb_substr((string) $answerText, 0, 5000);
+                $payload['answered_at'] = date('Y-m-d H:i:s');
+            }
+        } elseif ($questionType === 4 || $questionType === 5) {
+            $matchingRaw = $this->request->getPost('matching_answers_json');
+            if ($matchingRaw !== null) {
+                $jsonStr = (string) $matchingRaw;
+                if (strlen($jsonStr) > 10000) $jsonStr = '{}';
+                $payload['matching_answers'] = json_decode($jsonStr, true, 50) ?: [];
+                $payload['answered_at'] = date('Y-m-d H:i:s');
+            }
         } else {
-            $selectedIds = $this->request->getPost('selected_answers') ?? [];
-            if (!is_array($selectedIds)) $selectedIds = [$selectedIds];
-            $payload['selected_answers'] = $selectedIds;
+            if ($this->request->getPost('selected_answers') !== null || !$hasUnsureParam) {
+                $selectedIds = $this->request->getPost('selected_answers') ?? [];
+                if (!is_array($selectedIds)) $selectedIds = [$selectedIds];
+                $payload['selected_answers'] = $selectedIds;
+                $payload['answered_at'] = date('Y-m-d H:i:s');
+            }
+        }
+        if ($hasUnsureParam) {
+            $payload['is_unsure'] = in_array((string) $this->request->getPost('is_unsure'), ['1', 'true', 'on'], true) ? 1 : 0;
         }
 
         $attemptId = $log->test_attempt_id;
@@ -565,24 +594,23 @@ class ExamApiController extends BaseController
                     'message' => 'Sistem penyimpanan sementara tidak dapat diakses. Jawaban Anda belum tersimpan. Mohon tunggu sebentar dan coba kirim ulang.',
                 ]);
             }
+            $existingRaw = $redis->hGet($redisKey, (string) $logId);
+            if (is_string($existingRaw) && $existingRaw !== '') {
+                $existingPayload = json_decode($existingRaw, true);
+                if (is_array($existingPayload)) {
+                    $payload = array_merge($existingPayload, $payload);
+                }
+            }
             $redis->hSet($redisKey, $logId, json_encode($payload));
             // Jangan beri TTL pada jawaban aktif agar tidak menjadi kandidat eviksi volatile-lru.
             $redis->persist($redisKey);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             log_message('critical', "[FAIL-CLOSED] autosave: Redis exception for attempt #{$attemptId}, log #{$logId}: " . $e->getMessage());
             return $this->response->setStatusCode(503)->setJSON([
                 'status'  => 'error',
                 'message' => 'Sistem penyimpanan sementara tidak dapat diakses. Jawaban Anda belum tersimpan. Mohon tunggu sebentar dan coba kirim ulang.',
             ]);
         }
-
-        $testLogModel->update($logId, ['answered_at' => date('Y-m-d H:i:s')]);
-
-        try {
-            $cache = service('cache');
-            $cache->delete("attempt_questions_{$attemptId}");
-            $cache->delete("attempt_answers_{$attemptId}");
-        } catch (\Exception $e) {}
 
         return $this->response->setJSON(['status' => 'success', 'csrf_token' => csrf_hash()]);
     }
@@ -711,6 +739,8 @@ class ExamApiController extends BaseController
             }
             $this->activityLog->log('finish_test', $userId, 'test', $testId, 'Menyelesaikan ujian (static)');
             $this->attemptModel->clearCacheForAttempt((int) $attempt->id, (int) $attempt->test_id, (int) $userId);
+            $finishDev = trim((string) ($this->request->getHeaderLine('X-Kiosk-Device-Id') ?: ($this->request->getPost('device_id') ?? '')));
+            \App\Libraries\KioskPresence::clearDeviceUserMapping((int) $userId, $finishDev !== '' ? $finishDev : null);
         }
 
         return $this->response->setJSON([
@@ -781,15 +811,19 @@ class ExamApiController extends BaseController
         }
 
         if ($status === \App\Libraries\AttemptStatus::PAUSED || $status === \App\Libraries\AttemptStatus::LOCKED) {
-            $isAccountLocked = ($status === \App\Libraries\AttemptStatus::LOCKED);
+            $reason = \App\Libraries\AttemptStatus::resolveEffectivePauseReason(
+                $status->value,
+                $status !== \App\Libraries\AttemptStatus::LOCKED,
+                (int) ($attempt->cheat_strikes ?? 0),
+                $attempt->pause_reason ?? null
+            );
             return $this->response->setJSON([
                 'status'               => 'kicked',
                 'reason'               => 'locked',
+                'pause_reason'         => $reason,
                 'attempt_id'           => (int) $attempt->id,
                 'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken((int) $attempt->user_id, (int) $attempt->id, (int) $attempt->test_id),
-                'message'              => $isAccountLocked
-                    ? 'Akun atau sesi ujian Anda telah dikunci.'
-                    : 'Ujian Anda dihentikan oleh pengawas.',
+                'message'              => \App\Libraries\AttemptStatus::messageForPauseReason($reason, $status),
             ]);
         }
 

@@ -57,4 +57,18 @@ class OfflineExitAuditTest {
         assertEquals(0, OfflineExitAudit.queueSize("bukan json"))
         assertEquals(1, OfflineExitAudit.queueSize(OfflineExitAudit.appendToQueue(null, 1L, "2026-09-09", "1.0.0")))
     }
+
+    @Test
+    fun `hapus awalan antrian menyisakan entri yang masuk belakangan`() {
+        var q = OfflineExitAudit.appendToQueue(null, 10L, "2026-09-09", "1.0.0")
+        q = OfflineExitAudit.appendToQueue(q, 20L, "2026-09-09", "1.0.0")
+        q = OfflineExitAudit.appendToQueue(q, 30L, "2026-09-10", "1.0.0")
+
+        val remaining = OfflineExitAudit.removeSentPrefix(q, 2)
+        val arr = JSONArray(remaining)
+        assertEquals(1, arr.length())
+        assertEquals(30L, arr.getJSONObject(0).getLong("at"))
+
+        assertEquals(null, OfflineExitAudit.removeSentPrefix(remaining, 1))
+    }
 }

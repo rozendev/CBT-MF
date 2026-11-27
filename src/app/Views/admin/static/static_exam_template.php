@@ -191,8 +191,11 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                 var container = document.querySelector('.question-container');
                 if (!container) return;
 
+                var txt = container.textContent || '';
                 var hasFormulas = container.querySelector('.ql-formula') !== null ||
-                                  (container.textContent || '').indexOf('$$') !== -1;
+                                  txt.indexOf('$$') !== -1 ||
+                                  txt.indexOf('\\(') !== -1 ||
+                                  txt.indexOf('\\[') !== -1;
                 if (!hasFormulas) return;
 
                 window.ensureKatex(function () {
@@ -223,7 +226,7 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
             });
         })();
     </script>
-    <script defer src="<?= base_url('assets/activity-polling.js?v=' . filemtime(FCPATH . 'assets/activity-polling.js')) ?>" data-client="<?= (int) session('user_id') ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
+    <script defer src="<?= base_url('assets/activity-polling.js?v=' . filemtime(FCPATH . 'assets/activity-polling.js')) ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
     <script defer src="<?= base_url('assets/exam-app.js?v=' . $assetVersion['app']) ?>" onerror="window.__assetsFailed=true;window.__checkFallback&&window.__checkFallback()"></script>
     <script defer src="<?= base_url('vendor/alpinejs/alpine.min.js?v=3.14.8') ?>" onerror="window.__assetsFailed=true;window.__checkFallback&&window.__checkFallback()"></script>
     <script defer src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js') ?>" onerror="window.__assetsFailed=true;window.__checkFallback&&window.__checkFallback()"></script>
@@ -737,7 +740,7 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                             <i class="bi bi-clock-history"></i> <span x-text="formatTime(timeLeft)">--:--:--</span>
                         </div>
                     </template>
-                    <button type="button" class="btn-grid-trigger btn-sidebar-toggle" data-bs-toggle="offcanvas" data-bs-target="#questionGridSheet" aria-label="Buka navigasi soal">
+                    <button type="button" class="btn-grid-trigger btn-sidebar-toggle" x-show="showMenu" data-bs-toggle="offcanvas" data-bs-target="#questionGridSheet" aria-label="Buka navigasi soal">
                         <i class="bi bi-grid-3x3-gap-fill text-primary" aria-hidden="true"></i>
                         <span x-text="(currentIndex + 1) + '/' + (questions.length || 0)">1/0</span>
                     </button>
@@ -911,7 +914,7 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
     </div><!-- /exam-main -->
 
     <!-- Desktop Sidebar -->
-    <div class="desktop-drawer-wrapper d-none d-lg-block">
+    <div class="desktop-drawer-wrapper d-none d-lg-block" x-show="showMenu">
         <div class="desktop-drawer-trigger">
             <i class="bi bi-grid-3x3-gap-fill text-primary mb-2 fs-5"></i>
             <div style="writing-mode: vertical-rl; text-orientation: mixed; font-size: 13px; font-weight: 700; letter-spacing: 2px; color: var(--color-text-muted);">
@@ -1265,10 +1268,29 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                 if (!isNaN(parsed) && parsed >= 0 && parsed < mergedQuestions.length) state.idx = parsed;
             }
 
-            state.endTimeMs = (data.test && data.test.begin_time_ms) || Date.now();
+            if (data.app_config && typeof data.app_config === 'object') {
+                window.APP_CONFIG = Object.assign(window.APP_CONFIG || {}, data.app_config);
+            }
+            if (data.ws_url) EXAM_CFG.wsUrl = data.ws_url;
+            if (data.test) {
+                if (data.test.name !== undefined) EXAM_CFG.testName = data.test.name;
+                if (data.test.duration_minutes !== undefined) EXAM_CFG.durationMinutes = Number(data.test.duration_minutes) || 0;
+                if (data.test.passing_score !== undefined) {
+                    EXAM_CFG.passingScore = Number(data.test.passing_score) || 0;
+                    PASSING_SCORE = EXAM_CFG.passingScore;
+                }
+                if (data.test.show_menu !== undefined) EXAM_CFG.showMenu = Number(data.test.show_menu);
+                if (data.test.allow_noanswer !== undefined) EXAM_CFG.allowNoanswer = Number(data.test.allow_noanswer);
+            }
+
             state.timeOffset = ((data.test && data.test.server_now_ms) || Date.now()) - Date.now();
+            var startAnchor = (data.test && (data.test.started_at_ms || data.test.begin_time_ms)) || Date.now();
+            var explicitEnd = (data.test && data.test.end_time_ms) ? Number(data.test.end_time_ms) : 0;
             if (EXAM_CFG.durationMinutes > 0) {
-                state.endTimeMs += EXAM_CFG.durationMinutes * 60000;
+                var attemptCap = startAnchor + (EXAM_CFG.durationMinutes * 60000);
+                state.endTimeMs = explicitEnd > 0 ? Math.min(explicitEnd, attemptCap) : attemptCap;
+            } else if (explicitEnd > 0) {
+                state.endTimeMs = explicitEnd;
             } else {
                 state.endTimeMs = 0;
             }
@@ -1440,6 +1462,12 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
 
         function renderGrid() {
             var grid = root.querySelector('#fbGrid');
+            if (Number(EXAM_CFG.showMenu ?? 1) === 0) {
+                grid.style.display = 'none';
+                grid.innerHTML = '';
+                return;
+            }
+            grid.style.display = 'flex';
             var html = '';
             state.questions.forEach(function (q, i) {
                 var answered = isAnswered(q);
@@ -1548,7 +1576,14 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                 for (var retry = 0; retry <= 3; retry++) {
                     try {
                         var res = await postJson('/api/exam/autosave', payload);
-                        if (res.status === 'kicked') {
+                        if (res.status === 'kicked' || res.status === 'ejected' || res.status === 'ban') {
+                            finishing = true;
+                            await fbDialog({
+                                title: res.status === 'ban' ? 'Akun Di-Ban' : 'Ujian Dihentikan',
+                                message: res.message || 'Sesi Anda dihentikan oleh pengawas.',
+                                confirmText: 'Ke Halaman Login',
+                                danger: true
+                            });
                             window.location.href = API_BASE + '/login';
                             return;
                         }
@@ -1621,22 +1656,32 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                 var res = await response.json();
                 if (['ban', 'ejected', 'finished'].indexOf(res.status) !== -1) {
                     finishing = true;
+                    await fbDialog({
+                        title: res.status === 'finished' ? 'Ujian Selesai' : (res.status === 'ban' ? 'Akun Di-Ban' : 'Ujian Dihentikan'),
+                        message: res.message || (res.status === 'finished' ? 'Waktu ujian berakhir.' : 'Sesi Anda dihentikan oleh pengawas.'),
+                        confirmText: 'Lanjutkan',
+                        danger: res.status !== 'finished'
+                    });
                     window.location.href = API_BASE + (res.status === 'finished' ? '/student/dashboard' : '/login');
-                } else if (res.exam_mode !== undefined && (res.exam_mode !== 'static' || !res.static_page_path)) {
-                    window.location.href = API_BASE + '/student/exam/take/' + TEST_ID;
-                } else if (res.cred_grace_until_ms && res.cred_grace_until_ms !== credGraceNotified) {
-                    credGraceNotified = res.cred_grace_until_ms;
-                    var rem = Math.max(0, res.cred_grace_until_ms - (res.server_time_ms || Date.now()));
-                    setSaveStatus('Informasi akun diperbarui — sesi berakhir dalam ' + Math.max(1, Math.ceil(rem / 60000)) + ' menit', 'err');
-                    setTimeout(function () {
-                        if (finishing) return;
-                        if (fallbackSyncRevision > fallbackSyncedRevision) sync().catch(function () {});
-                    }, Math.max(0, rem - 5000));
-                    setTimeout(function () {
-                        if (finishing) return;
-                        finishing = true;
-                        window.location.href = API_BASE + '/login';
-                    }, rem);
+                } else {
+                    if (res.server_time_ms) state.timeOffset = Number(res.server_time_ms) - Date.now();
+                    if (res.end_time_ms) state.endTimeMs = Number(res.end_time_ms);
+                    if (res.exam_mode !== undefined && (res.exam_mode !== 'static' || !res.static_page_path)) {
+                        window.location.href = API_BASE + '/student/exam/take/' + TEST_ID;
+                    } else if (res.cred_grace_until_ms && res.cred_grace_until_ms !== credGraceNotified) {
+                        credGraceNotified = res.cred_grace_until_ms;
+                        var rem = Math.max(0, res.cred_grace_until_ms - (res.server_time_ms || (Date.now() + state.timeOffset)));
+                        setSaveStatus('Informasi akun diperbarui — sesi berakhir dalam ' + Math.max(1, Math.ceil(rem / 60000)) + ' menit', 'err');
+                        setTimeout(function () {
+                            if (finishing) return;
+                            if (fallbackSyncRevision > fallbackSyncedRevision) sync().catch(function () {});
+                        }, Math.max(0, rem - 5000));
+                        setTimeout(function () {
+                            if (finishing) return;
+                            finishing = true;
+                            window.location.href = API_BASE + '/login';
+                        }, rem);
+                    }
                 }
             }
             var active = function () { return engaged && !!state.attemptId && !saveFailed && !finishing; };
@@ -1753,6 +1798,11 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
 
         async function finishExam(auto) {
             if (finishing) return;
+            if (saveTimer) {
+                clearTimeout(saveTimer);
+                saveTimer = null;
+                await doSave(currentQ());
+            }
             if (saveFailed || savePending) {
                 await fbDialog({
                     title: 'Penyimpanan Berjalan',
@@ -1803,6 +1853,12 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                     return;
                 }
                 var res2 = await postJson('/api/exam/finish', { test_id: TEST_ID, attempt_id: state.attemptId });
+                try {
+                    if (state.attemptId) {
+                        localStorage.removeItem('cbt_backup_attempt_' + state.attemptId);
+                        localStorage.removeItem('current_question_index_' + state.attemptId);
+                    }
+                } catch (_) {}
                 if (window.CommsBridge) window.CommsBridge.requestExit('');
                 if (res2.redirect) window.location.href = res2.redirect;
                 else window.location.href = API_BASE + '/student/results/view/' + TEST_ID;

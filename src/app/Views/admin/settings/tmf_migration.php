@@ -1218,7 +1218,16 @@
         }
     }
 
+    const TMF_ACTIVE_JOB_KEY = 'cbt_active_tmf_job';
+
     async function pollJobUntilDone(jobId, dryRun) {
+        try {
+            localStorage.setItem(TMF_ACTIVE_JOB_KEY, JSON.stringify({
+                jobId: jobId,
+                dryRun: !!dryRun,
+                ts: Date.now()
+            }));
+        } catch (_) {}
         const startedAt = Date.now();
         while (true) {
             await new Promise(r => setTimeout(r, 1100));
@@ -1233,14 +1242,17 @@
             try { st = await res.json(); } catch (_) {}
 
             if (!res.ok || !st) {
+                try { localStorage.removeItem(TMF_ACTIVE_JOB_KEY); } catch (_) {}
                 throw new Error((st && st.message) ? st.message : 'Gagal memeriksa status antrean migrasi.');
             }
 
             if (st.status === 'failed') {
+                try { localStorage.removeItem(TMF_ACTIVE_JOB_KEY); } catch (_) {}
                 throw new Error(st.message || 'Pemrosesan berkas TMF gagal.');
             }
 
             if (st.status === 'completed' && st.result) {
+                try { localStorage.removeItem(TMF_ACTIVE_JOB_KEY); } catch (_) {}
                 setProgress('Selesai!', 'Menampilkan laporan...', 100);
                 return st;
             }
@@ -1462,6 +1474,31 @@
         }
         enqueueAndPoll(false);
     });
+
+    // Pulihkan polling jika halaman di-refresh ketika migrasi/pratinjau TMF masih berjalan
+    try {
+        const savedTmf = JSON.parse(localStorage.getItem(TMF_ACTIVE_JOB_KEY) || 'null');
+        if (savedTmf && savedTmf.jobId && (Date.now() - Number(savedTmf.ts || 0)) < 3600000) {
+            setBusy(true);
+            setProgress(
+                savedTmf.dryRun ? 'Melanjutkan Pratinjau TMF...' : 'Melanjutkan Migrasi Data TMF...',
+                'Memulihkan status pekerjaan dari antrean worker...',
+                65
+            );
+            pollJobUntilDone(savedTmf.jobId, !!savedTmf.dryRun)
+                .then(function (finalJob) {
+                    elProgCard.style.display = 'none';
+                    if (savedTmf.dryRun) renderPreview(finalJob.result || {});
+                    else renderCommitSuccess(finalJob.result || {});
+                })
+                .catch(function (err) {
+                    showError(err && err.message ? err.message : String(err));
+                })
+                .finally(function () {
+                    setBusy(false);
+                });
+        }
+    } catch (_) {}
 })();
 </script>
 <?= $this->endSection() ?>

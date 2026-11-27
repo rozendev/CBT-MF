@@ -543,7 +543,25 @@ do_docker_restart() {
     ensure_cloudflare_state
 }
 do_docker_logs()    { cd "$PROJECT_DIR" && cbt_compose logs -f; }
-do_docker_status()  { cd "$PROJECT_DIR" && cbt_compose ps; }
+do_docker_status() {
+    cd "$PROJECT_DIR" && cbt_compose ps
+    cbt_check_env_sync_drift
+}
+
+cbt_check_env_sync_drift() {
+    local c host_hash cont_hash
+    c=$(php_container 2>/dev/null || true)
+    container_is_running "$c" || return 0
+    if [ -f "$PROJECT_DIR/src/.env" ]; then
+        host_hash=$(sed -E 's/^[[:space:]]*INSTALLER_LOCKED[[:space:]]*=[[:space:]]*(['\''"]?)([Tt][Rr][Uu][Ee]|1)(['\''"]?)[[:space:]]*(#.*)?$/INSTALLER_LOCKED=true/' "$PROJECT_DIR/src/.env" | sha256sum | awk '{print $1}')
+        cont_hash=$(cbt_ctl exec --user 33:33 "$c" sh -c '[ -r /var/www/cbt-config/.env ] && sha256sum /var/www/cbt-config/.env | cut -d" " -f1' 2>/dev/null || true)
+        if [ -z "$cont_hash" ]; then
+            warn "PERINGATAN: /var/www/cbt-config/.env belum ada di container '$c'. Jalankan './scripts/cbt.sh config sync'."
+        elif [ "$host_hash" != "$cont_hash" ]; then
+            warn "PERINGATAN: src/.env berbeda dengan /var/www/cbt-config/.env di container '$c'. Jalankan './scripts/cbt.sh config sync'."
+        fi
+    fi
+}
 
 # 2. App Services (PHP/Composer)
 do_app_shell()    { local c; c=$(php_container); require_container "$c"; cbt_ctl exec -it "$c" bash; }

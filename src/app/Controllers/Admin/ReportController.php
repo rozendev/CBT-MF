@@ -810,9 +810,9 @@ class ReportController extends BaseController
                 t.score_right,
                 t.duration_minutes,
                 COUNT(tl.id) as total_questions,
-                SUM(CASE WHEN tl.score > 0 THEN 1 ELSE 0 END) as correct_count,
-                SUM(CASE WHEN tl.score <= 0 AND (tl.answer_text IS NOT NULL OR EXISTS(SELECT 1 FROM test_log_answers tla WHERE tla.test_log_id = tl.id AND tla.is_selected = 1)) THEN 1 ELSE 0 END) as wrong_count,
-                SUM(CASE WHEN tl.answer_text IS NULL AND NOT EXISTS(SELECT 1 FROM test_log_answers tla WHERE tla.test_log_id = tl.id AND tla.is_selected = 1) THEN 1 ELSE 0 END) as unanswered_count
+                SUM(CASE WHEN tl.score IS NOT NULL AND tl.score > 0 THEN 1 ELSE 0 END) as correct_count,
+                SUM(CASE WHEN tl.score IS NOT NULL AND tl.score <= 0 AND ((tl.answer_text IS NOT NULL AND TRIM(tl.answer_text) <> '' AND TRIM(tl.answer_text) NOT IN ('{}', '[]')) OR EXISTS(SELECT 1 FROM test_log_answers tla WHERE tla.test_log_id = tl.id AND tla.is_selected = 1)) THEN 1 ELSE 0 END) as wrong_count,
+                SUM(CASE WHEN (tl.answer_text IS NULL OR TRIM(tl.answer_text) = '' OR TRIM(tl.answer_text) IN ('{}', '[]')) AND NOT EXISTS(SELECT 1 FROM test_log_answers tla WHERE tla.test_log_id = tl.id AND tla.is_selected = 1) THEN 1 ELSE 0 END) as unanswered_count
             FROM test_attempts ta
             JOIN tests t ON t.id = ta.test_id
             LEFT JOIN test_logs tl ON tl.test_attempt_id = ta.id
@@ -1352,9 +1352,9 @@ class ReportController extends BaseController
                 ta.finished_at,
                 ta.score,
                 COUNT(tl.id) as total_questions,
-                SUM(CASE WHEN tl.score > 0 THEN 1 ELSE 0 END) as correct_count,
-                SUM(CASE WHEN tl.score <= 0 AND (tl.answer_text IS NOT NULL OR EXISTS(SELECT 1 FROM test_log_answers tla WHERE tla.test_log_id = tl.id AND tla.is_selected = 1)) THEN 1 ELSE 0 END) as wrong_count,
-                SUM(CASE WHEN tl.answer_text IS NULL AND NOT EXISTS(SELECT 1 FROM test_log_answers tla WHERE tla.test_log_id = tl.id AND tla.is_selected = 1) THEN 1 ELSE 0 END) as unanswered_count
+                SUM(CASE WHEN tl.score IS NOT NULL AND tl.score > 0 THEN 1 ELSE 0 END) as correct_count,
+                SUM(CASE WHEN tl.score IS NOT NULL AND tl.score <= 0 AND ((tl.answer_text IS NOT NULL AND TRIM(tl.answer_text) <> '' AND TRIM(tl.answer_text) NOT IN ('{}', '[]')) OR EXISTS(SELECT 1 FROM test_log_answers tla WHERE tla.test_log_id = tl.id AND tla.is_selected = 1)) THEN 1 ELSE 0 END) as wrong_count,
+                SUM(CASE WHEN (tl.answer_text IS NULL OR TRIM(tl.answer_text) = '' OR TRIM(tl.answer_text) IN ('{}', '[]')) AND NOT EXISTS(SELECT 1 FROM test_log_answers tla WHERE tla.test_log_id = tl.id AND tla.is_selected = 1) THEN 1 ELSE 0 END) as unanswered_count
             FROM test_attempts ta
             JOIN users u ON u.id = ta.user_id
             {$groupJoin}
@@ -1703,18 +1703,20 @@ class ReportController extends BaseController
         }
 
         $logsByAttempt    = [];
-        $questionCount    = 0;
         $questionTemplate = [];
         foreach ($allLogs as $log) {
-            $logsByAttempt[$log->test_attempt_id][$log->display_order] = $log;
-            if ($log->display_order > $questionCount) {
-                $questionCount = $log->display_order;
-            }
-            if (!isset($questionTemplate[$log->display_order])) {
-                $questionTemplate[$log->display_order] = $log;
+            $qid = (int) $log->question_id;
+            $logsByAttempt[$log->test_attempt_id][$qid] = $log;
+            if (!isset($questionTemplate[$qid])) {
+                $questionTemplate[$qid] = $log;
+            } elseif ((int) $log->display_order < (int) $questionTemplate[$qid]->display_order) {
+                $questionTemplate[$qid]->display_order = $log->display_order;
             }
         }
-        ksort($questionTemplate);
+        uasort($questionTemplate, static function ($a, $b): int {
+            $cmp = ((int) $a->display_order) <=> ((int) $b->display_order);
+            return $cmp !== 0 ? $cmp : (((int) $a->question_id) <=> ((int) $b->question_id));
+        });
 
         $spreadsheet = new Spreadsheet();
         $spreadsheet->getProperties()
@@ -1755,14 +1757,16 @@ class ReportController extends BaseController
             $sheet->mergeCells("{$colLetter}{$headerRow}:{$colLetter}{$subHeaderRow}");
         }
 
-        $typeLabels = [1 => 'PG', 2 => 'PGK', 3 => 'Esai', 4 => 'Isian', 5 => 'B/S', 6 => 'Jodoh'];
+        $typeLabels = [1 => 'PG', 2 => 'PGK', 3 => 'Esai', 4 => 'Jodoh', 5 => 'B/S'];
         $qIdx       = count($fixedCols) + 1;
-        foreach ($questionTemplate as $order => $qTpl) {
+        $seq        = 1;
+        foreach ($questionTemplate as $qid => $qTpl) {
             $colLetter = Coordinate::stringFromColumnIndex($qIdx);
-            $sheet->setCellValue($colLetter . $headerRow, 'S' . $order);
-            $tLabel = $typeLabels[$qTpl->question_type] ?? '?';
+            $sheet->setCellValue($colLetter . $headerRow, 'S' . $seq);
+            $tLabel = $typeLabels[(int) $qTpl->question_type] ?? '?';
             $sheet->setCellValue($colLetter . $subHeaderRow, $tLabel);
             $qIdx++;
+            $seq++;
         }
 
         $sheet->setCellValue($scoreColLetter . $headerRow, 'Total Skor');
@@ -1792,42 +1796,41 @@ class ReportController extends BaseController
             $studentLogs = $logsByAttempt[$attempt->attempt_id] ?? [];
 
             $qIdx = count($fixedCols) + 1;
-            foreach ($questionTemplate as $order => $qTpl) {
+            foreach ($questionTemplate as $qid => $qTpl) {
                 $colLetter = Coordinate::stringFromColumnIndex($qIdx);
                 $qIdx++;
 
-                if (isset($studentLogs[$order])) {
-                    $log        = $studentLogs[$order];
-                    $score      = (float) ($log->score ?? 0);
-                    $hasAnswer  = false;
+                if (isset($studentLogs[$qid])) {
+                    $log        = $studentLogs[$qid];
+                    $sel        = $selectedAnsMap[$log->log_id] ?? [];
+                    $scoreState = \App\Libraries\QuestionScoreState::classify($log, $sel);
+                    $scoreLabel = $log->score === null ? 'Menunggu' : (string) ((float) $log->score);
                     $cellDisplay = '';
 
-                    if (in_array($log->question_type, [1, 2, 5])) {
-                        $sel = $selectedAnsMap[$log->log_id] ?? [];
+                    if (in_array((int) $log->question_type, [1, 2], true)) {
                         if (!empty($sel)) {
-                            $hasAnswer = true;
-                            $texts = array_map(fn($s) => mb_substr(strip_tags($s->answer_text), 0, 15), $sel);
-                            $cellDisplay = implode(', ', $texts) . " ({$score})";
+                            $texts = array_map(fn($s) => mb_substr(strip_tags((string) $s->answer_text), 0, 15), $sel);
+                            $cellDisplay = implode(', ', $texts) . " ({$scoreLabel})";
                         }
-                    } else {
-                        if ($log->answer_text !== null && trim($log->answer_text) !== '') {
-                            $hasAnswer   = true;
-                            $cellDisplay = mb_substr(strip_tags($log->answer_text), 0, 20) . " ({$score})";
-                        }
+                    } elseif ($scoreState !== 'unanswered') {
+                        $cellDisplay = mb_substr(strip_tags((string) $log->answer_text), 0, 20) . " ({$scoreLabel})";
                     }
 
-                    if (!$hasAnswer) {
+                    if ($scoreState === 'unanswered') {
                         $cellDisplay = '-';
-                        $analysisUnanswered[$order]++;
-                    } elseif ($score > 0) {
-                        $analysisCorrect[$order]++;
-                    } else {
-                        $analysisWrong[$order]++;
+                        $analysisUnanswered[$qid]++;
+                    } elseif ($scoreState === 'correct') {
+                        $analysisCorrect[$qid]++;
+                    } elseif ($scoreState === 'wrong') {
+                        $analysisWrong[$qid]++;
                     }
 
                     $sheet->setCellValue($colLetter . $row, $cellDisplay);
 
-                    if ($score >= $test->score_right && $test->score_right > 0) {
+                    $score = $log->score === null ? null : (float) $log->score;
+                    if ($score === null) {
+                        $sheet->getStyle($colLetter . $row)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFFEF3C7');
+                    } elseif ($score >= $test->score_right && $test->score_right > 0) {
                         $sheet->getStyle($colLetter . $row)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFD1FAE5');
                     } elseif ($score > 0) {
                         $sheet->getStyle($colLetter . $row)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFFEF3C7');
@@ -1836,6 +1839,7 @@ class ReportController extends BaseController
                     }
                 } else {
                     $sheet->setCellValue($colLetter . $row, '-');
+                    $analysisUnanswered[$qid]++;
                 }
 
                 $sheet->getStyle($colLetter . $row)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
@@ -1914,11 +1918,11 @@ class ReportController extends BaseController
         $sheet->getRowDimension($headerRow)->setRowHeight(26);
 
         $row = $headerRow + 1;
-        foreach ($questions as $i => $q) {
-            $order   = $q->display_order;
-            $c       = $correct[$order] ?? 0;
-            $w       = $wrong[$order] ?? 0;
-            $u       = $unanswered[$order] ?? 0;
+        $i   = 0;
+        foreach ($questions as $qid => $q) {
+            $c       = $correct[$qid] ?? 0;
+            $w       = $wrong[$qid] ?? 0;
+            $u       = $unanswered[$qid] ?? 0;
             $mastery = $totalStudents > 0 ? round(($c / $totalStudents) * 100, 1) : 0;
 
             if ($mastery >= 75) {
@@ -1941,6 +1945,7 @@ class ReportController extends BaseController
 
             $sheet->getRowDimension($row)->setRowHeight(20);
             $this->applyBorders($sheet, "A{$row}:I{$row}", $i + 1);
+            $i++;
 
             if ($mastery >= 75) {
                 $sheet->getStyle("H{$row}:I{$row}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFD1FAE5');

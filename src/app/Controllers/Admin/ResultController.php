@@ -79,12 +79,15 @@ class ResultController extends BaseController
 
         // Tombol Koreksi Cepat hanya bermakna bila ada jawaban soal esai
         // manual yang sudah masuk lewat attempt selesai.
+        $answerModeExpr = \App\Libraries\AttemptReasonSchema::hasLogAnswerModeColumn($db)
+            ? "COALESCE(NULLIF(tl.answer_mode, ''), q.answer_mode, 'exact')"
+            : "COALESCE(q.answer_mode, 'exact')";
         $hasManualGrading = (bool) $db->query("
             SELECT COUNT(*) AS c
             FROM test_logs tl
             JOIN test_attempts ta ON ta.id = tl.test_attempt_id
-            JOIN questions q ON q.id = tl.question_id
-            WHERE ta.test_id = ? AND ta.status = 3 AND q.type = 3 AND q.answer_mode = 'manual'
+            LEFT JOIN questions q ON q.id = tl.question_id
+            WHERE ta.test_id = ? AND ta.status = 3 AND tl.question_type = 3 AND {$answerModeExpr} = 'manual'
         ", [$testId])->getRow()->c;
 
         // Analisis butir baru punya arti kalau sudah ada attempt yang selesai;
@@ -157,21 +160,39 @@ class ResultController extends BaseController
      */
     public function updateManualScore()
     {
-        $logId = $this->request->getPost('log_id');
-        $score = (float) $this->request->getPost('score');
+        $logId = (int) $this->request->getPost('log_id');
+        $rawScore = $this->request->getPost('score');
+        if ($logId <= 0 || $rawScore === null || $rawScore === '' || !is_numeric($rawScore)) {
+            return redirect()->back()->with('error', 'Data nilai tidak valid.');
+        }
 
         $log = $this->testLogModel->find($logId);
         if (!$log) return redirect()->back()->with('error', 'Data tidak valid.');
 
         $attempt = $this->attemptModel->find($log->test_attempt_id);
         $test    = $attempt ? $this->testModel->find($attempt->test_id) : null;
-        if (!$test || !$this->canAccessOwnedResource($test->user_id)) {
+        if (!$attempt || !$test || !$this->canAccessOwnedResource($test->user_id)) {
             return $this->denyOwnershipRedirect('/admin/results', 'Anda tidak memiliki akses untuk mengubah nilai pada ujian ini.');
         }
+        if (\App\Libraries\AttemptStatus::fromRaw($attempt->status) !== \App\Libraries\AttemptStatus::COMPLETED) {
+            return redirect()->back()->with('error', 'Hanya ujian yang sudah selesai yang nilainya dapat dikoreksi manual.');
+        }
 
+        $maxPoints = (float) ($attempt->score_right ?? $test->score_right ?? 0);
+        $score = max(0.0, (float) $rawScore);
+        if ($maxPoints > 0 && $score > $maxPoints) {
+            $score = $maxPoints;
+        }
+
+        $db = \Config\Database::connect();
+        $db->transStart();
         $this->testLogModel->update($logId, ['score' => $score]);
-
         $this->recalcAttemptScore((int) $log->test_attempt_id);
+        $db->transComplete();
+
+        if ($db->transStatus() === false) {
+            return redirect()->back()->with('error', 'Gagal menyimpan nilai koreksi manual.');
+        }
 
         return redirect()->back()->with('success', 'Nilai soal berhasil diperbarui dan skor akhir telah dikalkulasi ulang.');
     }
@@ -180,9 +201,8 @@ class ResultController extends BaseController
      * Hitung ulang dan simpan skor akhir satu attempt dari nilai test_logs.
      * Dipakai bersama oleh updateManualScore() dan gradeSave().
      *
-     * Hanya soal yang sudah dinilai yang ikut jadi pembagi. Esai yang
-     * menunggu koreksi bernilai NULL; kalau ikut dihitung, nilai siswa
-     * tertekan turun hanya karena gurunya belum sempat mengoreksi.
+     * Hanya soal yang sudah dinilai yang ikut jadi pembagi. Esai berisi jawaban
+     * yang menunggu koreksi bernilai NULL; esai kosong sudah dinilai 0 oleh ScoringEngine.
      */
     private function recalcAttemptScore(int $attemptId): float
     {
@@ -194,6 +214,9 @@ class ResultController extends BaseController
         $test = $this->testModel->find($attempt->test_id);
         if (!$test) return 0.0;
 
+        $scoreRight = (float) ($attempt->score_right ?? $test->score_right ?? 0);
+        $maxScore   = (float) ($attempt->max_score ?? $test->max_score ?? 0);
+
         $result = $db->query("SELECT SUM(score) as total FROM test_logs WHERE test_attempt_id = ?", [$attemptId])->getRow();
         $rawScore = $result->total ?? 0;
 
@@ -203,11 +226,11 @@ class ResultController extends BaseController
         )->getRow();
         $numQuestions = $resultMax->num_questions ?? 0;
 
-        $maxPossiblePoints = $numQuestions * $test->score_right;
+        $maxPossiblePoints = $numQuestions * $scoreRight;
 
         $finalScore = 0;
         if ($maxPossiblePoints > 0) {
-            $finalScore = ($rawScore / $maxPossiblePoints) * $test->max_score;
+            $finalScore = ($rawScore / $maxPossiblePoints) * $maxScore;
         }
         if ($finalScore < 0) $finalScore = 0;
 
@@ -335,11 +358,14 @@ class ResultController extends BaseController
         }
 
         $db   = \Config\Database::connect();
+        $answerModeExpr = \App\Libraries\AttemptReasonSchema::hasLogAnswerModeColumn($db)
+            ? "COALESCE(NULLIF(tl.answer_mode, ''), q.answer_mode, 'exact')"
+            : "COALESCE(q.answer_mode, 'exact')";
         $base = "
             FROM test_logs tl
             JOIN test_attempts ta ON ta.id = tl.test_attempt_id
-            JOIN questions q ON q.id = tl.question_id
-            WHERE ta.test_id = ? AND ta.status = 3 AND q.type = 3 AND q.answer_mode = 'manual'
+            LEFT JOIN questions q ON q.id = tl.question_id
+            WHERE ta.test_id = ? AND ta.status = 3 AND tl.question_type = 3 AND {$answerModeExpr} = 'manual'
         ";
 
         $row = $db->query("
@@ -382,8 +408,21 @@ class ResultController extends BaseController
             return $this->denyOwnershipRedirect('/admin/results', 'Anda tidak memiliki akses ke hasil ujian ini.');
         }
 
+        $db = \Config\Database::connect();
+        $answerModeExpr = \App\Libraries\AttemptReasonSchema::hasLogAnswerModeColumn($db)
+            ? "COALESCE(NULLIF(tl.answer_mode, ''), q.answer_mode, 'exact')"
+            : "COALESCE(q.answer_mode, 'exact')";
+        $hasManualLog = (bool) $db->query("
+            SELECT 1
+            FROM test_logs tl
+            JOIN test_attempts ta ON ta.id = tl.test_attempt_id
+            LEFT JOIN questions q ON q.id = tl.question_id
+            WHERE ta.test_id = ? AND ta.status = 3 AND tl.question_id = ? AND tl.question_type = 3 AND {$answerModeExpr} = 'manual'
+            LIMIT 1
+        ", [$testId, $questionId])->getRow();
+
         $question = (new \App\Models\QuestionModel())->find($questionId);
-        if (!$question || (int) $question->type !== 3 || $question->answer_mode !== 'manual') {
+        if (!$hasManualLog && (!$question || (int) $question->type !== 3 || $question->answer_mode !== 'manual')) {
             return redirect()->to('/admin/results/view/' . $testId)
                 ->with('error', 'Soal ini tidak dapat dinilai lewat koreksi cepat.');
         }
@@ -400,12 +439,22 @@ class ResultController extends BaseController
         if ($test && !$this->canAccessOwnedResource($test->user_id)) {
             return $this->denyOwnershipJson('Anda tidak memiliki akses ke data koreksi ujian ini.');
         }
+        $db = \Config\Database::connect();
+        $answerModeExpr = \App\Libraries\AttemptReasonSchema::hasLogAnswerModeColumn($db)
+            ? "COALESCE(NULLIF(tl.answer_mode, ''), q.answer_mode, 'exact')"
+            : "COALESCE(q.answer_mode, 'exact')";
+        $hasManualLog = (bool) $db->query("
+            SELECT 1
+            FROM test_logs tl
+            JOIN test_attempts ta ON ta.id = tl.test_attempt_id
+            LEFT JOIN questions q ON q.id = tl.question_id
+            WHERE ta.test_id = ? AND ta.status = 3 AND tl.question_id = ? AND tl.question_type = 3 AND {$answerModeExpr} = 'manual'
+            LIMIT 1
+        ", [$testId, $questionId])->getRow();
         $question = (new \App\Models\QuestionModel())->find($questionId);
-        if (!$test || !$question || (int) $question->type !== 3 || $question->answer_mode !== 'manual') {
+        if (!$test || (!$hasManualLog && (!$question || (int) $question->type !== 3 || $question->answer_mode !== 'manual'))) {
             return $this->response->setStatusCode(404)->setJSON(['status' => 'error', 'message' => 'Data koreksi tidak ditemukan.']);
         }
-
-        $db = \Config\Database::connect();
 
         // Roster: attempt selesai yang punya baris log untuk soal ini.
         // Attempt tanpa log (soal ditambah setelah dia selesai) dikeluarkan —
@@ -451,12 +500,15 @@ class ResultController extends BaseController
 
         // Dropdown pemilih soal: semua soal manual ujian ini + counter pending.
         $qRows = $db->query("
-            SELECT q.id, q.description, COUNT(*) AS total, SUM(tl.score IS NULL) AS pending
+            SELECT tl.question_id AS id,
+                   COALESCE(MAX(q.description), MAX(tl.question_text)) AS description,
+                   COUNT(*) AS total,
+                   SUM(tl.score IS NULL) AS pending
             FROM test_logs tl
             JOIN test_attempts ta ON ta.id = tl.test_attempt_id
-            JOIN questions q ON q.id = tl.question_id
-            WHERE ta.test_id = ? AND ta.status = 3 AND q.type = 3 AND q.answer_mode = 'manual'
-            GROUP BY q.id, q.description
+            LEFT JOIN questions q ON q.id = tl.question_id
+            WHERE ta.test_id = ? AND ta.status = 3 AND tl.question_type = 3 AND {$answerModeExpr} = 'manual'
+            GROUP BY tl.question_id
             ORDER BY MIN(tl.display_order) ASC
         ", [$testId])->getResult();
 
@@ -501,28 +553,50 @@ class ResultController extends BaseController
         $score = ($raw === '' || $raw === null) ? null : (float) $raw;
 
         $db  = \Config\Database::connect();
+        $answerModeExpr = \App\Libraries\AttemptReasonSchema::hasLogAnswerModeColumn($db)
+            ? "COALESCE(NULLIF(tl.answer_mode, ''), q.answer_mode, 'exact')"
+            : "COALESCE(q.answer_mode, 'exact')";
+        $scoreRightSelect = \App\Libraries\AttemptReasonSchema::hasAttemptWeightSnapshotColumns($db)
+            ? 'COALESCE(ta.score_right, t.score_right) AS effective_score_right'
+            : 't.score_right AS effective_score_right';
         $log = $db->query("
-            SELECT tl.id, tl.question_id, tl.test_attempt_id, ta.test_id, t.user_id AS test_owner_id, q.type, q.answer_mode
+            SELECT tl.id, tl.question_id, tl.test_attempt_id, ta.test_id, ta.status AS attempt_status,
+                   t.user_id AS test_owner_id, tl.question_type AS type, {$answerModeExpr} AS answer_mode,
+                   {$scoreRightSelect}
             FROM test_logs tl
             JOIN test_attempts ta ON ta.id = tl.test_attempt_id
             JOIN tests t ON t.id = ta.test_id
-            JOIN questions q ON q.id = tl.question_id
+            LEFT JOIN questions q ON q.id = tl.question_id
             WHERE tl.id = ? AND t.deleted_at IS NULL
         ", [$logId])->getRow();
 
         if (!$log || (int) $log->type !== 3 || $log->answer_mode !== 'manual') {
             return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'message' => 'Soal tidak dapat dinilai lewat koreksi cepat.']);
         }
+        if (\App\Libraries\AttemptStatus::fromRaw($log->attempt_status) !== \App\Libraries\AttemptStatus::COMPLETED) {
+            return $this->response->setStatusCode(409)->setJSON(['status' => 'error', 'message' => 'Hanya ujian yang sudah selesai yang dapat dikoreksi manual.']);
+        }
         if (!$this->canAccessOwnedResource($log->test_owner_id)) {
             return $this->denyOwnershipJson('Anda tidak memiliki akses untuk menilai soal pada ujian ini.');
         }
 
-        if ($score !== null && $score < 0) {
-            $score = 0;
+        if ($score !== null) {
+            if ($score < 0) {
+                $score = 0.0;
+            }
+            $maxPoints = (float) ($log->effective_score_right ?? 0);
+            if ($maxPoints > 0 && $score > $maxPoints) {
+                $score = $maxPoints;
+            }
         }
 
+        $db->transStart();
         $this->testLogModel->update($logId, ['score' => $score]);
         $attemptScore = $this->recalcAttemptScore((int) $log->test_attempt_id);
+        $db->transComplete();
+        if ($db->transStatus() === false) {
+            return $this->response->setStatusCode(500)->setJSON(['status' => 'error', 'message' => 'Gagal menyimpan nilai koreksi manual.']);
+        }
 
         $remaining = (int) ($db->query("
             SELECT COUNT(*) AS c

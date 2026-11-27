@@ -183,7 +183,13 @@ services:
     restart: unless-stopped
     entrypoint: []
     user: "33:33"
-    command: sh -c "echo '[cron] Auto-finalizer started'; while true; do php /var/www/html/spark finalize:expired 2>&1; sleep 60; done & while true; do php /var/www/html/spark deps:probe 2>&1; sleep 10; done & while true; do php /var/www/html/spark kiosk:prune 2>&1; sleep 60; done & wait"
+    command: sh -c "echo '[cron] Auto-finalizer started'; while true; do php /var/www/html/spark finalize:expired 2>&1; sleep 60; done & while true; do php /var/www/html/spark deps:probe 2>&1; touch /tmp/cron_heartbeat; sleep 10; done & while true; do php /var/www/html/spark kiosk:prune 2>&1; sleep 60; done & wait"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/cron_heartbeat && find /tmp/cron_heartbeat -mmin -2 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     volumes:
       - ./src:/var/www/html:z
       - vendor_data:/var/www/html/vendor

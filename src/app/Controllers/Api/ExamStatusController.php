@@ -53,12 +53,13 @@ final class ExamStatusController extends BaseController
         $nowMs   = (int) round(microtime(true) * 1000);
 
         $credGraceUntilMs = null;
-        $rowCredVer       = \App\Libraries\SessionInvalidation::normalizeVersion($row->cred_version ?? 1);
-        if ($rowCredVer > $sessionCredVer && !empty($row->cred_grace_until)) {
-            $graceTs = strtotime((string) $row->cred_grace_until);
-            if ($graceTs !== false) {
-                $credGraceUntilMs = $graceTs * 1000;
-            }
+        $resolvedAuth     = \App\Libraries\UserAuthState::resolve($userId);
+        $rowCredVer       = \App\Libraries\SessionInvalidation::normalizeVersion(
+            $resolvedAuth['cred_version'] ?? $row->cred_version ?? 1
+        );
+        $graceTs = $resolvedAuth['cred_grace_until_ts'] ?? (!empty($row->cred_grace_until) ? strtotime((string) $row->cred_grace_until) : null);
+        if ($rowCredVer > $sessionCredVer && is_int($graceTs) && $graceTs > 0) {
+            $credGraceUntilMs = $graceTs * 1000;
         }
 
         return $this->response->setJSON([

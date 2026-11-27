@@ -19,10 +19,13 @@ class SecurityManager(private val activity: MainActivity) {
     private var isClearingClipboard = false
 
     @Volatile
-    private var clipboardGuardEnabled = true
+    private var clipboardGuardEnabled = activity
+        .getSharedPreferences("cbt_kiosk_prefs", Context.MODE_PRIVATE)
+        .getBoolean("kiosk_block_clipboard", true)
 
     fun setClipboardGuard(enabled: Boolean) {
         clipboardGuardEnabled = enabled
+        dndPrefs.edit().putBoolean("kiosk_block_clipboard", enabled).apply()
     }
 
     private val dndPolicyEnabled: Boolean

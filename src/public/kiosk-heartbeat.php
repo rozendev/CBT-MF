@@ -19,7 +19,7 @@
 header('Content-Type: application/json');
 header('Cache-Control: no-store, max-age=0');
 
-const HEARTBEAT_LIVE_TTL_SECONDS = 180; // > KioskPrune::STALE_SECONDS (90) agar audit offline sempat berjalan
+const HEARTBEAT_LIVE_TTL_SECONDS = 240; // > KioskPresence::PRUNE_SECONDS (120) agar audit offline sempat berjalan
 const HEARTBEAT_RATE_WINDOW      = 60;
 const HEARTBEAT_RATE_MAX_DEV     = 20;
 const HEARTBEAT_RATE_MAX_IP      = 600;
@@ -208,6 +208,13 @@ LUA;
             exit;
         }
         $hasValidRedisAuth = true;
+    }
+
+    $boundHbDeviceId = isset($session['device_id']) && is_string($session['device_id']) ? trim($session['device_id']) : '';
+    if ($boundHbDeviceId !== '' && ($rawDeviceId === '' || !hash_equals($boundHbDeviceId, $rawDeviceId))) {
+        http_response_code(401);
+        echo json_encode(['status' => 'invalid_token']);
+        exit;
     }
 
     $loginToken = isset($session['login_token']) && is_string($session['login_token']) ? $session['login_token'] : '';

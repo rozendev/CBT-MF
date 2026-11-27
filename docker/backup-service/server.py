@@ -71,6 +71,7 @@ ROLLBACK_DIR = BACKUP_ROOT / "rollback"
 WORK_DIR = BACKUP_ROOT / "work"
 IPC_KEY_FILE = BACKUP_ROOT / ".ipc_secret"
 MAINTENANCE_MANUAL_FILE = WRITABLE_ROOT / ".maintenance_manual"
+POST_RESTORE_MIGRATE_FLAG = WRITABLE_ROOT / ".post_restore_migrate"
 
 DB_HOST = os.environ.get("DB_HOST", "mariadb")
 DB_PORT = str(int(os.environ.get("DB_PORT", "3306")))
@@ -704,12 +705,12 @@ def run_restore_job(
         write_job_state(job_id, job_state)
 
         active_attempts = int(
-            mysql_scalar("SELECT COUNT(*) FROM `test_attempts` WHERE `status` = 1", database=db_name) or "0"
+            mysql_scalar("SELECT COUNT(*) FROM `test_attempts` WHERE `status` IN (1, 2, 4)", database=db_name) or "0"
         )
         if active_attempts > 0 and not force_abort_active:
             raise BackupError(
                 "active_exams_running",
-                f"Ditolak: terdapat {active_attempts} peserta yang sedang aktif mengerjakan ujian.",
+                f"Ditolak: terdapat {active_attempts} peserta yang sedang aktif/terjeda mengerjakan ujian.",
                 409,
             )
 
@@ -811,6 +812,15 @@ def run_restore_job(
         sync_maintenance_flag_from_db(db_name)
         maintenance_engaged = False
 
+        try:
+            POST_RESTORE_MIGRATE_FLAG.write_text(
+                json.dumps({"job_id": job_id, "ts": int(time.time())}),
+                encoding="utf-8",
+            )
+            os.chmod(POST_RESTORE_MIGRATE_FLAG, 0o664)
+        except Exception:
+            pass
+
         job_state.update(
             state="completed",
             phase="completed",
@@ -818,7 +828,6 @@ def run_restore_job(
             message="Pemulihan basis data berhasil diselesaikan! Mengalihkan ke halaman Login...",
             restored_created_at=manifest.get("created_at"),
             rollback_snapshot=rollback_cbtbak.name,
-            needs_migration_check=True,
         )
         write_job_state(job_id, job_state)
 
@@ -910,7 +919,7 @@ class BackupRequestHandler(http.server.BaseHTTPRequestHandler):
                 db_name = validate_db_name(DB_DATABASE)
                 mysql_scalar("SELECT 1", database=db_name, timeout=5)
                 active_attempts = int(
-                    mysql_scalar("SELECT COUNT(*) FROM `test_attempts` WHERE `status` = 1", database=db_name) or "0"
+                    mysql_scalar("SELECT COUNT(*) FROM `test_attempts` WHERE `status` IN (1, 2, 4)", database=db_name) or "0"
                 )
                 usage = shutil.disk_usage(BACKUP_ROOT)
                 rollbacks = []
@@ -1101,9 +1110,40 @@ def cleanup_stale_files() -> None:
                 pass
 
 
+def recover_on_startup() -> None:
+    """Bersihkan work/ & job 'running' yang terputus restart container, lalu sinkronkan mode maintenance."""
+    for p in WORK_DIR.iterdir():
+        try:
+            if p.is_dir():
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                p.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    for job_file in JOBS_DIR.glob("*.json"):
+        try:
+            raw = json.loads(job_file.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and raw.get("state") == "running":
+                raw["state"] = "failed"
+                raw["phase"] = "failed"
+                raw["error_code"] = "sidecar_restarted"
+                raw["message"] = "Proses pemulihan terhenti karena layanan backup dimulai ulang."
+                write_job_state(job_file.stem, raw)
+        except Exception:
+            pass
+
+    try:
+        db_name = validate_db_name(DB_DATABASE)
+        sync_maintenance_flag_from_db(db_name)
+    except Exception:
+        pass
+
+
 def main() -> None:
     for d in (EXPORTS_DIR, INCOMING_DIR, JOBS_DIR, ROLLBACK_DIR, WORK_DIR):
         d.mkdir(parents=True, exist_ok=True)
+    recover_on_startup()
     load_ipc_secret()
     janitor = threading.Thread(target=cleanup_stale_files, daemon=True)
     janitor.start()

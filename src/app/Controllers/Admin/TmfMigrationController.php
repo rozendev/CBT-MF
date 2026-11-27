@@ -312,7 +312,7 @@ class TmfMigrationController extends BaseController
             $job = $queue->enqueue('tmf', $userId, $stagedPath, $options, $requestId, $extension);
 
             if (! $dryRun) {
-                @unlink($stagedPath);
+                // Pertahankan stagedPath selama STAGING_TTL_SECOND (1 jam) agar aman bila job/retry perlu membaca ulang atau admin mengulang dari file yang sama; pembersihan berkala lewat pruneStagingDir().
                 $this->activityLog->log(
                     'tmf_migration_queued',
                     $userId,

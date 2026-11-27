@@ -446,6 +446,19 @@
                     return;
                 }
 
+                if (res.app_config && typeof res.app_config === 'object') {
+                    window.APP_CONFIG = Object.assign(window.APP_CONFIG || {}, res.app_config);
+                }
+                if (res.test) {
+                    if (res.test.passing_score !== undefined) EXAM_CONFIG.passingScore = Number(res.test.passing_score);
+                    if (res.test.max_score !== undefined) EXAM_CONFIG.maxScore = Number(res.test.max_score);
+                    if (res.test.show_menu !== undefined) EXAM_CONFIG.showMenu = Number(res.test.show_menu);
+                    if (res.test.allow_noanswer !== undefined) EXAM_CONFIG.allowNoanswer = Number(res.test.allow_noanswer);
+                    if (res.test.auto_logout_on_timeout !== undefined) EXAM_CONFIG.autoLogoutOnTimeout = Number(res.test.auto_logout_on_timeout);
+                    if (res.test.auto_submit_on_cheat !== undefined) EXAM_CONFIG.autoSubmitOnCheat = Boolean(res.test.auto_submit_on_cheat);
+                }
+                if (res.ws_url) EXAM_CONFIG.wsUrl = res.ws_url;
+
                 ATTEMPT_ID   = res.attempt_id;
                 USER_ID      = res.user ? res.user.id : null;
                 STUDENT_NAME = res.user ? (res.user.firstname + ' ' + res.user.lastname).trim() : '';
@@ -610,6 +623,7 @@
             testName: '',
             studentName: '',
             durationMinutes: 0,
+            showMenu: true,
             sseSource: null,
             sseErrorCount: 0,
             syncInterval: null,
@@ -710,6 +724,7 @@
                     this.ready = true; // x-show="ready" di exam.html
                     if (window.CommsBridge) window.CommsBridge.setExamActive(true);
                 }
+                this.showMenu = Number(EXAM_CONFIG.showMenu ?? 1) !== 0;
                 window.addEventListener('offline', () => this.isOffline = true);
                 window.addEventListener('online', () => this.isOffline = false);
                 
@@ -1965,6 +1980,12 @@
                         return;
                     }
                     setExamClientPhase('post_submit_review');
+                    try {
+                        if (ATTEMPT_ID) {
+                            localStorage.removeItem('cbt_backup_attempt_' + ATTEMPT_ID);
+                            localStorage.removeItem('current_question_index_' + ATTEMPT_ID);
+                        }
+                    } catch (e) {}
                     // Simpan token supaya halaman hasil bisa meminta lepas kiosk
                     // nanti, saat siswa menekan tombol keluar.
                     try {

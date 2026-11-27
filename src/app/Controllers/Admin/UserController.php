@@ -245,7 +245,12 @@ class UserController extends BaseController
             return redirect()->back()->withInput()->with('error', 'Tidak dapat mengubah role siswa yang sedang mengerjakan ujian.');
         }
 
-        $nowTs      = time();
+        $nowTs        = time();
+        $wasInactive  = (int) ($user->is_active ?? 1) !== 1;
+        $nowActive    = (int) ($data['is_active'] ?? 0) === 1;
+        if ($wasInactive && $nowActive) {
+            $data['unbanned_at'] = date('Y-m-d H:i:s', $nowTs);
+        }
         $changeType = SessionInvalidation::classifyUserUpdate($user, $data);
 
         if ($changeType === SessionInvalidation::CHANGE_IMMEDIATE_REVOKE) {
@@ -320,6 +325,27 @@ class UserController extends BaseController
                     UserAuthState::notifyStudentGraceInRedis((int) $id, $newState, $nowTs);
                 } elseif ($changeType === SessionInvalidation::CHANGE_REFRESH_ONLY) {
                     UserAuthState::writeCache((int) $id, $newState);
+                }
+
+                // Jika akun sebelumnya nonaktif/ter-ban lalu diaktifkan via Edit User,
+                // bersihkan sentinel 'BANNED' & idle revocation di Redis agar sinkron.
+                if ($wasInactive && $nowActive) {
+                    try {
+                        $redis = \App\Libraries\RedisClient::getInstance();
+                        if ($redis) {
+                            if ($redis->get("user_login_token:{$id}") === 'BANNED') {
+                                $redis->del("user_login_token:{$id}");
+                                $redis->del(\App\Libraries\SessionTakeover::deviceKey((int) $id));
+                            }
+                            $redis->del("ban_signal:{$id}");
+                            $idleState = \App\Libraries\StudentIdleSession::readState($redis, (int) $id);
+                            if (is_array($idleState) && ($idleState['revocation_reason'] ?? '') === 'banned') {
+                                $redis->del(\App\Libraries\StudentIdleSession::idleKey((int) $id));
+                            }
+                        }
+                    } catch (\Throwable $e) {
+                        log_message('warning', 'UserController::update Redis unban sync warning: ' . $e->getMessage());
+                    }
                 }
             }
 
@@ -469,6 +495,7 @@ class UserController extends BaseController
 
         $pwHash = $this->userModel->hashPasswordManually($plainPassword);
         $nowTs  = time();
+        $isActive = (int) ($user->is_active ?? 0) === 1;
 
         $updateRow = [
             'password'       => $pwHash,
@@ -479,7 +506,9 @@ class UserController extends BaseController
 
         if ($user->role === 'siswa') {
             $updateRow['cred_version']     = SessionInvalidation::normalizeVersion($user->cred_version ?? 1) + 1;
-            $updateRow['cred_grace_until'] = date('Y-m-d H:i:s', $nowTs + SessionInvalidation::STUDENT_GRACE_SECONDS);
+            $updateRow['cred_grace_until'] = $isActive
+                ? date('Y-m-d H:i:s', $nowTs + SessionInvalidation::STUDENT_GRACE_SECONDS)
+                : null;
         } else {
             $updateRow['auth_version']     = SessionInvalidation::normalizeVersion($user->auth_version ?? 1) + 1;
             $updateRow['cred_grace_until'] = null;
@@ -500,7 +529,11 @@ class UserController extends BaseController
         if ($freshUser) {
             $newState = UserAuthState::fromUserRow($freshUser);
             if ($user->role === 'siswa') {
-                UserAuthState::notifyStudentGraceInRedis($uid, $newState, $nowTs);
+                if ($isActive) {
+                    UserAuthState::notifyStudentGraceInRedis($uid, $newState, $nowTs);
+                } else {
+                    UserAuthState::writeCache($uid, $newState);
+                }
             } else {
                 UserAuthState::revokeImmediatelyInRedis(
                     $uid,
@@ -544,7 +577,10 @@ class UserController extends BaseController
             'prefix'  => $this->request->getPost('pw_prefix'),
         ]);
 
-        $query = $this->userModel->where('users.role !=', 'admin')->where('users.id !=', 1);
+        $query = $this->userModel
+            ->where('users.role !=', 'admin')
+            ->where('users.id !=', 1)
+            ->where('users.is_active', 1);
 
         if ($scope === 'group') {
             $groupId = (int) $this->request->getPost('group_id');
@@ -604,6 +640,7 @@ class UserController extends BaseController
         $nowTs            = time();
         $nowSql           = date('Y-m-d H:i:s', $nowTs);
         $graceSql         = date('Y-m-d H:i:s', $nowTs + SessionInvalidation::STUDENT_GRACE_SECONDS);
+        $preparedUpdates  = [];
         $exportedRows     = [];
 
         foreach ($targets as $u) {
@@ -615,41 +652,49 @@ class UserController extends BaseController
 
             if ($u->role === 'siswa') {
                 $newCredVer = SessionInvalidation::normalizeVersion($u->cred_version ?? 1) + 1;
-                $this->userModel->builder()->where('id', $uid)->update([
-                    'password'         => $hash,
-                    'cred_version'     => $newCredVer,
-                    'cred_grace_until' => $graceSql,
-                    'login_attempts'   => 0,
-                    'locked_until'     => null,
-                    'updated_at'       => $nowSql,
-                ]);
-                UserAuthState::notifyStudentGraceInRedis($uid, [
-                    'auth_version'        => SessionInvalidation::normalizeVersion($u->auth_version ?? 1),
-                    'cred_version'        => $newCredVer,
-                    'cred_grace_until_ts' => $nowTs + SessionInvalidation::STUDENT_GRACE_SECONDS,
-                    'is_active'           => (int) ($u->is_active ?? 1),
-                    'role'                => 'siswa',
-                ], $nowTs);
+                $preparedUpdates[] = [
+                    'uid'      => $uid,
+                    'username' => (string) $u->username,
+                    'role'     => 'siswa',
+                    'db'       => [
+                        'password'         => $hash,
+                        'cred_version'     => $newCredVer,
+                        'cred_grace_until' => $graceSql,
+                        'login_attempts'   => 0,
+                        'locked_until'     => null,
+                        'updated_at'       => $nowSql,
+                    ],
+                    'state'    => [
+                        'auth_version'        => SessionInvalidation::normalizeVersion($u->auth_version ?? 1),
+                        'cred_version'        => $newCredVer,
+                        'cred_grace_until_ts' => $nowTs + SessionInvalidation::STUDENT_GRACE_SECONDS,
+                        'is_active'           => 1,
+                        'role'                => 'siswa',
+                    ],
+                ];
             } else {
                 $newAuthVer = SessionInvalidation::normalizeVersion($u->auth_version ?? 1) + 1;
-                $this->userModel->builder()->where('id', $uid)->update([
-                    'password'         => $hash,
-                    'auth_version'     => $newAuthVer,
-                    'cred_grace_until' => null,
-                    'login_attempts'   => 0,
-                    'locked_until'     => null,
-                    'updated_at'       => $nowSql,
-                ]);
-                UserAuthState::revokeImmediatelyInRedis($uid, [
-                    'auth_version'        => $newAuthVer,
-                    'cred_version'        => SessionInvalidation::normalizeVersion($u->cred_version ?? 1),
-                    'cred_grace_until_ts' => null,
-                    'is_active'           => (int) ($u->is_active ?? 1),
-                    'role'                => (string) $u->role,
-                ], false, 'Kata sandi akun Anda telah diperbarui oleh Administrator. Silakan login kembali.');
+                $preparedUpdates[] = [
+                    'uid'      => $uid,
+                    'username' => (string) $u->username,
+                    'role'     => (string) $u->role,
+                    'db'       => [
+                        'password'         => $hash,
+                        'auth_version'     => $newAuthVer,
+                        'cred_grace_until' => null,
+                        'login_attempts'   => 0,
+                        'locked_until'     => null,
+                        'updated_at'       => $nowSql,
+                    ],
+                    'state'    => [
+                        'auth_version'        => $newAuthVer,
+                        'cred_version'        => SessionInvalidation::normalizeVersion($u->cred_version ?? 1),
+                        'cred_grace_until_ts' => null,
+                        'is_active'           => 1,
+                        'role'                => (string) $u->role,
+                    ],
+                ];
             }
-
-            $this->clearUserIpLockout($uid, (string) $u->username);
 
             $exportedRows[] = [
                 'username'  => (string) $u->username,
@@ -662,7 +707,45 @@ class UserController extends BaseController
         }
 
         $ownerId = (int) session('user_id');
-        $token   = CredentialSheetExporter::saveForOwner($ownerId, $exportedRows, 'bulk');
+        $db      = \Config\Database::connect();
+        $token   = null;
+
+        $db->transBegin();
+        try {
+            foreach ($preparedUpdates as $item) {
+                $ok = $db->table('users')->where('id', $item['uid'])->update($item['db']);
+                if (!$ok) {
+                    throw new \RuntimeException('Gagal memperbarui akun #' . $item['uid']);
+                }
+            }
+            // Buat berkas .xlsx SEBELUM commit agar perubahan DB tidak pernah permanen tanpa file daftar sandi.
+            $token = CredentialSheetExporter::saveForOwner($ownerId, $exportedRows, 'bulk');
+            if (!$db->transCommit()) {
+                throw new \RuntimeException('Gagal commit transaksi generate sandi massal.');
+            }
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            log_message('error', 'bulkGeneratePasswords aborted: ' . $e->getMessage());
+            return $this->response->setStatusCode(500)->setHeader('Cache-Control', 'no-store')->setJSON([
+                'status'    => 'error',
+                'message'   => 'Gagal menyelesaikan generate sandi massal. Tidak ada sandi yang diubah.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        foreach ($preparedUpdates as $item) {
+            if ($item['role'] === 'siswa') {
+                UserAuthState::notifyStudentGraceInRedis($item['uid'], $item['state'], $nowTs);
+            } else {
+                UserAuthState::revokeImmediatelyInRedis(
+                    $item['uid'],
+                    $item['state'],
+                    false,
+                    'Kata sandi akun Anda telah diperbarui oleh Administrator. Silakan login kembali.'
+                );
+            }
+            $this->clearUserIpLockout($item['uid'], $item['username']);
+        }
 
         $this->activityLog->log(
             'bulk_reset_password',
@@ -721,12 +804,12 @@ class UserController extends BaseController
             if ($redis) {
                 $failedIp = $redis->get("last_failed_login_ip:{$userId}");
                 if ($failedIp) {
-                    $redis->del("login_attempts_ip:{$failedIp}");
+                    \App\Libraries\LoginThrottle::clearForPair((string) $failedIp, $username);
                     $redis->del("last_failed_login_ip:{$userId}");
                 }
             }
         } catch (\Throwable $e) {
-            log_message('error', 'Failed to clear IP rate limit for user ' . $username . ': ' . $e->getMessage());
+            log_message('error', 'Failed to clear pair rate limit for user ' . $username . ': ' . $e->getMessage());
         }
     }
 

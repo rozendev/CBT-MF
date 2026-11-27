@@ -244,6 +244,9 @@
             }
             if (j.status !== 'success') { throw new Error(j.message || 'Gagal memuat soal'); }
             if (!j.test) { throw new Error('Respon init tidak valid.'); }
+            if (j.app_config && typeof j.app_config === 'object') {
+                window.APP_CONFIG = Object.assign(window.APP_CONFIG || {}, j.app_config);
+            }
             var antiCheatCfg = j.anti_cheat ? Object.assign({}, j.anti_cheat) : null;
             if (antiCheatCfg && antiCheatCfg.auto_submit_on_cheat === undefined && j.test) {
                 antiCheatCfg.auto_submit_on_cheat = !!(j.test.auto_submit_on_cheat);
@@ -609,7 +612,7 @@
                         <span class="exam-timer-label">Sisa waktu</span><span x-text="formatTime(timeLeft)">--:--:--</span>
                     </div>
                 </template>
-                <button type="button" class="btn btn-sidebar-toggle" onclick="openQuestionGrid()" aria-label="Navigasi soal">
+                <button type="button" class="btn btn-sidebar-toggle" x-show="showMenu" onclick="openQuestionGrid()" aria-label="Navigasi soal">
                     <svg class="k-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
                 </button>
             </div>
@@ -805,7 +808,7 @@
     </div><!-- /exam-main -->
 
     <!-- Desktop Sidebar -->
-    <div class="desktop-drawer-wrapper">
+    <div class="desktop-drawer-wrapper" x-show="showMenu">
         <div class="desktop-drawer-trigger">
             <svg class="k-svg-icon" style="color:var(--color-primary);margin-bottom:8px;display:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
             <div style="writing-mode:vertical-rl;text-orientation:mixed;font-size:13px;font-weight:700;letter-spacing:2px;color:var(--color-text-muted);">
@@ -937,18 +940,28 @@
         Modal: function (el) {
             this.el = el;
             return {
-                show: function () { el.style.display = 'flex'; },
-                hide: function () { el.style.display = 'none'; }
+                show: function () {
+                    if (!el) return;
+                    el.style.display = 'flex';
+                    if (el.classList) el.classList.add('show');
+                },
+                hide: function () {
+                    if (!el) return;
+                    if (el.classList) el.classList.remove('show');
+                    el.style.display = 'none';
+                }
             };
         },
         Offcanvas: {
             getInstance: function (el) {
-                return el ? { hide: function () { el.style.display = 'none'; var b = document.getElementById('questionGridBackdrop'); if (b) b.style.display = 'none'; } } : null;
+                return el ? { hide: function () { if (el.classList) el.classList.remove('show'); el.style.display = 'none'; var b = document.getElementById('questionGridBackdrop'); if (b) b.style.display = 'none'; } } : null;
             }
         }
     };
     window.bootstrap.Modal.getInstance = function (el) {
-        return el && el.classList && el.classList.contains('show') ? { hide: function () { el.style.display = 'none'; } } : null;
+        return el && el.classList && el.classList.contains('show')
+            ? { hide: function () { el.classList.remove('show'); el.style.display = 'none'; } }
+            : null;
     };
 </script>
 <script defer src="assets/jquery-shim.js?v=<?= esc($assetVersion) ?>"></script>

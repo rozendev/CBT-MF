@@ -26,6 +26,7 @@ class StudentAccessRequestService
     public const STATUS_APPROVED   = 'approved';
     public const STATUS_REJECTED   = 'rejected';
     public const STATUS_SUPERSEDED = 'superseded';
+    public const STATUS_EXPIRED    = 'expired';
 
     public const ACCESS_TOKEN_PREFIX = 'access_req_token:';
     public const ACCESS_TOKEN_TTL    = 1800;

@@ -17,7 +17,7 @@ class KioskOriginCsrfFilter implements FilterInterface
      */
     private function isKioskOrigin(string $origin): bool
     {
-        $kioskOrigin = env('KIOSK_CORS_ORIGIN', 'https://appassets.androidplatform.net');
+        $kioskOrigin = CorsApiFilter::kioskOrigin();
         return $origin !== '' && $origin === $kioskOrigin;
     }
 

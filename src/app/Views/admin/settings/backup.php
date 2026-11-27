@@ -584,7 +584,8 @@
                             <div class="vault-pill-note">
                                 <i class="bi bi-key-fill" aria-hidden="true"></i>
                                 <div>
-                                    <strong>Penting bila hardisk mati:</strong> Simpan Passphrase Cadangan ini baik-baik. Anda akan membutuhkannya saat memulihkan berkas <code>.cbtbak</code> di server baru.
+                                    <strong>Penting bila hardisk mati:</strong> Simpan Passphrase Cadangan ini baik-baik. Anda akan membutuhkannya saat memulihkan berkas <code>.cbtbak</code> di server baru.<br>
+                                    <span class="text-secondary">Catatan cakupan: arsip <code>.cbtbak</code> hanya berisi <strong>basis data</strong> (tidak menyertakan berkas gambar/media di folder <code>uploads/</code>).</span>
                                 </div>
                             </div>
 
@@ -933,8 +934,17 @@
         return uploadId;
     }
 
+    const BACKUP_POLL_KEY = 'cbt_active_backup_restore';
+
     function pollRestoreJob(jobId, pollToken) {
         clearInterval(vaultInterval); // pause vault auto-reload while restore is running
+        try {
+            localStorage.setItem(BACKUP_POLL_KEY, JSON.stringify({
+                jobId: jobId,
+                pollToken: pollToken,
+                ts: Date.now()
+            }));
+        } catch (_) {}
         const timer = setInterval(async function() {
             try {
                 const resp = await fetch('<?= base_url('/admin/backup-restore-status') ?>/' + encodeURIComponent(jobId), {
@@ -944,6 +954,11 @@
                         'X-Restore-Poll-Token': pollToken
                     }
                 });
+                if (resp.status === 404 || resp.status === 410 || resp.status === 401) {
+                    clearInterval(timer);
+                    try { localStorage.removeItem(BACKUP_POLL_KEY); } catch (_) {}
+                    return;
+                }
                 const data = await resp.json().catch(() => null);
                 if (!data || data.status !== 'ok') return;
 
@@ -952,6 +967,7 @@
 
                 if (data.state === 'completed') {
                     clearInterval(timer);
+                    try { localStorage.removeItem(BACKUP_POLL_KEY); } catch (_) {}
                     setPhaseState('completed', false);
                     progressBar.classList.remove('progress-bar-animated');
                     progressBar.classList.add('bg-success');
@@ -961,6 +977,7 @@
                     }, 1500);
                 } else if (data.state === 'failed') {
                     clearInterval(timer);
+                    try { localStorage.removeItem(BACKUP_POLL_KEY); } catch (_) {}
                     setPhaseState(data.phase || 'verifying', true);
                     progressBar.classList.remove('progress-bar-animated');
                     progressBar.classList.add('bg-danger');
@@ -974,6 +991,21 @@
             }
         }, 1200);
     }
+
+    // Lanjutkan pemantauan restore jika halaman ter-refresh saat proses berjalan
+    try {
+        const savedRestore = JSON.parse(localStorage.getItem(BACKUP_POLL_KEY) || 'null');
+        if (savedRestore && savedRestore.jobId && savedRestore.pollToken && (Date.now() - Number(savedRestore.ts || 0)) < 1800000) {
+            const bsModal = bootstrap.Modal.getOrCreateInstance(modalEl);
+            modalFooter.classList.add('d-none');
+            if (modalSpinner) modalSpinner.classList.remove('d-none');
+            progressBar.className = 'progress-bar progress-bar-striped progress-bar-animated';
+            progressBar.style.width = '25%';
+            statusMsg.textContent = 'Melanjutkan pemantauan pemulihan basis data...';
+            bsModal.show();
+            pollRestoreJob(savedRestore.jobId, savedRestore.pollToken);
+        }
+    } catch (_) {}
 
     async function executeRestoreFlow(options) {
         const bsModal = bootstrap.Modal.getOrCreateInstance(modalEl);

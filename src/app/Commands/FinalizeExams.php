@@ -57,18 +57,22 @@ class FinalizeExams extends BaseCommand
         $sweepStatuses = implode(', ', \App\Libraries\AttemptStatus::expirySweepRawValues());
         $sql = "
             SELECT ta.id AS attempt_id, ta.user_id, ta.test_id, ta.started_at,
-                   t.duration_minutes, t.name AS test_name
+                   t.duration_minutes, t.end_time, t.name AS test_name
             FROM test_attempts ta
             INNER JOIN tests t ON t.id = ta.test_id
             WHERE ta.status IN ({$sweepStatuses})
               AND t.deleted_at IS NULL
-              AND t.duration_minutes > 0
-              AND ta.started_at IS NOT NULL
-              AND (UNIX_TIMESTAMP(ta.started_at) + (t.duration_minutes * 60) + ?) < UNIX_TIMESTAMP(?)
+              AND (
+                  (t.duration_minutes > 0 AND ta.started_at IS NOT NULL
+                   AND (UNIX_TIMESTAMP(ta.started_at) + (t.duration_minutes * 60) + ?) < UNIX_TIMESTAMP(?))
+                  OR
+                  (t.end_time IS NOT NULL
+                   AND (UNIX_TIMESTAMP(t.end_time) + ?) < UNIX_TIMESTAMP(?))
+              )
             ORDER BY ta.started_at ASC
         ";
 
-        $expiredAttempts = $db->query($sql, [$graceSeconds, $now])->getResult();
+        $expiredAttempts = $db->query($sql, [$graceSeconds, $now, $graceSeconds, $now])->getResult();
 
         $count = count($expiredAttempts);
 
@@ -93,37 +97,13 @@ class FinalizeExams extends BaseCommand
                 $flushed = $examService->flushRedisAnswersToDb((int) $attempt->attempt_id);
 
                 if (!$flushed) {
-                    // flushRedisAnswersToDb returned false: either Redis is unreachable,
-                    // or the DB transaction failed. We must determine whether unflushed
-                    // answers still exist in Redis before scoring.
-                    $hasUnflushedAnswers = false;
-                    try {
-                        $redis = \App\Libraries\RedisClient::getInstance();
-                        if ($redis) {
-                            $pending = $redis->hLen("exam_answers:{$attempt->attempt_id}");
-                            $hasUnflushedAnswers = ($pending > 0);
-                        }
-                    } catch (\Exception $re) {
-                        // Redis itself is unreachable — we can't determine state
-                    }
-
-                    if ($hasUnflushedAnswers) {
-                        // SAFETY GUARD: Answers exist in Redis but failed to flush to DB.
-                        // Scoring now would produce an INCORRECT grade (missing answers).
-                        // Skip this attempt and retry on the next cron cycle.
-                        $errors++;
-                        log_message('critical', "[finalize:expired] SKIPPED attempt #{$attempt->attempt_id}: "
-                            . "Redis flush failed but unflushed answers exist. "
-                            . "Scoring deferred to prevent incorrect grade.");
-                        CLI::write("  ✗ #{$attempt->attempt_id} — DEFERRED: Redis flush failed, unflushed answers exist. Will retry next cycle.", 'red');
-                        continue;
-                    }
-
-                    // Redis is unreachable entirely — proceed with DB-only data as best-effort.
-                    // Any answers previously synced via autoSync are already in DB.
-                    log_message('warning', "[finalize:expired] Redis unreachable for attempt #{$attempt->attempt_id}. "
-                        . "Proceeding with DB-only scoring (answers synced before outage are safe).");
-                    CLI::write("  ⚠ #{$attempt->attempt_id} — Redis unreachable, scoring with DB-only data.", 'yellow');
+                    // Fail-closed: if Redis flush fails (including when Redis is unreachable),
+                    // defer finalization to the next cron cycle so recent Redis answers are never lost.
+                    $errors++;
+                    log_message('critical', "[finalize:expired] DEFERRED attempt #{$attempt->attempt_id}: "
+                        . "Redis flush failed or Redis unreachable. Scoring postponed until storage recovers.");
+                    CLI::write("  ✗ #{$attempt->attempt_id} — DEFERRED: Redis flush failed/unreachable. Will retry next cycle.", 'red');
+                    continue;
                 }
 
                 // 2. Calculate score and set status = 3 (finished)

@@ -32,7 +32,7 @@ class SuspendController extends BaseController
 
         $this->userModel->select('users.id, users.username, users.firstname, users.lastname, users.is_active, users.created_at')
             ->select('(SELECT COUNT(*) FROM test_attempts ta WHERE ta.user_id = users.id) as total_attempts')
-            ->select('(SELECT COUNT(*) FROM test_attempts ta2 WHERE ta2.user_id = users.id AND ta2.status IN (1,2,4)) as active_attempts')
+            ->select('(SELECT COUNT(*) FROM test_attempts ta2 WHERE ta2.user_id = users.id AND ta2.status = 1) as active_attempts')
             ->select('(SELECT SUM(ta3.cheat_strikes) FROM test_attempts ta3 WHERE ta3.user_id = users.id) as total_strikes')
             ->where('users.role', 'siswa');
 
@@ -137,6 +137,10 @@ class SuspendController extends BaseController
             (int) $userId
         );
 
+        if ($ok) {
+            \App\Libraries\KioskPresence::clearDeviceUserMapping((int) $userId);
+        }
+
         if ($ok && $supersedeRequests) {
             $this->accessRequestService->supersedePendingForUsers(
                 [(int) $userId],
@@ -203,6 +207,9 @@ class SuspendController extends BaseController
             return false;
         }
 
+        $userRow = $this->userModel->find($uid);
+        $this->userModel->resetLoginAttempts($uid);
+
         $ok = false;
         try {
             $redis = \App\Libraries\RedisClient::getInstance();
@@ -218,7 +225,9 @@ class SuspendController extends BaseController
 
                 $failedIp = $redis->get("last_failed_login_ip:{$uid}");
                 if ($failedIp) {
-                    \App\Libraries\LoginThrottle::clearForIp((string) $failedIp);
+                    if ($userRow && !empty($userRow->username)) {
+                        \App\Libraries\LoginThrottle::clearForPair((string) $failedIp, (string) $userRow->username);
+                    }
                     $redis->del("last_failed_login_ip:{$uid}");
                 }
 
@@ -234,6 +243,10 @@ class SuspendController extends BaseController
         } catch (\Throwable $e) {
             log_message('error', 'Redis error on reset login: ' . $e->getMessage());
             $ok = false;
+        }
+
+        if ($ok) {
+            \App\Libraries\KioskPresence::clearDeviceUserMapping((int) $userId);
         }
 
         if ($ok && $supersedeRequests) {

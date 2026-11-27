@@ -69,9 +69,10 @@ class TestController extends BaseController
             $data[$field] = ($val === '' || $val === 'default' || $val === null) ? null : (int) $val;
         }
 
-        if (array_key_exists('show_score_after_exam', $data) && $data['show_score_after_exam'] !== null) {
-            $data['results_visible'] = (int)$data['show_score_after_exam'];
-        }
+        $globals = \App\Libraries\ExamVisibility::globals();
+        $data['results_visible'] = $data['show_score_after_exam'] !== null
+            ? (int) $data['show_score_after_exam']
+            : (int) ($globals['show_score'] ?? 1);
 
         // Auto-calculate end_time based on begin_time and duration_minutes (Hardcap logic)
         if (!empty($data['begin_time']) && !empty($data['duration_minutes'])) {
@@ -145,9 +146,10 @@ class TestController extends BaseController
             $data[$field] = ($val === '' || $val === 'default' || $val === null) ? null : (int) $val;
         }
 
-        if (array_key_exists('show_score_after_exam', $data) && $data['show_score_after_exam'] !== null) {
-            $data['results_visible'] = (int)$data['show_score_after_exam'];
-        }
+        $globals = \App\Libraries\ExamVisibility::globals();
+        $data['results_visible'] = $data['show_score_after_exam'] !== null
+            ? (int) $data['show_score_after_exam']
+            : (int) ($globals['show_score'] ?? 1);
 
         // Auto-calculate end_time based on begin_time and duration_minutes (Hardcap logic)
         if (!empty($data['begin_time']) && !empty($data['duration_minutes'])) {
@@ -159,6 +161,7 @@ class TestController extends BaseController
         if (empty($data['password'])) $data['password'] = null;
 
         if ($this->testModel->skipValidation(true)->update($id, $data)) {
+            $this->invalidateStudentDashboardCachesForTest((int) $id);
             $this->activityLog->log('update', session('user_id'), 'test', $id, "Mengupdate ujian: {$data['name']}");
             return redirect()->to('/admin/tests')->with('success', 'Pengaturan ujian berhasil diperbarui.');
         }
@@ -268,6 +271,7 @@ class TestController extends BaseController
 
         // 1. Clean up all attempts, logs, and answers for this test
         $attempts = $this->_purgeTestAttempts((int) $id);
+        $this->invalidateStudentDashboardCachesForTest((int) $id);
 
         // 2. Clean up test relations & static page if any
         $db->table('test_groups')->where('test_id', $id)->delete();
@@ -364,11 +368,7 @@ class TestController extends BaseController
         $openRows = $db->table('test_attempts')
             ->select('started_at')
             ->where('test_id', (int) $id)
-            ->whereIn('status', [
-                \App\Libraries\AttemptStatus::CREATED->value,
-                \App\Libraries\AttemptStatus::ACTIVE->value,
-                \App\Libraries\AttemptStatus::PAUSED->value,
-            ])
+            ->whereIn('status', \App\Libraries\AttemptStatus::activeQueryValues())
             ->get()
             ->getResultArray();
         foreach ($openRows as $row) {
@@ -419,6 +419,7 @@ class TestController extends BaseController
                     service('cache')->delete("test_details_{$id}");
                 } catch (\Throwable $e) {
                 }
+                $this->invalidateStudentDashboardCachesForTest((int) $id);
 
                 $reopenedRows  = $payload['reopened_rows'] ?? [];
                 $reopenedCount = count($reopenedRows);
@@ -539,7 +540,11 @@ class TestController extends BaseController
         }
 
         $testGroupModel = new \App\Models\TestGroupModel();
-        
+        $oldGroupIds = array_map(
+            static fn ($row): int => (int) ($row['group_id'] ?? 0),
+            $testGroupModel->select('group_id')->where('test_id', $id)->findAll()
+        );
+
         // Clear existing
         $testGroupModel->where('test_id', $id)->delete();
 
@@ -551,6 +556,7 @@ class TestController extends BaseController
             ]);
         }
 
+        $this->invalidateStudentDashboardCachesForTest((int) $id, $oldGroupIds);
         $this->activityLog->log('update', session('user_id'), 'test_groups', $id, "Mengupdate grup peserta untuk ujian ID: {$id}");
         return redirect()->back()->with('success', 'Pengaturan peserta grup berhasil disimpan.');
     }
@@ -568,7 +574,7 @@ class TestController extends BaseController
         $rules = [
             'subjects'      => 'required',
             'topic_id'      => 'permit_empty|is_natural_no_zero',
-            'question_type' => 'required|in_list[0,1,2,3,4]',
+            'question_type' => 'required|in_list[0,1,2,3,4,5]',
             'difficulty'    => 'required|is_natural',
             'quantity'      => 'required|is_natural_no_zero',
         ];
@@ -654,5 +660,35 @@ class TestController extends BaseController
         $testSubjectModel->where('test_subject_set_id', $setId)->delete();
         $testSubjectSetModel->delete($setId);
         return redirect()->back()->with('success', 'Set penarikan soal berhasil dihapus.');
+    }
+
+    /**
+     * Invalidate student dashboard test list caches for all students in groups assigned to a test.
+     *
+     * @param list<int> $extraGroupIds
+     */
+    private function invalidateStudentDashboardCachesForTest(int $testId, array $extraGroupIds = []): void
+    {
+        try {
+            $db = \Config\Database::connect();
+            $rows = $db->table('test_groups')->select('group_id')->where('test_id', $testId)->get()->getResultArray();
+            $groupIds = array_values(array_unique(array_filter(
+                array_merge(array_column($rows, 'group_id'), $extraGroupIds),
+                static fn ($gid): bool => (int) $gid > 0
+            )));
+            if ($groupIds === []) {
+                return;
+            }
+            $userRows = $db->table('user_groups')->select('user_id')->whereIn('group_id', $groupIds)->distinct()->get()->getResultArray();
+            $cache = service('cache');
+            foreach ($userRows as $uRow) {
+                $uid = (int) ($uRow['user_id'] ?? 0);
+                if ($uid > 0) {
+                    $cache->delete("student_dashboard_tests_{$uid}");
+                }
+            }
+        } catch (\Throwable $e) {
+            // Best-effort cache invalidation
+        }
     }
 }

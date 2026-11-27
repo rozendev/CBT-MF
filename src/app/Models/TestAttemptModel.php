@@ -17,7 +17,8 @@ class TestAttemptModel extends Model
 
     protected $allowedFields = [
         'test_id', 'user_id', 'attempt_number', 'status', 'pause_reason', 'completion_reason',
-        'cheat_strikes', 'score', 'comment', 'started_at', 'finished_at',
+        'cheat_strikes', 'score', 'score_right', 'score_wrong', 'score_unanswered', 'max_score',
+        'comment', 'started_at', 'finished_at',
     ];
 
     protected $afterInsert = ['clearAttemptCache'];

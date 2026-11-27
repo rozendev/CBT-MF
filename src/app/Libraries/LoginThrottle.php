@@ -22,8 +22,9 @@ class LoginThrottle
     /** Dipakai bila setting login_pair_max_attempts belum ada di DB. */
     public const DEFAULT_PAIR_MAX_ATTEMPTS = 10;
 
-    private const PREFIX      = 'login_attempts_ip:';
-    private const PAIR_PREFIX = 'login_attempts_pair:';
+    private const PREFIX             = 'login_attempts_ip:';
+    private const PAIR_PREFIX        = 'login_attempts_pair:';
+    private const ACCESS_REQ_PREFIX  = 'access_req_pair:';
 
     public static function key(string $ip): string
     {
@@ -34,6 +35,42 @@ class LoginThrottle
     {
         $normalized = mb_strtolower(trim($username));
         return self::PAIR_PREFIX . md5($ip) . ':' . hash('sha256', $normalized);
+    }
+
+    public static function accessRequestPairKey(string $ip, string $username): string
+    {
+        $normalized = mb_strtolower(trim($username));
+        return self::ACCESS_REQ_PREFIX . md5($ip) . ':' . hash('sha256', $normalized);
+    }
+
+    public static function hitAccessRequestPair(string $ip, string $username): ?int
+    {
+        $redis = RedisClient::getInstance();
+        if (!$redis) {
+            return null;
+        }
+        $key   = self::accessRequestPairKey($ip, $username);
+        $count = (int) $redis->incr($key);
+        if ($count === 1) {
+            $redis->expire($key, self::WINDOW_SECONDS);
+        }
+        return $count;
+    }
+
+    public static function clearAccessRequestPair(string $ip, string $username): void
+    {
+        $normalized = trim($username);
+        if ($normalized === '') {
+            return;
+        }
+        try {
+            $redis = RedisClient::getInstance();
+            if ($redis) {
+                $redis->del(self::accessRequestPairKey($ip, $normalized));
+            }
+        } catch (\Throwable $e) {
+            log_message('error', 'LoginThrottle::clearAccessRequestPair gagal: ' . $e->getMessage());
+        }
     }
 
     /**

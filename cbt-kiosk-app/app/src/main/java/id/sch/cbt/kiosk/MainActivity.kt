@@ -118,6 +118,7 @@ class MainActivity : AppCompatActivity() {
     private var serverPolicyResolved = false
     private var overlayWaivedForCurrentSession = false
     private var dndWaivedForCurrentSession = false
+    private val kioskConfigGeneration = java.util.concurrent.atomic.AtomicInteger(0)
     private var activeBlockDialog: AlertDialog? = null
     private var nativePresentation: NativeKioskPresentation? = null
 
@@ -300,6 +301,17 @@ class MainActivity : AppCompatActivity() {
                 }
             )
 
+            // Reset flag examActive hanya pada cold start (savedInstanceState == null)
+            // agar bundle tetap dapat diperbarui bila proses sebelumnya terbunuh di tengah ujian.
+            if (savedInstanceState == null) {
+                uiBundleManager.examActive = false
+            } else {
+                overlayWaivedForCurrentSession = savedInstanceState.getBoolean("state_overlay_waived", false)
+                dndWaivedForCurrentSession = savedInstanceState.getBoolean("state_dnd_waived", false)
+                examFlowRequested = savedInstanceState.getBoolean("state_exam_flow_requested", false)
+                serverPolicyResolved = savedInstanceState.getBoolean("state_server_policy_resolved", false)
+            }
+
             // Load saved security config from preferences for offline resilience
             SirenAlarmManager.isSirenEnabled = prefs.getBoolean("kiosk_siren_enabled", true)
             SirenAlarmManager.isSirenMaxVolume = prefs.getBoolean("kiosk_siren_max_volume", true)
@@ -475,6 +487,14 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Throwable) {
             Log.e("MainActivity", "Error in onCreate", e)
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("state_overlay_waived", overlayWaivedForCurrentSession)
+        outState.putBoolean("state_dnd_waived", dndWaivedForCurrentSession)
+        outState.putBoolean("state_exam_flow_requested", examFlowRequested)
+        outState.putBoolean("state_server_policy_resolved", serverPolicyResolved)
     }
 
     private fun beginExam(finalUrl: String) {
@@ -984,7 +1004,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (baseUrl.isBlank()) {
-            OfflineExitCode.recordFailure(this)
+            if (OfflineExitCode.looksLikeOfflineCode(password) && OfflineExitCode.storedEnvelope(this).enabled) {
+                OfflineExitCode.recordFailure(this)
+            }
             callback(false, getString(R.string.toast_password_empty))
             return
         }
@@ -1001,9 +1023,14 @@ class MainActivity : AppCompatActivity() {
 
                 if (allowed) OfflineExitCode.clearFailures(this) else OfflineExitCode.recordFailure(this)
                 callback(allowed, message ?: getString(R.string.toast_wrong_password))
+            } catch (e: java.io.IOException) {
+                Log.w("MainActivity", "Network/WiFi error verifying exit password", e)
+                if (OfflineExitCode.looksLikeOfflineCode(password) && OfflineExitCode.storedEnvelope(this).enabled) {
+                    OfflineExitCode.recordFailure(this)
+                }
+                callback(false, getString(R.string.toast_verify_failed))
             } catch (e: Throwable) {
                 Log.e("MainActivity", "Error verifying exit password", e)
-                OfflineExitCode.recordFailure(this)
                 callback(false, getString(R.string.toast_verify_failed))
             }
         }
@@ -1387,7 +1414,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { handleLockTaskRefused(isFinal) }
         }
 
-        val started = kioskManager.startKiosk("EXAM_SESSION", "TOKEN")
+        val started = kioskManager.startKiosk("EXAM_SESSION", null)
         if (!started) {
             Toast.makeText(this, getString(R.string.toast_kiosk_failed), Toast.LENGTH_LONG).show()
             CommsBridge.sendEventToJS(webView, "kiosk_failed", "{\"error\": \"LOCK_TASK_FAILED\"}")
@@ -1602,6 +1629,7 @@ class MainActivity : AppCompatActivity() {
 
     fun fetchServerKioskConfig(serverUrl: String) {
         if (serverUrl.isBlank()) return
+        val generation = kioskConfigGeneration.incrementAndGet()
         kotlin.concurrent.thread(start = true, isDaemon = true, name = "KioskConfigFetcher") {
             try {
                 val baseUrl = normalizeServerUrl(serverUrl)
@@ -1626,17 +1654,19 @@ class MainActivity : AppCompatActivity() {
                 if (responseCode == 200) {
                     val jsonString = connection.inputStream.bufferedReader().use { it.readText() }
                     runOnUiThread {
-                        applyKioskConfig(jsonString, baseUrl)
+                        if (generation == kioskConfigGeneration.get()) {
+                            applyKioskConfig(jsonString, baseUrl)
+                        }
                     }
                     OfflineExitAudit.flush(this, baseUrl, getOrCreateDeviceId())
                 } else {
                     Log.w("MainActivity", "Failed to fetch kiosk config, response code: $responseCode")
-                    handleConfigFetchFailure()
+                    handleConfigFetchFailure(generation)
                 }
                 connection.disconnect()
             } catch (e: Throwable) {
                 Log.e("MainActivity", "Error fetching kiosk config from $serverUrl", e)
-                handleConfigFetchFailure()
+                handleConfigFetchFailure(generation)
             }
         }
     }
@@ -1645,8 +1675,9 @@ class MainActivity : AppCompatActivity() {
      * Config fetch gagal → jangan diam dengan WebView kosong: toast + kembali
      * ke setup screen (retry = tombol "Mulai Ujian" / reload toolbar).
      */
-    private fun handleConfigFetchFailure() {
+    private fun handleConfigFetchFailure(generation: Int = kioskConfigGeneration.get()) {
         runOnUiThread {
+            if (generation != kioskConfigGeneration.get()) return@runOnUiThread
             Toast.makeText(this, "Gagal memuat konfigurasi server. Periksa URL server.", Toast.LENGTH_LONG).show()
             if (examFlowRequested) {
                 showSetupScreen()

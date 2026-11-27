@@ -36,6 +36,11 @@ class RoleFilter implements FilterInterface
 
         $userRole = $session->get('role');
 
+        // Jalankan migrasi forward satu-kali pasca-restore begitu Admin masuk pasca-pemulihan
+        if ($userRole === \App\Libraries\RolePolicy::ROLE_ADMIN && is_file(\App\Libraries\PostRestoreMigrator::flagPath())) {
+            \App\Libraries\PostRestoreMigrator::runIfPending();
+        }
+
         // Check if user's role is in the allowed list
         if (!in_array($userRole, $arguments, true)) {
             if ($wantsJson) {

@@ -337,19 +337,28 @@ class ExamController extends BaseController
                     foreach ($questions as &$q) {
                         if (isset($redisAnswers[$q->log_id])) {
                             $saved = json_decode($redisAnswers[$q->log_id], true);
-                            
+                            if (is_array($saved) && array_key_exists('is_unsure', $saved)) {
+                                $q->is_unsure = ((int) $saved['is_unsure']) === 1 ? 1 : 0;
+                            }
+
                             if ($q->question_type == 3) {
                                 // Essay override
-                                $q->answer_text = $saved['answer_text'] ?? '';
+                                if (is_array($saved) && array_key_exists('answer_text', $saved)) {
+                                    $q->answer_text = $saved['answer_text'];
+                                }
                             } elseif ($q->question_type == 4 || $q->question_type == 5) {
                                 // Matching override
-                                $q->answer_text = json_encode($saved['matching_answers'] ?? []);
+                                if (is_array($saved) && array_key_exists('matching_answers', $saved)) {
+                                    $q->answer_text = json_encode($saved['matching_answers'] ?? []);
+                                }
                             } else {
                                 // Multiple Choice override
-                                $selectedIds = $saved['selected_answers'] ?? [];
-                                if (isset($answers[$q->log_id])) {
-                                    foreach ($answers[$q->log_id] as &$ans) {
-                                        $ans->is_selected = in_array($ans->answer_id, $selectedIds) ? 1 : 0;
+                                if (is_array($saved) && array_key_exists('selected_answers', $saved)) {
+                                    $selectedIds = $saved['selected_answers'] ?? [];
+                                    if (isset($answers[$q->log_id])) {
+                                        foreach ($answers[$q->log_id] as &$ans) {
+                                            $ans->is_selected = in_array($ans->answer_id, $selectedIds) ? 1 : 0;
+                                        }
                                     }
                                 }
                             }
@@ -396,11 +405,11 @@ class ExamController extends BaseController
         }
 
         $logId = $this->request->getPost('log_id');
-        $questionType = $this->request->getPost('question_type');
-        
+
         $testLogModel = new TestLogModel();
         $log = $testLogModel->findCached($logId);
         if (!$log) return $this->response->setJSON(['status' => 'error']);
+        $questionType = (int) ($log->question_type ?? 1);
 
         $attemptModel = new \App\Models\TestAttemptModel();
         $attempt = $attemptModel->findCached($log->test_attempt_id);
@@ -440,18 +449,31 @@ class ExamController extends BaseController
         session_write_close();
 
         $payload = [];
-        if ($questionType == 3) {
-            $answerText = $this->request->getPost('answer_text') ?? '';
-            $sanitized = strip_tags($answerText);
-            $payload['answer_text'] = mb_substr($sanitized, 0, 5000);
-        } elseif ($questionType == 4 || $questionType == 5) {
-            $payload['matching_answers'] = json_decode($this->request->getPost('matching_answers_json') ?? '{}', true) ?: [];
-        } else {
-            $selectedIds = $this->request->getPost('selected_answers') ?? [];
-            if (!is_array($selectedIds)) {
-                $selectedIds = [$selectedIds];
+        $hasUnsureParam = $this->request->getPost('is_unsure') !== null;
+        if ($questionType === 3) {
+            $answerText = $this->request->getPost('answer_text');
+            if ($answerText !== null) {
+                $payload['answer_text'] = mb_substr((string) $answerText, 0, 5000);
+                $payload['answered_at'] = date('Y-m-d H:i:s');
             }
-            $payload['selected_answers'] = $selectedIds;
+        } elseif ($questionType === 4 || $questionType === 5) {
+            $matchingRaw = $this->request->getPost('matching_answers_json');
+            if ($matchingRaw !== null) {
+                $payload['matching_answers'] = json_decode((string) $matchingRaw, true) ?: [];
+                $payload['answered_at'] = date('Y-m-d H:i:s');
+            }
+        } else {
+            if ($this->request->getPost('selected_answers') !== null || !$hasUnsureParam) {
+                $selectedIds = $this->request->getPost('selected_answers') ?? [];
+                if (!is_array($selectedIds)) {
+                    $selectedIds = [$selectedIds];
+                }
+                $payload['selected_answers'] = $selectedIds;
+                $payload['answered_at'] = date('Y-m-d H:i:s');
+            }
+        }
+        if ($hasUnsureParam) {
+            $payload['is_unsure'] = in_array((string) $this->request->getPost('is_unsure'), ['1', 'true', 'on'], true) ? 1 : 0;
         }
 
         // Save payload to Redis (Write-Behind Cache)
@@ -461,6 +483,13 @@ class ExamController extends BaseController
         try {
             $redis = \App\Libraries\RedisClient::getInstance();
             if ($redis) {
+                $existingRaw = $redis->hGet($redisKey, (string) $logId);
+                if (is_string($existingRaw) && $existingRaw !== '') {
+                    $existingPayload = json_decode($existingRaw, true);
+                    if (is_array($existingPayload)) {
+                        $payload = array_merge($existingPayload, $payload);
+                    }
+                }
                 $redis->hSet($redisKey, $logId, json_encode($payload));
                 // Jangan beri TTL pendek: kebijakan volatile-lru dapat meng-evict key ber-TTL.
                 // Key dibersihkan eksplisit saat flush/finish/reset/delete.
@@ -473,23 +502,13 @@ class ExamController extends BaseController
                     'message' => 'Sistem penyimpanan sementara tidak dapat diakses. Jawaban Anda belum tersimpan. Mohon tunggu sebentar dan coba kirim ulang.',
                 ]);
             }
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             log_message('critical', "[FAIL-CLOSED] saveAnswer: Redis exception for attempt #{$attemptId}, log #{$logId}: " . $e->getMessage());
             return $this->response->setStatusCode(503)->setJSON([
                 'status'  => 'error',
                 'message' => 'Sistem penyimpanan sementara tidak dapat diakses. Jawaban Anda belum tersimpan. Mohon tunggu sebentar dan coba kirim ulang.',
             ]);
         }
-
-        // Update answered_at timestamp directly on DB for simple tracking
-        // (This is lightweight enough, but if extreme concurrency is needed, this can be moved to Redis too)
-        $testLogModel->update($logId, ['answered_at' => date('Y-m-d H:i:s')]);
-
-        try {
-            $cache = service('cache');
-            $cache->delete("attempt_questions_{$attemptId}");
-            $cache->delete("attempt_answers_{$attemptId}");
-        } catch (\Exception $e) {}
 
         return $this->response->setJSON(['status' => 'success']);
     }
@@ -576,6 +595,8 @@ class ExamController extends BaseController
             
             $this->activityLog->log('finish_test', $userId, 'test', $id, "Menyelesaikan ujian");
             $this->attemptModel->clearCacheForAttempt($attempt->id, (int)$id, (int)$userId);
+            $finishDev = trim((string) ($this->request->getHeaderLine('X-Kiosk-Device-Id') ?: ($this->request->getPost('device_id') ?? '')));
+            \App\Libraries\KioskPresence::clearDeviceUserMapping((int) $userId, $finishDev !== '' ? $finishDev : null);
         }
 
         if ($this->request->isAJAX()) {
@@ -799,15 +820,19 @@ class ExamController extends BaseController
         }
 
         if ($status === \App\Libraries\AttemptStatus::PAUSED || $status === \App\Libraries\AttemptStatus::LOCKED) {
-            $isAccountLocked = ($status === \App\Libraries\AttemptStatus::LOCKED);
+            $reason = \App\Libraries\AttemptStatus::resolveEffectivePauseReason(
+                $status->value,
+                $status !== \App\Libraries\AttemptStatus::LOCKED,
+                (int) ($attempt->cheat_strikes ?? 0),
+                $attempt->pause_reason ?? null
+            );
             return $this->response->setJSON([
                 'status'               => 'kicked',
                 'reason'               => 'locked',
+                'pause_reason'         => $reason,
                 'attempt_id'           => (int) $attempt->id,
                 'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken((int) $attempt->user_id, (int) $attempt->id, (int) $attempt->test_id),
-                'message'              => $isAccountLocked
-                    ? 'Akun atau sesi ujian Anda telah dikunci karena pelanggaran/tindakan admin.'
-                    : 'Ujian Anda dihentikan oleh pengawas.',
+                'message'              => \App\Libraries\AttemptStatus::messageForPauseReason($reason, $status),
             ]);
         }
 

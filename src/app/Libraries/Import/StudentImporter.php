@@ -142,7 +142,14 @@ final class StudentImporter
             }
 
             if ($progress['success'] > 0 && function_exists('service')) {
-                try { service('cache')->delete('admin_dashboard_chart'); } catch (\Throwable) {}
+                try {
+                    $cache = service('cache');
+                    $cache->delete('admin_dashboard_chart');
+                    $guruRows = \Config\Database::connect()->table('users')->select('id')->where('role', 'guru')->where('deleted_at', null)->get()->getResultArray();
+                    foreach ($guruRows as $gRow) {
+                        $cache->delete('admin_dashboard_chart_guru_' . (int) $gRow['id']);
+                    }
+                } catch (\Throwable) {}
             }
 
             return [

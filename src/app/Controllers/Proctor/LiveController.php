@@ -22,7 +22,7 @@ class LiveController extends BaseController
 {
     public const WS_PRESENCE_FRESH_SECONDS      = 90;
     public const KIOSK_ONLINE_FRESH_SECONDS     = 30;
-    public const KIOSK_STALE_FRESH_SECONDS      = 90;
+    public const KIOSK_STALE_FRESH_SECONDS      = 75;
     public const WEB_RECENT_SECONDS             = 300;
     public const SCHEDULE_RECENT_GRACE_SECONDS  = 3600;
 
@@ -183,7 +183,7 @@ class LiveController extends BaseController
 
         foreach ($attempts as &$attempt) {
             $uid            = (int) ($attempt['user_id'] ?? 0);
-            $attemptEnum    = AttemptStatus::fromRaw($attempt['status'] ?? null) ?? AttemptStatus::CREATED;
+            $attemptEnum    = AttemptStatus::fromRaw($attempt['status'] ?? null) ?? AttemptStatus::ACTIVE;
             $status         = $attemptEnum->value;
             $strikes        = (int) ($attempt['cheat_strikes'] ?? 0);
             $userIsActive   = ((int) ($attempt['is_active'] ?? 1)) === 1;

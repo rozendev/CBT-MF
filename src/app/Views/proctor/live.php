@@ -973,6 +973,7 @@ function proctorLiveDashboard() {
                 is_online: Boolean(a.is_online) && !isSuspended && status !== STATUS_COMPLETED,
                 ws_connected: Boolean(a.ws_connected),
                 kiosk_heartbeat_state: String(a.kiosk_heartbeat_state || 'none'),
+                kiosk_last_seen_ms: (a.kiosk_heartbeat_state === 'online') ? Date.now() : (a.kiosk_heartbeat_state === 'stale' ? Date.now() - 35000 : 0),
                 web_recent: Boolean(a.web_recent),
                 presence_state: String(a.presence_state || (a.is_online ? 'live_ws' : 'offline')),
                 strikes: parseInt(a.cheat_strikes ?? a.strikes ?? 0, 10) || 0,
@@ -1007,12 +1008,16 @@ function proctorLiveDashboard() {
         },
 
         setConnectionState(nextState) {
+            const prevState = this.connectionState;
             this.connectionState = nextState;
             this.isConnected = nextState === 'live_ws' || nextState === 'pubsub_degraded';
             if (nextState === 'polling_fallback' || nextState === 'pubsub_degraded') {
                 this.startFallbackPolling();
             } else if (nextState === 'live_ws') {
                 this.stopFallbackPolling();
+                if (prevState === 'pubsub_degraded' && (Date.now() - (this.lastSnapshotAtMs || 0)) > 1500) {
+                    this.syncSnapshot();
+                }
             } else if (nextState === 'auth_required') {
                 this.stopFallbackPolling();
             }
@@ -1168,6 +1173,33 @@ function proctorLiveDashboard() {
             }
 
             this.connectWebSocket();
+
+            if (!this.periodicResyncInterval && typeof setInterval === 'function') {
+                this.periodicResyncInterval = setInterval(() => {
+                    if (this.wsStopped) return;
+                    if (this.connectionState === 'live_ws' && (Date.now() - (this.lastSnapshotAtMs || 0)) >= 40000) {
+                        this.syncSnapshot();
+                    }
+                }, 45000);
+            }
+            if (!this.kioskStalenessTimer && typeof setInterval === 'function') {
+                this.kioskStalenessTimer = setInterval(() => {
+                    const nowMs = Date.now();
+                    for (const s of this.students) {
+                        if (!s || !s.kiosk_last_seen_ms) continue;
+                        const ageMs = nowMs - s.kiosk_last_seen_ms;
+                        if (s.kiosk_heartbeat_state === 'online' && ageMs > 30000) {
+                            s.kiosk_heartbeat_state = ageMs > 75000 ? 'expired' : 'stale';
+                        } else if (s.kiosk_heartbeat_state === 'stale' && ageMs > 75000) {
+                            s.kiosk_heartbeat_state = 'expired';
+                            if (!s.ws_connected && !s.web_recent && s.presence_state === 'kiosk_only') {
+                                s.presence_state = 'offline';
+                                s.is_online = false;
+                            }
+                        }
+                    }
+                }, 10000);
+            }
         },
 
         showToast(opts) {
@@ -1321,6 +1353,7 @@ function proctorLiveDashboard() {
                 const s = this.students.find(st => st.user_id === uid);
                 if (s) {
                     s.kiosk_heartbeat_state = 'online';
+                    s.kiosk_last_seen_ms = Date.now();
                     if (!s.device_class) s.device_class = 'kiosk';
                     if (!s.ws_connected) s.presence_state = 'kiosk_only';
                     s.is_online = this.isWorkableStatus(s.status);

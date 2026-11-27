@@ -133,21 +133,26 @@ class StudentApiController extends BaseController
         $db = \Config\Database::connect();
         $rows = $db->query("
             SELECT ta.id as attempt_id, ta.test_id, t.name as test_name, ta.score, t.max_score,
-                   ta.status, ta.finished_at
+                   ta.status, ta.finished_at,
+                   t.show_score_after_exam, t.show_correct_answers, t.allow_review, t.results_visible
             FROM test_attempts ta
             JOIN tests t ON t.id = ta.test_id
             WHERE ta.user_id = ? AND ta.status = 3
             ORDER BY ta.finished_at DESC
         ", [$userId])->getResult();
 
+        $globals = ExamVisibility::globals();
         $results = [];
         foreach ($rows as $r) {
+            $vis = ExamVisibility::resolveTest($r, $globals);
+            $canShowScore = !empty($vis['show_score']);
             $results[] = [
                 'attempt_id' => (int) $r->attempt_id,
                 'test_id' => (int) $r->test_id,
                 'test_name' => $r->test_name,
-                'score' => $r->score !== null ? (float) $r->score : null,
-                'max_score' => $r->max_score !== null ? (float) $r->max_score : null,
+                'score' => $canShowScore && $r->score !== null ? (float) $r->score : null,
+                'max_score' => $canShowScore && $r->max_score !== null ? (float) $r->max_score : null,
+                'can_show_score' => $canShowScore,
                 'status' => (int) $r->status,
                 'finished_at' => $r->finished_at,
             ];
@@ -225,26 +230,32 @@ class StudentApiController extends BaseController
 
         $summary = [
             'total'      => count($logs),
-            'correct'    => 0,
-            'wrong'      => 0,
+            'correct'    => $showScore ? 0 : null,
+            'wrong'      => $showScore ? 0 : null,
             'pending'    => 0,
             'unanswered' => 0,
-            'score'      => (float) ($attempt->score ?? 0),
-            'max_score'  => (float) ($test->max_score ?? 0),
+            'score'      => $showScore ? (float) ($attempt->score ?? 0) : null,
+            'max_score'  => $showScore ? (float) ($test->max_score ?? 0) : null,
         ];
         $questions = [];
         foreach ($logs as $log) {
             $raw        = $answersByLogId[$log->id] ?? [];
             $scoreState = \App\Libraries\QuestionScoreState::classify($log, $raw);
-            $summary[$scoreState]++;
+            if ($showScore) {
+                $summary[$scoreState]++;
+            } elseif ($scoreState === 'pending' || $scoreState === 'unanswered') {
+                $summary[$scoreState]++;
+            }
 
             $q = [
                 'question_id'     => (int) $log->question_id,
                 'question_text'   => $log->question_text,
                 'question_type'   => (int) $log->question_type,
                 'is_unsure'       => (int) ($log->is_unsure ?? 0),
-                'score'           => (float) ($log->score ?? 0),
-                'score_state'     => $scoreState,
+                'score'           => $showScore ? ($log->score === null ? null : (float) $log->score) : null,
+                'score_state'     => $showScore
+                    ? $scoreState
+                    : ($scoreState === 'unanswered' ? 'unanswered' : 'answered'),
                 'user_answers'    => [],
                 'correct_answers' => [],
             ];

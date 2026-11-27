@@ -43,7 +43,22 @@ final class TmfArchiveParser
      *   students: list<array<string, mixed>>
      * }
      */
-    public function parseFile(string $path, ?string $extensionHint = null): array
+    private const MAX_TREE_EXPORT_BYTES    = 32 * 1024 * 1024; // 32 MiB guard for in-memory XML/JSON DOM inside 224M worker
+    private const MAX_SQL_FILE_BYTES       = 128 * 1024 * 1024; // 128 MiB streaming ceiling
+    private const MAX_SQL_STATEMENT_BYTES  = 32 * 1024 * 1024;  // Bound single buffered SQL statement in RAM
+
+    /**
+     * @return array{
+     *   format: string,
+     *   modules: list<array<string, mixed>>,
+     *   groups: list<string>,
+     *   students: list<array<string, mixed>>,
+     *   teachers?: list<array<string, mixed>>,
+     *   users_total_raw?: int,
+     *   users_skipped_system?: int
+     * }
+     */
+    public function parseFile(string $path, ?string $extensionHint = null, ?callable $heartbeat = null): array
     {
         if (! is_file($path) || ! is_readable($path)) {
             throw new \RuntimeException('Berkas TMF tidak ditemukan atau tidak dapat dibaca.');
@@ -62,13 +77,11 @@ final class TmfArchiveParser
         }
 
         if ($ext === 'sql' || preg_match('/(?:CREATE\s+TABLE|INSERT\s+INTO|--\s*MySQL|--\s*MariaDB|\/\*!)/i', $trimmedHead)) {
-            return $this->parseSqlFile($path);
+            return $this->parseSqlFile($path, $heartbeat);
         }
 
         throw new \RuntimeException('Format berkas tidak dikenali. Unggah berkas .xml, .json, atau .sql dari TMF/TCExam.');
     }
-
-    private const MAX_TREE_EXPORT_BYTES = 32 * 1024 * 1024; // 32 MiB guard for in-memory XML/JSON DOM inside 224M worker
 
     private function parseJsonFile(string $path): array
     {
@@ -280,8 +293,13 @@ final class TmfArchiveParser
      * Stream-parse a TMF/TCExam MySQL/MariaDB .sql dump as pure literal data.
      * Zero SQL execution.
      */
-    private function parseSqlFile(string $path): array
+    private function parseSqlFile(string $path, ?callable $heartbeat = null): array
     {
+        $size = (int) @filesize($path);
+        if ($size > self::MAX_SQL_FILE_BYTES) {
+            throw new \RuntimeException('Ukuran berkas .sql melebihi batas 128 MB.');
+        }
+
         $fp = @fopen($path, 'rb');
         if ($fp === false) {
             throw new \RuntimeException('Gagal membuka berkas SQL TMF.');
@@ -296,16 +314,21 @@ final class TmfArchiveParser
         $rawUsrGroups = [];
         $rawUsers     = [];
 
-        $buffer   = '';
-        $inString = false;
-        $quoteChr = '';
-        $escaped  = false;
+        $buffer    = '';
+        $inString  = false;
+        $quoteChr  = '';
+        $escaped   = false;
+        $lineCount = 0;
 
         try {
             while (! feof($fp)) {
                 $line = fgets($fp);
                 if ($line === false) {
                     break;
+                }
+                $lineCount++;
+                if ($heartbeat !== null && ($lineCount % 1000) === 0) {
+                    $heartbeat();
                 }
 
                 if (! $inString) {
@@ -353,14 +376,16 @@ final class TmfArchiveParser
                     }
                 }
 
-                // Discard irrelevant giant statements (e.g. tce_sessions / tce_tests_logs) early to bound memory
-                if (strlen($buffer) > 64 && ! $this->isRelevantSqlPrefix($buffer)) {
+                // Discard irrelevant giant statements early; fail explicitly if a single relevant statement exceeds memory budget
+                $bufLen = strlen($buffer);
+                if ($bufLen > 120 && ! $this->isRelevantSqlPrefix($buffer)) {
                     if (! $inString && str_ends_with(rtrim($buffer), ';')) {
                         $buffer = '';
-                    } elseif (strlen($buffer) > 8 * 1024 * 1024) {
-                        // Skip non-relevant multi-MB statement safely once semicolon arrives
+                    } elseif ($bufLen > 8 * 1024 * 1024) {
                         $buffer = 'IGNORE_STMT ';
                     }
+                } elseif ($bufLen > self::MAX_SQL_STATEMENT_BYTES) {
+                    throw new \RuntimeException('Satu perintah SQL terlalu besar (>32 MB) untuk memori worker. Ekspor ulang dump SQL dengan extended-insert per batch kecil.');
                 }
             }
         } finally {
@@ -526,12 +551,12 @@ final class TmfArchiveParser
 
     private function isRelevantSqlPrefix(string $stmtStart): bool
     {
-        $head = ltrim(substr($stmtStart, 0, 160));
-        if (preg_match('/^(?:CREATE\s+TABLE|INSERT\s+(?:IGNORE\s+)?INTO)\s+`?[A-Za-z0-9_]*(modules|subjects|questions|answers|user_groups|usrgroups|users)\b/i', $head)) {
+        $head = ltrim(substr($stmtStart, 0, 200));
+        if (preg_match('/^(?:CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?|INSERT\s+(?:IGNORE\s+)?INTO)\s+`?(?:tce_|[a-z0-9]{1,8}_)?(modules|subjects|questions|answers|user_groups|usrgroups|users)`?\b/i', $head)) {
             return true;
         }
-        // Still reading first few tokens before table name appears
-        return strlen($head) < 64;
+        // Still reading first tokens before table name appears
+        return strlen($head) < 120;
     }
 
     /**

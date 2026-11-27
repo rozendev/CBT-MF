@@ -25,16 +25,24 @@ class RedisClient
     public const READ_TIMEOUT_SECONDS = 3;
 
     private static ?\Redis $instance = null;
+    private static float $lastPingAt = 0.0;
+    private const PING_CACHE_SECONDS = 2.0;
 
     public static function getInstance(): ?\Redis
     {
         if (self::$instance && self::$instance->isConnected()) {
+            $now = microtime(true);
+            if (($now - self::$lastPingAt) < self::PING_CACHE_SECONDS) {
+                return self::$instance;
+            }
             try {
                 if (self::$instance->ping()) {
+                    self::$lastPingAt = $now;
                     return self::$instance;
                 }
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 self::$instance = null;
+                self::$lastPingAt = 0.0;
             }
         }
 
@@ -62,8 +70,9 @@ class RedisClient
             }
 
             self::$instance = $redis;
+            self::$lastPingAt = microtime(true);
             return $redis;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             log_message('error', 'Redis connection exception (' . get_class($e) . ')');
             return null;
         }
@@ -85,5 +94,6 @@ class RedisClient
         }
 
         self::$instance = null;
+        self::$lastPingAt = 0.0;
     }
 }

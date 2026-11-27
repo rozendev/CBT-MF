@@ -30,9 +30,13 @@ class AuthController extends BaseController
      */
     public function login()
     {
+        $session = session();
         // If already logged in, redirect
-        if (session()->get('logged_in')) {
+        if ($session->get('logged_in')) {
             return $this->redirectByRole();
+        }
+        if ($session->get('is_queued')) {
+            return redirect()->to('/queue');
         }
 
         return view('auth/login');
@@ -115,6 +119,18 @@ class AuthController extends BaseController
             }
 
             return $fail('Username atau password salah, atau akun Anda terblokir.');
+        }
+
+        // Tolak login siswa saat mode maintenance aktif (admin/guru/proktor tetap diizinkan
+        // untuk memelihara dan mematikan mode maintenance dari dashboard).
+        if (!\App\Libraries\RolePolicy::isExemptFromStudentSessionRules($user->role)
+            && $this->getSettingValue('maintenance_mode', false)
+        ) {
+            $maintMsg = (string) $this->getSettingValue(
+                'maintenance_message',
+                'Sistem sedang dalam pemeliharaan. Silakan coba lagi beberapa saat lagi.'
+            );
+            return $fail($maintMsg);
         }
 
         // Try to connect to Redis
@@ -238,14 +254,6 @@ class AuthController extends BaseController
         // kedua jalur di atas.
         $this->syncSessionDevice($redis, $user->id, $incomingDevice, $sessionTtl);
 
-        if ($user->role === 'siswa') {
-            try {
-                StudentIdleSession::initialize($redis, (int) $user->id, $loginToken, $nowTs);
-            } catch (\Exception $e) {
-                log_message('warning', 'Gagal menulis state idle siswa: ' . $e->getMessage());
-            }
-        }
-
         // Regenerate session ID to prevent fixation
         session()->regenerate(true);
 
@@ -267,11 +275,22 @@ class AuthController extends BaseController
                 $isQueued = true;
                 // EDGE-05: Use microtime(true) as score for login_queue
                 $redis->zAdd('login_queue', microtime(true), $user->id);
+                $redis->hSet('queue_heartbeats', $user->id, $nowTs);
+                $redis->expire('queue_heartbeats', 3600);
             } else {
-                $redis->zAdd('active_sessions', time(), $user->id);
+                $redis->zAdd('active_sessions', $nowTs, $user->id);
             }
         } catch (\Exception $e) {
             log_message('error', 'Redis error in AuthController during queue management: ' . $e->getMessage());
+        }
+
+        // Mulai timer idle 30 menit hanya setelah siswa benar-benar masuk sesi aktif (bukan di antrean)
+        if ($user->role === 'siswa' && !$isQueued) {
+            try {
+                StudentIdleSession::initialize($redis, (int) $user->id, $loginToken, $nowTs);
+            } catch (\Exception $e) {
+                log_message('warning', 'Gagal menulis state idle siswa: ' . $e->getMessage());
+            }
         }
 
         try {
@@ -337,6 +356,16 @@ class AuthController extends BaseController
         // Redirect to queue if limited
         if ($isQueued) {
             $this->activityLog->log('login_queued', $user->id, 'user', $user->id, 'Login ditunda (masuk antrean)');
+            if ($wantsJson) {
+                return $this->response->setJSON([
+                    'status'   => 'queued',
+                    'redirect' => base_url('queue'),
+                    'message'  => (string) $this->getSettingValue(
+                        'queue_waiting_message',
+                        'Server sedang penuh. Anda berada dalam antrean. Mohon tunggu tanpa menutup halaman ini.'
+                    ),
+                ]);
+            }
             return redirect()->to('/queue');
         }
 
@@ -624,7 +653,7 @@ class AuthController extends BaseController
             $clientIp = $this->request->getIPAddress();
             try {
                 $pairMax   = \App\Libraries\LoginThrottle::pairMaxAttempts();
-                $pairCount = \App\Libraries\LoginThrottle::hitPair($clientIp, $username);
+                $pairCount = \App\Libraries\LoginThrottle::hitAccessRequestPair($clientIp, $username);
                 if ($pairCount !== null && $pairCount > $pairMax) {
                     return $this->response->setStatusCode(429)->setJSON([
                         'status'    => 'error',
@@ -648,7 +677,7 @@ class AuthController extends BaseController
                 return $failUnauthorized();
             }
 
-            \App\Libraries\LoginThrottle::clearForPair($clientIp, $username);
+            \App\Libraries\LoginThrottle::clearAccessRequestPair($clientIp, $username);
             $user = $candidate;
         }
 

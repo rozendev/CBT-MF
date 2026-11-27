@@ -53,11 +53,9 @@ class HeartbeatManager(
     @Volatile
     private var generation = 0
 
-    fun start(examId: String, token: String) {
-        // The pre-JS placeholder token must never arm the timer: it would fire a
-        // false 401 heartbeat before the page hands off the real token. When the
-        // real token arrives, running == false and the loop starts normally.
-        if (token.isBlank() || token == "TOKEN") return
+    fun start(examId: String, token: String?) {
+        // Only start when a real non-null/non-blank token is supplied.
+        if (token.isNullOrBlank() || token == "TOKEN") return
         if (running && this.examId == examId && this.token == token) return
         this.examId = examId
         this.token = token

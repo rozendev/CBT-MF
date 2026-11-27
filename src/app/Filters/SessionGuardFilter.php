@@ -81,6 +81,24 @@ class SessionGuardFilter implements FilterInterface
         if ((string) $session->get('role') !== (string) $state['role']) {
             $session->set('role', (string) $state['role']);
         }
+
+        // Segarkan kehadiran sesi aktif di Redis secara berkala (tiap ~60 detik)
+        // agar peserta yang sedang ujian panjang tidak tergusur dari cleanup 300 detik.
+        if ($isLoggedIn && !$isQueued) {
+            $now        = time();
+            $lastSynced = (int) ($session->get('active_session_synced_at') ?? 0);
+            if ($now - $lastSynced >= 60) {
+                try {
+                    $redis = \App\Libraries\RedisClient::getInstance();
+                    if ($redis !== null) {
+                        $redis->zAdd('active_sessions', $now, $userId);
+                    }
+                    $session->set('active_session_synced_at', $now);
+                } catch (\Throwable $e) {
+                    // Jangan blokir request bila Redis sesaat gagal merespons
+                }
+            }
+        }
     }
 
     public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)

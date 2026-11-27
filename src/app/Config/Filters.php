@@ -106,6 +106,8 @@ class Filters extends BaseFilters
                 // di CorsApiFilter); origin lain tetap diverifikasi di sana.
                 'api/exam/*',
                 'api/student/*',
+                'api/keep-alive',
+                'api/seb/verify',
                 'auth/access-request',
             ]],
             'sessionguard' => ['except' => [
@@ -119,7 +121,7 @@ class Filters extends BaseFilters
                 'api/intruder/report',
                 'admin/backup-restore-status/*',
             ]],
-            'multilogin' => ['except' => ['login', 'logout', 'auth/access-request', 'auth/access-request-status', 'maintenance', 'health', 'admin/backup-restore-status/*', 'student/exam/stream/*', 'api/exam/stream/*']],
+            'multilogin' => ['except' => ['login', 'logout', 'auth/access-request', 'auth/access-request-status', 'maintenance', 'health', 'admin/backup-restore-status/*', 'student/exam/stream/*', 'api/exam/stream/*', 'api/kiosk/*']],
         ],
         'after' => [
             'secureheaders',
@@ -158,6 +160,6 @@ class Filters extends BaseFilters
         ],
         'loginratelimit' => ['before' => ['login']],
         'apiratelimit'   => ['before' => ['api/*', 'auth/access-request', 'auth/access-request-status']],
-        'kioskcsrflogin' => ['before' => ['login', 'logout', 'auth/access-request', 'api/exam/*', 'api/student/*']],
+        'kioskcsrflogin' => ['before' => ['login', 'logout', 'auth/access-request', 'api/exam/*', 'api/student/*', 'api/keep-alive', 'api/seb/verify']],
     ];
 }

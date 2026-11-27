@@ -431,7 +431,7 @@ $globalAllowReview = $settingModel->getValue('allow_review', false) ? 'Ya' : 'Ti
                             <i class="bi bi-clock" aria-hidden="true"></i>
                             <span id="beginTimePreviewText"></span>
                         </div>
-                        <div class="tf-hint">Pilih tanggal lalu jam <strong>00–23</strong> dan menit <strong>00–59</strong> (contoh: <code>13:30</code> untuk jam 1 siang).</div>
+                        <div class="tf-hint">Pilih tanggal lalu jam <strong>00–23</strong> dan menit <strong>00–59</strong> (contoh: <code>13:30</code> untuk jam 1 siang). Mengikuti zona waktu server: <strong><?= esc(date_default_timezone_get()) ?></strong>.</div>
                     </div>
 
                     <div class="tf-field">
@@ -759,7 +759,7 @@ document.addEventListener('DOMContentLoaded', function() {
     if (elBeginMinute) elBeginMinute.addEventListener('change', syncBeginTime);
     if (elDuration)    elDuration.addEventListener('input', syncBeginTime);
 
-    const formEl = elBeginTime ? elBeginTime.closest('form') : null;
+    const formEl = (elBeginTime && typeof elBeginTime.closest === 'function') ? elBeginTime.closest('form') : null;
     let isDirty = false;
     let isSubmitting = false;
     if (formEl) {
@@ -771,12 +771,14 @@ document.addEventListener('DOMContentLoaded', function() {
             isDirty = false;
         });
     }
-    window.addEventListener('beforeunload', (e) => {
-        if (isDirty && !isSubmitting) {
-            e.preventDefault();
-            e.returnValue = '';
-        }
-    });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('beforeunload', (e) => {
+            if (isDirty && !isSubmitting) {
+                e.preventDefault();
+                e.returnValue = '';
+            }
+        });
+    }
 
     // Run initial state setup
     syncBeginTime();

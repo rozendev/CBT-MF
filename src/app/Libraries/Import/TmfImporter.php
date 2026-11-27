@@ -74,8 +74,17 @@ final class TmfImporter
 
         $checkpoint(['phase' => 'parsing', 'processed' => 0, 'total' => 0]);
 
+        $lastBeatAt = 0.0;
+        $beatFn     = static function () use ($checkpoint, &$lastBeatAt): void {
+            $now = microtime(true);
+            if (($now - $lastBeatAt) >= 5.0) {
+                $lastBeatAt = $now;
+                $checkpoint(['phase' => 'parsing', 'processed' => 0, 'total' => 0]);
+            }
+        };
+
         try {
-            $parsed = (new TmfArchiveParser())->parseFile((string) $job['source'], $extHint);
+            $parsed = (new TmfArchiveParser())->parseFile((string) $job['source'], $extHint, $beatFn);
         } catch (\Throwable $e) {
             throw new ImportFailure($e->getMessage(), false, 400);
         }
@@ -208,6 +217,75 @@ final class TmfImporter
         $studentsReady       = [];
         $teachersReady       = [];
         $effectiveGroups     = []; // groupName => student count
+        $seenBatchUsernames  = [];
+        $seenBatchEmails     = [];
+        $seenBatchRegNos     = [];
+
+        $checkAccountConflicts = function (array &$acc, string $roleLabel, int &$dupCounter) use (
+            &$seenBatchUsernames,
+            &$seenBatchEmails,
+            &$seenBatchRegNos,
+            &$warningsList
+        ): bool {
+            $uname    = mb_substr(trim((string) ($acc['username'] ?? '')), 0, 100);
+            $unameKey = mb_strtolower($uname, 'UTF-8');
+
+            if (isset($seenBatchUsernames[$unameKey])) {
+                $dupCounter++;
+                if (count($warningsList) < self::MAX_REPORTED_ROWS) {
+                    $warningsList[] = "Akun {$roleLabel} '{$uname}' bentrok ganda di dalam berkas TMF (dilewati).";
+                }
+                return false;
+            }
+            $seenBatchUsernames[$unameKey] = true;
+
+            // Cek hanya akun AKTIF (tidak menghidupkan ulang akun soft-deleted secara diam-diam)
+            $existingActive = $this->userModel->where('username', $uname)->first();
+            if ($existingActive) {
+                $dupCounter++;
+                if (count($warningsList) < self::MAX_REPORTED_ROWS) {
+                    $warningsList[] = "Konflik username {$roleLabel} '{$uname}' sudah ada di sistem (dilewati).";
+                }
+                return false;
+            }
+
+            $email = isset($acc['email']) && is_string($acc['email']) && filter_var($acc['email'], FILTER_VALIDATE_EMAIL)
+                ? trim($acc['email'])
+                : null;
+            if ($email !== null) {
+                $emailKey   = mb_strtolower($email, 'UTF-8');
+                $emailOwner = isset($seenBatchEmails[$emailKey]) ? true : ($this->userModel->where('email', $email)->first() !== null);
+                if ($emailOwner) {
+                    if (count($warningsList) < self::MAX_REPORTED_ROWS) {
+                        $warningsList[] = "Konflik email '{$email}' pada akun '{$uname}' sudah dipakai akun lain (email dikosongkan agar akun tetap masuk).";
+                    }
+                    $acc['email'] = null;
+                } else {
+                    $seenBatchEmails[$emailKey] = true;
+                }
+            }
+
+            $regNo = isset($acc['registration_number']) && is_string($acc['registration_number'])
+                ? mb_substr(trim($acc['registration_number']), 0, 100)
+                : null;
+            if ($regNo === '') {
+                $regNo = null;
+            }
+            if ($regNo !== null) {
+                $regKey   = mb_strtolower($regNo, 'UTF-8');
+                $regOwner = isset($seenBatchRegNos[$regKey]) ? true : ($this->userModel->where('registration_number', $regNo)->first() !== null);
+                if ($regOwner) {
+                    if (count($warningsList) < self::MAX_REPORTED_ROWS) {
+                        $warningsList[] = "Konflik NIS/RegNo '{$regNo}' pada akun '{$uname}' sudah dipakai akun lain (NIS dikosongkan agar akun tetap masuk).";
+                    }
+                    $acc['registration_number'] = null;
+                } else {
+                    $seenBatchRegNos[$regKey] = true;
+                }
+            }
+
+            return true;
+        };
 
         if ($importStudents && $rawStudents !== []) {
             foreach ($rawStudents as $stu) {
@@ -215,9 +293,7 @@ final class TmfImporter
                 if (mb_strlen($uname) < 3) {
                     continue;
                 }
-                $existingUser = $this->userModel->withDeleted()->where('username', $uname)->first();
-                if ($existingUser && empty($existingUser->deleted_at)) {
-                    $studentDupCount++;
+                if (! $checkAccountConflicts($stu, 'siswa', $studentDupCount)) {
                     continue;
                 }
 
@@ -258,9 +334,7 @@ final class TmfImporter
                 if (mb_strlen($uname) < 3) {
                     continue;
                 }
-                $existingUser = $this->userModel->withDeleted()->where('username', $uname)->first();
-                if ($existingUser && empty($existingUser->deleted_at)) {
-                    $teacherDupCount++;
+                if (! $checkAccountConflicts($tch, 'guru', $teacherDupCount)) {
                     continue;
                 }
 
@@ -369,6 +443,7 @@ final class TmfImporter
                 throw new ImportFailure('Database sementara tidak tersedia.', true);
             }
 
+            $writtenImages = [];
             try {
                 foreach ($mappedModules as $mod) {
                     [$modId, $isNewMod] = $overrideModule !== null
@@ -390,8 +465,8 @@ final class TmfImporter
                         foreach (array_chunk($sub['questions'], self::BATCH_SIZE) as $qChunk) {
                             $answerBatch = [];
                             foreach ($qChunk as $q) {
-                                $descHtml = $imgExtractor->process($q['description']);
-                                $explHtml = $q['explanation'] !== '' ? $imgExtractor->process($q['explanation']) : null;
+                                $descHtml = $imgExtractor->process($q['description'], true);
+                                $explHtml = $q['explanation'] !== '' ? $imgExtractor->process($q['explanation'], true) : null;
 
                                 $qId = $this->questionModel->skipValidation(true)->insert([
                                     'subject_id'  => $subId,
@@ -411,7 +486,7 @@ final class TmfImporter
 
                                 foreach ($q['answers'] as $ans) {
                                     $ansDesc = ($q['type'] === 1 || $q['type'] === 2)
-                                        ? $imgExtractor->process($ans['description'])
+                                        ? $imgExtractor->process($ans['description'], true)
                                         : $ans['description'];
 
                                     $answerBatch[] = [
@@ -442,6 +517,8 @@ final class TmfImporter
                     }
                 }
 
+                // Tulis gambar base64 ke disk tepat sebelum commit agar kegagalan DB tidak menyisakan berkas yatim
+                $writtenImages = $imgExtractor->flushStaged();
                 if (! $db->transStatus() || ! $db->transCommit()) {
                     throw new ImportFailure('Transaksi migrasi bank soal TMF gagal disimpan.', true);
                 }
@@ -450,6 +527,7 @@ final class TmfImporter
                     $db->transRollback();
                 } catch (\Throwable $ignored) {
                 }
+                InlineImageExtractor::discardPaths($writtenImages);
                 throw $e;
             }
         }
@@ -553,7 +631,12 @@ final class TmfImporter
         }
 
         try {
-            service('cache')->delete('admin_dashboard_chart');
+            $cache = service('cache');
+            $cache->delete('admin_dashboard_chart');
+            $guruIds = $db->table('users')->select('id')->where('role', 'guru')->where('deleted_at', null)->get()->getResultArray();
+            foreach ($guruIds as $gRow) {
+                $cache->delete('admin_dashboard_chart_guru_' . (int) $gRow['id']);
+            }
         } catch (\Throwable $ignored) {
         }
 
@@ -638,15 +721,9 @@ final class TmfImporter
      */
     private function resolveOrCreateModule(string $name, int $actorId, bool $enabled): array
     {
-        $existing = $this->moduleModel->withDeleted()->where('name', $name)->first();
+        // Hanya cari modul AKTIF agar modul yang telah dihapus (soft-delete) tidak pernah hidup kembali diam-diam
+        $existing = $this->moduleModel->where('name', $name)->first();
         if ($existing) {
-            if ($existing->deleted_at !== null) {
-                $this->moduleModel->reuseDeletedModule((int) $existing->id, [
-                    'user_id'    => $actorId,
-                    'is_enabled' => $enabled ? 1 : 0,
-                ]);
-            }
-
             return [(int) $existing->id, false];
         }
 
@@ -668,15 +745,8 @@ final class TmfImporter
      */
     private function resolveOrCreateSubject(int $moduleId, string $name, string $desc, int $actorId, bool $enabled): array
     {
-        $existing = $this->subjectModel->withDeleted()->where('module_id', $moduleId)->where('name', $name)->first();
+        $existing = $this->subjectModel->where('module_id', $moduleId)->where('name', $name)->first();
         if ($existing) {
-            if ($existing->deleted_at !== null) {
-                $this->subjectModel->reuseDeletedSubject((int) $existing->id, [
-                    'user_id'    => $actorId,
-                    'is_enabled' => $enabled ? 1 : 0,
-                ]);
-            }
-
             return [(int) $existing->id, false];
         }
 
@@ -717,12 +787,11 @@ final class TmfImporter
      */
     private function resolveOrCreateGroup(string $name): array
     {
-        $existing = $this->groupModel->withDeleted()->where('name', $name)->first();
+        $existing = $this->groupModel->where('name', $name)->first();
         if ($existing) {
-            if (! empty($existing->deleted_at) || (int) ($existing->is_active ?? 1) !== 1) {
+            if ((int) ($existing->is_active ?? 1) !== 1) {
                 $this->groupModel->update((int) $existing->id, [
-                    'deleted_at' => null,
-                    'is_active'  => 1,
+                    'is_active' => 1,
                 ]);
             }
 
@@ -751,8 +820,8 @@ final class TmfImporter
         $uname = mb_substr(trim((string) $acc['username']), 0, 100);
         $role  = ($acc['role'] ?? 'siswa') === 'guru' ? 'guru' : 'siswa';
 
-        $existing = $this->userModel->withDeleted()->where('username', $uname)->first();
-        if ($existing && empty($existing->deleted_at)) {
+        $existing = $this->userModel->where('username', $uname)->first();
+        if ($existing) {
             return 'duplicate';
         }
 
@@ -761,7 +830,7 @@ final class TmfImporter
             : null;
         if ($email !== null) {
             $emailOwner = $this->userModel->where('email', $email)->first();
-            if ($emailOwner && (! $existing || (int) $emailOwner->id !== (int) $existing->id)) {
+            if ($emailOwner) {
                 $email = null;
             }
         }
@@ -774,7 +843,7 @@ final class TmfImporter
         }
         if ($regNo !== null) {
             $regOwner = $this->userModel->where('registration_number', $regNo)->first();
-            if ($regOwner && (! $existing || (int) $regOwner->id !== (int) $existing->id)) {
+            if ($regOwner) {
                 $regNo = null;
             }
         }
@@ -800,27 +869,14 @@ final class TmfImporter
         }
 
         try {
-            if ($existing) {
-                $uid = (int) $existing->id;
-                $this->userModel->builder()
-                    ->set('auth_version', 'auth_version + 1', false)
-                    ->where('id', $uid)
-                    ->update($rowData + [
-                        'deleted_at'       => null,
-                        'cred_grace_until' => null,
-                        'updated_at'       => date('Y-m-d H:i:s'),
-                    ]);
-                $db->table('user_groups')->where('user_id', $uid)->delete();
-            } else {
-                $inserted = $this->userModel->skipValidation(true)->insert($rowData + [
-                    'auth_version' => 1,
-                    'cred_version' => 1,
-                ], true);
-                if ($inserted === false || (int) $inserted < 1) {
-                    throw new ImportFailure('Gagal menyisipkan akun pengguna.');
-                }
-                $uid = (int) $inserted;
+            $inserted = $this->userModel->skipValidation(true)->insert($rowData + [
+                'auth_version' => 1,
+                'cred_version' => 1,
+            ], true);
+            if ($inserted === false || (int) $inserted < 1) {
+                throw new ImportFailure('Gagal menyisipkan akun pengguna.');
             }
+            $uid = (int) $inserted;
 
             foreach ($acc['groups'] ?? [] as $gName) {
                 $gName = mb_substr(trim((string) $gName), 0, 255);
@@ -839,10 +895,6 @@ final class TmfImporter
 
             if (! $db->transStatus() || ! $db->transCommit()) {
                 throw new ImportFailure('Transaksi akun gagal disimpan.', true);
-            }
-
-            if ($existing) {
-                UserAuthState::invalidateCache($uid);
             }
 
             return 'inserted';

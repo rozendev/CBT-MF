@@ -166,7 +166,6 @@ class ExamService
                     'http_status' => 403,
                 ];
             }
-            return ['ok' => true];
         }
 
         if (!empty($test->end_time)) {
@@ -360,16 +359,13 @@ class ExamService
                 return null;
             }
 
-            $nextAttemptNumber = 1;
-            if (!$existing) {
-                $lastAttempt = $this->attemptModel->where('test_id', $testId)
-                    ->where('user_id', $userId)
-                    ->selectMax('attempt_number')
-                    ->first();
-                $nextAttemptNumber = ($lastAttempt && !empty($lastAttempt->attempt_number))
-                    ? (int) $lastAttempt->attempt_number + 1
-                    : 1;
-            }
+            $lastAttempt = $this->attemptModel->where('test_id', $testId)
+                ->where('user_id', $userId)
+                ->selectMax('attempt_number')
+                ->first();
+            $nextAttemptNumber = ($lastAttempt && !empty($lastAttempt->attempt_number))
+                ? (int) $lastAttempt->attempt_number + 1
+                : 1;
 
             $attemptId = 0;
             $txErr     = null;
@@ -377,95 +373,46 @@ class ExamService
 
             $db->transStart();
             try {
-                if ($existing) {
-                    $lockedRow = $db->query(
-                        'SELECT id, status FROM test_attempts WHERE id = ? LIMIT 1 FOR UPDATE',
-                        [(int) $existing->id]
-                    )->getRow();
+                $attemptData = [
+                    'test_id'        => $testId,
+                    'user_id'        => $userId,
+                    'attempt_number' => $nextAttemptNumber,
+                    'status'         => AttemptStatus::ACTIVE->value,
+                    'started_at'     => date('Y-m-d H:i:s'),
+                ];
+                if (AttemptReasonSchema::hasAttemptWeightSnapshotColumns($db)) {
+                    $attemptData['score_right']      = $test->score_right ?? 1;
+                    $attemptData['score_wrong']      = $test->score_wrong ?? 0;
+                    $attemptData['score_unanswered'] = $test->score_unanswered ?? 0;
+                    $attemptData['max_score']        = $test->max_score ?? 100;
+                }
 
-                    if (!$lockedRow) {
+                $inserted = (bool) $this->attemptModel->insert($attemptData);
+                if (!$inserted) {
+                    $dbErr = $db->error();
+                    if ($this->isTransientAttemptRace($dbErr, null)) {
                         $db->transRollback();
                         $db->resetTransStatus();
+                        $concurrent = $this->findActiveAttemptRow($db, $testId, $userId);
+                        if ($concurrent) {
+                            return $concurrent;
+                        }
                         if ($attemptIdx < self::GENERATE_MAX_RETRIES) {
                             $this->sleepRetryJitter($attemptIdx);
                             continue;
                         }
                         return null;
                     }
+                    $db->transRollback();
+                    $db->resetTransStatus();
+                    return null;
+                }
 
-                    $lockedStatus = (int) $lockedRow->status;
-                    if (in_array($lockedStatus, AttemptStatus::activeQueryValues(), true)) {
-                        $db->transRollback();
-                        $db->resetTransStatus();
-                        return $this->attemptModel->find((int) $lockedRow->id);
-                    }
-                    if ($lockedStatus !== AttemptStatus::COMPLETED->value) {
-                        $db->transRollback();
-                        $db->resetTransStatus();
-                        return null;
-                    }
-
-                    $attemptId    = (int) $lockedRow->id;
-                    $retakeUpdate = [
-                        'status'        => 1,
-                        'started_at'    => date('Y-m-d H:i:s'),
-                        'finished_at'   => null,
-                        'score'         => null,
-                        'cheat_strikes' => 0,
-                    ];
-                    if (AttemptReasonSchema::hasColumns($db)) {
-                        $retakeUpdate['pause_reason']      = 'none';
-                        $retakeUpdate['completion_reason'] = 'none';
-                    }
-
-                    $db->table('test_attempts')
-                        ->where('id', $attemptId)
-                        ->update($retakeUpdate);
-
-                    $existingLogIds = $db->table('test_logs')->select('id')->where('test_attempt_id', $attemptId)->get()->getResultArray();
-                    if (!empty($existingLogIds)) {
-                        $logIdList = array_column($existingLogIds, 'id');
-                        $db->table('test_log_answers')->whereIn('test_log_id', $logIdList)->delete();
-                        $db->table('test_logs')->where('test_attempt_id', $attemptId)->delete();
-                    }
-
-                    $this->attemptModel->clearCacheForAttempt($attemptId, $testId, $userId);
-                } else {
-                    $attemptData = [
-                        'test_id'        => $testId,
-                        'user_id'        => $userId,
-                        'attempt_number' => $nextAttemptNumber,
-                        'status'         => 1,
-                        'started_at'     => date('Y-m-d H:i:s'),
-                    ];
-
-                    $inserted = (bool) $this->attemptModel->insert($attemptData);
-                    if (!$inserted) {
-                        $dbErr = $db->error();
-                        if ($this->isTransientAttemptRace($dbErr, null)) {
-                            $db->transRollback();
-                            $db->resetTransStatus();
-                            $concurrent = $this->findActiveAttemptRow($db, $testId, $userId);
-                            if ($concurrent) {
-                                return $concurrent;
-                            }
-                            if ($attemptIdx < self::GENERATE_MAX_RETRIES) {
-                                $this->sleepRetryJitter($attemptIdx);
-                                continue;
-                            }
-                            return null;
-                        }
-                        $db->transRollback();
-                        $db->resetTransStatus();
-                        return null;
-                    }
-
-                    $attemptId = (int) $this->attemptModel->getInsertID();
-                    if ($attemptId <= 0) {
-                        $db->transRollback();
-                        $db->resetTransStatus();
-                        return null;
-                    }
+                $attemptId = (int) $this->attemptModel->getInsertID();
+                if ($attemptId <= 0) {
+                    $db->transRollback();
+                    $db->resetTransStatus();
+                    return null;
                 }
 
                 $this->populateAttemptQuestions($db, $test, $attemptId, $ipAddress);
@@ -628,9 +575,9 @@ class ExamService
                 return $idToIndex[$a->id] <=> $idToIndex[$b->id];
             });
 
+            $hasAnswerModeSnapshot = AttemptReasonSchema::hasLogAnswerModeColumn($db);
             foreach ($questions as $q) {
-                // Insert into test_logs
-                $this->testLogModel->insert([
+                $logRow = [
                     'test_attempt_id'     => $attemptId,
                     'question_id'         => $q->id,
                     'question_text'       => $q->description,
@@ -639,7 +586,12 @@ class ExamService
                     'display_order'       => $displayOrder,
                     'num_answers'         => $set->num_answers ?: 0,
                     'user_ip'             => $ipAddress,
-                ]);
+                ];
+                if ($hasAnswerModeSnapshot) {
+                    $logRow['answer_mode'] = (string) ($q->answer_mode ?? 'exact');
+                }
+                // Insert into test_logs
+                $this->testLogModel->insert($logRow);
                 
                 $testLogId = $this->testLogModel->getInsertID();
 
@@ -698,6 +650,7 @@ class ExamService
 
     private function finalizeCreatedAttempt(object $db, object $test, int $testId, int $userId, int $attemptId): ?object
     {
+        $this->attemptModel->clearCacheForAttempt($attemptId, $testId, $userId);
         $this->activityLog->log('start_test', $userId, 'test', $testId, "Memulai ujian: {$test->name}");
         $createdAttempt = $this->attemptModel->find($attemptId);
 
@@ -705,6 +658,8 @@ class ExamService
             try {
                 $redis = \App\Libraries\RedisClient::getInstance();
                 if ($redis) {
+                    $redis->del("exam_answers:{$attemptId}");
+                    $redis->del("kiosk_hb_ctx:{$attemptId}");
                     $uRow = $db->table('users')
                         ->select('username, firstname, lastname, is_active')
                         ->where('id', $userId)
@@ -769,23 +724,22 @@ class ExamService
 
             foreach ($answers as $logId => $payloadJson) {
                 $payload = json_decode($payloadJson, true);
-                if (!$payload) {
+                if (!is_array($payload) || $payload === []) {
                     continue;
                 }
 
-                if (isset($payload['answer_text'])) {
+                $logUpdate = ['id' => $logId];
+                $hasLogCols = false;
+
+                if (array_key_exists('answer_text', $payload)) {
                     // Essay
-                    $logsBatch[] = [
-                        'id'          => $logId,
-                        'answer_text' => $payload['answer_text']
-                    ];
-                } elseif (isset($payload['matching_answers'])) {
-                    // Matching
-                    $logsBatch[] = [
-                        'id'          => $logId,
-                        'answer_text' => json_encode($payload['matching_answers'])
-                    ];
-                } elseif (isset($payload['selected_answers'])) {
+                    $logUpdate['answer_text'] = $payload['answer_text'];
+                    $hasLogCols = true;
+                } elseif (array_key_exists('matching_answers', $payload)) {
+                    // Matching / True-False
+                    $logUpdate['answer_text'] = json_encode($payload['matching_answers']);
+                    $hasLogCols = true;
+                } elseif (array_key_exists('selected_answers', $payload)) {
                     // Multiple choice
                     $mcLogIds[] = $logId;
                     $selectedIds = $payload['selected_answers'];
@@ -795,11 +749,42 @@ class ExamService
                         }
                     }
                 }
+
+                if (!empty($payload['answered_at'])) {
+                    $logUpdate['answered_at'] = (string) $payload['answered_at'];
+                    $hasLogCols = true;
+                }
+                if (array_key_exists('is_unsure', $payload)) {
+                    $logUpdate['is_unsure'] = ((int) $payload['is_unsure']) === 1 ? 1 : 0;
+                    $hasLogCols = true;
+                }
+                if ($hasLogCols) {
+                    $logsBatch[] = $logUpdate;
+                }
             }
 
-            // Perform batch update for test_logs (essays & matching)
+            // Perform batch update for test_logs (essays, matching, answered_at, is_unsure)
             if (!empty($logsBatch)) {
-                $db->table('test_logs')->updateBatch($logsBatch, 'id');
+                // updateBatch requires uniform keys per row; update per row inside the active transaction when keys vary.
+                $firstKeys = array_keys($logsBatch[0]);
+                $uniform   = true;
+                foreach ($logsBatch as $row) {
+                    if (array_keys($row) !== $firstKeys) {
+                        $uniform = false;
+                        break;
+                    }
+                }
+                if ($uniform) {
+                    $db->table('test_logs')->updateBatch($logsBatch, 'id');
+                } else {
+                    foreach ($logsBatch as $row) {
+                        $rowId = $row['id'];
+                        unset($row['id']);
+                        if ($row !== []) {
+                            $db->table('test_logs')->where('id', $rowId)->update($row);
+                        }
+                    }
+                }
             }
 
             // Perform optimized updates for test_log_answers (multiple choice)
@@ -863,7 +848,7 @@ LUA;
         $attempt = $this->attemptModel
             ->where('id', $attemptId)
             ->where('user_id', $userId)
-            ->whereIn('status', [0, 1, 2])
+            ->whereIn('status', AttemptStatus::activeQueryValues())
             ->first();
 
         if (!$attempt) {

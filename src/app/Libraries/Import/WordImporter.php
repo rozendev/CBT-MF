@@ -75,8 +75,16 @@ final class WordImporter
         ImportUpload::checkArchive($job['source']);
         $checkpoint(['phase' => 'parsing', 'processed' => 0]);
         $extractor = new WordBlockExtractor();
+        $lastBeat  = 0.0;
+        $beatFn    = static function () use ($checkpoint, &$lastBeat): void {
+            $now = microtime(true);
+            if (($now - $lastBeat) >= 5.0) {
+                $lastBeat = $now;
+                $checkpoint(['phase' => 'parsing', 'processed' => 0]);
+            }
+        };
         try {
-            $readResult = $this->readQuestions($job['source'], $extractor);
+            $readResult = $this->readQuestions($job['source'], $extractor, $beatFn);
             $parsed = $readResult['questions'];
             $orphanWarnings = $readResult['orphan_warnings'];
             $parserDiagnostics = $readResult['parser_diagnostics'];
@@ -110,10 +118,16 @@ final class WordImporter
         $targetSubjectId = $this->findTargetSubjectId($moduleId, $newModuleName, $subjectName);
         $triage = (new WordImportTriage())->classify($parsed, $this->existingQuestions($targetSubjectId));
         $warnings = $this->collectImageWarnings($triage['accepted'], $orphanWarnings);
+        if ($extractor->getRichContentState()->isDisabled()) {
+            array_unshift($warnings, [
+                'soal'   => '(Konfigurasi Server · CBT_WORD_RICH_CONTENT=0)',
+                'alasan' => ['Konversi rumus Word (OMML -> MathML) & span tabel kompleks sedang dinonaktifkan; dokumen diproses dalam mode teks datar legacy. Pemeriksaan error merge cell tabel pasangan (E008) tetap aktif.'],
+            ]);
+        }
 
         if ($dryRun) {
             $checkpoint(['phase' => 'completed', 'processed' => count($parsed), 'total' => count($parsed)]);
-            return $this->previewSummary($subjectName, $triage, $warnings, $analysis['anomalies']);
+            return $this->previewSummary($subjectName, $triage, $warnings, $analysis['anomalies'], $extractor->getRichContentState()->isDisabled());
         }
 
         if ($triage['accepted'] === []) return $this->summary($subjectName, 0, $triage, $warnings, $analysis['anomalies']);
@@ -185,7 +199,7 @@ final class WordImporter
      * @param array<int, array{soal: string, alasan: string[]}>          $warnings
      * @param array<int, array<string, mixed>>                           $anomalies
      */
-    private function previewSummary(string $subjectName, array $triage, array $warnings = [], array $anomalies = []): array
+    private function previewSummary(string $subjectName, array $triage, array $warnings = [], array $anomalies = [], bool $richContentDisabled = false): array
     {
         $validator = new WordImportValidator();
         $accepted = $triage['accepted'];
@@ -248,9 +262,10 @@ final class WordImporter
             'duplicates'         => array_slice($duplicates, 0, self::MAX_REPORTED_ROWS),
             'duplicates_more'    => max(0, count($duplicates) - self::MAX_REPORTED_ROWS),
             'warnings'           => array_slice($warnings, 0, self::MAX_REPORTED_ROWS),
-            'warnings_more'      => max(0, count($warnings) - self::MAX_REPORTED_ROWS),
-            'anomalies'          => array_slice($anomalies, 0, self::MAX_REPORTED_ROWS),
-            'anomalies_more'     => max(0, count($anomalies) - self::MAX_REPORTED_ROWS),
+            'warnings_more'         => max(0, count($warnings) - self::MAX_REPORTED_ROWS),
+            'anomalies'             => array_slice($anomalies, 0, self::MAX_REPORTED_ROWS),
+            'anomalies_more'        => max(0, count($anomalies) - self::MAX_REPORTED_ROWS),
+            'rich_content_disabled' => $richContentDisabled,
         ];
     }
 
@@ -446,10 +461,10 @@ final class WordImporter
      *     orphan_lines: array<int, array{paragraph: int, text: string}>
      * }
      */
-    private function readQuestions(string $filepath, WordBlockExtractor $extractor): array
+    private function readQuestions(string $filepath, WordBlockExtractor $extractor, ?callable $heartbeat = null): array
     {
         $vault  = new MathTokenVault();
-        $blocks = $extractor->extractFromDocx($filepath, $vault);
+        $blocks = $extractor->extractFromDocx($filepath, $vault, $heartbeat);
 
         $parser    = new WordQuestionParser();
         $questions = $vault->resolveQuestions($parser->parse($blocks));

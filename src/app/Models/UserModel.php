@@ -92,6 +92,10 @@ class UserModel extends Model
             $data['password'] = $this->hashPasswordManually($data['password']);
         }
         $data['deleted_at']       = null;
+        $data['login_attempts']   = 0;
+        $data['locked_until']     = null;
+        $data['unbanned_at']      = null;
+        $data['cred_version']     = 1;
         $data['cred_grace_until'] = null;
         $data['updated_at']       = date('Y-m-d H:i:s');
 
@@ -102,6 +106,18 @@ class UserModel extends Model
 
         if ($updated) {
             \App\Libraries\UserAuthState::invalidateCache($id);
+            try {
+                $redis = \App\Libraries\RedisClient::getInstance();
+                if ($redis) {
+                    $redis->del("user_login_token:{$id}");
+                    $redis->del(\App\Libraries\SessionTakeover::deviceKey($id));
+                    $redis->del(\App\Libraries\StudentIdleSession::idleKey($id));
+                    $redis->del("ban_signal:{$id}");
+                    $redis->del("last_failed_login_ip:{$id}");
+                }
+            } catch (\Throwable $e) {
+                // Best-effort cleanup
+            }
         }
 
         return $updated;

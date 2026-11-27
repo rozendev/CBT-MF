@@ -300,8 +300,15 @@ class BackupController extends BaseController
                     'message' => 'Berkas ditolak: hanya arsip terenkripsi resmi CBT-MF (.cbtbak) yang dapat dipulihkan. Berkas .sql mentah tidak diizinkan.',
                 ]);
             }
+            if ($totalChunks > 1 && $chunkLen >= $totalSize) {
+                return $this->response->setStatusCode(400)->setJSON([
+                    'status'  => 'error',
+                    'message' => 'Metadata total potongan unggahan tidak sesuai ukuran berkas.',
+                ]);
+            }
             $uploadId = bin2hex(random_bytes(16));
             $partPath = $incomingDir . '/' . $uploadId . '.part';
+            $metaPath = $partPath . '.meta';
             if (@file_put_contents($partPath, $rawChunk, LOCK_EX) === false) {
                 return $this->response->setStatusCode(500)->setJSON([
                     'status'  => 'error',
@@ -309,6 +316,13 @@ class BackupController extends BaseController
                 ]);
             }
             @chmod($partPath, 0600);
+            @file_put_contents($metaPath, json_encode([
+                'chunk_size'    => $chunkLen,
+                'expected_next' => 1,
+                'total_chunks'  => $totalChunks,
+                'total_size'    => $totalSize,
+            ]), LOCK_EX);
+            @chmod($metaPath, 0600);
         } else {
             if (! preg_match('/^[a-f0-9]{32}$/', $uploadId)) {
                 return $this->response->setStatusCode(400)->setJSON([
@@ -317,14 +331,32 @@ class BackupController extends BaseController
                 ]);
             }
             $partPath = $incomingDir . '/' . $uploadId . '.part';
-            if (! is_file($partPath)) {
+            $metaPath = $partPath . '.meta';
+            if (! is_file($partPath) || ! is_file($metaPath)) {
                 return $this->response->setStatusCode(404)->setJSON([
                     'status'  => 'error',
                     'message' => 'Sesi unggahan tidak ditemukan atau sudah kedaluwarsa.',
                 ]);
             }
-            if ((int) filesize($partPath) + $chunkLen > $totalSize) {
+
+            $meta = json_decode((string) @file_get_contents($metaPath), true);
+            $currentSize = (int) filesize($partPath);
+            if (! is_array($meta)
+                || (int) ($meta['expected_next'] ?? -1) !== $chunkIndex
+                || (int) ($meta['total_chunks'] ?? -1) !== $totalChunks
+                || (int) ($meta['total_size'] ?? -1) !== $totalSize
+                || $currentSize !== ($chunkIndex * (int) ($meta['chunk_size'] ?? 0))
+                || ($chunkIndex < $totalChunks - 1 && $chunkLen !== (int) ($meta['chunk_size'] ?? 0))
+            ) {
+                return $this->response->setStatusCode(409)->setJSON([
+                    'status'  => 'error',
+                    'message' => 'Urutan atau offset potongan berkas (chunk) tidak valid. Ulangi unggahan.',
+                ]);
+            }
+
+            if ($currentSize + $chunkLen > $totalSize) {
                 @unlink($partPath);
+                @unlink($metaPath);
 
                 return $this->response->setStatusCode(400)->setJSON([
                     'status'  => 'error',
@@ -337,6 +369,8 @@ class BackupController extends BaseController
                     'message' => 'Gagal menyambung potongan berkas cadangan.',
                 ]);
             }
+            $meta['expected_next'] = $chunkIndex + 1;
+            @file_put_contents($metaPath, json_encode($meta), LOCK_EX);
         }
 
         clearstatcache(true, $partPath);
@@ -344,6 +378,7 @@ class BackupController extends BaseController
         $complete = ($chunkIndex === $totalChunks - 1);
 
         if ($complete) {
+            @unlink($partPath . '.meta');
             if ($received !== $totalSize) {
                 @unlink($partPath);
 
@@ -514,17 +549,6 @@ class BackupController extends BaseController
                 'status'  => 'error',
                 'message' => 'Token pemantauan sudah kedaluwarsa.',
             ]);
-        }
-
-        // Run forward schema migrations once if an older backup was restored onto newer code
-        if (($job['state'] ?? '') === 'completed' && ! empty($job['needs_migration_check'])) {
-            try {
-                \Config\Services::migrations()->setNamespace(null)->latest();
-                $job['needs_migration_check'] = false;
-                @file_put_contents($jobFile, json_encode($job, JSON_UNESCAPED_UNICODE), LOCK_EX);
-            } catch (\Throwable $e) {
-                log_message('error', 'Post-restore migration check warning: ' . $e->getMessage());
-            }
         }
 
         return $this->response->setJSON([

@@ -497,6 +497,12 @@
             </header>
 
             <div class="wi-sec">
+                <?php if (!empty($richContentDisabled)): ?>
+                    <div class="alert alert-warning py-2 px-3 small mb-3" role="status">
+                        <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+                        <strong>Mode Kompatibilitas Aktif (<code>CBT_WORD_RICH_CONTENT=0</code>):</strong> Konversi rumus Word (OMML &rarr; MathML) dan gabungan sel tabel referensi dinonaktifkan. Cek error <code>E008</code> pada tabel pasangan tetap berlaku.
+                    </div>
+                <?php endif; ?>
                 <form id="importForm" action="<?= base_url('admin/questions/word-import/process') ?>" method="POST" enctype="multipart/form-data" novalidate>
                     <?= csrf_field() ?>
 

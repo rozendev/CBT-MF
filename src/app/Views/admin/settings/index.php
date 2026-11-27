@@ -1181,6 +1181,18 @@
                     </div>
                     <div class="s-row">
                         <div class="s-main">
+                            <label class="s-label" for="sessionMatchIpToggle">Cocokkan Alamat IP Sesi</label>
+                            <p class="s-desc">Menolak cookie sesi jika IP berubah di tengah ujian. Matikan hanya jika banyak siswa memakai data seluler/CGNAT yang IP-nya sering berganti.</p>
+                        </div>
+                        <div class="s-ctrl">
+                            <label class="toggle">
+                                <input type="checkbox" id="sessionMatchIpToggle" name="settings[session_match_ip]" value="1" <?= settingVal($groupedSettings, 'security', 'session_match_ip', '1') == '1' ? 'checked' : '' ?>>
+                                <span class="track"></span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="s-row">
+                        <div class="s-main">
                             <label class="s-label" for="forceLogoutToggle">Paksa Logout &amp; Kunci Akun</label>
                             <p class="s-desc">Pelanggaran langsung menyebabkan logout paksa dan akun dikunci. Memerlukan reset manual oleh admin.</p>
                         </div>

@@ -39,7 +39,7 @@ class KioskManager(private val activity: Activity) {
         private set
 
     @Volatile
-    var currentToken: String = ""
+    var currentToken: String? = null
         private set
 
     private var securityManager: SecurityManager? = null
@@ -69,9 +69,9 @@ class KioskManager(private val activity: Activity) {
      * Status terkunci sekarang hanya boleh dipercaya dari [onLockTaskConfirmed].
      */
     @Synchronized
-    fun startKiosk(examId: String, token: String): Boolean {
+    fun startKiosk(examId: String, token: String? = null): Boolean {
         currentExamId = examId
-        currentToken = token
+        currentToken = token?.takeIf { it.isNotBlank() }
         Log.d("KioskManager", "Starting kiosk for exam: $examId, state=$state")
 
         // Bundle memanggil startKiosk lagi ketika token ujian asli tersedia.

@@ -117,5 +117,12 @@ class Session extends BaseConfig
         // Dynamically set session cookie secure flag based on base_url scheme
         // to prevent SecurityException when accessed via HTTP.
         $this->cookie['secure'] = (strpos(base_url(), 'https://') === 0);
+
+        // Admin dapat mematikan pencocokan IP sesi melalui Pengaturan Keamanan
+        // (untuk siswa di jaringan seluler/CGNAT yang IP-nya sering berganti).
+        $writableDir = defined('WRITEPATH') ? WRITEPATH : dirname(__DIR__, 2) . '/writable/';
+        if (is_file(rtrim($writableDir, '/') . '/.session_match_ip_off')) {
+            $this->matchIP = false;
+        }
     }
 }

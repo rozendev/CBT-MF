@@ -139,6 +139,7 @@ class WordBlockExtractor
 
     private int $paragraphCursor = 0;
     private bool $circuitDiagnosticRecorded = false;
+    private ?\Closure $heartbeat = null;
 
     public function __construct(
         ?string $uploadDir = null,
@@ -196,9 +197,10 @@ class WordBlockExtractor
      *
      * @throws WordImportException jika arsip .docx atau XML utamanya rusak/tidak valid
      */
-    public function extractFromDocx(string $docxPath, ?MathTokenVault $deferredVault = null): array
+    public function extractFromDocx(string $docxPath, ?MathTokenVault $deferredVault = null, ?callable $heartbeat = null): array
     {
         $this->resetState();
+        $this->heartbeat = $heartbeat !== null ? \Closure::fromCallable($heartbeat) : null;
         if ($deferredVault !== null) {
             $deferredVault->reset();
             $this->activeVault = $deferredVault;
@@ -639,11 +641,17 @@ class WordBlockExtractor
             if ($name === 'p') {
                 if ($isBody) {
                     $this->paragraphCursor++;
+                    if ($this->heartbeat !== null && ($this->paragraphCursor % 50) === 0) {
+                        ($this->heartbeat)();
+                    }
                 }
                 $blocks = array_merge($blocks, $this->parseParagraphNode($child, $xpath, $zip));
             } elseif ($name === 'tbl') {
                 if ($isBody) {
                     $this->paragraphCursor++;
+                    if ($this->heartbeat !== null && ($this->paragraphCursor % 50) === 0) {
+                        ($this->heartbeat)();
+                    }
                 }
                 $blocks[] = $this->parseTableNode($child, $xpath, $zip);
             } elseif ($child->namespaceURI === self::M_NS && ($name === 'oMathPara' || $name === 'oMath')) {

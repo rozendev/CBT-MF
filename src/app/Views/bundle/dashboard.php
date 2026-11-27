@@ -14,6 +14,18 @@
         <h1>Ujian Anda</h1>
         <p>Periksa jadwal, lalu pilih ujian yang akan dikerjakan.</p>
     </div>
+    <section id="kioskHowTo" class="k-card" style="margin-bottom:14px;display:none" aria-label="Panduan singkat ujian">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+            <strong style="font-size:0.95rem">Panduan Singkat Ujian</strong>
+            <button type="button" id="kioskHowToClose" class="k-btn k-btn--ghost k-btn--sm">Tutup</button>
+        </div>
+        <ol style="margin:0;padding-left:18px;font-size:0.84rem;color:var(--kiosk-muted);line-height:1.45">
+            <li>Pilih ujian berstatus <b>Dapat dikerjakan</b> atau <b>Belum selesai</b>.</li>
+            <li>Gunakan tombol <b>Sebelumnya / Selanjutnya</b> atau panel navigasi untuk berpindah soal.</li>
+            <li>Klik <b>Tandai</b> bila ingin menandai soal ragu-ragu agar mudah dicek ulang.</li>
+            <li>Pastikan indikator simpan aman sebelum menekan <b>Akhiri Ujian</b>.</li>
+        </ol>
+    </section>
     <div id="list" class="k-exam-list" aria-live="polite">
         <div class="k-card k-loading" role="status"><span class="k-spinner" aria-hidden="true"></span>Memuat daftar ujian…</div>
     </div>
@@ -26,6 +38,20 @@
         }
         var base = window.KIOSK_BASE_URL;
         var list = document.getElementById('list');
+        (function () {
+            var box = document.getElementById('kioskHowTo');
+            var btn = document.getElementById('kioskHowToClose');
+            if (!box || !btn) return;
+            try {
+                if (localStorage.getItem('cbt_kiosk_howto_dismissed') !== '1') {
+                    box.style.display = '';
+                }
+                btn.onclick = function () {
+                    box.style.display = 'none';
+                    try { localStorage.setItem('cbt_kiosk_howto_dismissed', '1'); } catch (e) {}
+                };
+            } catch (e) { box.style.display = ''; }
+        })();
 
         function el(tag, cls, text) {
             var n = document.createElement(tag);

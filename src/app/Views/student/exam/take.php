@@ -913,7 +913,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                             <i class="bi bi-clock-history" aria-hidden="true"></i> <span x-text="formatTime(timeLeft)">--:--:--</span>
                         </div>
                     <?php endif; ?>
-                    <button type="button" class="btn-grid-trigger btn-sidebar-toggle" data-bs-toggle="offcanvas" data-bs-target="#questionGridSheet" aria-label="Buka navigasi soal">
+                    <button type="button" class="btn-grid-trigger btn-sidebar-toggle" x-show="showMenu" data-bs-toggle="offcanvas" data-bs-target="#questionGridSheet" aria-label="Buka navigasi soal">
                         <i class="bi bi-grid-3x3-gap-fill text-primary" aria-hidden="true"></i>
                         <span class="num" x-text="(currentIndex + 1) + '/' + questions.length"></span>
                     </button>
@@ -934,6 +934,15 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         </div>
         <div class="autosave-chip" x-show="isSaving" x-transition.opacity.duration.150ms style="display: none;">
             <span class="spinner-border spinner-border-sm text-primary" role="status" style="width: 1rem; height: 1rem;"></span> Menyimpan...
+        </div>
+
+        <!-- Banner Peringatan Simpan Menetap -->
+        <div class="alert alert-danger d-flex align-items-center justify-content-between gap-2 mx-3 mt-2 mb-0" x-show="saveState === 'failed' || saveErrorMsg" style="display:none; max-width:920px; margin-left:auto !important; margin-right:auto !important;" role="alert">
+            <div>
+                <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+                <strong>Gagal menyimpan jawaban:</strong> <span x-text="saveErrorMsg || 'Koneksi terputus. Jangan tutup halaman ini.'"></span>
+            </div>
+            <button type="button" class="btn btn-sm btn-danger flex-shrink-0" @click="retryStorage()" :disabled="storageRetrying">Coba Simpan Lagi</button>
         </div>
 
         <!-- Main Content -->
@@ -979,7 +988,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 
                 <template x-if="currentQuestion.question_type == 3">
                     <div>
-                        <textarea class="form-control exam-essay-input" rows="7" x-model="currentQuestion.answer_text" @input="_typingQid = currentQuestion.log_id" @input.debounce.500ms="saveAnswer(_typingQid)" placeholder="Tulis jawaban Anda di sini..."></textarea>
+                        <textarea class="form-control exam-essay-input" rows="7" x-model="currentQuestion.answer_text" @input="scheduleEssaySave(currentQuestion.log_id)" placeholder="Tulis jawaban Anda di sini..."></textarea>
                     </div>
                 </template>
                 
@@ -1081,7 +1090,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
 
         <!-- Desktop Sidebar (always visible on lg+, opens on hover) -->
         </div><!-- /exam-main -->
-        <div class="desktop-drawer-wrapper d-none d-lg-block">
+        <div class="desktop-drawer-wrapper d-none d-lg-block" x-show="showMenu">
             <div class="desktop-drawer-trigger">
                 <i class="bi bi-grid-3x3-gap-fill text-primary mb-2 fs-5" aria-hidden="true"></i>
                 <div style="writing-mode: vertical-rl; text-orientation: mixed; font-size: 13px; font-weight: 700; letter-spacing: 2px; color: var(--color-text-muted);">
@@ -1204,6 +1213,8 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         const ATTEMPT_ID = <?= (int) $attempt->id ?>;
         const STUDENT_NAME = <?= json_encode(session('firstname') . ' ' . session('lastname')) ?>;
         const ALLOW_NOANSWER = <?= (int) $test->allow_noanswer ?>;
+        const SHOW_MENU = <?= (int) ($test->show_menu ?? 1) ?>;
+        const serverNowMs = <?= time() * 1000 ?>;
         
         let durationMin = <?= (int) $test->duration_minutes ?>;
         const beginTimeMs = <?= !empty($test->begin_time) ? (strtotime($test->begin_time) * 1000) : 0 ?>;
@@ -1365,7 +1376,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             try {
                 await fetchWithRetry('<?= base_url('/logout') ?>', {
                     method: 'POST',
-                    headers: { 'X-CSRF-TOKEN': '<?= csrf_hash() ?>' },
+                    headers: { 'X-CSRF-TOKEN': currentCsrfToken || '<?= csrf_hash() ?>' },
                 });
             } catch (e) {
                 console.warn('Logout request failed, redirecting anyway:', e);
@@ -1541,6 +1552,10 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 storageDownMsg: '',
                 storageRetrying: false,
                 saveState: 'idle',
+                saveErrorMsg: '',
+                saveTimers: {},
+                showMenu: SHOW_MENU !== 0,
+                serverTimeOffsetMs: (serverNowMs ? (serverNowMs - Date.now()) : 0),
                 storagePending: {},
 
                 activeQueue: Promise.resolve(),
@@ -1636,6 +1651,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                             // Kirim satu last-gasp sync request menggunakan sendBeacon agar tidak terpotong
                             const fd = new FormData();
                             fd.append('attempt_id', ATTEMPT_ID);
+                            if (CSRF_TOKEN_NAME && currentCsrfToken) fd.append(CSRF_TOKEN_NAME, currentCsrfToken);
                             navigator.sendBeacon('<?= base_url('/student/exam/auto-sync') ?>', fd);
                         }
                     });
@@ -1650,7 +1666,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                             ? Math.min(endTimeMs, attemptDeadline)
                             : attemptDeadline;
                         this.timerInterval = setInterval(() => {
-                            const now = new Date().getTime();
+                            const now = Date.now() + this.serverTimeOffsetMs;
                             const distance = this.endTimeMs - now;
 
                             if (distance <= 0) {
@@ -1768,7 +1784,12 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         } 
                         else if (eventName === 'kick') {
                             this.stopRealtime();
-                            Swal.fire('Sesi Dihentikan', data.message, 'error').then(() => logoutAndRedirect(LOGIN_URL));
+                            if (data && (data.reason === 'locked' || data.access_request_token)) {
+                                if (data.access_request_token) window.__lastAccessRequestToken = data.access_request_token;
+                                promptUnbanOrRedirect('Ujian Dihentikan', data.message, LOGIN_URL, data.access_request_token);
+                            } else {
+                                Swal.fire('Sesi Dihentikan', data.message, 'error').then(() => logoutAndRedirect(LOGIN_URL));
+                            }
                         }
                         else if (eventName === 'cred_updated') {
                             this.handleCredentialGrace?.(Number(data.grace_until_ms), Number(data.server_time_ms), data.message);
@@ -1921,8 +1942,11 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         return;
                     }
                     if (status.status !== 'success') return;
-                    if (Number.isFinite(status.end_time_ms) && Number.isFinite(status.server_time_ms) && status.end_time_ms > 0) {
-                        this.endTimeMs = Date.now() + status.end_time_ms - status.server_time_ms;
+                    if (Number.isFinite(status.server_time_ms) && status.server_time_ms > 0) {
+                        this.serverTimeOffsetMs = status.server_time_ms - Date.now();
+                    }
+                    if (Number.isFinite(status.end_time_ms) && status.end_time_ms > 0) {
+                        this.endTimeMs = Number(status.end_time_ms);
                     }
                     if (Number.isFinite(status.cred_grace_until_ms) && status.cred_grace_until_ms > 0) {
                         this.handleCredentialGrace?.(status.cred_grace_until_ms, status.server_time_ms);
@@ -2082,6 +2106,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
 
                     this.storageDown = true;
                     this.saveState = 'failed';
+                    this.saveErrorMsg = this.storageDownMsg || 'Gagal menyimpan ke server. Periksa koneksi Anda.';
                     if (this.syncTimeout) clearTimeout(this.syncTimeout);
                 },
 
@@ -2117,6 +2142,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     }
                     if (Object.keys(this.storagePending).length > 0) return;
                     this.saveState = 'saved';
+                    this.saveErrorMsg = '';
                     if (!this.storageDown) return;
 
                     this.storageDown = false;
@@ -2316,12 +2342,37 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     });
                 },
 
+                scheduleEssaySave(logId) {
+                    if (!logId) return;
+                    this._typingQid = logId;
+                    if (this.saveTimers && this.saveTimers[logId]) {
+                        clearTimeout(this.saveTimers[logId]);
+                    }
+                    this.saveTimers[logId] = setTimeout(() => {
+                        delete this.saveTimers[logId];
+                        this.saveAnswer(logId);
+                    }, 500);
+                },
+
+                flushPendingSaves() {
+                    if (!this.saveTimers) return;
+                    Object.keys(this.saveTimers).forEach((logId) => {
+                        clearTimeout(this.saveTimers[logId]);
+                        delete this.saveTimers[logId];
+                        this.enqueueRequest('autosave', { logId: isNaN(logId) ? logId : Number(logId), retries: 3 });
+                    });
+                },
+
                 saveAnswer(qIdToSave = null) {
                     let logId = qIdToSave;
                     if (!logId && this.currentQuestion) {
                         logId = this.currentQuestion.log_id;
                     }
                     if (!logId) return;
+                    if (this.saveTimers && this.saveTimers[logId]) {
+                        clearTimeout(this.saveTimers[logId]);
+                        delete this.saveTimers[logId];
+                    }
 
                     // Meng-update jadwal sync setiap ada interaksi user
                     this.scheduleAutoSync();
@@ -2439,6 +2490,8 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     window.isSubmitting = true;
                     window.__fullscreenConsent?.exit?.();
 
+                    this.flushPendingSaves();
+
                     if (this.activeQueue) {
                         try { await this.activeQueue; } catch(e) {}
                     }
@@ -2458,6 +2511,12 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                              Swal.fire('Error', errMsg, 'error');
                              return;
                          }
+                         try {
+                             if (ATTEMPT_ID) {
+                                 localStorage.removeItem('cbt_backup_attempt_' + ATTEMPT_ID);
+                                 localStorage.removeItem('current_question_index_' + ATTEMPT_ID);
+                             }
+                         } catch (_) {}
                          if (window.CommsBridge) {
                              window.CommsBridge.requestExit("<?= esc($wsToken) ?>");
                          }
@@ -2504,8 +2563,15 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         if (backup && backup.questions && backup.answers) {
                             let needsSaveIds = [];
 
+                            const keyOf = (x) => {
+                                if (!x) return '';
+                                return (x.log_id !== undefined && x.log_id !== null)
+                                    ? String(x.log_id)
+                                    : String(x.question_id || x.id || '');
+                            };
                             this.questions.forEach((q, idx) => {
-                                const bq = backup.questions.find(x => (x.log_id || x.question_id) === (q.log_id || q.question_id || q.id));
+                                const qKeyStr = keyOf(q);
+                                const bq = qKeyStr ? backup.questions.find(x => keyOf(x) === qKeyStr) : null;
                                 if (!bq) return;
 
                                 q.is_flagged = bq.is_flagged || q.is_flagged;

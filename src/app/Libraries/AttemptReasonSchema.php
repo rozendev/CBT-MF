@@ -11,36 +11,68 @@ namespace App\Libraries;
  */
 final class AttemptReasonSchema
 {
-    /** @var array<int, bool> */
+    /** @var array<string, bool> */
     private static array $cache = [];
 
     public static function hasColumns(?object $db = null): bool
     {
+        return self::hasAttemptColumns($db, ['pause_reason', 'completion_reason']);
+    }
+
+    public static function hasAttemptWeightSnapshotColumns(?object $db = null): bool
+    {
+        return self::hasTableColumns($db, 'test_attempts', ['score_right', 'score_wrong', 'score_unanswered', 'max_score']);
+    }
+
+    public static function hasLogAnswerModeColumn(?object $db = null): bool
+    {
+        return self::hasTableColumns($db, 'test_logs', ['answer_mode']);
+    }
+
+    /**
+     * @param list<string> $columns
+     */
+    private static function hasAttemptColumns(?object $db, array $columns): bool
+    {
+        return self::hasTableColumns($db, 'test_attempts', $columns);
+    }
+
+    /**
+     * @param list<string> $columns
+     */
+    private static function hasTableColumns(?object $db, string $table, array $columns): bool
+    {
         $conn = $db ?? \Config\Database::connect();
-        $oid  = spl_object_id($conn);
-        if (array_key_exists($oid, self::$cache)) {
-            return self::$cache[$oid];
+        $key  = spl_object_id($conn) . ':' . $table . ':' . implode(',', $columns);
+        if (array_key_exists($key, self::$cache)) {
+            return self::$cache[$key];
         }
 
         try {
             if (method_exists($conn, 'query')) {
-                $res = $conn->query('SHOW COLUMNS FROM `test_attempts`');
+                $res = $conn->query("SHOW COLUMNS FROM `{$table}`");
                 if ($res && method_exists($res, 'getResultArray')) {
-                    $fields        = array_column($res->getResultArray(), 'Field');
-                    $hasPause      = in_array('pause_reason', $fields, true);
-                    $hasCompletion = in_array('completion_reason', $fields, true);
-                    return self::$cache[$oid] = ($hasPause && $hasCompletion);
+                    $fields = array_column($res->getResultArray(), 'Field');
+                    foreach ($columns as $col) {
+                        if (!in_array($col, $fields, true)) {
+                            return self::$cache[$key] = false;
+                        }
+                    }
+                    return self::$cache[$key] = true;
                 }
             }
             if (!method_exists($conn, 'fieldExists')) {
-                return self::$cache[$oid] = false;
+                return self::$cache[$key] = false;
             }
-            $hasPause      = (bool) $conn->fieldExists('pause_reason', 'test_attempts');
-            $hasCompletion = (bool) $conn->fieldExists('completion_reason', 'test_attempts');
+            foreach ($columns as $col) {
+                if (!(bool) $conn->fieldExists($col, $table)) {
+                    return self::$cache[$key] = false;
+                }
+            }
 
-            return self::$cache[$oid] = ($hasPause && $hasCompletion);
+            return self::$cache[$key] = true;
         } catch (\Throwable $e) {
-            return self::$cache[$oid] = false;
+            return self::$cache[$key] = false;
         }
     }
 

@@ -32,10 +32,6 @@ final class DocxTableSpanHelper
      */
     public function extractCellSpanMeta(\DOMElement $tcNode, \DOMXPath $xpath): array
     {
-        if ($this->state->isDisabled()) {
-            return ['grid_span' => 1, 'v_merge' => null];
-        }
-
         $tcPr = $xpath->query('./w:tcPr', $tcNode)?->item(0);
         if (!$tcPr instanceof \DOMElement) {
             return ['grid_span' => 1, 'v_merge' => null];
@@ -79,10 +75,21 @@ final class DocxTableSpanHelper
      */
     public function renderHtmlTable(array $cellMatrix): array
     {
+        // Tetap laporkan has_merged_cells walau CBT_WORD_RICH_CONTENT=0 agar tabel pasangan
+        // Menjodohkan / Benar-Salah dengan merge cell tetap ditolak E008 (fail-closed).
         if ($this->state->isDisabled()) {
+            $hasMerged = false;
+            foreach ($cellMatrix as $cells) {
+                foreach ($cells as $cell) {
+                    if ((int) ($cell['grid_span'] ?? 1) > 1 || ($cell['v_merge'] ?? null) !== null) {
+                        $hasMerged = true;
+                        break 2;
+                    }
+                }
+            }
             return [
                 'html'             => $this->buildFlatHtml($cellMatrix),
-                'has_merged_cells' => false,
+                'has_merged_cells' => $hasMerged,
                 'warnings'         => [],
             ];
         }

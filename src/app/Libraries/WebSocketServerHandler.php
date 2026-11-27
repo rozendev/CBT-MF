@@ -26,6 +26,9 @@ class WebSocketServerHandler implements MessageComponentInterface
     /** @var array<int, list<ConnectionInterface>> */
     protected $proctorUserConnections;
 
+    /** @var array<int, bool> */
+    protected array $activeWsPresenceTestIds = [];
+
     protected $asyncRedis;
 
     protected bool $pubSubHealthy = true;
@@ -571,7 +574,7 @@ class WebSocketServerHandler implements MessageComponentInterface
                             }
 
                             $idleState = StudentIdleSession::parseIdleStateJson($rawIdle);
-                            if ($idleState !== null && !StudentIdleSession::isWsConnectionAllowed($idleState, $loginToken, $loginToken, $now)) {
+                            if ($idleState !== null && $loginToken === null && !StudentIdleSession::isWsConnectionAllowed($idleState, null, null, $now)) {
                                 $this->closeAndDetach($conn);
                                 return;
                             }
@@ -751,6 +754,7 @@ class WebSocketServerHandler implements MessageComponentInterface
             return;
         }
 
+        $this->activeWsPresenceTestIds[$testId] = true;
         $key     = self::wsPresenceKey($testId);
         $promise = $this->asyncRedis->hset($key, (string) $userId, (string) $now);
         if (is_object($promise) && method_exists($promise, 'then')) {
@@ -779,6 +783,44 @@ class WebSocketServerHandler implements MessageComponentInterface
         if (is_object($promise) && method_exists($promise, 'then')) {
             $promise->then(null, static fn (\Throwable $e) => null);
         }
+    }
+
+    /**
+     * Bersihkan seluruh hash `ws_presence:{testId}` saat proses WebSocket server dimatikan
+     * agar daftar hadir real-time tidak tertinggal sampai TTL 120s habis.
+     */
+    public function clearAllWsPresenceSync(?object $syncRedis = null): int
+    {
+        $testIds = $this->activeWsPresenceTestIds;
+        foreach ($this->testConnections as $tid => $conns) {
+            if ((int) $tid > 0 && !empty($conns)) {
+                $testIds[(int) $tid] = true;
+            }
+        }
+        foreach ($this->clients as $conn) {
+            $tid = (int) ($conn->testId ?? 0);
+            if ($tid > 0 && empty($conn->isProctor)) {
+                $testIds[$tid] = true;
+            }
+        }
+
+        if (empty($testIds) || $syncRedis === null) {
+            $this->activeWsPresenceTestIds = [];
+            return 0;
+        }
+
+        $deleted = 0;
+        foreach (array_keys($testIds) as $tid) {
+            try {
+                $syncRedis->del(self::wsPresenceKey((int) $tid));
+                $deleted++;
+            } catch (\Throwable $e) {
+                log_message('warning', 'WebSocketServerHandler::clearAllWsPresenceSync gagal hapus test ' . $tid . ': ' . $e->getMessage());
+            }
+        }
+        $this->activeWsPresenceTestIds = [];
+
+        return $deleted;
     }
 
     /**

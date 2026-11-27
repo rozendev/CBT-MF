@@ -16,8 +16,9 @@ class WordImportController extends BaseController
         }
 
         return view('admin/questions/word_import', [
-            'title'   => 'Import Soal dari Word',
-            'modules' => $moduleModel->findAll(),
+            'title'               => 'Import Soal dari Word',
+            'modules'             => $moduleModel->findAll(),
+            'richContentDisabled' => (new \App\Libraries\WordImport\RichContent\RichContentState())->isDisabled(),
         ]);
     }
 

@@ -25,7 +25,7 @@ class CommsBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
-    fun startKiosk(examId: String, token: String): Boolean {
+    fun startKiosk(examId: String, token: String?): Boolean {
         val result = activity.kioskManager.startKiosk(examId, token)
         // `kiosk_started` hanya boleh dikirim oleh callback native setelah
         // ActivityManager mengonfirmasi lock-task. Return value ini berarti

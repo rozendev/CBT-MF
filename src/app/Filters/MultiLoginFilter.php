@@ -18,9 +18,11 @@ class MultiLoginFilter implements FilterInterface
             return;
         }
 
-        $session = session();
+        $session    = session();
+        $isLoggedIn = (bool) $session->get('logged_in');
+        $isQueued   = (bool) $session->get('is_queued');
 
-        if (!$session->get('logged_in')) {
+        if (!$isLoggedIn && !$isQueued) {
             return;
         }
 
@@ -30,7 +32,7 @@ class MultiLoginFilter implements FilterInterface
             return;
         }
 
-        // Maintenance mode: block siswa access
+        // Maintenance mode: block siswa access (termasuk peserta yang sedang berada di /queue)
         try {
             $settingModel = new \App\Models\SettingModel();
             if ($settingModel->getValue('maintenance_mode', false)) {
@@ -38,6 +40,11 @@ class MultiLoginFilter implements FilterInterface
             }
         } catch (\Exception $e) {
             // DB unreachable, don't block
+        }
+
+        // Peserta dalam antrean belum memegang slot sesi aktif sehingga timer idle 30 menit belum berjalan
+        if (!$isLoggedIn) {
+            return;
         }
 
         $multiLoginEnabled = MultiLoginPolicy::isEnabled();
@@ -161,7 +168,32 @@ class MultiLoginFilter implements FilterInterface
         int $now,
         bool $isPassive
     ): ?ResponseInterface {
-        if ($sessionLastActive !== null && ($now - $sessionLastActive) >= StudentIdleSession::IDLE_TTL_SECONDS) {
+        if ($sessionLastActive === null) {
+            // Samakan perilaku awal dengan StudentIdleSession agar sesi tanpa timestamp
+            // tidak kebal batas idle saat menerima request pasif berulang.
+            $session->set('last_active_at', $now);
+            return null;
+        }
+
+        if (($now - $sessionLastActive) >= StudentIdleSession::IDLE_TTL_SECONDS) {
+            $userId       = (int) $session->get('user_id');
+            $currentToken = $session->get('login_token');
+            if ($userId > 0 && is_string($currentToken) && $currentToken !== '') {
+                try {
+                    $redis = RedisClient::getInstance();
+                    if ($redis !== null) {
+                        $redis->publish('exam_events', (string) json_encode([
+                            'event'       => 'session_expired',
+                            'user_id'     => $userId,
+                            'login_token' => $currentToken,
+                            'reason'      => 'idle_timeout',
+                        ], JSON_UNESCAPED_UNICODE));
+                    }
+                } catch (\Throwable $e) {
+                    log_message('warning', 'MultiLoginFilter local-idle WS notify error: ' . $e->getMessage());
+                }
+            }
+
             $session->destroy();
             return StudentIdleSession::buildDenyResponse(
                 $request,

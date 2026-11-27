@@ -20,6 +20,14 @@ class CorsApiFilter implements FilterInterface
      */
     private const KIOSK_ORIGIN = 'https://appassets.androidplatform.net';
 
+    public static function kioskOrigin(): string
+    {
+        $configured = env('KIOSK_CORS_ORIGIN', self::KIOSK_ORIGIN);
+        $trimmed = is_string($configured) ? trim($configured) : '';
+
+        return $trimmed !== '' ? rtrim($trimmed, '/') : self::KIOSK_ORIGIN;
+    }
+
     /**
      * Get the list of allowed origins from environment configuration.
      *
@@ -31,7 +39,7 @@ class CorsApiFilter implements FilterInterface
         $list = $raw === '' ? [] : array_map('trim', explode(',', $raw));
 
         $list[] = rtrim((string) config('App')->baseURL, '/');
-        $list[] = self::KIOSK_ORIGIN;
+        $list[] = self::kioskOrigin();
 
         return array_values(array_unique(array_filter($list)));
     }

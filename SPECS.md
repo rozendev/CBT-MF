@@ -1,3 +1,53 @@
+# Implicit State Hardening `v2.0.0` (`#1`–`#38`) — disetujui 2026-11-27
+
+- **Tujuan & Batasan**: menuntaskan seluruh *implicit state* lintas lapisan (`#1`–`#38` di `version-2.0.0.0-implicit.md`) sesuai keputusan user pada branch **`v2.0.0`** saja (tanpa branch baru, tanpa menyentuh Railway).
+- **Keputusan Desain Inti (Ringkas, Padat, Sesuai Kondisi Lapangan)**:
+  1. **Alur Ujian, Attempt, Skoring, Laporan & Cache (`#1`–`#10`)**:
+     - `#1`: Hapus fallback tebak-tebakan lama `pause_reason` / `classifyPausedSemantics()` ketika kolom eksplisit tersedia, luruskan pesan `PAUSED` vs `LOCKED` mengikuti `pause_reason` & `StateRegistry`, cek `is_banned` dari status `LOCKED`/`is_active`/flag resmi, dan jangan fallback status null di `LiveController` ke `CREATED`.
+     - `#2`: Pensiunkan `CREATED (0)` (normalisasi pemetaan ke `1..4`, hilangkan dari query aktif/cheat, sinkronkan `AttemptStatus` & `StateRegistry`).
+     - `#3`: `is_repeatable = 1` membuat baris baru dengan `attempt_number + 1` (preserve history) + invalidasi cache pasca-commit + bersihkan Redis `exam_answers:{old}` & `kiosk_hb_ctx:{old}` bila perlu.
+     - `#4`: `releaseSuspendedUser()` & `resetStrikes*` hanya mereset `cheat_strikes` pada attempt non-`COMPLETED` (`status != 3`), dan `unbanned_at` hanya ditulis saat akun benar-benar dibuka dari status banned/nonaktif.
+     - `#5`: `tests.end_time` jadi *hard cap* mutlak (termasuk saat ujian aktif & `FinalizeExams`, serta dukung `duration_minutes = 0` / `LOCKED` di `extendTime`), dan `FinalizeExams` menunda finalisasi (`sync_pending_retry` / skip) saat Redis tak terjangkau alih-alih skor DB-only.
+     - `#6`: `ScoringEngine` memberi skor `0` / `score_unanswered` untuk esai manual yang benar-benar kosong (hanya yang berisi jawaban yang berstatus `NULL`/pending), snapshot `answer_mode` & bobot skor ke `test_logs`/`test_attempts`, serta kunci validasi `status = 3`, rentang `[0, score_right]`, & transaksi di `ResultController::updateManualScore()`/`gradeSave()`.
+     - `#7`: Perbaiki `ReportController`: indeks detail Excel pakai `question_id` (konsisten saat `random_questions = 1`), samakan kode tipe soal (`4 = Menjodohkan`, `5 = Benar/Salah`), buka `TestController::addSubjectSet()` ke `in_list[0..5]`, dan kembalikan kolom `test_logs.question_text`/`answer_text`/`test_log_answers.answer_text` menjadi `NULL`-able + deteksi jawaban kosong berbasis JSON/string kosong.
+     - `#8`: `StudentApiController::results()` & `review()` terapkan `ExamVisibility` penuh (sensor skor & status benar/salah saat `show_score = false`), serta sinkronkan/rapikan kolom legacy `results_visible`/`report_visible`.
+     - `#9`: Otorisasi `question_type` dari `$log->question_type`, hentikan `strip_tags()` yang memotong `<` pada esai (simpan mentah, escape saat render), simpan `answered_at` di payload Redis (tulis ke DB saat flush), dan simpan `is_unsure` ke server (`TestLogModel::$allowedFields` + payload autosave).
+     - `#10`: Pisahkan cache soal `attempt_questions_*` dari mutasi jawaban, invalidasi `student_dashboard_tests_*` / cache tes saat admin mengubah ujian/peserta, dan cache koneksi `RedisClient::getInstance()` per-request tanpa `PING` berulang.
+  2. **Auth, Sesi, Antrean, Reset Sandi `v2.0.0`, Maintenance & Pengaturan (`#11`–`#19`)**:
+     - `#11`: `UserController::update()` (`is_active = 1`) membersihkan sentinel `'BANNED'` & `user_idle_state` di Redis (via jalur pelepasan terpadu).
+     - `#12`: Perbarui `active_sessions` secara merata pada request halaman terautentikasi (`RoleFilter` / `SessionGuardFilter` untuk request non-pasif).
+     - `#13`: Kecualikan `admin`/`guru`/`proctor` dari kuota antrean `/queue`, mulai timer idle 30 menit baru setelah dequeue di `QueueController::ping()`, pakai cek/admit atomik (Lua), arahkan `Home`/`login` saat `is_queued`, dan beri respons JSON untuk klien API/Kiosk.
+     - `#14`: Tambah setting `session_match_ip` (bawaan `'1'` / aktif, bisa dimatikan dari Pengaturan untuk siswa pengguna paket data seluler) dan samakan tracking idle saat `prevent_multi_login = 0`.
+     - `#15`: `quickResetPassword()` & `bulkGeneratePasswords()` lewati / jangan beri `cred_grace_until` + sinyal WS ke akun `is_active = 0`, bungkus mutasi DB bulk dalam transaksi (atau rollback jika `.xlsx` gagal), dan samakan sumber baca `cred_grace_until` (`UserAuthState` + DB).
+     - `#16`: `UserModel::reuseDeletedUser()` reset `login_attempts = 0`, `locked_until = null`, `unbanned_at = null`, `cred_version = 1`, dan bersihkan kunci throttle/idle Redis lama.
+     - `#17`: Satukan definisi key di `SettingController` (termasuk `allow_registration`, `max_login_attempts`, `lockout_duration`, `login_pair_max_attempts`, `school_name`, `session_match_ip`), dan `resetSettings()` bersihkan cache Redis `setting_*` serta `MaintenanceFlag::MODE_MANUAL`.
+     - `#18`: Saat `.maintenance_manual` aktif, kecualikan `/login`, `/admin*`, & asetnya di Nginx agar admin dapat mematikannya lewat web; cegat `/queue`, `POST /login`, dan `/ws` saat maintenance; gabungkan info `deps` di `maintenance-check.php`.
+     - `#19`: `UserController::unlock()` pakai `clearForPair()` (bukan `clearUserIpLockout()` satu lab), `SuspendController::_doResetLogin()` ikut reset kolom DB lockout, pisahkan kuota `submitAccessRequest()`, samakan `KIOSK_CORS_ORIGIN` di `CorsApiFilter` + `KioskOriginCsrfFilter`, serta samakan `api/keep-alive` & `api/seb/verify`.
+  3. **Backup Vault `v2.0.0`, Migrasi TMF, Worker, Word Rich-Content & Skema DB (`#20`–`#27`)**:
+     - `#20`: Startup recovery di `docker/backup-service/server.py`: bersihkan `work/`, tandai job `running` yang terputus jadi `failed`, dan bersihkan/sinkronkan `.maintenance_manual`.
+     - `#21`: Pindahkan `migrations()->latest()` pasca-restore dari `GET jobStatus()` ke gerbang satu-kali terlock pasca-restore (mis. saat startup/request admin terautentikasi berikutnya / flag `.post_restore_migrate`).
+     - `#22`: Pertahankan `.cbtbak` **DB-only** (lebih cepat & ringan), tampilkan keterangan eksplisit di UI Backup bahwa gambar `uploads/` tidak termasuk, perketat guard restore (`status IN (1, 2, 4)`), dan validasi urutan/offset chunk di `BackupController::uploadChunk()`.
+     - `#23`: `TmfImporter` samakan perilaku Dry-Run vs Commit (jangan hidupkan diam-diam modul/mapel/akun soft-deleted; laporkan konflik username/email/NIS di hasil migrasi).
+     - `#24`: Tahan penulisan gambar base64 TMF sampai sebelum commit (rollback bersih bila gagal), tunda `@unlink($stagedPath)` hingga worker sukses (atau TTL 1 jam), dan ketatkan parsing/batas memori `.sql` di `TmfArchiveParser`.
+     - `#25`: Pertahankan `usleep(50000)` di `StudentImporter` agar DB santai, tambah callback `beat()` berkala di parser file besar (`WordBlockExtractor`/`TmfArchiveParser`), dan invalidasi cache chart guru saat impor siswa/grup.
+     - `#26`: Saat `CBT_WORD_RICH_CONTENT=0`, tetap jalankan cek error `E008` pada tabel pasangan yang memakai merge cell dan tampilkan status kill-switch secara eksplisit di pratinjau.
+     - `#27`: Tambah migrasi virtual column `active_name` untuk `modules`, `subjects`, `groups`, `tests` (seperti `users`),lookup dinamis FK `test_logs` via `information_schema`, dan samakan kapasitas teks snapshot `test_logs.question_text` (`LONGTEXT`).
+  4. **Frontend Ujian, HTML Statis, Kiosk Bundle & UI `v2.0.0` (`#28`–`#32`)**:
+     - `#28`: Sinkronkan `take.php` & `static_exam_template.php`: tambah `flushPendingSaves()` sebelum `submitFinish()`, pakai `serverTimeOffsetMs`, perbaiki `restoreLocalBackup` ke `log_id`, tambah banner error simpan menetap, samakan pesan `ejected` vs `kick`, dan amankan `sendBeacon` + `logoutAndRedirect` CSRF.
+     - `#29`: Hapus `localStorage` per-attempt (`cbt_backup_attempt_*`, `current_question_index_*`) setelah `submitFinish()` sukses, dan implementasikan toggle `showMenu` / `show_menu` di semua klien ujian.
+     - `#30`: Perbaiki deteksi lazy-load KaTeX (`\\(`, `\\[`) di `static_exam_template.php` dan bug `.classList.add('show')` pada shim `bootstrap.Modal` di `bundle/exam.php` (tetap andalkan MathML Core native di Kiosk Bundle `< 300 KB`).
+     - `#31`: Hapus `data-client` Admin di `static_exam_template.php` (biarkan UUID acak per siswa), hydrate `passingScore`/`allowNoanswer`/`wsUrl`/`APP_CONFIG` terbaru dari `/api/exam/init` untuk statis & Kiosk Bundle.
+     - `#32`: Tambah persistensi `localStorage` progres job Backup & TMF (tahan F5 seperti `AdminImport`), catatan zona waktu server pada picker 24 jam di `tests/form.php`, dan tambah banner panduan siswa (`_howto_banner`) ke `bundle/dashboard.php` jika muat anggaran bundle.
+  5. **Realtime WS, Proctor Live, Android Kiosk & Infra (`#33`–`#38`)**:
+     - `#33`: Tambah `syncSnapshot()` saat `proctor/live.php` kembali ke `live_ws` setelah `pubsub_degraded`, shutdown hook `SIGTERM`/`SIGINT` bersihkan `ws_presence` di `WebSocketServe`, dan perbaiki argumen ganda di `WebSocketServerHandler::validateStudentSessionsAsync()`.
+     - `#34`: Tambah resync snapshot ringan berkala (`30–60s`) di `proctor/live.php` + timer penurun status kiosk, dan tandai kedaluwarsa secara eksplisit untuk `student_access_requests` > 2 jam.
+     - `#35`: Satukan konstanta threshold Kiosk (`30s` online, `75s` stale/tolak, `120s` prune/audit, `240s` TTL Redis), kecualikan `api/kiosk/*` dari `multilogin`, bind `device_id` di `kiosk_hb_token` / `kiosk-heartbeat.php` bila tersedia, dan bersihkan binding `kiosk_device_user` saat attempt siswa selesai/dirilis.
+     - `#36`: Android Kiosk: reset `UiBundleManager.examActive` saat cold-start `onCreate()`, baca/simpan `clipboardGuardEnabled` & waiver izin di `prefs`/`savedInstanceState`, tambah generation counter pada `fetchServerKioskConfig()`, ganti `"TOKEN"` dengan nullable `token: String?`, dan pisahkan peredam sirene dari warning beep tombol.
+     - `#37`: Android Kiosk: pisahkan error jaringan dari lockout `OfflineExitCode` (10 menit), hapus entri `OfflineExitAudit` per-ID yang terkirim, pertahankan wajib `expectedZipSha` untuk sideload offline, dan hapus `PREF_SAVED_FILTER` hanya bila `setFilter()` sukses.
+     - `#38`: Tambah healthcheck `cron` (`docker-compose.yml`), samakan pembacaan `app.trustedProxyIPs` + cleanup rate-limit di `public/maintenance-check.php`, dan tambah deteksi/peringatan drift `.env` di `scripts/cbt.sh`.
+
+---
+
 # Banner First-Visit: "What's New / Apa yang Baru" (Admin) & "Bagaimana" (Siswa) — 2026-11-27
 
 - **Tujuan**: menampilkan banner onboarding berbasis `what-improve.md` (`v2.0.0`) saat pengguna pertama kali masuk setelah login, menggunakan `localStorage` ter-versi & per-user agar tidak muncul berulang setelah ditutup namun tetap dapat dibuka kembali sewaktu-waktu, tanpa mengubah skema DB, Redis, autentikasi, atau Railway.

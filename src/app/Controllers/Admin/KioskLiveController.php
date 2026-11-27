@@ -16,7 +16,7 @@ use App\Models\TestAttemptModel;
 class KioskLiveController extends BaseController
 {
     public const ONLINE_SECONDS = 30;
-    public const STALE_SECONDS  = 90;
+    public const STALE_SECONDS  = 75;
 
     public const PRESENCE_STATES = ['online', 'stale', 'offline', 'redis_degraded'];
 
