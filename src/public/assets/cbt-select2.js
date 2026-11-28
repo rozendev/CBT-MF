@@ -112,6 +112,62 @@
         }
     }
 
+    var labelInterceptorBound = false;
+
+    function isControlledSelect(el) {
+        if (!el || el.tagName !== 'SELECT') return false;
+        if (el.getAttribute('data-native-select') === '1' || el.getAttribute('data-native-select') === 'true') {
+            return false;
+        }
+        return !!(el.dataset[SELECT2_ID] === '1' || el.classList.contains('select2-hidden-accessible'));
+    }
+
+    function openSelect2(el) {
+        if (!el || el.disabled || !hasSelect2()) return;
+        var $el = window.jQuery(el);
+        if ($el.data('select2')) {
+            try {
+                $el.select2('open');
+            } catch (e) {}
+        }
+    }
+
+    function bindNativeBlocker(el) {
+        if (el.__cbtS2NativeBlocked) return;
+        el.__cbtS2NativeBlocked = true;
+
+        var blockNative = function (ev) {
+            if (!isControlledSelect(el)) return;
+            if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+            if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+            if (ev && ev.type !== 'pointerdown') {
+                openSelect2(el);
+            }
+        };
+
+        el.addEventListener('pointerdown', blockNative, true);
+        el.addEventListener('mousedown', blockNative, true);
+        el.addEventListener('click', blockNative, true);
+    }
+
+    function bindLabelInterceptor() {
+        if (labelInterceptorBound || typeof document === 'undefined' || !document.addEventListener) {
+            return;
+        }
+        labelInterceptorBound = true;
+        document.addEventListener('click', function (ev) {
+            var target = ev.target;
+            var label = target && target.closest ? target.closest('label[for]') : null;
+            if (!label) return;
+            var forId = label.getAttribute('for');
+            if (!forId || !document.getElementById) return;
+            var selectEl = document.getElementById(forId);
+            if (!isControlledSelect(selectEl)) return;
+            if (typeof ev.preventDefault === 'function') ev.preventDefault();
+            openSelect2(selectEl);
+        }, true);
+    }
+
     function enhanceSelect(el) {
         if (!hasSelect2() || !shouldEnhance(el)) return;
         var $ = window.jQuery;
@@ -122,9 +178,11 @@
         }
 
         hookValueProperty(el);
+        bindNativeBlocker(el);
 
         $el.select2(buildSelect2Options(el));
         el.dataset[SELECT2_ID] = '1';
+        el.tabIndex = -1;
 
         if (el.classList.contains('form-select-sm')) {
             $el.next('.select2-container').addClass('cbt-s2-sm');
@@ -223,8 +281,11 @@
         }, 0);
     }
 
+    var observerStarted = false;
+
     function setupGlobalObserver() {
-        if (typeof MutationObserver === 'undefined' || !document.body) return;
+        if (observerStarted || typeof MutationObserver === 'undefined' || !document.body) return;
+        observerStarted = true;
         var bodyObs = new MutationObserver(function (mutations) {
             for (var i = 0; i < mutations.length; i++) {
                 var added = mutations[i].addedNodes;
@@ -242,6 +303,7 @@
     }
 
     function init() {
+        bindLabelInterceptor();
         if (!hasSelect2()) return;
         enhanceAll(document);
         setupGlobalObserver();
@@ -258,5 +320,8 @@
         document.addEventListener('DOMContentLoaded', init);
     } else {
         init();
+    }
+    if (typeof window.addEventListener === 'function') {
+        window.addEventListener('load', init);
     }
 })();

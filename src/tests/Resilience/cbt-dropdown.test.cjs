@@ -167,11 +167,25 @@ test('cbt-custom-select enhances non-Quill selects, filters search, and bridges 
     vm.runInNewContext(code, ctx);
 
     assert.equal(sel.dataset.cbtCustomSelect, '1');
+    assert.equal(sel.tabIndex, -1);
     assert.equal(quillSel.dataset.cbtCustomSelect, undefined);
 
     const wrap = container.children.find((c) => c.classList.contains('cbt-cs-wrap'));
     assert.ok(wrap);
     const trigger = wrap.querySelector('.cbt-cs-trigger');
+    sel.nextSibling = wrap;
+
+    // Direct mousedown/click on hidden <select> must be prevented and routed to custom trigger
+    let selectPrevented = false;
+    let selectStopped = false;
+    sel.dispatchEvent({
+        type: 'mousedown',
+        preventDefault: () => { selectPrevented = true; },
+        stopPropagation: () => { selectStopped = true; },
+    });
+    assert.equal(selectPrevented, true);
+    assert.equal(selectStopped, true);
+
     trigger.dispatchEvent({ type: 'click', stopPropagation: () => {} });
     assert.ok(wrap.classList.contains('is-open'));
 
@@ -208,6 +222,7 @@ test('cbt-select2 enhances selects with Select2 while skipping Quill selects and
     container.appendChild(quillSel);
 
     const s2Triggers = [];
+    const s2Calls = [];
     const s2Configs = [];
     function fake$(target) {
         const jqListeners = target.__jqListeners || (target.__jqListeners = new Map());
@@ -215,6 +230,10 @@ test('cbt-select2 enhances selects with Select2 while skipping Quill selects and
             fn: fake$.fn,
             data: (k) => (k === 'select2' ? !!target.__s2Init : null),
             select2: (opts) => {
+                if (typeof opts === 'string') {
+                    s2Calls.push(opts);
+                    return;
+                }
                 target.__s2Init = true;
                 s2Configs.push(opts);
             },
@@ -234,11 +253,17 @@ test('cbt-select2 enhances selects with Select2 while skipping Quill selects and
 
     const nativeChanges = [];
     sel.addEventListener('change', () => nativeChanges.push(sel.value));
+    sel.id = 'targetTestSelect';
 
+    const docListeners = new Map();
     const doc = {
         readyState: 'complete',
         body: container,
-        addEventListener: () => {},
+        getElementById: (id) => (id === 'targetTestSelect' ? sel : null),
+        addEventListener: (ev, cb) => {
+            if (!docListeners.has(ev)) docListeners.set(ev, []);
+            docListeners.get(ev).push(cb);
+        },
         querySelectorAll: (s) => findBySelector(container, s),
     };
     class FakeEvent {
@@ -261,10 +286,32 @@ test('cbt-select2 enhances selects with Select2 while skipping Quill selects and
     vm.runInNewContext(code, ctx);
 
     assert.equal(sel.dataset.cbtS2, '1');
+    assert.equal(sel.tabIndex, -1);
     assert.equal(quillSel.dataset.cbtS2, undefined);
     assert.equal(s2Configs.length, 1);
     assert.equal(s2Configs[0].theme, 'bootstrap-5');
     assert.equal(s2Configs[0].minimumResultsForSearch, Infinity);
+
+    // Clicking label[for] prevents native select activation and opens Select2 instead
+    let labelPrevented = false;
+    const labelTarget = {
+        closest: (s) => (s === 'label[for]' ? { getAttribute: (k) => (k === 'for' ? 'targetTestSelect' : null) } : null),
+    };
+    (docListeners.get('click') || []).forEach((cb) => cb({
+        target: labelTarget,
+        preventDefault: () => { labelPrevented = true; },
+    }));
+    assert.equal(labelPrevented, true);
+    assert.ok(s2Calls.includes('open'));
+
+    // Direct mousedown/click on enhanced <select> is prevented from triggering native picker
+    let nativeMousePrevented = false;
+    sel.dispatchEvent({
+        type: 'mousedown',
+        preventDefault: () => { nativeMousePrevented = true; },
+        stopPropagation: () => {},
+    });
+    assert.equal(nativeMousePrevented, true);
 
     // Programmatic update pushes change.select2 to Select2 without dispatching native loop
     sel.value = '2';
@@ -274,4 +321,19 @@ test('cbt-select2 enhances selects with Select2 while skipping Quill selects and
     const cb = sel.__jqListeners.get('select2:select.cbtS2')[0];
     cb();
     assert.deepEqual(nativeChanges, ['2']);
+});
+
+test('CSS hides native selects completely from pointer hit-testing and min-height overrides', () => {
+    const s2Css = readFileSync(resolve(ROOT, 'public/assets/css/cbt-select2.css'), 'utf8');
+    const kioskCss = readFileSync(resolve(ROOT, 'public/assets/kiosk-bundle.css'), 'utf8');
+
+    for (const css of [s2Css, kioskCss]) {
+        assert.match(css, /pointer-events:\s*none\s*!important/);
+        assert.match(css, /min-height:\s*0\s*!important/);
+        assert.match(css, /min-width:\s*0\s*!important/);
+        assert.match(css, /opacity:\s*0\s*!important/);
+        assert.match(css, /z-index:\s*-1\s*!important/);
+    }
+    assert.match(s2Css, /select\.select2-hidden-accessible/);
+    assert.match(kioskCss, /select\.cbt-cs-hidden/);
 });

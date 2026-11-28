@@ -190,19 +190,40 @@ select.is-invalid + .select2-container--bootstrap-5 .select2-selection {
     border-color: var(--danger, #dc3545);
 }
 
-/* Zero-dependency vanilla fallback / Kiosk custom select (matches Select2 UI) */
-select.cbt-cs-hidden {
+/* ===========================================================================
+   Hide enhanced native <select> completely from pointer, focus & min-size overrides
+   =========================================================================== */
+select.select2-hidden-accessible,
+select.select2-hidden-accessible.form-select,
+select[data-cbt-s2="1"],
+select[data-cbt-s2="1"].form-select,
+select.cbt-cs-hidden,
+select.cbt-cs-hidden.form-select {
     position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
     width: 1px !important;
+    min-width: 0 !important;
+    max-width: 1px !important;
     height: 1px !important;
+    min-height: 0 !important;
+    max-height: 1px !important;
     padding: 0 !important;
-    margin: -1px !important;
+    margin: 0 !important;
+    border: 0 !important;
     overflow: hidden !important;
     clip: rect(0, 0, 0, 0) !important;
+    -webkit-clip-path: inset(50%) !important;
+    clip-path: inset(50%) !important;
     white-space: nowrap !important;
-    border: 0 !important;
+    opacity: 0 !important;
     pointer-events: none !important;
+    z-index: -1 !important;
+    -webkit-appearance: none !important;
+    appearance: none !important;
 }
+
+/* Zero-dependency vanilla fallback / Kiosk custom select (matches Select2 UI) */
 .cbt-cs-wrap {
     position: relative;
     width: 100%;

@@ -1184,7 +1184,8 @@
     .k-bundle *, .k-bundle *::before, .k-bundle *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 /* Custom searchable matching dropdown inside Kiosk bundle (Select2-aligned UI, 0 jQuery) */
-select.cbt-cs-hidden { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; pointer-events: none !important; }
+select.cbt-cs-hidden,
+select.cbt-cs-hidden.form-select { position: absolute !important; left: 0 !important; top: 0 !important; width: 1px !important; min-width: 0 !important; max-width: 1px !important; height: 1px !important; min-height: 0 !important; max-height: 1px !important; padding: 0 !important; margin: 0 !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; -webkit-clip-path: inset(50%) !important; clip-path: inset(50%) !important; white-space: nowrap !important; border: 0 !important; opacity: 0 !important; pointer-events: none !important; z-index: -1 !important; -webkit-appearance: none !important; appearance: none !important; }
 .cbt-cs-wrap { position: relative; width: 100%; }
 .cbt-cs-trigger { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: var(--k-surface, #ffffff); border: 1px solid var(--k-border-strong, #cbd5e1); border-radius: var(--k-r-sm, 10px); color: var(--k-text, #131517); font-size: var(--a-font-size, 15px); font-weight: 500; text-align: left; cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease; }
 .cbt-cs-trigger:focus-visible, .cbt-cs-wrap.is-open .cbt-cs-trigger { outline: none; border-color: var(--k-brand, #0e8a6b); box-shadow: 0 0 0 3px var(--k-ring, rgba(14, 138, 107, .22)); }

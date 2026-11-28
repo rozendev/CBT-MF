@@ -138,10 +138,51 @@
         });
     }
 
+    function bindNativeBlocker(el, trigger) {
+        if (el.__cbtCsNativeBlocked) return;
+        el.__cbtCsNativeBlocked = true;
+        var blockNative = function (ev) {
+            if (!el.dataset.cbtCustomSelect) return;
+            if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+            if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+            if (ev && ev.type !== 'pointerdown' && !el.disabled && trigger && typeof trigger.click === 'function') {
+                trigger.click();
+            }
+        };
+        el.addEventListener('pointerdown', blockNative, true);
+        el.addEventListener('mousedown', blockNative, true);
+        el.addEventListener('click', blockNative, true);
+    }
+
+    var labelInterceptorBound = false;
+    function bindLabelInterceptor() {
+        if (labelInterceptorBound || typeof document === 'undefined' || !document.addEventListener) {
+            return;
+        }
+        labelInterceptorBound = true;
+        document.addEventListener('click', function (ev) {
+            var target = ev.target;
+            var label = target && target.closest ? target.closest('label[for]') : null;
+            if (!label) return;
+            var forId = label.getAttribute('for');
+            if (!forId || !document.getElementById) return;
+            var selectEl = document.getElementById(forId);
+            if (!selectEl || selectEl.tagName !== 'SELECT' || !selectEl.dataset.cbtCustomSelect) return;
+            if (typeof ev.preventDefault === 'function') ev.preventDefault();
+            var trigger = selectEl.nextSibling && selectEl.nextSibling.querySelector
+                ? selectEl.nextSibling.querySelector('.cbt-cs-trigger')
+                : null;
+            if (!selectEl.disabled && trigger && typeof trigger.click === 'function') {
+                trigger.click();
+            }
+        }, true);
+    }
+
     function enhanceSelect(el) {
         if (!shouldEnhance(el)) return;
         el.dataset.cbtCustomSelect = '1';
         el.classList.add('cbt-cs-hidden');
+        el.tabIndex = -1;
 
         var wrap = document.createElement('div');
         wrap.className = 'cbt-cs-wrap';
@@ -189,6 +230,7 @@
 
         el.parentNode.insertBefore(wrap, el.nextSibling);
         hookValueProperty(el, wrap);
+        bindNativeBlocker(el, trigger);
         syncLabel(el, wrap);
 
         trigger.addEventListener('click', function (ev) {
@@ -261,6 +303,7 @@
     }
 
     function init() {
+        bindLabelInterceptor();
         enhanceAll(document);
         if (typeof MutationObserver !== 'undefined' && document.body) {
             new MutationObserver(function (mutations) {
