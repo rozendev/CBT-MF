@@ -24,6 +24,9 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
     <style>
         /* ════════════════════════════════════════════════════════════
            DESIGN TOKENS — "Ink & Moss"
@@ -1228,6 +1231,9 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
 
     </script>
     <?php include __DIR__ . '/_access_request_notifier.php'; ?>
+    <script src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>"></script>
+    <script src="<?= base_url('vendor/select2/select2.min.js') ?>"></script>
+    <script src="<?= base_url('assets/cbt-select2.js?v=' . (@filemtime(FCPATH . 'assets/cbt-select2.js') ?: '1')) ?>"></script>
     <?= $this->renderSection('scripts') ?>
     <form id="logout-form" action="<?= base_url('logout') ?>" method="POST" style="display: none;">
         <?= csrf_field() ?>

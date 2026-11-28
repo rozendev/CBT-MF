@@ -22,6 +22,9 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
     <link rel="stylesheet" href="<?= base_url('vendor/katex/katex.min.css') ?>">
     <script defer src="<?= base_url('vendor/katex/katex.min.js') ?>"></script>
     <script defer src="<?= base_url('vendor/katex/auto-render.min.js') ?>"></script>
@@ -1200,6 +1203,8 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
 
     <script src="<?= base_url('assets/activity-polling.js?v=' . filemtime(FCPATH . 'assets/activity-polling.js')) ?>" data-client="<?= (int) session('user_id') ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
     <script src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>"></script>
+    <script src="<?= base_url('vendor/select2/select2.min.js') ?>"></script>
+    <script src="<?= base_url('assets/cbt-select2.js?v=' . (@filemtime(FCPATH . 'assets/cbt-select2.js') ?: '1')) ?>"></script>
     <script src="<?= base_url('vendor/bootstrap/js/bootstrap.bundle.min.js') ?>"></script>
     <script>
         const RAW_QUESTIONS = <?= json_encode(!empty($questions) ? $questions : []) ?>;

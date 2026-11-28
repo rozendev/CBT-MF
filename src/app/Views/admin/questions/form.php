@@ -625,7 +625,6 @@ $cancelUrl = base_url('/admin/questions' . ($subjectId ? '?subject_id=' . urlenc
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
-<script src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>"></script>
 <script src="<?= base_url('vendor/katex/katex.min.js') ?>"></script>
 <script src="<?= base_url('vendor/quill/quill.js') ?>"></script>
 <script>

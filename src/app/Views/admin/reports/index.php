@@ -5,8 +5,6 @@ Export Laporan
 <?= $this->endSection() ?>
 
 <?= $this->section('styles') ?>
-<link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet" />
-<link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet" />
 <style>
     .reports-page {
         --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px;
@@ -468,14 +466,9 @@ $fmtInt = static fn ($n): string => number_format((int) $n, 0, ',', '.');
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
-<script src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>"></script>
-<script src="<?= base_url('vendor/select2/select2.min.js') ?>"></script>
 <script>
-    $(document).ready(function() {
-        $('.select2').select2({
-            theme: 'bootstrap-5',
-            width: '100%'
-        });
-    });
+    if (window.CbtSelect2 && typeof window.CbtSelect2.enhanceAll === 'function') {
+        window.CbtSelect2.enhanceAll(document);
+    }
 </script>
 <?= $this->endSection() ?>

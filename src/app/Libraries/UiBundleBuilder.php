@@ -27,7 +27,8 @@ class UiBundleBuilder
         // fresh asset URLs in WebView as well as a new manifest hash.
         $assetVersion = substr(hash('sha256',
             hash_file('sha256', $assetsSrc . '/exam-app.js') .
-            hash_file('sha256', $assetsSrc . '/kiosk-bundle.css')
+            hash_file('sha256', $assetsSrc . '/kiosk-bundle.css') .
+            (is_file($assetsSrc . '/cbt-custom-select.js') ? hash_file('sha256', $assetsSrc . '/cbt-custom-select.js') : '')
         ), 0, 12);
 
         // Identitas sekolah dipanggang ke dalam bundle, bukan diambil saat
@@ -51,6 +52,7 @@ class UiBundleBuilder
         copy($assetsSrc . '/exam-app.js', "$assetsDir/exam-app.js");
         copy($assetsSrc . '/exam-app.css', "$assetsDir/exam-app.css");
         copy($assetsSrc . '/kiosk-bundle.css', "$assetsDir/kiosk-bundle.css");
+        copy($assetsSrc . '/cbt-custom-select.js', "$assetsDir/cbt-custom-select.js");
         copy($vendorSrc . '/alpine.min.js', "$assetsDir/alpine.min.js");
         copy(FCPATH . 'vendor/sweetalert2/sweetalert2.min.js', "$assetsDir/sweetalert2.min.js");
         copy(FCPATH . 'js/kiosk-integration.js', "$assetsDir/kiosk-integration.js");
@@ -77,6 +79,7 @@ class UiBundleBuilder
             'assets/activity-polling.js',
             'assets/exam-app.css',
             'assets/kiosk-bundle.css',
+            'assets/cbt-custom-select.js',
             'assets/alpine.min.js',
             'assets/sweetalert2.min.js',
             'assets/kiosk-integration.js',

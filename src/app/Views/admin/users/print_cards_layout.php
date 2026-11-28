@@ -24,6 +24,9 @@ $logoUrl         = !empty($appLogo) ? base_url($appLogo) : '';
     <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/inter.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
     <style>
         /* ════════════════════════════════════════════════════════════════════
            THEME & PRINT PRECISION TOKENS
@@ -1109,5 +1112,8 @@ $logoUrl         = !empty($appLogo) ? base_url($appLogo) : '';
             });
         })();
     </script>
+    <script src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>"></script>
+    <script src="<?= base_url('vendor/select2/select2.min.js') ?>"></script>
+    <script src="<?= base_url('assets/cbt-select2.js?v=' . (@filemtime(FCPATH . 'assets/cbt-select2.js') ?: '1')) ?>"></script>
 </body>
 </html>

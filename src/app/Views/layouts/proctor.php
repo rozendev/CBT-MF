@@ -55,7 +55,10 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
     <!-- Local vendor assets (no CDN) -->
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
-    <link href="<?= base_url($fontCssPath) ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/' . basename(explode('?', $fontCssPath)[0])) ?>?v=1.1" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
     <script defer src="<?= base_url('vendor/alpinejs/alpine.min.js?v=3.14.8') ?>"></script>
 
     <style>
@@ -1067,6 +1070,9 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
     </script>
     <?php include __DIR__ . '/_access_request_notifier.php'; ?>
 
+    <script src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>"></script>
+    <script src="<?= base_url('vendor/select2/select2.min.js') ?>"></script>
+    <script src="<?= base_url('assets/cbt-select2.js?v=' . (@filemtime(FCPATH . 'assets/cbt-select2.js') ?: '1')) ?>"></script>
     <?= $this->renderSection('scripts') ?>
     <form id="proctor-logout-form" action="<?= base_url('logout') ?>" method="POST" style="display: none;">
         <?= csrf_field() ?>

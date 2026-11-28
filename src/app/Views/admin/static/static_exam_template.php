@@ -30,6 +30,9 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
     <link rel="preload" as="script" fetchpriority="high" href="<?= base_url('assets/exam-app.js?v=' . $assetVersion['app']) ?>">
     <link rel="preload" as="script" fetchpriority="high" href="<?= base_url('vendor/alpinejs/alpine.min.js?v=3.14.8') ?>">
     <link rel="preload" as="script" fetchpriority="high" href="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>">
@@ -1023,6 +1026,8 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
     </div><!-- /examContent -->
 
     <script defer src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>" onerror="window.__assetsFailed=true;window.__checkFallback&&window.__checkFallback()"></script>
+    <script defer src="<?= base_url('vendor/select2/select2.min.js') ?>"></script>
+    <script defer src="<?= base_url('assets/cbt-select2.js?v=' . (@filemtime(FCPATH . 'assets/cbt-select2.js') ?: '1')) ?>"></script>
     <!-- jQuery defer — setup global dijalankan oleh <script defer> INLINE (dieksekusi
          setelah semua defer selesai, sebelum DOMContentLoaded) -->
     <script defer>
@@ -1431,6 +1436,11 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
             }
 
             root.querySelector('#fbBody').innerHTML = html;
+            if (window.CbtSelect2 && window.jQuery && window.jQuery.fn && typeof window.jQuery.fn.select2 === 'function') {
+                window.CbtSelect2.enhanceAll(root.querySelector('#fbBody'));
+            } else {
+                enhanceFallbackSelects(root.querySelector('#fbBody'));
+            }
             renderGrid();
 
             var essay = document.getElementById('fbEssay');
@@ -1456,6 +1466,61 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                             throwOnError: false
                         });
                     }
+                });
+            }
+        }
+
+        function enhanceFallbackSelects(container) {
+            if (!container || typeof document === 'undefined') return;
+            container.querySelectorAll('select').forEach(function (sel) {
+                if (sel.dataset.fbEnhanced) return;
+                sel.dataset.fbEnhanced = '1';
+                sel.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);border:0;padding:0;';
+                var wrap = document.createElement('div');
+                wrap.style.cssText = 'position:relative;flex:1 1 200px;max-width:100%;';
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.style.cssText = 'width:100%;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:#fff;border:1px solid #d1d5db;border-radius:8px;font-size:15px;text-align:left;color:#111827;cursor:pointer;';
+                var lbl = document.createElement('span');
+                lbl.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;';
+                var curOpt = sel.options[sel.selectedIndex] || sel.options[0];
+                lbl.textContent = curOpt ? curOpt.textContent : '-- Pilih Jawaban --';
+                var arrow = document.createElement('span');
+                arrow.textContent = '▾';
+                arrow.style.opacity = '0.6';
+                btn.appendChild(lbl);
+                btn.appendChild(arrow);
+                var menu = document.createElement('div');
+                menu.style.cssText = 'display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:1200;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 12px 28px -8px rgba(15,23,42,0.22);max-height:220px;overflow-y:auto;padding:4px;';
+                Array.prototype.forEach.call(sel.options, function (opt) {
+                    var item = document.createElement('button');
+                    item.type = 'button';
+                    item.textContent = opt.textContent;
+                    item.style.cssText = 'display:block;width:100%;min-height:38px;padding:8px 10px;border:none;border-radius:6px;text-align:left;font-size:14.5px;cursor:pointer;background:' + (opt.value === sel.value ? 'var(--color-primary,#0d6efd)' : 'transparent') + ';color:' + (opt.value === sel.value ? '#fff' : '#111827') + ';';
+                    item.addEventListener('click', function (ev) {
+                        ev.stopPropagation();
+                        sel.value = opt.value;
+                        lbl.textContent = opt.textContent;
+                        menu.style.display = 'none';
+                        sel.dispatchEvent(new Event('change', { bubbles: true }));
+                    });
+                    menu.appendChild(item);
+                });
+                btn.addEventListener('click', function (ev) {
+                    ev.stopPropagation();
+                    var open = menu.style.display === 'block';
+                    root.querySelectorAll('.fb-cs-menu').forEach(function (m) { m.style.display = 'none'; });
+                    menu.style.display = open ? 'none' : 'block';
+                });
+                menu.className = 'fb-cs-menu';
+                wrap.appendChild(btn);
+                wrap.appendChild(menu);
+                sel.parentNode.insertBefore(wrap, sel.nextSibling);
+            });
+            if (!root.__fbSelectCloseBound) {
+                root.__fbSelectCloseBound = true;
+                document.addEventListener('click', function () {
+                    root.querySelectorAll('.fb-cs-menu').forEach(function (m) { m.style.display = 'none'; });
                 });
             }
         }

@@ -971,5 +971,6 @@
      menyimpang dari urutan huruf di plan, tetapi ini yang benar;
      jangan ubah urutan tanpa mengecek registrasi komponen Alpine. -->
     <script src="assets/exam-app.js?v=<?= esc($assetVersion) ?>"></script>
+<script defer src="assets/cbt-custom-select.js?v=<?= esc($assetVersion) ?>"></script>
 <script defer src="assets/sweetalert2.min.js?v=<?= esc($assetVersion) ?>"></script>
 </body></html>
