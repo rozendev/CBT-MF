@@ -789,6 +789,9 @@
 
             startTimer(beginTimeMs, timeOffset, explicitEndTimeMs = null, startedAtMs = null) {
                 this.beginTimeMs = beginTimeMs;
+                this.startedAtMs = (Number.isFinite(Number(startedAtMs)) && Number(startedAtMs) > 0)
+                    ? Number(startedAtMs)
+                    : null;
                 this.serverTimeOffsetMs = timeOffset;
                 const hasExplicitEnd = Number.isFinite(Number(explicitEndTimeMs)) && Number(explicitEndTimeMs) > 0;
                 if (this.durationMinutes <= 0 && !hasExplicitEnd) return;
@@ -1047,13 +1050,23 @@
                             if (Number.isFinite(Number(d.server_time_ms)) && Number(d.server_time_ms) > 0) {
                                 this.serverTimeOffsetMs = Number(d.server_time_ms) - Date.now();
                             }
-                            if (Number.isFinite(Number(d.end_time_ms)) && Number(d.end_time_ms) > 0) {
-                                this.endTimeMs = Number(d.end_time_ms);
-                            } else {
-                                const baseBeginMs = (Number.isFinite(this.beginTimeMs) && this.beginTimeMs > 0)
+                            const explicitEnd = Number.isFinite(Number(d.end_time_ms)) && Number(d.end_time_ms) > 0
+                                ? Number(d.end_time_ms)
+                                : 0;
+                            const startAnchor = (Number.isFinite(this.startedAtMs) && this.startedAtMs > 0)
+                                ? this.startedAtMs
+                                : ((Number.isFinite(this.beginTimeMs) && this.beginTimeMs > 0)
                                     ? this.beginTimeMs
-                                    : (Number(window.__examData?.beginTimeMs) || (Date.now() + (this.serverTimeOffsetMs || 0)));
-                                this.endTimeMs = baseBeginMs + (this.durationMinutes * 60 * 1000);
+                                    : (Number(window.__examData?.startedAtMs) || Number(window.__examData?.beginTimeMs) || (Date.now() + (this.serverTimeOffsetMs || 0))));
+                            const attemptCap = this.durationMinutes > 0
+                                ? (startAnchor + (this.durationMinutes * 60 * 1000))
+                                : 0;
+                            if (explicitEnd > 0 && attemptCap > 0) {
+                                this.endTimeMs = Math.min(explicitEnd, attemptCap);
+                            } else if (explicitEnd > 0) {
+                                this.endTimeMs = explicitEnd;
+                            } else if (attemptCap > 0) {
+                                this.endTimeMs = attemptCap;
                             }
                             this.warningShown = false;
                             

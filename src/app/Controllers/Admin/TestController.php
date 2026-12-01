@@ -74,12 +74,11 @@ class TestController extends BaseController
             ? (int) $data['show_score_after_exam']
             : (int) ($globals['show_score'] ?? 1);
 
-        // Auto-calculate end_time based on begin_time and duration_minutes (Hardcap logic)
-        if (!empty($data['begin_time']) && !empty($data['duration_minutes'])) {
-            $data['end_time'] = date('Y-m-d H:i:s', strtotime($data['begin_time'] . " + {$data['duration_minutes']} minutes"));
-        } else {
-            $data['end_time'] = null;
+        $resolvedEnd = $this->resolveScheduleEndTime($data);
+        if (!$resolvedEnd['ok']) {
+            return redirect()->back()->withInput()->with('errors', ['end_time' => $resolvedEnd['error']]);
         }
+        $data['end_time'] = $resolvedEnd['end_time'];
 
         if (empty($data['password'])) $data['password'] = null;
 
@@ -151,12 +150,11 @@ class TestController extends BaseController
             ? (int) $data['show_score_after_exam']
             : (int) ($globals['show_score'] ?? 1);
 
-        // Auto-calculate end_time based on begin_time and duration_minutes (Hardcap logic)
-        if (!empty($data['begin_time']) && !empty($data['duration_minutes'])) {
-            $data['end_time'] = date('Y-m-d H:i:s', strtotime($data['begin_time'] . " + {$data['duration_minutes']} minutes"));
-        } else {
-            $data['end_time'] = null;
+        $resolvedEnd = $this->resolveScheduleEndTime($data);
+        if (!$resolvedEnd['ok']) {
+            return redirect()->back()->withInput()->with('errors', ['end_time' => $resolvedEnd['error']]);
         }
+        $data['end_time'] = $resolvedEnd['end_time'];
 
         if (empty($data['password'])) $data['password'] = null;
 
@@ -167,6 +165,59 @@ class TestController extends BaseController
         }
 
         return redirect()->back()->withInput()->with('error', 'Gagal memperbarui ujian.');
+    }
+
+    /**
+     * Hitung/validasi `end_time`:
+     * - Kosong = mode otomatis (ujian serentak ketat): `begin_time + duration_minutes`.
+     * - Terisi = batas tutup manual (jendela fleksibel/susulan), wajib >= `begin_time + duration_minutes`
+     *   dan > `begin_time`.
+     *
+     * @param array<string, mixed> $data
+     * @return array{ok:bool, end_time:?string, error:?string}
+     */
+    private function resolveScheduleEndTime(array $data): array
+    {
+        $beginRaw = trim((string) ($data['begin_time'] ?? ''));
+        $endRaw   = trim((string) ($data['end_time'] ?? ''));
+        $duration = max(0, (int) ($data['duration_minutes'] ?? 0));
+        $beginTs  = $beginRaw !== '' ? strtotime($beginRaw) : false;
+
+        if ($endRaw === '') {
+            if ($beginTs !== false && $duration > 0) {
+                return [
+                    'ok'       => true,
+                    'end_time' => date('Y-m-d H:i:s', $beginTs + ($duration * 60)),
+                    'error'    => null,
+                ];
+            }
+            return ['ok' => true, 'end_time' => null, 'error' => null];
+        }
+
+        $endTs = strtotime($endRaw);
+        if ($endTs === false) {
+            return ['ok' => false, 'end_time' => null, 'error' => 'Format Waktu Berakhir tidak valid.'];
+        }
+
+        if ($beginTs !== false) {
+            if ($endTs <= $beginTs) {
+                return ['ok' => false, 'end_time' => null, 'error' => 'Waktu Berakhir harus lebih lambat dari Waktu Mulai.'];
+            }
+            if ($duration > 0 && $endTs < ($beginTs + ($duration * 60))) {
+                $minEnd = date('d/m/Y H:i', $beginTs + ($duration * 60));
+                return [
+                    'ok'       => false,
+                    'end_time' => null,
+                    'error'    => "Waktu Berakhir minimal {$minEnd} (Waktu Mulai + Durasi Pengerjaan {$duration} menit).",
+                ];
+            }
+        }
+
+        return [
+            'ok'       => true,
+            'end_time' => date('Y-m-d H:i:s', $endTs),
+            'error'    => null,
+        ];
     }
 
     /**

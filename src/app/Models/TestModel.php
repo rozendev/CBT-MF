@@ -30,6 +30,7 @@ class TestModel extends Model
     protected $validationRules = [
         'name'             => 'required|max_length[255]|is_unique[tests.name,id,{id}]',
         'begin_time'       => 'required|valid_date',
+        'end_time'         => 'permit_empty|valid_date',
         'duration_minutes' => 'required|is_natural',
         'max_score'        => 'required|numeric',
     ];

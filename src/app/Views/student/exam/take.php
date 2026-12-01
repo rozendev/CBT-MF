@@ -1898,10 +1898,18 @@ if (!$hasMath && is_array($answers ?? null)) {
                         else if (eventName === 'extend_time') {
                             if (data.test_id == <?= (int) $test->id ?>) {
                                 durationMin = Number(data.duration_minutes) || 0;
-                                if (Number.isFinite(Number(data.end_time_ms)) && Number(data.end_time_ms) > 0) {
-                                    this.endTimeMs = Number(data.end_time_ms);
-                                } else {
-                                    this.endTimeMs = (startTime || beginTimeMs || Date.now()) + (durationMin * 60 * 1000);
+                                const explicitEnd = Number.isFinite(Number(data.end_time_ms)) && Number(data.end_time_ms) > 0
+                                    ? Number(data.end_time_ms)
+                                    : 0;
+                                const attemptCap = durationMin > 0
+                                    ? ((startTime || beginTimeMs || Date.now()) + (durationMin * 60 * 1000))
+                                    : 0;
+                                if (explicitEnd > 0 && attemptCap > 0) {
+                                    this.endTimeMs = Math.min(explicitEnd, attemptCap);
+                                } else if (explicitEnd > 0) {
+                                    this.endTimeMs = explicitEnd;
+                                } else if (attemptCap > 0) {
+                                    this.endTimeMs = attemptCap;
                                 }
                                 this.warningShown = false;
                                 

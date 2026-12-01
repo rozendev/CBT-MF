@@ -695,3 +695,17 @@ Keputusan user (2026-11-19):
   - *Solusi*: ubah default `Config\Session::$matchIP = false` (opt-in lewat `.session_match_ip_on` dari Pengaturan Keamanan; tampilan checkbox membaca `config('Session')->matchIP`), naikkan `timeToUpdate` ke `1800` detik (login tetap memanggil `session()->regenerate(true)`), dan injeksikan default `X-Requested-With: XMLHttpRequest` di `CbtPolling.request()` bila belum disetel.
   - *Trade-off*: menonaktifkan `matchIP` secara default mengurangi deteksi pemakaian ulang cookie lintas IP jika cookie dicuri, namun cookie sesi tetap `HttpOnly` + `Secure` (HTTPS), sesi siswa dijaga `MultiLoginFilter` (`login_token`) + `SessionTakeover` (`device_id`), dan semua peran dijaga `SessionGuardFilter` (`auth_version`/`cred_version`). Admin di LAN statis tetap dapat mengaktifkannya manual.
   - *Catatan*: timeout idle siswa 30 menit (`StudentIdleSession::IDLE_TTL_SECONDS = 1800`, di mana `api/keep-alive` dan `api/exam/status/*` bersifat pasif) sengaja tidak diubah karena desain keamanan sebelumnya.
+
+---
+
+# Batas Akhir / Tutup Ujian Opsional (`end_time`) — 2026-12-01
+
+- **Tujuan**: memisahkan secara eksplisit **Durasi Pengerjaan (per peserta)** dari **Batas Akhir / Tutup Ujian (`end_time`, opsional)** agar ujian serentak ketat tetap cepat dikonfigurasi sekaligus mendukung ujian fleksibel/susulan/toleransi keterlambatan tanpa migrasi DB baru.
+- **Aturan**:
+  - `end_time` kosong (default) → dihitung otomatis `begin_time + duration_minutes` (mode serentak ketat, 100% kompatibel perilaku lama).
+  - `end_time` terisi manual → wajib `> begin_time` dan `>= begin_time + duration_minutes` (validasi di `TestController::resolveScheduleEndTime()` + validasi preview di `admin/tests/form.php`).
+  - Saat edit ujian lama yang `end_time === begin_time + duration_minutes`, picker manual dibiarkan kosong (mode otomatis) agar perubahan jam mulai/durasi tetap menghitung ulang otomatis; jika custom, picker terisi nilai manual beserta tombol `Gunakan Otomatis`.
+- **Konsistensi lintas fitur**:
+  - `ExamStatusController::show()` kini memilih `t.end_time` dan mengembalikan `min(started_at + duration_minutes, t.end_time)` agar fallback polling tidak melampaui batas tutup ruang ujian.
+  - Event WebSocket `extend_time` di `take.php` dan `exam-app.js` kini menerapkan `Math.min(explicitEnd, startedAt + durationMinutes)` agar perpanjangan waktu pada ujian berjendela panjang (mis. 08:00–16:00, durasi 60 mnt) tidak melonjakkan timer peserta menjadi 8 jam.
+- **Trade-off**: `TestController::extendTime()` tetap mempertahankan logika perpanjangan `duration_minutes` + `end_time`; apabila ujian berjendela panjang sudah melewati `end_time` lalu dibuka ulang via `extendTime`, `neededFromBegin` masih dihitung dari `begin_time` (perilaku lama tidak diubah untuk mencegah regresi pada alur reopen).

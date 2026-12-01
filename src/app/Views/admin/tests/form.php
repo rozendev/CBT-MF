@@ -207,6 +207,50 @@
         color: var(--text-secondary);
     }
     .tf-dt24-preview i { color: var(--brand-color); font-size: 0.8125rem; }
+    .tf-dt24-preview.is-warn {
+        background: var(--danger-soft, rgba(220, 38, 38, 0.08));
+        border-color: rgba(220, 38, 38, 0.3);
+        color: var(--danger);
+    }
+    .tf-dt24-preview.is-warn i { color: var(--danger); }
+    .tf-btn-clear-end {
+        border: 1px solid var(--border-color);
+        background: transparent;
+        color: var(--text-secondary);
+        border-radius: var(--tf-micro-r);
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 2px 8px;
+        line-height: 1.4;
+        cursor: pointer;
+    }
+    .tf-btn-clear-end:hover {
+        border-color: var(--brand-color);
+        color: var(--brand-color);
+    }
+    .tf-sched-guide {
+        display: flex;
+        gap: var(--s-3);
+        align-items: flex-start;
+        padding: var(--s-3) var(--s-4);
+        border-radius: var(--tf-ctl-r);
+        background: var(--bg-soft);
+        border: 1px solid var(--border-color);
+        font-size: 0.78rem;
+        line-height: 1.5;
+        color: var(--text-secondary);
+    }
+    .tf-sched-guide > i {
+        color: var(--brand-color);
+        font-size: 1rem;
+        margin-top: 2px;
+        flex: 0 0 auto;
+    }
+    .tf-sched-guide ul {
+        margin: 4px 0 0;
+        padding-left: 1.1rem;
+    }
+    .tf-sched-guide li + li { margin-top: 2px; }
     @media (max-width: 440px) {
         .tf-dt24 { grid-template-columns: minmax(0, 1fr); }
         .tf-dt24-time { width: 100%; }
@@ -403,10 +447,30 @@ $globalAllowReview = $settingModel->getValue('allow_review', false) ? 'Ya' : 'Ti
                         $beginHour = $beginTs !== false ? date('H', $beginTs) : '07';
                         $beginMin  = $beginTs !== false ? date('i', $beginTs) : '00';
                         $beginVal  = $beginTs !== false ? date('Y-m-d H:i:00', $beginTs) : '';
+
+                        $durInitial = (int) old('duration_minutes', $test->duration_minutes ?? ($defaultDuration ?? 90));
+                        $oldEnd     = old('end_time');
+                        if ($oldEnd !== null) {
+                            $rawEnd = trim((string) $oldEnd);
+                        } else {
+                            $dbEnd    = !empty($test->end_time) ? trim((string) $test->end_time) : '';
+                            $dbEndTs  = $dbEnd !== '' ? strtotime($dbEnd) : false;
+                            $autoTs   = ($beginTs !== false && $durInitial > 0) ? ($beginTs + ($durInitial * 60)) : false;
+                            // Bila end_time di DB sama persis dengan begin_time + duration_minutes,
+                            // biarkan input manual kosong (mode otomatis) agar ubah jam mulai/durasi
+                            // tetap menghitung ulang otomatis.
+                            $isCustomEnd = ($dbEndTs !== false && ($autoTs === false || abs($dbEndTs - $autoTs) >= 60));
+                            $rawEnd      = $isCustomEnd ? $dbEnd : '';
+                        }
+                        $endTs   = $rawEnd !== '' ? strtotime($rawEnd) : false;
+                        $endDate = $endTs !== false ? date('Y-m-d', $endTs) : '';
+                        $endHour = $endTs !== false ? date('H', $endTs) : '17';
+                        $endMin  = $endTs !== false ? date('i', $endTs) : '00';
+                        $endVal  = $endTs !== false ? date('Y-m-d H:i:00', $endTs) : '';
                     ?>
                     <div class="tf-field">
                         <div class="tf-label-row">
-                            <label class="form-label" for="beginDate">Waktu Mulai (Hardcap)<span class="tf-req" aria-hidden="true">*</span></label>
+                            <label class="form-label" for="beginDate">Waktu Mulai (Dibuka)<span class="tf-req" aria-hidden="true">*</span></label>
                             <span class="tf-opt">format 24 jam</span>
                         </div>
                         <input type="hidden" id="beginTime" name="begin_time" value="<?= esc($beginVal) ?>">
@@ -414,15 +478,56 @@ $globalAllowReview = $settingModel->getValue('allow_review', false) ? 'Ya' : 'Ti
                             <input type="date" class="form-control mono" id="beginDate"
                                    value="<?= esc($beginDate) ?>" required aria-label="Tanggal mulai ujian">
                             <div class="tf-dt24-time" role="group" aria-label="Jam mulai format 24 jam">
-                                <select class="form-select mono tf-dt24-sel" id="beginHour" required aria-label="Jam (00 sampai 23)">
+                                <select class="form-select mono tf-dt24-sel" id="beginHour" required aria-label="Jam mulai (00 sampai 23)">
                                     <?php for ($h = 0; $h <= 23; $h++): $hs = sprintf('%02d', $h); ?>
                                         <option value="<?= $hs ?>" <?= $beginHour === $hs ? 'selected' : '' ?>><?= $hs ?></option>
                                     <?php endfor; ?>
                                 </select>
                                 <span class="tf-dt24-sep" aria-hidden="true">:</span>
-                                <select class="form-select mono tf-dt24-sel" id="beginMinute" required aria-label="Menit (00 sampai 59)">
+                                <select class="form-select mono tf-dt24-sel" id="beginMinute" required aria-label="Menit mulai (00 sampai 59)">
                                     <?php for ($m = 0; $m <= 59; $m++): $ms = sprintf('%02d', $m); ?>
                                         <option value="<?= $ms ?>" <?= $beginMin === $ms ? 'selected' : '' ?>><?= $ms ?></option>
+                                    <?php endfor; ?>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="tf-hint">Waktu ujian mulai bisa dimasuki siswa (jam <strong>00–23</strong>, zona waktu server: <strong><?= esc(date_default_timezone_get()) ?></strong>).</div>
+                    </div>
+
+                    <div class="tf-field">
+                        <div class="tf-label-row">
+                            <label class="form-label" for="durationMinutes">Durasi Pengerjaan (Menit)<span class="tf-req" aria-hidden="true">*</span></label>
+                            <span class="tf-opt">per peserta</span>
+                        </div>
+                        <input type="number" class="form-control mono" id="durationMinutes" name="duration_minutes" min="1"
+                               value="<?= esc(old('duration_minutes', $test->duration_minutes ?? ($defaultDuration ?? 90))) ?>" required>
+                        <div class="tf-hint">Jatah waktu pengerjaan <strong>tiap siswa</strong> sejak menekan tombol Mulai.</div>
+                    </div>
+
+                    <div class="tf-field is-full">
+                        <div class="tf-label-row">
+                            <label class="form-label" for="endDate">Batas Akhir / Tutup Ujian</label>
+                            <div class="d-inline-flex align-items-center gap-2">
+                                <button type="button" class="tf-btn-clear-end" id="btnClearEndTime" style="<?= $endDate !== '' ? '' : 'display:none;' ?>">
+                                    <i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i>Gunakan Otomatis
+                                </button>
+                                <span class="tf-opt">opsional · format 24 jam</span>
+                            </div>
+                        </div>
+                        <input type="hidden" id="endTime" name="end_time" value="<?= esc($endVal) ?>">
+                        <div class="tf-dt24">
+                            <input type="date" class="form-control mono" id="endDate"
+                                   value="<?= esc($endDate) ?>" aria-label="Tanggal batas akhir tutup ujian (opsional)">
+                            <div class="tf-dt24-time" role="group" aria-label="Jam batas akhir format 24 jam">
+                                <select class="form-select mono tf-dt24-sel" id="endHour" aria-label="Jam tutup (00 sampai 23)">
+                                    <?php for ($h = 0; $h <= 23; $h++): $hs = sprintf('%02d', $h); ?>
+                                        <option value="<?= $hs ?>" <?= $endHour === $hs ? 'selected' : '' ?>><?= $hs ?></option>
+                                    <?php endfor; ?>
+                                </select>
+                                <span class="tf-dt24-sep" aria-hidden="true">:</span>
+                                <select class="form-select mono tf-dt24-sel" id="endMinute" aria-label="Menit tutup (00 sampai 59)">
+                                    <?php for ($m = 0; $m <= 59; $m++): $ms = sprintf('%02d', $m); ?>
+                                        <option value="<?= $ms ?>" <?= $endMin === $ms ? 'selected' : '' ?>><?= $ms ?></option>
                                     <?php endfor; ?>
                                 </select>
                             </div>
@@ -431,16 +536,16 @@ $globalAllowReview = $settingModel->getValue('allow_review', false) ? 'Ya' : 'Ti
                             <i class="bi bi-clock" aria-hidden="true"></i>
                             <span id="beginTimePreviewText"></span>
                         </div>
-                        <div class="tf-hint">Pilih tanggal lalu jam <strong>00–23</strong> dan menit <strong>00–59</strong> (contoh: <code>13:30</code> untuk jam 1 siang). Mengikuti zona waktu server: <strong><?= esc(date_default_timezone_get()) ?></strong>.</div>
-                    </div>
-
-                    <div class="tf-field">
-                        <div class="tf-label-row">
-                            <label class="form-label" for="durationMinutes">Durasi (Menit)<span class="tf-req" aria-hidden="true">*</span></label>
+                        <div class="tf-sched-guide mt-2">
+                            <i class="bi bi-info-circle-fill" aria-hidden="true"></i>
+                            <div>
+                                <strong>Beda Durasi Pengerjaan vs Batas Akhir Ujian:</strong>
+                                <ul>
+                                    <li><strong>Kosongkan Batas Akhir</strong> untuk <em>ujian serentak ketat</em>: ujian otomatis ditutup pada <strong>Waktu Mulai + Durasi</strong> (siswa yang telat masuk 5–15 menit akan terpotong sisa waktunya).</li>
+                                    <li><strong>Isi Batas Akhir manual</strong> untuk <em>ujian fleksibel / susulan / toleransi telat</em> (misal dibuka <code>08:00</code>–<code>16:00</code> dengan durasi <code>60</code> menit). Siswa otomatis selesai saat durasi pribadinya habis <strong>atau</strong> saat Batas Akhir tercapai — mana yang lebih dulu.</li>
+                                </ul>
+                            </div>
                         </div>
-                        <input type="number" class="form-control mono" id="durationMinutes" name="duration_minutes" min="1"
-                               value="<?= esc(old('duration_minutes', $test->duration_minutes ?? ($defaultDuration ?? 90))) ?>" required>
-                        <div class="tf-hint">Waktu selesai otomatis: <strong class="is-warn">Waktu Mulai + Durasi</strong>.</div>
                     </div>
 
                     <div class="tf-field">
@@ -704,28 +809,60 @@ document.addEventListener('DOMContentLoaded', function() {
     if (elRepeatable) elRepeatable.addEventListener('change', syncMutualExclusion);
     if (elIsEnabled) elIsEnabled.addEventListener('change', syncIsEnabled);
 
-    // Sync 24-hour date + hour + minute into hidden begin_time (YYYY-MM-DD HH:MM:00)
-    const elBeginTime   = document.getElementById('beginTime');
-    const elBeginDate   = document.getElementById('beginDate');
-    const elBeginHour   = document.getElementById('beginHour');
-    const elBeginMinute = document.getElementById('beginMinute');
-    const elDuration    = document.getElementById('durationMinutes');
-    const elPreviewWrap = document.getElementById('beginTimePreview');
-    const elPreviewText = document.getElementById('beginTimePreviewText');
+    // Sync 24-hour date + hour + minute into hidden begin_time & optional end_time (YYYY-MM-DD HH:MM:00)
+    const elBeginTime    = document.getElementById('beginTime');
+    const elBeginDate    = document.getElementById('beginDate');
+    const elBeginHour    = document.getElementById('beginHour');
+    const elBeginMinute  = document.getElementById('beginMinute');
+    const elEndTime      = document.getElementById('endTime');
+    const elEndDate      = document.getElementById('endDate');
+    const elEndHour      = document.getElementById('endHour');
+    const elEndMinute    = document.getElementById('endMinute');
+    const btnClearEnd    = document.getElementById('btnClearEndTime');
+    const elDuration     = document.getElementById('durationMinutes');
+    const elPreviewWrap  = document.getElementById('beginTimePreview');
+    const elPreviewText  = document.getElementById('beginTimePreviewText');
 
     function pad2(n) { return String(n).padStart(2, '0'); }
     const HARI_ID  = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
     const BULAN_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
-    function syncBeginTime() {
+    function formatClockRel(refDate, targetDate) {
+        const sameDay = targetDate.getFullYear() === refDate.getFullYear()
+            && targetDate.getMonth() === refDate.getMonth()
+            && targetDate.getDate() === refDate.getDate();
+        if (sameDay) {
+            return `${pad2(targetDate.getHours())}:${pad2(targetDate.getMinutes())}`;
+        }
+        return `${HARI_ID[targetDate.getDay()]}, ${pad2(targetDate.getDate())} ${BULAN_ID[targetDate.getMonth()]} ${pad2(targetDate.getHours())}:${pad2(targetDate.getMinutes())}`;
+    }
+
+    function syncScheduleTimes() {
         if (!elBeginTime || !elBeginDate || !elBeginHour || !elBeginMinute) return;
         const d = elBeginDate.value;
         const h = elBeginHour.value || '00';
         const m = elBeginMinute.value || '00';
 
+        const ed = elEndDate ? elEndDate.value : '';
+        const eh = elEndHour ? (elEndHour.value || '00') : '00';
+        const em = elEndMinute ? (elEndMinute.value || '00') : '00';
+
+        if (elEndTime) {
+            elEndTime.value = ed ? `${ed} ${eh}:${em}:00` : '';
+        }
+        if (btnClearEnd) {
+            btnClearEnd.style.display = ed ? '' : 'none';
+        }
+        if (elEndDate) {
+            elEndDate.setCustomValidity('');
+        }
+
         if (!d) {
             elBeginTime.value = '';
-            if (elPreviewWrap) elPreviewWrap.style.display = 'none';
+            if (elPreviewWrap) {
+                elPreviewWrap.style.display = 'none';
+                elPreviewWrap.classList.remove('is-warn');
+            }
             return;
         }
 
@@ -735,17 +872,37 @@ document.addEventListener('DOMContentLoaded', function() {
             const [yy, mm, dd] = d.split('-').map(Number);
             const start = new Date(yy, mm - 1, dd, Number(h), Number(m), 0);
             const dur = Math.max(0, parseInt(elDuration?.value || '0', 10) || 0);
+            elPreviewWrap.classList.remove('is-warn');
+
             if (!Number.isNaN(start.getTime())) {
                 const startDay = HARI_ID[start.getDay()];
                 const startDateStr = `${startDay}, ${pad2(dd)} ${BULAN_ID[mm - 1]} ${yy}`;
                 const startClock = `${h}:${m}`;
-                if (dur > 0) {
-                    const end = new Date(start.getTime() + dur * 60000);
-                    const sameDay = end.getFullYear() === yy && (end.getMonth() + 1) === mm && end.getDate() === dd;
-                    const endStr = sameDay
-                        ? `${pad2(end.getHours())}:${pad2(end.getMinutes())}`
-                        : `${HARI_ID[end.getDay()]}, ${pad2(end.getDate())} ${BULAN_ID[end.getMonth()]} ${pad2(end.getHours())}:${pad2(end.getMinutes())}`;
-                    elPreviewText.textContent = `${startDateStr} · ${startClock} → ${endStr}`;
+
+                if (ed) {
+                    const [ey, emm, edd] = ed.split('-').map(Number);
+                    const manualEnd = new Date(ey, emm - 1, edd, Number(eh), Number(em), 0);
+                    const minEndMs = start.getTime() + (dur * 60000);
+                    if (!Number.isNaN(manualEnd.getTime())) {
+                        if (manualEnd.getTime() <= start.getTime()) {
+                            elPreviewWrap.classList.add('is-warn');
+                            elPreviewText.textContent = 'Batas Akhir harus lebih lambat dari Waktu Mulai.';
+                            if (elEndDate) elEndDate.setCustomValidity('Batas Akhir harus lebih lambat dari Waktu Mulai.');
+                        } else if (dur > 0 && manualEnd.getTime() < minEndMs) {
+                            const minEndDate = new Date(minEndMs);
+                            elPreviewWrap.classList.add('is-warn');
+                            const msg = `Batas Akhir minimal ${formatClockRel(start, minEndDate)} (Waktu Mulai + ${dur} mnt).`;
+                            elPreviewText.textContent = msg;
+                            if (elEndDate) elEndDate.setCustomValidity(msg);
+                        } else {
+                            const endStr = formatClockRel(start, manualEnd);
+                            const durText = dur > 0 ? ` · Durasi ${dur} mnt/siswa` : '';
+                            elPreviewText.textContent = `Jendela: ${startDateStr} · ${startClock} → ${endStr}${durText}`;
+                        }
+                    }
+                } else if (dur > 0) {
+                    const autoEnd = new Date(start.getTime() + dur * 60000);
+                    elPreviewText.textContent = `Otomatis (serentak): ${startDateStr} · ${startClock} → ${formatClockRel(start, autoEnd)} (${dur} mnt)`;
                 } else {
                     elPreviewText.textContent = `${startDateStr} · ${startClock}`;
                 }
@@ -754,10 +911,20 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
-    if (elBeginDate)   elBeginDate.addEventListener('change', syncBeginTime);
-    if (elBeginHour)   elBeginHour.addEventListener('change', syncBeginTime);
-    if (elBeginMinute) elBeginMinute.addEventListener('change', syncBeginTime);
-    if (elDuration)    elDuration.addEventListener('input', syncBeginTime);
+    if (elBeginDate)   elBeginDate.addEventListener('change', syncScheduleTimes);
+    if (elBeginHour)   elBeginHour.addEventListener('change', syncScheduleTimes);
+    if (elBeginMinute) elBeginMinute.addEventListener('change', syncScheduleTimes);
+    if (elEndDate)     elEndDate.addEventListener('change', syncScheduleTimes);
+    if (elEndHour)     elEndHour.addEventListener('change', syncScheduleTimes);
+    if (elEndMinute)   elEndMinute.addEventListener('change', syncScheduleTimes);
+    if (elDuration)    elDuration.addEventListener('input', syncScheduleTimes);
+    if (btnClearEnd) {
+        btnClearEnd.addEventListener('click', () => {
+            if (elEndDate) elEndDate.value = '';
+            if (elEndTime) elEndTime.value = '';
+            syncScheduleTimes();
+        });
+    }
 
     const formEl = (elBeginTime && typeof elBeginTime.closest === 'function') ? elBeginTime.closest('form') : null;
     let isDirty = false;
@@ -766,7 +933,7 @@ document.addEventListener('DOMContentLoaded', function() {
         formEl.addEventListener('input', () => { isDirty = true; });
         formEl.addEventListener('change', () => { isDirty = true; });
         formEl.addEventListener('submit', () => {
-            syncBeginTime();
+            syncScheduleTimes();
             isSubmitting = true;
             isDirty = false;
         });
@@ -781,7 +948,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Run initial state setup
-    syncBeginTime();
+    syncScheduleTimes();
     syncIsEnabled();
 });
 </script>
