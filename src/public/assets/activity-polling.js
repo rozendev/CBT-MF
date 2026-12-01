@@ -58,6 +58,7 @@
         const lifecycle = AbortSignal.any([page.signal, ...(options.signal ? [options.signal] : [])]);
         await pace(lifecycle);
         const headers = new Headers(options.headers || {});
+        if (!headers.has('X-Requested-With')) headers.set('X-Requested-With', 'XMLHttpRequest');
         if (csrf && headers.has('X-CSRF-TOKEN')) headers.set('X-CSRF-TOKEN', csrf);
         const response = await fetch(url, { ...options, headers, signal: signal(options.timeout || 15000, lifecycle) });
         csrf = response.headers?.get('X-CSRF-TOKEN') || csrf;

@@ -95,7 +95,10 @@ class SettingController extends BaseController
             }
         }
 
-        return view('admin/settings/index', ['groupedSettings' => $groupedSettings]);
+        return view('admin/settings/index', [
+            'groupedSettings'      => $groupedSettings,
+            'sessionMatchIpActive' => (bool) config('Session')->matchIP,
+        ]);
     }
 
     public function update()
@@ -150,15 +153,23 @@ class SettingController extends BaseController
             }
         }
 
-        // Sinkronkan flag .session_match_ip_off untuk dibaca oleh Config\Session::__construct()
-        $matchIpFlag = rtrim(WRITEPATH, '/') . '/.session_match_ip_off';
-        $matchIpOn   = (isset($settings['session_match_ip']) && ($settings['session_match_ip'] === '1' || $settings['session_match_ip'] === 'on'));
+        // Sinkronkan flag opt-in .session_match_ip_on untuk dibaca oleh Config\Session::__construct()
+        $writableDir    = rtrim(WRITEPATH, '/');
+        $matchIpOnFlag  = $writableDir . '/.session_match_ip_on';
+        $matchIpOffFlag = $writableDir . '/.session_match_ip_off';
+        $matchIpOn      = (isset($settings['session_match_ip']) && ($settings['session_match_ip'] === '1' || $settings['session_match_ip'] === 'on'));
         if ($matchIpOn) {
-            if (is_file($matchIpFlag)) {
-                @unlink($matchIpFlag);
+            @file_put_contents($matchIpOnFlag, '1');
+            if (is_file($matchIpOffFlag)) {
+                @unlink($matchIpOffFlag);
             }
         } else {
-            @file_put_contents($matchIpFlag, '0');
+            if (is_file($matchIpOnFlag)) {
+                @unlink($matchIpOnFlag);
+            }
+            if (is_file($matchIpOffFlag)) {
+                @unlink($matchIpOffFlag);
+            }
         }
 
         // Sync the manual maintenance flag consumed by nginx.
@@ -290,7 +301,7 @@ class SettingController extends BaseController
             ['key' => 'border_radius',       'value' => '8',               'type' => 'string',  'group' => 'logo'],
             ['key' => 'anti_cheat_enabled',  'value' => '1',               'type' => 'boolean', 'group' => 'security'],
             ['key' => 'prevent_multi_login',  'value' => '1',              'type' => 'boolean', 'group' => 'security'],
-            ['key' => 'session_match_ip',     'value' => '1',              'type' => 'boolean', 'group' => 'security'],
+            ['key' => 'session_match_ip',     'value' => '0',              'type' => 'boolean', 'group' => 'security'],
             ['key' => 'max_cheat_strikes',   'value' => '2',               'type' => 'integer', 'group' => 'security'],
             ['key' => 'suspend_timer_seconds','value' => '180',            'type' => 'integer', 'group' => 'security'],
             ['key' => 'max_concurrent_connections', 'value' => '1000',     'type' => 'integer', 'group' => 'security'],
@@ -345,9 +356,11 @@ class SettingController extends BaseController
         } catch (\Throwable $e) {
             // abaikan kegagalan hapus flag
         }
-        $matchIpFlag = rtrim(WRITEPATH, '/') . '/.session_match_ip_off';
-        if (is_file($matchIpFlag)) {
-            @unlink($matchIpFlag);
+        foreach (['.session_match_ip_on', '.session_match_ip_off'] as $flagName) {
+            $flagPath = rtrim(WRITEPATH, '/') . '/' . $flagName;
+            if (is_file($flagPath)) {
+                @unlink($flagPath);
+            }
         }
 
         return $this->response->setJSON([

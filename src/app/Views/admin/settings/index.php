@@ -1182,11 +1182,11 @@
                     <div class="s-row">
                         <div class="s-main">
                             <label class="s-label" for="sessionMatchIpToggle">Cocokkan Alamat IP Sesi</label>
-                            <p class="s-desc">Menolak cookie sesi jika IP berubah di tengah ujian. Matikan hanya jika banyak siswa memakai data seluler/CGNAT yang IP-nya sering berganti.</p>
+                            <p class="s-desc">Menolak cookie sesi jika IP berubah di tengah sesi. Default nonaktif karena Cloudflare (IPv4/IPv6) dan data seluler/CGNAT sering mengubah IP klien; aktifkan hanya di LAN tertutup dengan IP statis.</p>
                         </div>
                         <div class="s-ctrl">
                             <label class="toggle">
-                                <input type="checkbox" id="sessionMatchIpToggle" name="settings[session_match_ip]" value="1" <?= settingVal($groupedSettings, 'security', 'session_match_ip', '1') == '1' ? 'checked' : '' ?>>
+                                <input type="checkbox" id="sessionMatchIpToggle" name="settings[session_match_ip]" value="1" <?= !empty($sessionMatchIpActive) ? 'checked' : '' ?>>
                                 <span class="track"></span>
                             </label>
                         </div>

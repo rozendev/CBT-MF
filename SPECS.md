@@ -681,3 +681,17 @@ Keputusan user (2026-11-19):
   6. **Lintas fitur**: `static_exam_template.php` & `bundle/_head.php` tetap kompatibel — keduanya memakai kelas yang sama (`.image-lightbox`, `.answer-option`, `.btn-nav`) dan sudah mematikan blur di kiosk (`kiosk-bundle.css`). Tidak ada perubahan perilaku Kiosk/SEB.
   7. **Font**: ganti 5 TTF Inter + 5 TTF Outfit dengan variable WOFF2 `latin` + `latin-ext` versi sama (Inter `262210`, Outfit `72090`), `font-weight: 300 700`, `font-display: swap`, dan `unicode-range`. TTF lama disimpan sebagai rollback tetapi tidak direferensikan CSS. Cache-bust URL font memakai `?v=2`. Payload turun dari 1.868.644 B menjadi ±80.548 B (latin) atau ±180.424 B (latin+ext); static exam lama perlu diregenerasi agar memakai URL baru.
 - **Verifikasi**: `php -l`, `git diff --check`, dan audit statis. **Batas**: runtime di Chrome/Android WebView dan perangkat Helio G25 diuji manual oleh user; hasil `php -l` bukan bukti perilaku runtime.
+
+---
+
+# Perbaikan Migrasi `subjects` & Logout Spontan Sesi — 2026-12-01
+
+- **Migrasi `2026-11-27-000002_VirtualUniqueOnSoftDeleteTables.php`**:
+  - *Akar masalah*: `subjects` memiliki FK `subjects_module_id_foreign (module_id)` yang menumpang pada prefix leftmost `UNIQUE KEY module_id_name (module_id, name)`. InnoDB menolak `DROP INDEX module_id_name` dan juga menolak indeks kolom `VIRTUAL` (`uq_subjects_active_mod_name`) sebagai penopang FK.
+  - *Solusi*: tambahkan `INDEX idx_subjects_module_id (module_id)` secara idempoten sebelum mencabut `module_id_name` di `up()`, dan bersihkan kembali di `down()` hanya setelah `module_id_name` pulih.
+- **Logout spontan (browser/laptop & lebih parah di siswa)**:
+  - *Akar masalah utama*: `Config\Session::$matchIP` sebelumnya default `true`, sehingga `RedisHandler` memasukkan IP klien ke key Redis (`ci_session:ci_session:<ip>:<sid>`). Di balik Cloudflare dual-stack (Happy Eyeballs IPv4↔IPv6) dan terutama jaringan seluler/CGNAT siswa, perubahan IP klien menyebabkan cache miss sesi + `session.use_strict_mode = 1` langsung mengeluarkan sesi kosong (logout spontan).
+  - *Faktor sekunder*: `CbtPolling.request()` tidak otomatis menyertakan header `X-Requested-With: XMLHttpRequest`, sehingga polling `fetch()` ikut memicu `session_regenerate_id()` tiap `timeToUpdate` (600 detik).
+  - *Solusi*: ubah default `Config\Session::$matchIP = false` (opt-in lewat `.session_match_ip_on` dari Pengaturan Keamanan; tampilan checkbox membaca `config('Session')->matchIP`), naikkan `timeToUpdate` ke `1800` detik (login tetap memanggil `session()->regenerate(true)`), dan injeksikan default `X-Requested-With: XMLHttpRequest` di `CbtPolling.request()` bila belum disetel.
+  - *Trade-off*: menonaktifkan `matchIP` secara default mengurangi deteksi pemakaian ulang cookie lintas IP jika cookie dicuri, namun cookie sesi tetap `HttpOnly` + `Secure` (HTTPS), sesi siswa dijaga `MultiLoginFilter` (`login_token`) + `SessionTakeover` (`device_id`), dan semua peran dijaga `SessionGuardFilter` (`auth_version`/`cred_version`). Admin di LAN statis tetap dapat mengaktifkannya manual.
+  - *Catatan*: timeout idle siswa 30 menit (`StudentIdleSession::IDLE_TTL_SECONDS = 1800`, di mana `api/keep-alive` dan `api/exam/status/*` bersifat pasif) sengaja tidak diubah karena desain keamanan sebelumnya.

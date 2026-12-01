@@ -52,14 +52,18 @@ class Session extends BaseConfig
 
     /**
      * Whether to match the user's IP address when reading the session data.
+     * Default FALSE: Cloudflare dual-stack (IPv4/IPv6 Happy Eyeballs) dan
+     * data seluler/CGNAT sering mengubah IP klien di tengah sesi.
+     * Admin dapat mengaktifkannya secara opt-in di Pengaturan Keamanan untuk LAN statis.
      */
-    public bool $matchIP = true;
+    public bool $matchIP = false;
 
     /**
      * How many seconds between CI regenerating the session ID.
-     * Set higher to reduce chance of session loss during rapid requests.
+     * Set higher to reduce chance of session loss during concurrent/flaky requests
+     * (login tetap memanggil session()->regenerate(true) untuk cegah session fixation).
      */
-    public int $timeToUpdate = 600;
+    public int $timeToUpdate = 1800;
 
     /**
      * Whether to destroy session data associated with the old session ID
@@ -118,11 +122,12 @@ class Session extends BaseConfig
         // to prevent SecurityException when accessed via HTTP.
         $this->cookie['secure'] = (strpos(base_url(), 'https://') === 0);
 
-        // Admin dapat mematikan pencocokan IP sesi melalui Pengaturan Keamanan
-        // (untuk siswa di jaringan seluler/CGNAT yang IP-nya sering berganti).
+        // Default matchIP = false (aman untuk Cloudflare IPv4/IPv6 & CGNAT seluler).
+        // Admin dapat mengaktifkannya secara opt-in melalui Pengaturan Keamanan (LAN statis).
         $writableDir = defined('WRITEPATH') ? WRITEPATH : dirname(__DIR__, 2) . '/writable/';
-        if (is_file(rtrim($writableDir, '/') . '/.session_match_ip_off')) {
-            $this->matchIP = false;
+        $writableDir = rtrim($writableDir, '/');
+        if (is_file($writableDir . '/.session_match_ip_on') && !is_file($writableDir . '/.session_match_ip_off')) {
+            $this->matchIP = true;
         }
     }
 }

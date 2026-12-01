@@ -46,11 +46,11 @@ class VirtualUniqueOnSoftDeleteTables extends Migration
         // 2. Virtual column active_name untuk modules, groups, tests, dan subjects (module_id, active_name)
         $singleNameTables = ['modules', 'groups', 'tests'];
         foreach ($singleNameTables as $table) {
-            if (! $this->db->tableExists($table) || ! $this->db->fieldExists('deleted_at', $table)) {
+            if (! $this->db->tableExists($table) || ! $this->columnExists($table, 'deleted_at')) {
                 continue;
             }
             $this->dropUniqueIndexesOnColumn($table, 'name');
-            if (! $this->db->fieldExists('active_name', $table)) {
+            if (! $this->columnExists($table, 'active_name')) {
                 $this->db->query(
                     "ALTER TABLE `{$table}` ADD `active_name` VARCHAR(255) GENERATED ALWAYS AS (IF(`deleted_at` IS NULL, `name`, NULL)) VIRTUAL"
                 );
@@ -61,9 +61,17 @@ class VirtualUniqueOnSoftDeleteTables extends Migration
             }
         }
 
-        if ($this->db->tableExists('subjects') && $this->db->fieldExists('deleted_at', 'subjects')) {
+        if ($this->db->tableExists('subjects') && $this->columnExists('subjects', 'deleted_at')) {
+            // InnoDB memakai prefix leftmost `module_id` dari `module_id_name` untuk
+            // menopang FK `subjects_module_id_foreign`, dan menolak indeks kolom VIRTUAL
+            // (`uq_subjects_active_mod_name`) sebagai penopang FK. Pasang indeks biasa
+            // pada `module_id` dulu sebelum mencabut indeks unik lama agar migrasi
+            // tidak gagal pada instalasi baru maupun upgrade.
+            if (! $this->indexExists('subjects', 'idx_subjects_module_id')) {
+                $this->db->query('ALTER TABLE `subjects` ADD INDEX `idx_subjects_module_id` (`module_id`)');
+            }
             $this->dropUniqueIndexesOnColumn('subjects', 'name');
-            if (! $this->db->fieldExists('active_name', 'subjects')) {
+            if (! $this->columnExists('subjects', 'active_name')) {
                 $this->db->query(
                     "ALTER TABLE `subjects` ADD `active_name` VARCHAR(255) GENERATED ALWAYS AS (IF(`deleted_at` IS NULL, `name`, NULL)) VIRTUAL"
                 );
@@ -86,7 +94,7 @@ class VirtualUniqueOnSoftDeleteTables extends Migration
             if ($this->indexExists($table, $idxName)) {
                 $this->db->query("ALTER TABLE `{$table}` DROP INDEX `{$idxName}`");
             }
-            if ($this->db->fieldExists('active_name', $table)) {
+            if ($this->columnExists($table, 'active_name')) {
                 $this->db->query("ALTER TABLE `{$table}` DROP COLUMN `active_name`");
             }
             if (! $this->indexExists($table, 'name')) {
@@ -101,12 +109,18 @@ class VirtualUniqueOnSoftDeleteTables extends Migration
             if ($this->indexExists('subjects', 'uq_subjects_active_mod_name')) {
                 $this->db->query('ALTER TABLE `subjects` DROP INDEX `uq_subjects_active_mod_name`');
             }
-            if ($this->db->fieldExists('active_name', 'subjects')) {
+            if ($this->columnExists('subjects', 'active_name')) {
                 $this->db->query('ALTER TABLE `subjects` DROP COLUMN `active_name`');
             }
             if (! $this->indexExists('subjects', 'module_id_name')) {
                 try {
                     $this->db->query('ALTER TABLE `subjects` ADD UNIQUE INDEX `module_id_name` (`module_id`, `name`)');
+                } catch (\Throwable) {
+                }
+            }
+            if ($this->indexExists('subjects', 'module_id_name') && $this->indexExists('subjects', 'idx_subjects_module_id')) {
+                try {
+                    $this->db->query('ALTER TABLE `subjects` DROP INDEX `idx_subjects_module_id`');
                 } catch (\Throwable) {
                 }
             }
@@ -133,6 +147,20 @@ class VirtualUniqueOnSoftDeleteTables extends Migration
                 $this->db->query("ALTER TABLE `{$table}` DROP INDEX `{$idx}`");
             }
         }
+    }
+
+    private function columnExists(string $table, string $column): bool
+    {
+        $row = $this->db->query(
+            "SELECT 1 FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE()
+               AND TABLE_NAME = ?
+               AND COLUMN_NAME = ?
+             LIMIT 1",
+            [$table, $column]
+        )->getRowArray();
+
+        return $row !== null;
     }
 
     private function indexExists(string $table, string $indexName): bool
