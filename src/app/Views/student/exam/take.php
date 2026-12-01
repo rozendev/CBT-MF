@@ -564,14 +564,14 @@ if (!$hasMath && is_array($answers ?? null)) {
             transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
         }
         .exam-tf-choice.is-true.is-selected {
-            border-color: var(--color-primary);
-            background: rgba(var(--color-primary-rgb), 0.10);
-            color: var(--color-primary);
+            border-color: #15803d;
+            background: #15803d;
+            color: #ffffff;
         }
         .exam-tf-choice.is-false.is-selected {
-            border-color: var(--color-danger);
-            background: rgba(220, 53, 69, 0.09);
-            color: var(--color-danger);
+            border-color: #dc2626;
+            background: #dc2626;
+            color: #ffffff;
         }
 
         /* Bottom Navigation — ramah jempol di mobile + safe-area inset */
@@ -984,13 +984,15 @@ if (!$hasMath && is_array($answers ?? null)) {
             <span class="spinner-border spinner-border-sm text-primary" role="status" style="width: 1rem; height: 1rem;"></span> Menyimpan...
         </div>
 
-        <!-- Banner Peringatan Simpan Menetap -->
-        <div class="alert alert-danger d-flex align-items-center justify-content-between gap-2 mx-3 mt-2 mb-0" x-show="saveState === 'failed' || saveErrorMsg" style="display:none; max-width:920px; margin-left:auto !important; margin-right:auto !important;" role="alert">
-            <div>
-                <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
-                <strong>Gagal menyimpan jawaban:</strong> <span x-text="saveErrorMsg || 'Koneksi terputus. Jangan tutup halaman ini.'"></span>
+        <!-- Banner Peringatan Simpan Menetap (x-show di wrapper luar agar tidak ditimpa .d-flex !important Bootstrap) -->
+        <div x-show="saveState === 'failed' || Boolean(saveErrorMsg)" style="display: none;">
+            <div class="alert alert-danger d-flex align-items-center justify-content-between gap-2 mx-3 mt-2 mb-0" style="max-width:920px; margin-left:auto !important; margin-right:auto !important;" role="alert">
+                <div>
+                    <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+                    <strong>Gagal menyimpan jawaban:</strong> <span x-text="saveErrorMsg || 'Koneksi terputus. Jangan tutup halaman ini.'"></span>
+                </div>
+                <button type="button" class="btn btn-sm btn-danger flex-shrink-0" @click="retryStorage()" :disabled="storageRetrying">Coba Simpan Lagi</button>
             </div>
-            <button type="button" class="btn btn-sm btn-danger flex-shrink-0" @click="retryStorage()" :disabled="storageRetrying">Coba Simpan Lagi</button>
         </div>
 
         <!-- Main Content -->

@@ -515,9 +515,14 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
             margin: 0;
             transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
         }
-        .st-tf-choice.is-selected {
-            background: var(--color-primary);
-            border-color: var(--color-primary);
+        .st-tf-choice.is-true.is-selected {
+            background: #15803d;
+            border-color: #15803d;
+            color: #fff;
+        }
+        .st-tf-choice.is-false.is-selected {
+            background: #dc2626;
+            border-color: #dc2626;
             color: #fff;
         }
         .st-offcanvas-foot {
@@ -845,12 +850,12 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                             <div class="st-tf-item">
                                 <div class="st-tf-stmt" x-html="pair.left"></div>
                                 <div class="st-tf-choices" role="radiogroup">
-                                    <label class="st-tf-choice" :class="{'is-selected': pair.selected === 'Benar'}">
+                                    <label class="st-tf-choice is-true" :class="{'is-selected': pair.selected === 'Benar'}">
                                         <input type="radio" :name="'tf_' + currentQuestion.question_id + '_' + i" value="Benar" :checked="pair.selected === 'Benar'" class="visually-hidden" @change="updateMatching(i, 'Benar')">
                                         <i class="bi bi-check2" aria-hidden="true"></i>
                                         <span>Benar</span>
                                     </label>
-                                    <label class="st-tf-choice" :class="{'is-selected': pair.selected === 'Salah'}">
+                                    <label class="st-tf-choice is-false" :class="{'is-selected': pair.selected === 'Salah'}">
                                         <input type="radio" :name="'tf_' + currentQuestion.question_id + '_' + i" value="Salah" :checked="pair.selected === 'Salah'" class="visually-hidden" @change="updateMatching(i, 'Salah')">
                                         <i class="bi bi-x-lg" aria-hidden="true"></i>
                                         <span>Salah</span>
