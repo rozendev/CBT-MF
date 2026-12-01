@@ -21,7 +21,7 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
-    <link href="<?= base_url('assets/css/' . ($fontFamily === 'Inter' ? 'inter' : 'outfit') . '.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/' . ($fontFamily === 'Inter' ? 'inter' : 'outfit') . '.css?v=2') ?>" rel="stylesheet">
     <style>
         :root {
             --color-background: <?= $secondaryColor ?>;
@@ -40,7 +40,6 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
         body {
             font-family: '<?= esc($fontFamily) ?>', sans-serif;
             -webkit-font-smoothing: antialiased;
-            text-rendering: optimizeLegibility;
             background: var(--color-background);
             color: var(--color-text);
             min-height: 100dvh;
@@ -49,10 +48,6 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
             line-height: 1.5;
             overflow-x: hidden;
         }
-        h1, h2, h3, h4, .display-1, .display-2, .display-3 {
-            text-wrap: balance;
-        }
-        p { text-wrap: pretty; }
         .num, .mono, .badge, .page-link, .table td, .exam-footer {
             font-variant-numeric: tabular-nums;
         }

@@ -68,7 +68,6 @@
         letter-spacing: -0.02em;
         color: var(--prep-ink);
         margin: 0;
-        text-wrap: balance;
     }
     .prep-subtitle {
         font-size: 0.875rem;
@@ -181,7 +180,6 @@
         font-size: 0.9375rem;
         line-height: 1.55;
         color: var(--prep-ink-2);
-        text-wrap: pretty;
     }
     .prep-rules p:last-child,
     .prep-rules ul:last-child,
@@ -254,7 +252,7 @@
         flex: 0 0 auto;
         margin-top: 2px;
     }
-    .prep-callout-content { max-width: 65ch; text-wrap: pretty; }
+    .prep-callout-content { max-width: 65ch; }
     .prep-callout-title {
         display: block;
         font-weight: 700;
@@ -333,7 +331,6 @@
         color: var(--prep-ink-2);
         margin: 0;
         max-width: 65ch;
-        text-wrap: pretty;
     }
 
     /* Action Footer — 1 CTA primer 48px konsentris, tanpa tombol kapsul */

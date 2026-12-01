@@ -19,7 +19,7 @@ try {
     <title>404 Halaman Tidak Ditemukan — <?= esc($appName) ?></title>
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css') ?>" rel="stylesheet">
-    <link href="<?= base_url('assets/css/outfit.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/outfit.css?v=2') ?>" rel="stylesheet">
     <style>
         :root {
             --color-primary: <?= esc($primaryColor) ?>;

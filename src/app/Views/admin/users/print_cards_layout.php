@@ -21,8 +21,8 @@ $logoUrl         = !empty($appLogo) ? base_url($appLogo) : '';
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <title><?= esc($cardTitle ?? 'Kartu Peserta Ujian') ?> — <?= esc($schoolName ?? '') ?></title>
-    <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
-    <link href="<?= base_url('assets/css/inter.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/outfit.css?v=2') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/inter.css?v=2') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">

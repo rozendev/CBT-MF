@@ -10,6 +10,45 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
 $antiCheatTitle = $settingModel->getValue('anti_cheat_title', 'Peringatan Kecurangan!');
 $antiCheatMessage = $settingModel->getValue('anti_cheat_message', 'Sistem mendeteksi Anda meninggalkan halaman ujian.');
 $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
+
+/* ── Lighthouse/payload guard untuk perangkat entry-level ──
+   Select2 hanya diperlukan untuk soal menjodohkan (type 4); KaTeX hanya
+   bila ada indikasi rumus. Bila tidak ada, jangan kirim ~300KB CSS/JS. */
+$hasMatching = false;
+$hasMath = false;
+$mathNeedles = ['ql-formula', '$$', '\(', '\['];
+$scanForMath = static function ($text) use ($mathNeedles) {
+    if (!is_string($text) || $text === '') {
+        return false;
+    }
+    foreach ($mathNeedles as $needle) {
+        if (strpos($text, $needle) !== false) {
+            return true;
+        }
+    }
+    return false;
+};
+$questionList = is_array($questions ?? null) ? $questions : [];
+foreach ($questionList as $q) {
+    if ((int) ($q->question_type ?? 0) === 4) {
+        $hasMatching = true;
+    }
+    if (!$hasMath) {
+        if ($scanForMath($q->question_text ?? '') || $scanForMath($q->answer_text ?? '')) {
+            $hasMath = true;
+        }
+    }
+}
+if (!$hasMath && is_array($answers ?? null)) {
+    foreach ($answers as $answerGroup) {
+        foreach ((array) $answerGroup as $ans) {
+            if ($scanForMath($ans->answer_text ?? '')) {
+                $hasMath = true;
+                break 2;
+            }
+        }
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -21,18 +60,24 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
-    <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/outfit.css?v=2') ?>" rel="stylesheet">
+    <?php if ($hasMatching): ?>
     <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
+    <?php endif; ?>
+    <?php if ($hasMath): ?>
     <link rel="stylesheet" href="<?= base_url('vendor/katex/katex.min.css') ?>">
     <script defer src="<?= base_url('vendor/katex/katex.min.js') ?>"></script>
     <script defer src="<?= base_url('vendor/katex/auto-render.min.js') ?>"></script>
+    <?php endif; ?>
     <script>
         window.renderMath = () => {
+            // No-op bila halaman tidak memuat KaTeX (tidak ada soal berumus).
+            if (typeof window.katex === 'undefined') return;
             const container = document.querySelector('.question-container');
             if (!container) return;
-            
+
             // 1. Render Quill Editor Formulas
             container.querySelectorAll('.ql-formula').forEach(function(el) {
                 if (!el.hasAttribute('data-rendered')) {
@@ -91,7 +136,6 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             color: var(--color-text);
             font-family: 'Outfit', sans-serif;
             -webkit-font-smoothing: antialiased;
-            text-rendering: optimizeLegibility;
             padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
             overflow-x: hidden;
         }
@@ -111,12 +155,16 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         
         /* Desktop Drawer */
         .desktop-drawer-wrapper {
+            display: none;
             position: fixed;
             right: 0;
             top: 0;
             height: 100vh;
             width: 40px;
             z-index: 1040;
+        }
+        @media (min-width: 992px) {
+            .desktop-drawer-wrapper { display: block; }
         }
         .desktop-drawer-trigger {
             position: absolute;
@@ -133,7 +181,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            transition: all 0.3s ease;
+            transition: transform 0.3s ease, opacity 0.3s ease;
             cursor: pointer;
         }
         .desktop-drawer-wrapper:hover .desktop-drawer-trigger {
@@ -342,7 +390,6 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             margin-bottom: 20px;
             color: var(--color-text);
             max-width: 68ch;
-            text-wrap: pretty;
             overflow-wrap: break-word;
         }
         .question-text img {
@@ -434,7 +481,6 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             flex-grow: 1;
             min-width: 0;
             padding-top: 3px;
-            text-wrap: pretty;
             overflow-wrap: break-word;
         }
         .answer-content p:last-child { margin-bottom: 0; }
@@ -558,7 +604,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             align-items: center;
             justify-content: center;
             gap: 6px;
-            transition: all 150ms ease;
+            transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease, transform 150ms ease;
             border: 1px solid transparent;
             cursor: pointer;
             white-space: nowrap;
@@ -594,7 +640,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             gap: 6px;
             font-size: 13.5px;
             font-weight: 600;
-            transition: all 150ms ease;
+            transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
             cursor: pointer;
             flex-shrink: 0;
             -webkit-tap-highlight-color: transparent;
@@ -621,7 +667,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             border-radius: var(--exam-ctl-r);
             padding: 0 28px;
             font-weight: 600;
-            transition: all 150ms ease;
+            transition: border-color 150ms ease, color 150ms ease;
             cursor: pointer;
         }
         .btn-end-exam:hover {
@@ -656,7 +702,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             border-radius: 8px;
             border: 1.5px solid transparent;
             font-size: 14px;
-            transition: all 150ms ease;
+            transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
             cursor: pointer;
         }
         .q-grid-btn.answered {
@@ -799,7 +845,6 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         }
         .question-container img { cursor: zoom-in; }
     </style>
-    <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
     <?php include __DIR__ . '/../../layouts/_frontend_config.php'; ?>
 </head>
 <body class="noselect">
@@ -828,7 +873,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
     <!-- /suspendOverlay -->
 
     <!-- ▼ FULLSCREEN CONSENT OVERLAY (Web / iPhone) ▼ -->
-    <div id="fullscreenConsentOverlay" style="display:none; position:fixed; inset:0; z-index:99990; background:rgba(15, 23, 42, 0.88); backdrop-filter:blur(6px); align-items:center; justify-content:center; padding:1rem;">
+    <div id="fullscreenConsentOverlay" style="display:none; position:fixed; inset:0; z-index:99990; background:rgba(15, 23, 42, 0.92); align-items:center; justify-content:center; padding:1rem;">
         <div class="exam-overlay-card" style="max-width:480px;">
             <div class="mb-3">
                 <span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-primary bg-opacity-10 text-primary" style="width:64px; height:64px;">
@@ -853,7 +898,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
     <!-- ▼ EXAM CONTENT ▼ -->
     <div id="examContent" style="display:block;" x-data="examApp()">
         <!-- Offline Overlay -->
-        <div x-show="isOffline" style="display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(8px); align-items: center; justify-content: center; flex-direction: column; padding: 1rem;" :class="{'d-flex': isOffline}">
+        <div x-show="isOffline" style="display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(15, 23, 42, 0.96); align-items: center; justify-content: center; flex-direction: column; padding: 1rem;" :class="{'d-flex': isOffline}">
             <div class="exam-overlay-card" style="max-width: 450px;">
                 <div class="mb-4 d-flex justify-content-center">
                     <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 72px; height: 72px; background: rgba(220, 53, 69, 0.1);">
@@ -877,7 +922,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
              Redis yang tumbang siswa tidak akan bisa login kembali. Dengan
              bertahan di sini, jawaban di memori utuh dan menyusul sendiri
              begitu server pulih. -->
-        <div x-show="storageDown" style="display: none; position: fixed; inset: 0; z-index: 100000; background: rgba(15, 23, 42, 0.97); backdrop-filter: blur(8px); align-items: center; justify-content: center; flex-direction: column; padding: 1rem;" :class="{'d-flex': storageDown}">
+        <div x-show="storageDown" style="display: none; position: fixed; inset: 0; z-index: 100000; background: rgba(15, 23, 42, 0.97); align-items: center; justify-content: center; flex-direction: column; padding: 1rem;" :class="{'d-flex': storageDown}">
             <div class="exam-overlay-card" style="max-width: 480px;">
                 <div class="mb-4 d-flex justify-content-center">
                     <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 72px; height: 72px; background: rgba(255, 193, 7, 0.15);">
@@ -924,7 +969,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             </div>
 
             <div class="progress-wrapper">
-                <div class="progress-fill" :style="'width: ' + ((questions && questions.length > 0) ? ((countAnswered() / questions.length) * 100) : 0) + '%'"></div>
+                <div class="progress-fill" :style="'width: ' + ((questions && questions.length > 0) ? ((answeredCount / questions.length) * 100) : 0) + '%'"></div>
             </div>
         </header>
 
@@ -1066,65 +1111,69 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             </div>
         </div>
 
-        <!-- Mobile Offcanvas Sidebar (only visible on small screens) -->
-        <div class="offcanvas offcanvas-end" tabindex="-1" id="questionGridSheet" aria-labelledby="questionGridSheetLabel">
-            <div class="offcanvas-header border-bottom">
-                <h5 class="offcanvas-title fw-bold" id="questionGridSheetLabel">Navigasi Soal</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Tutup"></button>
-            </div>
-            <div class="offcanvas-body">
-                <div class="q-grid-container">
-                    <template x-for="(q, idx) in questions" :key="q.log_id">
-                        <button type="button" class="q-grid-btn num" :class="getGridButtonClass(idx)" @click="goToQuestion(idx); closeMobileSidebar()" x-text="idx + 1"></button>
-                    </template>
+        <!-- Mobile Offcanvas Sidebar (dirender hanya di layar < 992px) -->
+        <template x-if="!isDesktop">
+            <div class="offcanvas offcanvas-end" tabindex="-1" id="questionGridSheet" aria-labelledby="questionGridSheetLabel">
+                <div class="offcanvas-header border-bottom">
+                    <h5 class="offcanvas-title fw-bold" id="questionGridSheetLabel">Navigasi Soal</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Tutup"></button>
                 </div>
-                <div class="sidebar-legend">
-                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-primary);"></span> Dijawab <strong class="num" x-text="countAnswered()"></strong></div>
-                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> Ditandai <strong class="num" x-text="countFlagged()"></strong></div>
-                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(16,24,40,0.06); border: 1px solid rgba(16,24,40,0.16);"></span> Belum <strong class="num" x-text="questions.length - countAnswered()"></strong></div>
+                <div class="offcanvas-body">
+                    <div class="q-grid-container">
+                        <template x-for="(q, idx) in questions" :key="q.log_id">
+                            <button type="button" class="q-grid-btn num" :class="getGridButtonClass(idx)" @click="goToQuestion(idx); closeMobileSidebar()" x-text="idx + 1"></button>
+                        </template>
+                    </div>
+                    <div class="sidebar-legend">
+                        <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-primary);"></span> Dijawab <strong class="num" x-text="answeredCount"></strong></div>
+                        <div class="sidebar-legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> Ditandai <strong class="num" x-text="flaggedCount"></strong></div>
+                        <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(16,24,40,0.06); border: 1px solid rgba(16,24,40,0.16);"></span> Belum <strong class="num" x-text="questions.length - answeredCount"></strong></div>
+                    </div>
                 </div>
-            </div>
-            <div class="offcanvas-foot">
-                <button type="button" class="btn-end-exam w-100" @click="closeMobileSidebar(); confirmFinish()">
-                    <i class="bi bi-check2-circle me-1" aria-hidden="true"></i> Akhiri Ujian
-                </button>
-            </div>
-        </div>
-
-        <!-- Desktop Sidebar (always visible on lg+, opens on hover) -->
-        </div><!-- /exam-main -->
-        <div class="desktop-drawer-wrapper d-none d-lg-block" x-show="showMenu">
-            <div class="desktop-drawer-trigger">
-                <i class="bi bi-grid-3x3-gap-fill text-primary mb-2 fs-5" aria-hidden="true"></i>
-                <div style="writing-mode: vertical-rl; text-orientation: mixed; font-size: 13px; font-weight: 700; letter-spacing: 2px; color: var(--color-text-muted);">
-                    SOAL
-                </div>
-            </div>
-            
-            <div class="desktop-drawer">
-                <div class="drawer-header border-bottom pb-3 mb-4">
-                    <h5 class="fw-bold mb-0 text-primary"><i class="bi bi-grid-3x3-gap-fill me-2" aria-hidden="true"></i>Navigasi Soal</h5>
-                </div>
-                
-                <div class="q-grid-container mb-4">
-                    <template x-for="(q, idx) in questions" :key="q.log_id">
-                        <button class="q-grid-btn num" :class="getGridButtonClass(idx)" @click="goToQuestion(idx)" x-text="idx + 1"></button>
-                    </template>
-                </div>
-                
-                <div class="sidebar-legend mb-4">
-                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-primary);"></span> Dijawab <strong class="num" x-text="countAnswered()"></strong></div>
-                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> Ditandai <strong class="num" x-text="countFlagged()"></strong></div>
-                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(16,24,40,0.06); border: 1px solid rgba(16,24,40,0.16);"></span> Belum <strong class="num" x-text="questions.length - countAnswered()"></strong></div>
-                </div>
-                
-                <div class="mt-auto pt-3 border-top">
-                    <button type="button" class="btn btn-danger w-100 exam-modal-btn" @click="confirmFinish()">
-                        <i class="bi bi-stop-circle-fill me-2" aria-hidden="true"></i>Akhiri Ujian
+                <div class="offcanvas-foot">
+                    <button type="button" class="btn-end-exam w-100" @click="closeMobileSidebar(); confirmFinish()">
+                        <i class="bi bi-check2-circle me-1" aria-hidden="true"></i> Akhiri Ujian
                     </button>
                 </div>
             </div>
-        </div>
+        </template>
+
+        <!-- Desktop Sidebar (dirender hanya di layar >= 992px) -->
+        </div><!-- /exam-main -->
+        <template x-if="isDesktop">
+            <div class="desktop-drawer-wrapper" x-show="showMenu">
+                <div class="desktop-drawer-trigger">
+                    <i class="bi bi-grid-3x3-gap-fill text-primary mb-2 fs-5" aria-hidden="true"></i>
+                    <div style="writing-mode: vertical-rl; text-orientation: mixed; font-size: 13px; font-weight: 700; letter-spacing: 2px; color: var(--color-text-muted);">
+                        SOAL
+                    </div>
+                </div>
+
+                <div class="desktop-drawer">
+                    <div class="drawer-header border-bottom pb-3 mb-4">
+                        <h5 class="fw-bold mb-0 text-primary"><i class="bi bi-grid-3x3-gap-fill me-2" aria-hidden="true"></i>Navigasi Soal</h5>
+                    </div>
+
+                    <div class="q-grid-container mb-4">
+                        <template x-for="(q, idx) in questions" :key="q.log_id">
+                            <button class="q-grid-btn num" :class="getGridButtonClass(idx)" @click="goToQuestion(idx)" x-text="idx + 1"></button>
+                        </template>
+                    </div>
+
+                    <div class="sidebar-legend mb-4">
+                        <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-primary);"></span> Dijawab <strong class="num" x-text="answeredCount"></strong></div>
+                        <div class="sidebar-legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> Ditandai <strong class="num" x-text="flaggedCount"></strong></div>
+                        <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(16,24,40,0.06); border: 1px solid rgba(16,24,40,0.16);"></span> Belum <strong class="num" x-text="questions.length - answeredCount"></strong></div>
+                    </div>
+
+                    <div class="mt-auto pt-3 border-top">
+                        <button type="button" class="btn btn-danger w-100 exam-modal-btn" @click="confirmFinish()">
+                            <i class="bi bi-stop-circle-fill me-2" aria-hidden="true"></i>Akhiri Ujian
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </template>
         </div><!-- /exam-layout -->
 
         <!-- Finish Confirmation Modal -->
@@ -1136,9 +1185,9 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
                     </div>
                     <div class="modal-body py-4 text-center">
-                        <div x-show="countAnswered() < questions.length" class="alert alert-warning border-0" style="border-radius: var(--exam-opt-r);">
+                        <div x-show="answeredCount < questions.length" class="alert alert-warning border-0" style="border-radius: var(--exam-opt-r);">
                             <i class="bi bi-exclamation-triangle-fill fs-4 d-block mb-2" aria-hidden="true"></i>
-                            Masih ada <strong class="num"><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab!
+                            Masih ada <strong class="num"><span x-text="questions.length - answeredCount"></span> soal</strong> yang belum dijawab!
                         </div>
                         <p class="mb-0 fs-5">Apakah Anda yakin ingin mengakhiri ujian ini?</p>
                         <p class="text-muted small mt-2">Anda tidak dapat mengubah jawaban lagi setelah ini.</p>
@@ -1188,7 +1237,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     <div class="modal-body py-4 text-center">
                         <i class="bi bi-clipboard-x text-warning" style="font-size: 3.5rem;" aria-hidden="true"></i>
                         <h4 class="fw-bold mt-3">Jawab Semua Soal!</h4>
-                        <p class="mb-0 fs-6">Anda masih memiliki <strong class="num"><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab.</p>
+                        <p class="mb-0 fs-6">Anda masih memiliki <strong class="num"><span x-text="questions.length - answeredCount"></span> soal</strong> yang belum dijawab.</p>
                         <p class="text-muted small mt-2 mb-0">Ujian ini mewajibkan semua soal dijawab sebelum dapat diselesaikan.</p>
                     </div>
                     <div class="modal-footer border-top-0 pt-0">
@@ -1201,10 +1250,13 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         </div>
     </div><!-- /examContent -->
 
+    <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
     <script src="<?= base_url('assets/activity-polling.js?v=' . filemtime(FCPATH . 'assets/activity-polling.js')) ?>" data-client="<?= (int) session('user_id') ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
     <script src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>"></script>
+    <?php if ($hasMatching): ?>
     <script src="<?= base_url('vendor/select2/select2.min.js') ?>"></script>
     <script src="<?= base_url('assets/cbt-select2.js?v=' . (@filemtime(FCPATH . 'assets/cbt-select2.js') ?: '1')) ?>"></script>
+    <?php endif; ?>
     <script src="<?= base_url('vendor/bootstrap/js/bootstrap.bundle.min.js') ?>"></script>
     <script>
         const RAW_QUESTIONS = <?= json_encode(!empty($questions) ? $questions : []) ?>;
@@ -1563,6 +1615,20 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 serverTimeOffsetMs: (serverNowMs ? (serverNowMs - Date.now()) : 0),
                 storagePending: {},
 
+                /* Satu grid soal dirender saja: desktop (drawer) atau mobile
+                   (offcanvas). matchMedia dipakai alih-alih dua x-for ganda agar
+                   DOM di perangkat entry-level tidak dua kali lipat. */
+                isDesktop: (typeof window !== 'undefined' && typeof window.matchMedia === 'function')
+                    ? window.matchMedia('(min-width: 992px)').matches
+                    : false,
+                _desktopMedia: null,
+                /* Cache hitungan progres: filter() atas seluruh daftar soal tiap
+                   render mahal di HP kelas bawah, jadi hasilnya disimpan dan
+                   dihitung ulang hanya saat jawaban/flag benar-benar berubah. */
+                answeredCount: 0,
+                flaggedCount: 0,
+                _answeredState: {},
+
                 activeQueue: Promise.resolve(),
                 syncTimeout: null,
                 statusPolling: false,
@@ -1592,6 +1658,27 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     } catch (_) {}
                     window.addEventListener('offline', () => this.isOffline = true);
                     window.addEventListener('online', () => this.isOffline = false);
+
+                    if (typeof window.matchMedia === 'function') {
+                        this._desktopMedia = window.matchMedia('(min-width: 992px)');
+                        this.isDesktop = this._desktopMedia.matches;
+                        const onViewportChange = (e) => {
+                            // Saat beralih ke desktop, tutup offcanvas mobile SEBELUM
+                            // x-if melepas #questionGridSheet agar backdrop Bootstrap tidak tertinggal.
+                            if (e.matches) {
+                                this.closeMobileSidebar();
+                                document.querySelectorAll('.offcanvas-backdrop').forEach((bd) => bd.remove());
+                                document.body.style.overflow = '';
+                                document.body.style.paddingRight = '';
+                            }
+                            this.isDesktop = e.matches;
+                        };
+                        if (typeof this._desktopMedia.addEventListener === 'function') {
+                            this._desktopMedia.addEventListener('change', onViewportChange);
+                        } else if (typeof this._desktopMedia.addListener === 'function') {
+                            this._desktopMedia.addListener(onViewportChange);
+                        }
+                    }
                     
                     this.$watch('currentIndex', (val) => {
                         setTimeout(() => { if (typeof window.renderMath === 'function') window.renderMath(); }, 50);
@@ -1631,6 +1718,9 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
 
                     // Restore offline progress from localStorage if any
                     this.restoreLocalBackup();
+
+                    // Hitungan progres awal (setelah parsing matching & restore backup)
+                    this.recalcCounts();
 
                     // Restore saved question index from localStorage if any
                     if (ATTEMPT_ID) {
@@ -2350,6 +2440,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 scheduleEssaySave(logId) {
                     if (!logId) return;
                     this._typingQid = logId;
+                    this.syncAnsweredCount(logId);
                     if (this.saveTimers && this.saveTimers[logId]) {
                         clearTimeout(this.saveTimers[logId]);
                     }
@@ -2364,6 +2455,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     Object.keys(this.saveTimers).forEach((logId) => {
                         clearTimeout(this.saveTimers[logId]);
                         delete this.saveTimers[logId];
+                        this.syncAnsweredCount(logId);
                         this.enqueueRequest('autosave', { logId: isNaN(logId) ? logId : Number(logId), retries: 3 });
                     });
                 },
@@ -2374,6 +2466,8 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         logId = this.currentQuestion.log_id;
                     }
                     if (!logId) return;
+                    // Jawaban berubah → update cache progres dengan delta, bukan filter penuh.
+                    this.syncAnsweredCount(logId);
                     if (this.saveTimers && this.saveTimers[logId]) {
                         clearTimeout(this.saveTimers[logId]);
                         delete this.saveTimers[logId];
@@ -2404,11 +2498,50 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 },
 
                 countFlagged() {
+                    if (!Array.isArray(this.questions)) return 0;
                     return this.questions.filter(q => q.is_flagged).length;
                 },
 
+                recalcCounts() {
+                    // Full pass hanya saat init/restore. Perubahan jawaban memakai delta.
+                    if (!Array.isArray(this.questions)) {
+                        this._answeredState = {};
+                        this.answeredCount = 0;
+                        this.flaggedCount = 0;
+                        return;
+                    }
+                    const answeredState = {};
+                    let answered = 0;
+                    let flagged = 0;
+                    this.questions.forEach((q) => {
+                        const key = String(q.log_id);
+                        const isAnswered = this.isQuestionAnswered(q);
+                        answeredState[key] = isAnswered;
+                        if (isAnswered) answered++;
+                        if (q.is_flagged) flagged++;
+                    });
+                    this._answeredState = answeredState;
+                    this.answeredCount = answered;
+                    this.flaggedCount = flagged;
+                },
+
+                syncAnsweredCount(logId) {
+                    if (logId === undefined || logId === null || !Array.isArray(this.questions)) return;
+                    const key = String(logId);
+                    const q = this.questions.find((item) => String(item.log_id) === key);
+                    if (!q) return;
+                    const nowAnswered = this.isQuestionAnswered(q);
+                    const wasAnswered = !!this._answeredState[key];
+                    if (nowAnswered === wasAnswered) return;
+                    this._answeredState[key] = nowAnswered;
+                    this.answeredCount = Math.max(0, this.answeredCount + (nowAnswered ? 1 : -1));
+                },
+
                 toggleFlag() {
-                    this.currentQuestion.is_flagged = !this.currentQuestion.is_flagged;
+                    if (!this.currentQuestion) return;
+                    const next = !this.currentQuestion.is_flagged;
+                    this.currentQuestion.is_flagged = next;
+                    this.flaggedCount = Math.max(0, this.flaggedCount + (next ? 1 : -1));
                 },
 
                 getGridButtonClass(idx) {
@@ -2424,7 +2557,10 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 },
 
                 async confirmFinish() {
-                    if (ALLOW_NOANSWER === 0 && this.countAnswered() < this.questions.length) {
+                    // Hitung ulang dari sumber (bukan cache) sebagai gerbang final
+                    // agar siswa tidak bisa lolos lewat cache yang basi.
+                    const answered = this.countAnswered();
+                    if (ALLOW_NOANSWER === 0 && answered < this.questions.length) {
                         new bootstrap.Modal(document.getElementById('unansweredRequiredModal')).show();
                         return;
                     }

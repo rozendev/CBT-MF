@@ -14,7 +14,7 @@ try {
     <title>Dalam Pemeliharaan — <?= esc($appName) ?></title>
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
-    <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/outfit.css?v=2') ?>" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         h1, h2, h3 { text-wrap: balance; }
