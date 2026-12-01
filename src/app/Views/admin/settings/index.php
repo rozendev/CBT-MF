@@ -1193,6 +1193,18 @@
                     </div>
                     <div class="s-row">
                         <div class="s-main">
+                            <label class="s-label" for="allowProctorForceFinishToggle">Izinkan Proktor Paksa Kumpul Ujian</label>
+                            <p class="s-desc">Default nonaktif (proktor hanya mengajukan lewat Lapor Admin). Jika aktif, proktor dapat memaksa kumpul ujian <strong>per peserta</strong> (wajib konfirmasi &amp; alasan, tanpa tombol massal). Admin tetap dapat membatalkan (Undo) bila terjadi salah klik.</p>
+                        </div>
+                        <div class="s-ctrl">
+                            <label class="toggle">
+                                <input type="checkbox" id="allowProctorForceFinishToggle" name="settings[allow_proctor_force_finish]" value="1" <?= settingVal($groupedSettings, 'security', 'allow_proctor_force_finish', '0') == '1' ? 'checked' : '' ?>>
+                                <span class="track"></span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="s-row">
+                        <div class="s-main">
                             <label class="s-label" for="forceLogoutToggle">Paksa Logout &amp; Kunci Akun</label>
                             <p class="s-desc">Pelanggaran langsung menyebabkan logout paksa dan akun dikunci. Memerlukan reset manual oleh admin.</p>
                         </div>

@@ -269,6 +269,9 @@ $routes->group('proctor', ['filter' => 'role:guru,admin,proctor'], static functi
     $routes->get('live/(:num)', 'Proctor\LiveController::monitor/$1');
     $routes->get('live/(:num)/snapshot', 'Proctor\LiveController::snapshot/$1');
     $routes->post('live/eject-student', 'Proctor\LiveController::ejectStudent');
+    $routes->post('live/unban-student', 'Proctor\LiveController::unbanStudent');
+    $routes->post('live/force-finish', 'Proctor\LiveController::forceFinishStudent');
+    $routes->post('live/undo-force-finish', 'Proctor\LiveController::undoForceFinishStudent');
     $routes->post('live/report-student', 'Proctor\LiveController::reportStudent');
 });
 

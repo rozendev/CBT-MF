@@ -18,7 +18,16 @@ use App\Models\UserModel;
  */
 final class ProctorAction
 {
-    public const ACTIONS = ['eject', 'lock', 'eject_lock'];
+    public const ACTIONS = ['eject', 'lock', 'eject_lock', 'unban_exam', 'force_finish', 'undo_force_finish'];
+
+    /**
+     * Alasan pause/lock yang boleh dilepas oleh Proktor/Guru langsung di Live Proctor.
+     * `account_ban` (ban manual Admin) dan `device_ban_eject` (ban perangkat EXAMBRO)
+     * sengaja dikecualikan agar tetap menjadi wewenang eksklusif Admin.
+     */
+    public const PROCTOR_UNBANNABLE_PAUSE_REASONS = ['cheat_ban', 'proctor_eject'];
+
+    public const MIN_REASON_LENGTH = 5;
 
     public const DEFAULT_REASON = 'Dikeluarkan oleh pengawas';
 
@@ -368,6 +377,632 @@ final class ProctorAction
                 ? 'Akun dikunci.'
                 : 'Akun dikunci di database, tetapi sesi aktif mungkin belum tercabut karena Redis tidak tersedia.',
             'realtime' => $realtime,
+        ];
+    }
+
+    /**
+     * Lepas ban ujian (cheat_ban / proctor_eject) atau reset sesi login siswa pada ujian tertentu.
+     *
+     * Aturan keras:
+     * - Target wajib ber-role 'siswa' dan memiliki attempt pada `$testId`.
+     * - Non-Admin (Proktor/Guru) DILARANG melepas `account_ban` (ban manual Admin) maupun
+     *   `device_ban_eject` (ban perangkat EXAMBRO permanen).
+     *
+     * @return array{ok:bool, http_status:int, message:string, mode?:string, attempt_id?:int, status?:int, pause_reason?:string, realtime:bool}
+     */
+    public function unbanExamStudent(
+        int $testId,
+        int $userId,
+        int $actorId,
+        string $actorRole,
+        string $reason,
+        bool $resetSessionOnly = false
+    ): array {
+        $reason = trim($reason);
+        if (mb_strlen($reason) < self::MIN_REASON_LENGTH) {
+            return [
+                'ok'          => false,
+                'http_status' => 422,
+                'message'     => 'Alasan wajib diisi (minimal ' . self::MIN_REASON_LENGTH . ' karakter).',
+                'realtime'    => false,
+            ];
+        }
+        $reason    = mb_substr($reason, 0, 255);
+        $actorRole = RolePolicy::normalize($actorRole);
+        $isAdmin   = ($actorRole === RolePolicy::ROLE_ADMIN);
+
+        $db   = \Config\Database::connect();
+        $user = $db->table('users')
+            ->select('id, username, role, is_active')
+            ->where('id', $userId)
+            ->where('deleted_at', null)
+            ->get()
+            ->getRow();
+
+        if (!$user || RolePolicy::normalize((string) ($user->role ?? '')) !== RolePolicy::ROLE_SISWA) {
+            return [
+                'ok'          => false,
+                'http_status' => 404,
+                'message'     => 'Peserta siswa tidak ditemukan.',
+                'realtime'    => false,
+            ];
+        }
+
+        $hasReasonCols = AttemptReasonSchema::hasColumns($db);
+        $selectCols    = 'id, test_id, user_id, status, cheat_strikes';
+        if ($hasReasonCols) {
+            $selectCols .= ', pause_reason, completion_reason';
+        }
+
+        $attempt = $db->table('test_attempts')
+            ->select($selectCols)
+            ->where('test_id', $testId)
+            ->where('user_id', $userId)
+            ->orderBy('id', 'DESC')
+            ->get()
+            ->getRow();
+
+        if (!$attempt) {
+            return [
+                'ok'          => false,
+                'http_status' => 404,
+                'message'     => 'Peserta tidak memiliki attempt pada ujian ini.',
+                'realtime'    => false,
+            ];
+        }
+
+        $attemptId      = (int) $attempt->id;
+        $statusEnum     = AttemptStatus::fromRaw($attempt->status ?? null) ?? AttemptStatus::ACTIVE;
+        $userIsActive   = ((int) ($user->is_active ?? 1)) === 1;
+        $effectivePause = AttemptStatus::resolveEffectivePauseReason(
+            $statusEnum->value,
+            $userIsActive,
+            (int) ($attempt->cheat_strikes ?? 0),
+            $hasReasonCols ? ($attempt->pause_reason ?? null) : null
+        );
+
+        // Guard keras: ban perangkat EXAMBRO tetap eksklusif Admin (lewat menu Device Ban)
+        if ($effectivePause === 'device_ban_eject') {
+            return [
+                'ok'          => false,
+                'http_status' => 403,
+                'message'     => 'Perangkat siswa diblokir permanen (EXAMBRO Device Ban). Buka blokir melalui menu Perangkat Kiosk oleh Admin.',
+                'realtime'    => false,
+            ];
+        }
+
+        // Guard keras: Non-Admin tidak boleh membuka ban akun manual oleh Admin
+        if (!$isAdmin && ($effectivePause === 'account_ban' || (!$userIsActive && $effectivePause !== 'cheat_ban'))) {
+            return [
+                'ok'          => false,
+                'http_status' => 403,
+                'message'     => 'Akun ini dinonaktifkan secara manual oleh Admin. Hanya Admin yang berwenang membuka blokir akun ini.',
+                'realtime'    => false,
+            ];
+        }
+
+        if ($statusEnum === AttemptStatus::COMPLETED) {
+            return [
+                'ok'          => false,
+                'http_status' => 409,
+                'message'     => 'Sesi ujian peserta sudah selesai. Gunakan Undo Paksa Kumpul (Admin) atau Reset Attempt bila diperlukan.',
+                'realtime'    => false,
+            ];
+        }
+
+        $isSuspended = $statusEnum === AttemptStatus::PAUSED || $statusEnum === AttemptStatus::LOCKED || !$userIsActive;
+        $now         = date('Y-m-d H:i:s');
+        $attemptModel = new TestAttemptModel();
+
+        if ($isSuspended && !$resetSessionOnly) {
+            if (!$isAdmin && !in_array($effectivePause, self::PROCTOR_UNBANNABLE_PAUSE_REASONS, true)) {
+                return [
+                    'ok'          => false,
+                    'http_status' => 403,
+                    'message'     => 'Jenis kunci ini hanya dapat dibuka oleh Admin.',
+                    'realtime'    => false,
+                ];
+            }
+
+            $reopenUpdate = [
+                'status'        => AttemptStatus::ACTIVE->value,
+                'cheat_strikes' => 0,
+                'updated_at'    => $now,
+            ];
+            if ($hasReasonCols) {
+                $reopenUpdate['pause_reason'] = 'none';
+            }
+
+            $db->transStart();
+            if (!$userIsActive) {
+                $db->table('users')
+                    ->where('id', $userId)
+                    ->update([
+                        'is_active'      => 1,
+                        'unbanned_at'    => $now,
+                        'login_attempts' => 0,
+                        'locked_until'   => null,
+                        'updated_at'     => $now,
+                    ]);
+            }
+            $db->table('test_attempts')
+                ->where('id', $attemptId)
+                ->update($reopenUpdate);
+            $db->transComplete();
+
+            if ($db->transStatus() === false) {
+                return [
+                    'ok'          => false,
+                    'http_status' => 500,
+                    'message'     => 'Gagal menyimpan pembukaan kunci di database.',
+                    'realtime'    => false,
+                ];
+            }
+
+            UserAuthState::invalidateCache($userId);
+            $attemptModel->clearCacheForAttempt($attemptId, $testId, $userId);
+            KioskPresence::clearDeviceUserMapping($userId);
+
+            try {
+                (new ActivityLogModel())->log(
+                    'proctor_unban_exam',
+                    $actorId,
+                    'test_attempt',
+                    $attemptId,
+                    "[{$actorRole}] Unban ujian user #{$userId} ({$user->username}, test #{$testId}, attempt #{$attemptId}, prev={$effectivePause}): {$reason}"
+                );
+            } catch (\Throwable $e) {
+                log_message('error', 'ProctorAction unban audit gagal: ' . $e->getMessage());
+            }
+
+            try {
+                $actorName = trim((string) (session('firstname') ?? '') . ' ' . (string) (session('lastname') ?? ''));
+                if ($actorName === '') {
+                    $actorName = (string) (session('username') ?? $actorRole);
+                }
+                (new StudentAccessRequestService())->supersedePendingForUsers(
+                    [$userId],
+                    $actorId,
+                    $actorName,
+                    'proctor_unban'
+                );
+            } catch (\Throwable $e) {
+                log_message('warning', 'ProctorAction unban supersede requests gagal: ' . $e->getMessage());
+            }
+
+            $realtime = false;
+            try {
+                $redis = RedisClient::getInstance();
+                if ($redis) {
+                    $storedToken = $redis->get("user_login_token:{$userId}");
+                    if (!$userIsActive || $storedToken === 'BANNED') {
+                        $redis->del("user_login_token:{$userId}");
+                        $redis->del(SessionTakeover::deviceKey($userId));
+                        $redis->del(StudentIdleSession::idleKey($userId));
+                    }
+                    $redis->del("ban_signal:{$userId}");
+                    $redis->del("kiosk_hb_ctx:{$attemptId}");
+                    KioskPresence::grantEntryGrace($testId, $userId, KioskPresence::ENTRY_GRACE_TTL_SECONDS, $redis);
+
+                    $redis->publish('exam_events', json_encode([
+                        'event'   => 'proctor_alert',
+                        'test_id' => $testId,
+                        'data'    => [
+                            'event'        => 'attempt_released',
+                            'user_id'      => $userId,
+                            'attempt_id'   => $attemptId,
+                            'test_id'      => $testId,
+                            'status'       => AttemptStatus::ACTIVE->value,
+                            'pause_reason' => 'none',
+                            'is_active'    => 1,
+                            'strikes'      => 0,
+                        ],
+                    ], JSON_UNESCAPED_UNICODE));
+                    $realtime = true;
+                }
+            } catch (\Throwable $e) {
+                log_message('error', 'ProctorAction unban realtime gagal: ' . $e->getMessage());
+            }
+
+            return [
+                'ok'           => true,
+                'http_status'  => 200,
+                'mode'         => 'unban',
+                'attempt_id'   => $attemptId,
+                'status'       => AttemptStatus::ACTIVE->value,
+                'pause_reason' => 'none',
+                'message'      => "Peserta {$user->username} berhasil di-unban dan dapat melanjutkan ujian.",
+                'realtime'     => $realtime,
+            ];
+        }
+
+        // Mode reset sesi login ganda / strike untuk peserta ACTIVE
+        if ((int) ($attempt->cheat_strikes ?? 0) > 0) {
+            $db->table('test_attempts')
+                ->where('id', $attemptId)
+                ->update(['cheat_strikes' => 0, 'updated_at' => $now]);
+            $attemptModel->clearCacheForAttempt($attemptId, $testId, $userId);
+        }
+        (new UserModel())->resetLoginAttempts($userId);
+        KioskPresence::clearDeviceUserMapping($userId);
+
+        try {
+            (new ActivityLogModel())->log(
+                'proctor_reset_session',
+                $actorId,
+                'test',
+                $testId,
+                "[{$actorRole}] Reset sesi login user #{$userId} ({$user->username}, attempt #{$attemptId}): {$reason}"
+            );
+        } catch (\Throwable $e) {
+            log_message('error', 'ProctorAction reset_session audit gagal: ' . $e->getMessage());
+        }
+
+        $realtime = false;
+        try {
+            $redis = RedisClient::getInstance();
+            if ($redis) {
+                $existingToken = $redis->get("user_login_token:{$userId}");
+                $redis->del("user_login_token:{$userId}");
+                $redis->del(SessionTakeover::deviceKey($userId));
+                $redis->del(StudentIdleSession::idleKey($userId));
+                if (method_exists($redis, 'zRem')) {
+                    $redis->zRem('active_sessions', $userId);
+                    $redis->zRem('login_queue', $userId);
+                }
+                $failedIp = $redis->get("last_failed_login_ip:{$userId}");
+                if ($failedIp) {
+                    if (!empty($user->username)) {
+                        LoginThrottle::clearForPair((string) $failedIp, (string) $user->username);
+                    }
+                    $redis->del("last_failed_login_ip:{$userId}");
+                }
+                WebSocketToken::revokeAllForUser($userId, $redis, false);
+                $redis->publish('exam_events', (string) json_encode([
+                    'event'       => 'session_expired',
+                    'user_id'     => $userId,
+                    'login_token' => (is_string($existingToken) && $existingToken !== '' && $existingToken !== 'BANNED') ? $existingToken : '',
+                ], JSON_UNESCAPED_UNICODE));
+                $redis->publish('exam_events', json_encode([
+                    'event'   => 'proctor_alert',
+                    'test_id' => $testId,
+                    'data'    => [
+                        'event'        => 'attempt_released',
+                        'user_id'      => $userId,
+                        'attempt_id'   => $attemptId,
+                        'test_id'      => $testId,
+                        'status'       => $statusEnum->value,
+                        'pause_reason' => 'none',
+                        'is_active'    => 1,
+                        'strikes'      => 0,
+                    ],
+                ], JSON_UNESCAPED_UNICODE));
+                $realtime = true;
+            }
+        } catch (\Throwable $e) {
+            log_message('error', 'ProctorAction reset_session realtime gagal: ' . $e->getMessage());
+        }
+
+        return [
+            'ok'           => true,
+            'http_status'  => 200,
+            'mode'         => 'reset_session',
+            'attempt_id'   => $attemptId,
+            'status'       => $statusEnum->value,
+            'pause_reason' => 'none',
+            'message'      => "Sesi login peserta {$user->username} berhasil di-reset. Siswa dapat login kembali.",
+            'realtime'     => $realtime,
+        ];
+    }
+
+    /**
+     * Paksa kumpul (Force Finish) per peserta:
+     * 1) Fail-closed flush jawaban Redis -> MariaDB (tidak boleh menghilangkan jawaban).
+     * 2) Hitung & simpan skor dengan `completion_reason = 'force_finish'` (optimistic lock).
+     * 3) Audit log lengkap + broadcast `finished` ke perangkat siswa & room proctor.
+     *
+     * @return array{ok:bool, http_status:int, message:string, attempt_id?:int, realtime:bool}
+     */
+    public function forceFinish(
+        int $testId,
+        int $userId,
+        int $actorId,
+        string $actorRole,
+        string $reason
+    ): array {
+        $reason = trim($reason);
+        if (mb_strlen($reason) < self::MIN_REASON_LENGTH) {
+            return [
+                'ok'          => false,
+                'http_status' => 422,
+                'message'     => 'Alasan paksa kumpul wajib diisi (minimal ' . self::MIN_REASON_LENGTH . ' karakter).',
+                'realtime'    => false,
+            ];
+        }
+        $reason    = mb_substr($reason, 0, 255);
+        $actorRole = RolePolicy::normalize($actorRole);
+
+        $db   = \Config\Database::connect();
+        $user = $db->table('users')
+            ->select('id, username, role')
+            ->where('id', $userId)
+            ->where('deleted_at', null)
+            ->get()
+            ->getRow();
+
+        if (!$user || RolePolicy::normalize((string) ($user->role ?? '')) !== RolePolicy::ROLE_SISWA) {
+            return [
+                'ok'          => false,
+                'http_status' => 404,
+                'message'     => 'Peserta siswa tidak ditemukan.',
+                'realtime'    => false,
+            ];
+        }
+
+        $attempt = $db->table('test_attempts')
+            ->select('id, test_id, user_id, status')
+            ->where('test_id', $testId)
+            ->where('user_id', $userId)
+            ->whereIn('status', AttemptStatus::activeQueryValues())
+            ->orderBy('id', 'DESC')
+            ->get()
+            ->getRow();
+
+        if (!$attempt) {
+            return [
+                'ok'          => false,
+                'http_status' => 409,
+                'message'     => 'Peserta tidak memiliki sesi ujian aktif/tertunda yang bisa dikumpulkan paksa.',
+                'realtime'    => false,
+            ];
+        }
+
+        $attemptId = (int) $attempt->id;
+
+        // 1) Wajib flush Redis -> MariaDB terlebih dahulu (fail-closed)
+        $flushed = (new ExamService())->flushRedisAnswersToDb($attemptId);
+        if (!$flushed) {
+            return [
+                'ok'          => false,
+                'http_status' => 503,
+                'message'     => 'Gagal menyinkronkan jawaban terbaru dari penyimpanan sementara. Coba lagi sesaat agar jawaban siswa tidak hilang.',
+                'attempt_id'  => $attemptId,
+                'realtime'    => false,
+            ];
+        }
+
+        // 2) Hitung & simpan skor dengan completion_reason = 'force_finish'
+        $scored = (new ScoringEngine())->calculateAndSaveScore($attemptId, 'force_finish');
+        if (!$scored) {
+            return [
+                'ok'          => false,
+                'http_status' => 409,
+                'message'     => 'Sesi ujian peserta sudah selesai terlebih dahulu.',
+                'attempt_id'  => $attemptId,
+                'realtime'    => false,
+            ];
+        }
+
+        (new TestAttemptModel())->clearCacheForAttempt($attemptId, $testId, $userId);
+
+        // 3) Audit trail
+        try {
+            (new ActivityLogModel())->log(
+                'proctor_force_finish',
+                $actorId,
+                'test',
+                $testId,
+                "[{$actorRole}] Paksa kumpul user #{$userId} ({$user->username}, attempt #{$attemptId}): {$reason}"
+            );
+        } catch (\Throwable $e) {
+            log_message('error', 'ProctorAction forceFinish audit gagal: ' . $e->getMessage());
+        }
+
+        // 4) Realtime notification ke siswa & room proctor (best effort)
+        $realtime = false;
+        try {
+            $redis = RedisClient::getInstance();
+            if ($redis) {
+                WebSocketToken::revokeAttemptToken($attemptId, $redis, false);
+                $redis->del("kiosk_hb_ctx:{$attemptId}");
+
+                $redis->publish('exam_events', json_encode([
+                    'event'             => 'finished',
+                    'user_id'           => $userId,
+                    'attempt_id'        => $attemptId,
+                    'test_id'           => $testId,
+                    'completion_reason' => 'force_finish',
+                    'message'           => 'Ujian Anda telah dikumpulkan oleh pengawas/admin.',
+                ], JSON_UNESCAPED_UNICODE));
+
+                $redis->publish('exam_events', json_encode([
+                    'event'   => 'proctor_alert',
+                    'test_id' => $testId,
+                    'data'    => [
+                        'event'             => 'student_finished',
+                        'user_id'           => $userId,
+                        'attempt_id'        => $attemptId,
+                        'test_id'           => $testId,
+                        'status'            => AttemptStatus::COMPLETED->value,
+                        'completion_reason' => 'force_finish',
+                    ],
+                ], JSON_UNESCAPED_UNICODE));
+                $realtime = true;
+            }
+        } catch (\Throwable $e) {
+            log_message('error', 'ProctorAction forceFinish realtime gagal: ' . $e->getMessage());
+        }
+
+        return [
+            'ok'                => true,
+            'http_status'       => 200,
+            'attempt_id'        => $attemptId,
+            'status'            => AttemptStatus::COMPLETED->value,
+            'completion_reason' => 'force_finish',
+            'message'           => "Ujian peserta {$user->username} berhasil dikumpulkan paksa dan dinilai.",
+            'realtime'          => $realtime,
+        ];
+    }
+
+    /**
+     * Batalkan Paksa Kumpul (khusus Admin): kembalikan attempt `COMPLETED` dengan
+     * `completion_reason = 'force_finish'` menjadi `ACTIVE` agar siswa dapat melanjutkan.
+     *
+     * @return array{ok:bool, http_status:int, message:string, attempt_id?:int, realtime:bool}
+     */
+    public function undoForceFinish(
+        int $testId,
+        int $userId,
+        int $actorId,
+        string $reason
+    ): array {
+        $reason = trim($reason);
+        if (mb_strlen($reason) < self::MIN_REASON_LENGTH) {
+            return [
+                'ok'          => false,
+                'http_status' => 422,
+                'message'     => 'Alasan pembatalan wajib diisi (minimal ' . self::MIN_REASON_LENGTH . ' karakter).',
+                'realtime'    => false,
+            ];
+        }
+        $reason = mb_substr($reason, 0, 255);
+
+        $db = \Config\Database::connect();
+        if (!AttemptReasonSchema::hasColumns($db)) {
+            return [
+                'ok'          => false,
+                'http_status' => 409,
+                'message'     => 'Skema alasan penyelesaian ujian belum tersedia. Jalankan migrasi terlebih dahulu.',
+                'realtime'    => false,
+            ];
+        }
+
+        $user = $db->table('users')
+            ->select('id, username, role, is_active')
+            ->where('id', $userId)
+            ->where('deleted_at', null)
+            ->get()
+            ->getRow();
+
+        if (!$user || RolePolicy::normalize((string) ($user->role ?? '')) !== RolePolicy::ROLE_SISWA) {
+            return [
+                'ok'          => false,
+                'http_status' => 404,
+                'message'     => 'Peserta siswa tidak ditemukan.',
+                'realtime'    => false,
+            ];
+        }
+
+        if ((int) ($user->is_active ?? 0) !== 1) {
+            return [
+                'ok'          => false,
+                'http_status' => 409,
+                'message'     => 'Akun siswa sedang nonaktif/diban. Aktifkan akun terlebih dahulu sebelum membuka kembali ujian.',
+                'realtime'    => false,
+            ];
+        }
+
+        $attempt = $db->table('test_attempts')
+            ->select('id, test_id, user_id, status, completion_reason')
+            ->where('test_id', $testId)
+            ->where('user_id', $userId)
+            ->orderBy('id', 'DESC')
+            ->get()
+            ->getRow();
+
+        if (!$attempt) {
+            return [
+                'ok'          => false,
+                'http_status' => 404,
+                'message'     => 'Peserta tidak memiliki attempt pada ujian ini.',
+                'realtime'    => false,
+            ];
+        }
+
+        if ((int) ($attempt->status ?? 0) !== AttemptStatus::COMPLETED->value
+            || (string) ($attempt->completion_reason ?? '') !== 'force_finish'
+        ) {
+            return [
+                'ok'          => false,
+                'http_status' => 409,
+                'message'     => 'Hanya attempt yang dikumpulkan paksa (force_finish) yang dapat dibatalkan.',
+                'realtime'    => false,
+            ];
+        }
+
+        $attemptId = (int) $attempt->id;
+        $now       = date('Y-m-d H:i:s');
+
+        $updated = $db->table('test_attempts')
+            ->where('id', $attemptId)
+            ->where('status', AttemptStatus::COMPLETED->value)
+            ->where('completion_reason', 'force_finish')
+            ->update([
+                'status'            => AttemptStatus::ACTIVE->value,
+                'completion_reason' => 'none',
+                'pause_reason'      => 'none',
+                'finished_at'       => null,
+                'updated_at'        => $now,
+            ]);
+
+        if (!$updated || $db->affectedRows() === 0) {
+            return [
+                'ok'          => false,
+                'http_status' => 409,
+                'message'     => 'Status attempt sudah berubah dan tidak dapat di-undo.',
+                'realtime'    => false,
+            ];
+        }
+
+        (new TestAttemptModel())->clearCacheForAttempt($attemptId, $testId, $userId);
+
+        try {
+            (new ActivityLogModel())->log(
+                'admin_undo_force_finish',
+                $actorId,
+                'test',
+                $testId,
+                "[admin] Undo paksa kumpul user #{$userId} ({$user->username}, attempt #{$attemptId}): {$reason}"
+            );
+        } catch (\Throwable $e) {
+            log_message('error', 'ProctorAction undoForceFinish audit gagal: ' . $e->getMessage());
+        }
+
+        $realtime = false;
+        try {
+            $redis = RedisClient::getInstance();
+            if ($redis) {
+                $redis->del("kiosk_hb_ctx:{$attemptId}");
+                KioskPresence::grantEntryGrace($testId, $userId, KioskPresence::ENTRY_GRACE_TTL_SECONDS, $redis);
+                $redis->publish('exam_events', json_encode([
+                    'event'   => 'proctor_alert',
+                    'test_id' => $testId,
+                    'data'    => [
+                        'event'             => 'attempt_released',
+                        'user_id'           => $userId,
+                        'attempt_id'        => $attemptId,
+                        'test_id'           => $testId,
+                        'status'            => AttemptStatus::ACTIVE->value,
+                        'pause_reason'      => 'none',
+                        'completion_reason' => 'none',
+                        'is_active'         => 1,
+                        'strikes'           => 0,
+                    ],
+                ], JSON_UNESCAPED_UNICODE));
+                $realtime = true;
+            }
+        } catch (\Throwable $e) {
+            log_message('error', 'ProctorAction undoForceFinish realtime gagal: ' . $e->getMessage());
+        }
+
+        return [
+            'ok'                => true,
+            'http_status'       => 200,
+            'attempt_id'        => $attemptId,
+            'status'            => AttemptStatus::ACTIVE->value,
+            'completion_reason' => 'none',
+            'message'           => "Paksa kumpul untuk {$user->username} berhasil dibatalkan. Siswa dapat melanjutkan ujian.",
+            'realtime'          => $realtime,
         ];
     }
 }

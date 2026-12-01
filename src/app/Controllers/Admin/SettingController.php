@@ -11,6 +11,7 @@ class SettingController extends BaseController
 
     private const BOOLEAN_KEYS = [
         'anti_cheat_enabled', 'prevent_multi_login', 'session_match_ip', 'anti_cheat_force_logout',
+        'allow_proctor_force_finish',
         'auto_submit', 'mcma_partial_score',
         'show_score_after_exam', 'show_correct_answers', 'allow_review',
         'maintenance_mode', 'default_random_questions', 'default_random_answers',
@@ -40,6 +41,7 @@ class SettingController extends BaseController
         'anti_cheat_enabled'        => ['group' => 'security', 'type' => 'boolean'],
         'prevent_multi_login'       => ['group' => 'security', 'type' => 'boolean'],
         'session_match_ip'          => ['group' => 'security', 'type' => 'boolean'],
+        'allow_proctor_force_finish'=> ['group' => 'security', 'type' => 'boolean'],
         'anti_cheat_force_logout'   => ['group' => 'security', 'type' => 'boolean'],
         'anti_cheat_title'          => ['group' => 'security', 'type' => 'string'],
         'anti_cheat_message'        => ['group' => 'security', 'type' => 'string'],
@@ -302,6 +304,7 @@ class SettingController extends BaseController
             ['key' => 'anti_cheat_enabled',  'value' => '1',               'type' => 'boolean', 'group' => 'security'],
             ['key' => 'prevent_multi_login',  'value' => '1',              'type' => 'boolean', 'group' => 'security'],
             ['key' => 'session_match_ip',     'value' => '0',              'type' => 'boolean', 'group' => 'security'],
+            ['key' => 'allow_proctor_force_finish', 'value' => '0',        'type' => 'boolean', 'group' => 'security'],
             ['key' => 'max_cheat_strikes',   'value' => '2',               'type' => 'integer', 'group' => 'security'],
             ['key' => 'suspend_timer_seconds','value' => '180',            'type' => 'integer', 'group' => 'security'],
             ['key' => 'max_concurrent_connections', 'value' => '1000',     'type' => 'integer', 'group' => 'security'],

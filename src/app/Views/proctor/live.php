@@ -337,6 +337,11 @@
         background: var(--danger-soft);
         border-color: color-mix(in srgb, var(--danger) 35%, transparent);
     }
+    .proctor-live .pl-act-btn.is-ok:hover:not(:disabled) {
+        color: var(--ok);
+        background: var(--ok-soft);
+        border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+    }
     .proctor-live .pl-act-btn.is-report {
         color: var(--text-primary);
         background: var(--bg-raised);
@@ -594,14 +599,56 @@ $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['ru
                             </td>
                             <td class="text-end">
                                 <div class="pl-actions">
+                                    <?php if (!empty($canUnbanExam)): ?>
+                                    <button type="button"
+                                            class="pl-act-btn is-ok"
+                                            x-show="canUnbanStudentRow(student)"
+                                            @click="unbanOrResetStudent(student, false)"
+                                            :disabled="actingUserId === student.user_id"
+                                            title="Lepas kunci/ban ujian peserta ini (khusus ban ujian, wajib alasan)">
+                                        <i class="bi bi-unlock-fill" aria-hidden="true"></i>
+                                        <span>Unban</span>
+                                    </button>
+                                    <button type="button"
+                                            class="pl-act-btn"
+                                            x-show="isWorkableStatus(student.status)"
+                                            @click="unbanOrResetStudent(student, true)"
+                                            :disabled="actingUserId === student.user_id"
+                                            title="Reset sesi login ganda agar peserta dapat login ulang di perangkat lain">
+                                        <i class="bi bi-arrow-repeat" aria-hidden="true"></i>
+                                        <span>Reset Sesi</span>
+                                    </button>
+                                    <?php endif; ?>
                                     <?php if (!empty($canEject)): ?>
                                     <button type="button"
                                             class="pl-act-btn is-warn"
                                             @click="ejectStudent(student)"
-                                            :disabled="student.status === STATUS_COMPLETED || student.status === STATUS_LOCKED || ejectingUserId === student.user_id"
+                                            :disabled="student.status === STATUS_COMPLETED || student.status === STATUS_LOCKED || ejectingUserId === student.user_id || actingUserId === student.user_id"
                                             title="Keluarkan peserta dari sesi ujian saat ini">
                                         <i class="bi bi-door-open-fill" aria-hidden="true"></i>
                                         <span>Eject</span>
+                                    </button>
+                                    <?php endif; ?>
+                                    <?php if (!empty($canForceFinish)): ?>
+                                    <button type="button"
+                                            class="pl-act-btn is-danger"
+                                            x-show="Number(student.status) !== STATUS_COMPLETED"
+                                            @click="forceFinishStudent(student)"
+                                            :disabled="actingUserId === student.user_id"
+                                            title="Paksa kumpulkan ujian peserta ini dan hitung skor sekarang (per siswa)">
+                                        <i class="bi bi-check2-square" aria-hidden="true"></i>
+                                        <span>Paksa Kumpul</span>
+                                    </button>
+                                    <?php endif; ?>
+                                    <?php if (!empty($canUndoForceFinish)): ?>
+                                    <button type="button"
+                                            class="pl-act-btn is-ok"
+                                            x-show="Number(student.status) === STATUS_COMPLETED && student.completion_reason === 'force_finish'"
+                                            @click="undoForceFinishStudent(student)"
+                                            :disabled="actingUserId === student.user_id"
+                                            title="Batalkan Paksa Kumpul dan buka kembali ujian peserta (khusus Admin)">
+                                        <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                                        <span>Undo Kumpul</span>
                                     </button>
                                     <?php endif; ?>
                                     <?php if (!empty($canOpenSuspend)): ?>
@@ -642,6 +689,7 @@ $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['ru
                         <label class="form-label fw-semibold small" for="reportActionSelect">Saran Tindakan</label>
                         <select id="reportActionSelect" class="form-select" x-model="reportData.action">
                             <option value="ban">Kunci Ujian (Ban / Suspend)</option>
+                            <option value="force_finish">Paksa Kumpul Ujian (Force Submit)</option>
                             <option value="reset">Hapus Ujian (Reset Attempt)</option>
                         </select>
                     </div>
@@ -672,12 +720,16 @@ function proctorLiveDashboard() {
     const isGuruRole = typeof IS_GURU_ROLE !== 'undefined' ? Boolean(IS_GURU_ROLE) : ('<?= session('role') === 'guru' ? 'true' : 'false' ?>' === 'true');
     const currentTestId = typeof CURRENT_TEST_ID !== 'undefined' ? Number(CURRENT_TEST_ID) : (Number('<?= (int) $test->id ?>') || 0);
     const isProctorRole = '<?= session('role') === 'proctor' ? 'proctor' : 'other' ?>' === 'proctor';
+    const isAdminRole = '<?= session('role') === 'admin' ? 'admin' : 'other' ?>' === 'admin';
     const canReceiveProctorReports = !isGuruRole && !isProctorRole;
     const initialMaxStrikes = Number('<?= (int) ($maxStrikes ?? 2) ?>') || 2;
     const initialRedisAvailable = '<?= ($redisAvailable ?? true) ? 'ready' : 'down' ?>' !== 'down';
     const loginUrl = '<?= base_url('login') ?>' || '/login';
     const snapshotUrl = '<?= base_url('proctor/live/' . (int) $test->id . '/snapshot') ?>';
     const ejectUrl = '<?= base_url('proctor/live/eject-student') ?>';
+    const unbanUrl = '<?= base_url('proctor/live/unban-student') ?>';
+    const forceFinishUrl = '<?= base_url('proctor/live/force-finish') ?>';
+    const undoForceFinishUrl = '<?= base_url('proctor/live/undo-force-finish') ?>';
     const reportUrl = '<?= base_url('proctor/live/report-student') ?>';
     const csrfFieldName = '<?= csrf_token() ?>' || 'csrf_test_name';
     const initialCsrfHash = '<?= csrf_hash() ?>' || '';
@@ -713,6 +765,7 @@ function proctorLiveDashboard() {
         fallbackPollInterval: null,
         isSyncingSnapshot: false,
         ejectingUserId: null,
+        actingUserId: null,
         initializedAtMs: 0,
         lastSnapshotAtMs: 0,
         maxStrikes: initialMaxStrikes,
@@ -923,6 +976,7 @@ function proctorLiveDashboard() {
             if (st === STATUS_COMPLETED) {
                 if (s.completion_reason === 'auto_submit_cheat') return 'Selesai (Auto-Submit)';
                 if (s.completion_reason === 'expiry_cron') return 'Selesai (Waktu Habis)';
+                if (s.completion_reason === 'force_finish') return 'Selesai (Paksa Kumpul)';
                 return 'Selesai';
             }
             if (st === STATUS_CREATED) {
@@ -1535,8 +1589,12 @@ function proctorLiveDashboard() {
             student.strikes = 0;
             student.banned = false;
             student.pause_reason = 'none';
-            if (this.isSuspendedStatus(student.status)) {
+            if (
+                this.isSuspendedStatus(student.status) ||
+                (Number(student.status) === STATUS_COMPLETED && student.completion_reason === 'force_finish')
+            ) {
                 student.status = Number(payload.status ?? STATUS_ACTIVE);
+                student.completion_reason = 'none';
             }
         },
 
@@ -1712,6 +1770,282 @@ function proctorLiveDashboard() {
                     });
                 }).finally(() => {
                     this.ejectingUserId = null;
+                });
+            });
+        },
+
+        canUnbanStudentRow(s) {
+            if (!s) return false;
+            const st = Number(s.status);
+            if (!s.banned && st !== STATUS_PAUSED && st !== STATUS_LOCKED) return false;
+            const reason = String(s.pause_reason || 'none');
+            if (reason === 'device_ban_eject') return false;
+            if (isAdminRole) return true;
+            return reason === 'cheat_ban' || reason === 'proctor_eject';
+        },
+
+        unbanOrResetStudent(student, resetSessionOnly = false) {
+            if (!student || !student.user_id) return;
+            const title = resetSessionOnly
+                ? 'Reset Sesi Login Peserta?'
+                : 'Lepas Kunci Ujian (Unban)?';
+            const desc = resetSessionOnly
+                ? `Sesi login ganda milik <strong>${this.escapeHtml(student.name)}</strong> (${this.escapeHtml(student.username)}) akan dibersihkan agar dapat login ulang di perangkat lain.`
+                : `Kunci ujian <strong>${this.escapeHtml(student.name)}</strong> (${this.escapeHtml(student.username)}) akan dibuka, strike direset ke 0, dan sesi login ganda dibersihkan.<br><span class="text-muted small">Hanya berlaku untuk ban ujian (Pelanggaran / Eject). Ban akun manual Admin & ban perangkat EXAMBRO tetap khusus Admin.</span>`;
+            const confirmText = resetSessionOnly ? 'Ya, Reset Sesi' : 'Ya, Lepas Kunci';
+            const placeholder = resetSessionOnly
+                ? 'Contoh: Perangkat siswa hang dan pindah komputer lab'
+                : 'Contoh: Salah deteksi pindah tab saat pop-up sistem muncul';
+
+            const promptPromise = typeof Swal !== 'undefined'
+                ? Swal.fire({
+                    title,
+                    html: desc,
+                    input: 'text',
+                    inputLabel: 'Alasan wajib diisi (minimal 5 karakter)',
+                    inputPlaceholder: placeholder,
+                    inputValidator: (val) => {
+                        if (!val || String(val).trim().length < 5) {
+                            return 'Alasan wajib diisi minimal 5 karakter untuk audit log.';
+                        }
+                        return null;
+                    },
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: confirmText,
+                    confirmButtonColor: '#15803d',
+                    cancelButtonText: 'Batal'
+                })
+                : Promise.resolve({ isConfirmed: false, value: '' });
+
+            promptPromise.then((res) => {
+                if (!res || !res.isConfirmed) return;
+                const reason = String(res.value || '').trim();
+                if (reason.length < 5) return;
+
+                this.actingUserId = student.user_id;
+                const { headerName, tokenValue } = this.readCsrf();
+                const params = new URLSearchParams();
+                params.append('test_id', String(currentTestId));
+                params.append('user_id', String(student.user_id));
+                params.append('reason', reason);
+                params.append('reset_session_only', resetSessionOnly ? '1' : '0');
+                params.append(csrfFieldName, tokenValue);
+
+                fetch(unbanUrl, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        [headerName]: tokenValue
+                    },
+                    body: params.toString()
+                }).then(async (r) => {
+                    const hdrCsrf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
+                    if (hdrCsrf) this.writeCsrf(hdrCsrf);
+                    const body = await r.json().catch(() => null);
+                    if (body && body.csrf_hash) this.writeCsrf(body.csrf_hash);
+                    if (!r.ok || !body || body.status !== 'success') {
+                        throw new Error((body && body.message) || ('HTTP ' + r.status));
+                    }
+                    if (!resetSessionOnly) {
+                        student.status = Number(body.attempt_status ?? STATUS_ACTIVE);
+                        student.pause_reason = 'none';
+                        student.banned = false;
+                        student.strikes = 0;
+                    }
+                    this.showToast({
+                        title: resetSessionOnly ? 'Sesi Direset' : 'Kunci Ujian Dilepas',
+                        text: body.message || 'Aksi berhasil diproses.',
+                        icon: 'success',
+                        toast: true,
+                        position: 'top-end',
+                        showConfirmButton: false,
+                        timer: 3500
+                    });
+                }).catch((err) => {
+                    this.showToast({
+                        title: resetSessionOnly ? 'Gagal Reset Sesi' : 'Gagal Unban',
+                        text: (err && err.message) || 'Tidak dapat memproses permintaan.',
+                        icon: 'error',
+                        toast: true,
+                        position: 'top-end',
+                        showConfirmButton: false,
+                        timer: 4000
+                    });
+                }).finally(() => {
+                    this.actingUserId = null;
+                });
+            });
+        },
+
+        forceFinishStudent(student) {
+            if (!student || !student.user_id) return;
+            const promptPromise = typeof Swal !== 'undefined'
+                ? Swal.fire({
+                    title: 'Paksa Kumpul Ujian?',
+                    html: `Ujian milik <strong>${this.escapeHtml(student.name)}</strong> (${this.escapeHtml(student.username)}) akan segera diselesaikan dan dinilai.<br><span class="text-muted small">Jawaban terakhir di Redis akan disinkronkan terlebih dahulu (gagal aman bila sinkronisasi Redis error). Bila terjadi kesalahan, hanya Admin yang dapat membatalkan lewat tombol <strong>Undo Kumpul</strong>.</span>`,
+                    input: 'text',
+                    inputLabel: 'Alasan wajib diisi (minimal 5 karakter)',
+                    inputPlaceholder: 'Contoh: Siswa selesai namun perangkat tidak bisa klik Kumpulkan',
+                    inputValidator: (val) => {
+                        if (!val || String(val).trim().length < 5) {
+                            return 'Alasan wajib diisi minimal 5 karakter untuk audit log.';
+                        }
+                        return null;
+                    },
+                    icon: 'warning',
+                    showCancelButton: true,
+                    confirmButtonText: 'Ya, Paksa Kumpul',
+                    confirmButtonColor: '#dc2626',
+                    cancelButtonText: 'Batal'
+                })
+                : Promise.resolve({ isConfirmed: false, value: '' });
+
+            promptPromise.then((res) => {
+                if (!res || !res.isConfirmed) return;
+                const reason = String(res.value || '').trim();
+                if (reason.length < 5) return;
+
+                this.actingUserId = student.user_id;
+                const { headerName, tokenValue } = this.readCsrf();
+                const params = new URLSearchParams();
+                params.append('test_id', String(currentTestId));
+                params.append('user_id', String(student.user_id));
+                params.append('reason', reason);
+                params.append(csrfFieldName, tokenValue);
+
+                fetch(forceFinishUrl, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        [headerName]: tokenValue
+                    },
+                    body: params.toString()
+                }).then(async (r) => {
+                    const hdrCsrf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
+                    if (hdrCsrf) this.writeCsrf(hdrCsrf);
+                    const body = await r.json().catch(() => null);
+                    if (body && body.csrf_hash) this.writeCsrf(body.csrf_hash);
+                    if (!r.ok || !body || body.status !== 'success') {
+                        throw new Error((body && body.message) || ('HTTP ' + r.status));
+                    }
+                    student.status = STATUS_COMPLETED;
+                    student.completion_reason = 'force_finish';
+                    student.pause_reason = 'none';
+                    student.banned = false;
+                    student.is_online = false;
+                    student.ws_connected = false;
+                    student.presence_state = 'offline';
+                    this.showToast({
+                        title: 'Ujian Dipaksa Kumpul',
+                        text: body.message || 'Ujian peserta berhasil diselesaikan.',
+                        icon: 'success',
+                        toast: true,
+                        position: 'top-end',
+                        showConfirmButton: false,
+                        timer: 3500
+                    });
+                }).catch((err) => {
+                    this.showToast({
+                        title: 'Gagal Paksa Kumpul',
+                        text: (err && err.message) || 'Tidak dapat menyelesaikan ujian peserta.',
+                        icon: 'error',
+                        toast: true,
+                        position: 'top-end',
+                        showConfirmButton: false,
+                        timer: 4000
+                    });
+                }).finally(() => {
+                    this.actingUserId = null;
+                });
+            });
+        },
+
+        undoForceFinishStudent(student) {
+            if (!student || !student.user_id) return;
+            const promptPromise = typeof Swal !== 'undefined'
+                ? Swal.fire({
+                    title: 'Batalkan Paksa Kumpul (Undo)?',
+                    html: `Status ujian milik <strong>${this.escapeHtml(student.name)}</strong> (${this.escapeHtml(student.username)}) akan dikembalikan ke <strong>Aktif</strong> sehingga siswa dapat melanjutkan pengerjaan selama batas waktu ujian belum berakhir.`,
+                    input: 'text',
+                    inputLabel: 'Alasan wajib diisi (minimal 5 karakter)',
+                    inputPlaceholder: 'Contoh: Pengawas salah klik peserta saat paksa kumpul',
+                    inputValidator: (val) => {
+                        if (!val || String(val).trim().length < 5) {
+                            return 'Alasan wajib diisi minimal 5 karakter untuk audit log.';
+                        }
+                        return null;
+                    },
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: 'Ya, Buka Kembali',
+                    confirmButtonColor: '#15803d',
+                    cancelButtonText: 'Batal'
+                })
+                : Promise.resolve({ isConfirmed: false, value: '' });
+
+            promptPromise.then((res) => {
+                if (!res || !res.isConfirmed) return;
+                const reason = String(res.value || '').trim();
+                if (reason.length < 5) return;
+
+                this.actingUserId = student.user_id;
+                const { headerName, tokenValue } = this.readCsrf();
+                const params = new URLSearchParams();
+                params.append('test_id', String(currentTestId));
+                params.append('user_id', String(student.user_id));
+                params.append('reason', reason);
+                params.append(csrfFieldName, tokenValue);
+
+                fetch(undoForceFinishUrl, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        [headerName]: tokenValue
+                    },
+                    body: params.toString()
+                }).then(async (r) => {
+                    const hdrCsrf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
+                    if (hdrCsrf) this.writeCsrf(hdrCsrf);
+                    const body = await r.json().catch(() => null);
+                    if (body && body.csrf_hash) this.writeCsrf(body.csrf_hash);
+                    if (!r.ok || !body || body.status !== 'success') {
+                        throw new Error((body && body.message) || ('HTTP ' + r.status));
+                    }
+                    student.status = STATUS_ACTIVE;
+                    student.completion_reason = 'none';
+                    student.pause_reason = 'none';
+                    student.banned = false;
+                    this.showToast({
+                        title: 'Paksa Kumpul Dibatalkan',
+                        text: body.message || 'Ujian peserta dibuka kembali.',
+                        icon: 'success',
+                        toast: true,
+                        position: 'top-end',
+                        showConfirmButton: false,
+                        timer: 3500
+                    });
+                }).catch((err) => {
+                    this.showToast({
+                        title: 'Gagal Undo Kumpul',
+                        text: (err && err.message) || 'Tidak dapat membuka kembali ujian peserta.',
+                        icon: 'error',
+                        toast: true,
+                        position: 'top-end',
+                        showConfirmButton: false,
+                        timer: 4000
+                    });
+                }).finally(() => {
+                    this.actingUserId = null;
                 });
             });
         },

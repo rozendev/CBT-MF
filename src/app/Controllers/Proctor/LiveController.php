@@ -285,6 +285,8 @@ class LiveController extends BaseController
             $userName = (string) ($session->get('username') ?? 'Pengawas');
         }
 
+        $allowProctorForceFinish = (bool) $this->settingModel->getValue('allow_proctor_force_finish', false);
+
         $data = [
             'title'                   => 'Live Proctoring: ' . $test->name,
             'test'                    => $test,
@@ -297,6 +299,10 @@ class LiveController extends BaseController
             'maxStrikes'              => $this->resolveMaxStrikes(),
             'scheduleState'           => self::resolveScheduleState($test),
             'canEject'                => RolePolicy::canEjectInLiveProctor($role),
+            'canUnbanExam'            => RolePolicy::canUnbanExamInLiveProctor($role),
+            'canForceFinish'          => RolePolicy::canForceFinishInLiveProctor($role, $allowProctorForceFinish),
+            'canUndoForceFinish'      => RolePolicy::canUndoForceFinish($role),
+            'allowProctorForceFinish' => $allowProctorForceFinish,
             'canReport'               => RolePolicy::canReportToAdmin($role),
             'canReceiveProctorReport' => RolePolicy::canReceiveProctorReports($role),
             'canOpenSuspend'          => RolePolicy::canAccessAdminPanel($role) && $role === 'admin',
@@ -436,6 +442,196 @@ class LiveController extends BaseController
         ]);
     }
 
+    /**
+     * Unban ban ujian (cheat_ban / proctor_eject) atau reset sesi login ganda peserta
+     * langsung dari Live Proctor. Ban manual Admin (`account_ban`) & ban perangkat EXAMBRO
+     * (`device_ban_eject`) ditolak keras untuk non-Admin.
+     */
+    public function unbanStudent()
+    {
+        $session = session();
+        $actorId = (int) ($session->get('user_id') ?? 0);
+        $role    = (string) ($session->get('role') ?? '');
+
+        if (!RolePolicy::canUnbanExamInLiveProctor($role)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Anda tidak memiliki izin melepas kunci ujian.',
+            ]);
+        }
+
+        $testId           = (int) $this->request->getPost('test_id');
+        $userId           = (int) $this->request->getPost('user_id');
+        $reason           = trim((string) $this->request->getPost('reason'));
+        $resetSessionOnly = in_array(
+            strtolower(trim((string) $this->request->getPost('reset_session_only'))),
+            ['1', 'true', 'yes', 'on'],
+            true
+        );
+
+        if ($testId <= 0 || $userId <= 0) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'status'  => 'error',
+                'message' => 'Parameter test_id dan user_id wajib diisi.',
+            ]);
+        }
+
+        $test = $this->testModel->find($testId);
+        if (!$test) {
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'  => 'error',
+                'message' => 'Ujian tidak ditemukan.',
+            ]);
+        }
+        if (!$this->canAccessTestForRole($test, $role)) {
+            return $this->denyOwnershipJson('Anda tidak memiliki akses terhadap ujian ini.');
+        }
+
+        $res = (new ProctorAction())->unbanExamStudent(
+            $testId,
+            $userId,
+            $actorId,
+            $role,
+            $reason,
+            $resetSessionOnly
+        );
+
+        if (empty($res['ok'])) {
+            return $this->response->setStatusCode((int) ($res['http_status'] ?? 409))->setJSON([
+                'status'  => 'error',
+                'message' => (string) ($res['message'] ?? 'Gagal membuka kunci peserta.'),
+            ]);
+        }
+
+        return $this->response->setJSON([
+            'status'         => 'success',
+            'mode'           => (string) ($res['mode'] ?? 'unban'),
+            'message'        => (string) ($res['message'] ?? 'Berhasil.'),
+            'attempt_id'     => (int) ($res['attempt_id'] ?? 0),
+            'user_id'        => $userId,
+            'test_id'        => $testId,
+            'attempt_status' => (int) ($res['status'] ?? AttemptStatus::ACTIVE->value),
+            'pause_reason'   => (string) ($res['pause_reason'] ?? 'none'),
+            'realtime'       => !empty($res['realtime']),
+        ]);
+    }
+
+    /**
+     * Paksa kumpul per peserta (Admin & Guru pemilik ujian; Proktor hanya bila opt-in
+     * `allow_proctor_force_finish` aktif). Wajib alasan >= 5 karakter.
+     */
+    public function forceFinishStudent()
+    {
+        $session                 = session();
+        $actorId                 = (int) ($session->get('user_id') ?? 0);
+        $role                    = (string) ($session->get('role') ?? '');
+        $allowProctorForceFinish = (bool) $this->settingModel->getValue('allow_proctor_force_finish', false);
+
+        if (!RolePolicy::canForceFinishInLiveProctor($role, $allowProctorForceFinish)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Paksa kumpul langsung belum diizinkan untuk peran Anda. Gunakan Lapor Admin atau aktifkan opsi di Pengaturan Keamanan.',
+            ]);
+        }
+
+        $testId = (int) $this->request->getPost('test_id');
+        $userId = (int) $this->request->getPost('user_id');
+        $reason = trim((string) $this->request->getPost('reason'));
+
+        if ($testId <= 0 || $userId <= 0) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'status'  => 'error',
+                'message' => 'Parameter test_id dan user_id wajib diisi.',
+            ]);
+        }
+
+        $test = $this->testModel->find($testId);
+        if (!$test) {
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'  => 'error',
+                'message' => 'Ujian tidak ditemukan.',
+            ]);
+        }
+        if (!$this->canAccessTestForRole($test, $role)) {
+            return $this->denyOwnershipJson('Anda tidak memiliki akses terhadap ujian ini.');
+        }
+
+        $res = (new ProctorAction())->forceFinish($testId, $userId, $actorId, $role, $reason);
+        if (empty($res['ok'])) {
+            return $this->response->setStatusCode((int) ($res['http_status'] ?? 409))->setJSON([
+                'status'  => 'error',
+                'message' => (string) ($res['message'] ?? 'Gagal memaksa kumpul ujian peserta.'),
+            ]);
+        }
+
+        return $this->response->setJSON([
+            'status'            => 'success',
+            'message'           => (string) ($res['message'] ?? 'Ujian peserta berhasil dikumpulkan paksa.'),
+            'attempt_id'        => (int) ($res['attempt_id'] ?? 0),
+            'user_id'           => $userId,
+            'test_id'           => $testId,
+            'attempt_status'    => AttemptStatus::COMPLETED->value,
+            'completion_reason' => 'force_finish',
+            'realtime'          => !empty($res['realtime']),
+        ]);
+    }
+
+    /**
+     * Undo Paksa Kumpul (eksklusif Admin): kembalikan attempt `COMPLETED` ber-reason
+     * `force_finish` menjadi `ACTIVE`.
+     */
+    public function undoForceFinishStudent()
+    {
+        $session = session();
+        $actorId = (int) ($session->get('user_id') ?? 0);
+        $role    = (string) ($session->get('role') ?? '');
+
+        if (!RolePolicy::canUndoForceFinish($role)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Hanya Admin yang dapat membatalkan (Undo) paksa kumpul.',
+            ]);
+        }
+
+        $testId = (int) $this->request->getPost('test_id');
+        $userId = (int) $this->request->getPost('user_id');
+        $reason = trim((string) $this->request->getPost('reason'));
+
+        if ($testId <= 0 || $userId <= 0) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'status'  => 'error',
+                'message' => 'Parameter test_id dan user_id wajib diisi.',
+            ]);
+        }
+
+        $test = $this->testModel->find($testId);
+        if (!$test) {
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'  => 'error',
+                'message' => 'Ujian tidak ditemukan.',
+            ]);
+        }
+
+        $res = (new ProctorAction())->undoForceFinish($testId, $userId, $actorId, $reason);
+        if (empty($res['ok'])) {
+            return $this->response->setStatusCode((int) ($res['http_status'] ?? 409))->setJSON([
+                'status'  => 'error',
+                'message' => (string) ($res['message'] ?? 'Gagal membatalkan paksa kumpul.'),
+            ]);
+        }
+
+        return $this->response->setJSON([
+            'status'            => 'success',
+            'message'           => (string) ($res['message'] ?? 'Paksa kumpul berhasil dibatalkan.'),
+            'attempt_id'        => (int) ($res['attempt_id'] ?? 0),
+            'user_id'           => $userId,
+            'test_id'           => $testId,
+            'attempt_status'    => AttemptStatus::ACTIVE->value,
+            'completion_reason' => 'none',
+            'realtime'          => !empty($res['realtime']),
+        ]);
+    }
+
     public function reportStudent()
     {
         $session = session();
@@ -474,7 +670,7 @@ class LiveController extends BaseController
             return $this->denyOwnershipJson('Anda tidak memiliki akses untuk melaporkan peserta pada ujian ini.');
         }
 
-        if (!in_array($action, ['ban', 'reset'], true)) {
+        if (!in_array($action, ['ban', 'reset', 'force_finish'], true)) {
             return $this->response->setStatusCode(422)->setJSON([
                 'status'  => 'error',
                 'message' => 'Aksi pelaporan tidak valid.',

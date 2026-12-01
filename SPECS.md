@@ -1,3 +1,27 @@
+# Live Proctor Unban, Paksa Kumpul & Undo Paksa Kumpul — disetujui 2026-12-01
+
+- **Tujuan**: memberi pengawas kemampuan melepas ban ujian / reset sesi langsung di Live Proctor (`/proctor/live/{id}`) serta fitur **Paksa Kumpul (Force Finish)** dengan *guardrail* berlapis dan pemulihan **Undo Kumpul** khusus Admin pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-01)**:
+  1. **Unban & Reset Sesi di Live Proctor (`POST /proctor/live/unban-student`)**:
+     - Role `proctor`, `guru` (pemilik ujian), dan `admin` dapat melepas **ban ujian saja** (`pause_reason` = `cheat_ban` atau `proctor_eject`) dan/atau melakukan **Reset Sesi** multi-login pada peserta `role = 'siswa'` yang memiliki attempt di `test_id` terpantau.
+     - Ban manual akun oleh Admin (`account_ban`) dan ban perangkat EXAMBRO (`device_ban_eject`) **ditolak keras** untuk non-Admin (ban perangkat tetap khusus menu Live EXAMBRO / Perangkat Diblokir).
+     - Wajib isi alasan singkat minimal 5 karakter, dicatat di `activity_logs` (`proctor_unban_exam` / `proctor_reset_session`), dan mem-broadcast `proctor_alert: attempt_released`.
+  2. **Paksa Kumpul / Force Finish (`POST /proctor/live/force-finish`)**:
+     - **Admin** & **Guru (pemilik ujian)** dapat melakukan Paksa Kumpul langsung **per siswa** (tidak ada tombol massal).
+     - **Proktor** secara default mengajukan permintaan lewat modal **Lapor Admin** (`action = 'force_finish'`). Admin dapat mengaktifkan izin Paksa Kumpul langsung per-siswa untuk Proktor secara *opt-in* melalui Pengaturan Keamanan (`allow_proctor_force_finish`, default `'0'` / OFF).
+     - Alur *fail-closed*: wajib alasan minimal 5 karakter → `ExamService::flushRedisAnswersToDb()` (gagal/abort bila Redis tidak terjangkau atau sinkronisasi gagal agar jawaban di buffer Redis tidak hilang) → `ScoringEngine::calculateAndSaveScore($attemptId, 'force_finish')` → invalidasi cache attempt/dashboard → audit log `proctor_force_finish` → broadcast WS `finished` ke siswa & `proctor_alert: student_finished` (`completion_reason = 'force_finish'`).
+  3. **Admin Undo Paksa Kumpul (`POST /proctor/live/undo-force-finish`)**:
+     - **Khusus Admin** (`RolePolicy::canUndoForceFinish`): hanya dapat membuka kembali attempt berstatus `COMPLETED (3)` dengan `completion_reason = 'force_finish'` (menolak keras `manual_submit`, `auto_submit_cheat`, `expiry_cron`) kembali ke `ACTIVE (1)` (`completion_reason = 'none'`, `finished_at = NULL`), selama akun siswa masih aktif (`is_active = 1`). Dicatat di `activity_logs` (`admin_undo_force_finish`) dan mem-broadcast `proctor_alert: attempt_released`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `RolePolicy`, `AttemptStatus`, `StateRegistry`, `ProctorAction` (`unbanExamStudent`, `forceFinish`, `undoForceFinish`), `Proctor\LiveController`, `Admin\SettingController`, `Config\Routes`, `views/proctor/live.php`, dan `views/admin/settings/index.php`.
+  - *Shared state*: MariaDB (`test_attempts`, `users`, `activity_logs`, `settings`), Redis (`exam_answers:*`, `active_sessions`, `user_auth_state:*`, `user_idle_state:*`, `user_login_device:*`, `exam_events`), dan CI4 cache (`attempt_*`, `active_attempt_*`, `student_dashboard_tests_*`, `setting_allow_proctor_force_finish`).
+- **Trade-off & Batasan Validasi**:
+  - Membatasi Force Finish hanya *per-siswa* dengan alasan wajib + *opt-in* Proktor menambah satu langkah klik dibanding tombol massal, namun menurunkan drastis risiko salah klik yang menghentikan ujian satu ruangan sekaligus.
+  - Alur *fail-closed* `flushRedisAnswersToDb()` mencegah kehilangan jawaban siswa ketika Redis bermasalah, dengan *trade-off* tombol Paksa Kumpul akan mengembalikan error hingga Redis pulih.
+  - `Undo Kumpul` mengembalikan status ke `ACTIVE (1)` tanpa menambah waktu ujian secara otomatis; jika batas waktu ujian (`end_time` atau durasi) sudah habis, Admin tetap perlu memakai fitur Tambah Waktu bila ingin siswa melanjutkan.
+
+---
+
 # Implicit State Hardening `v2.0.0` (`#1`–`#38`) — disetujui 2026-11-27
 
 - **Tujuan & Batasan**: menuntaskan seluruh *implicit state* lintas lapisan (`#1`–`#38` di `version-2.0.0.0-implicit.md`) sesuai keputusan user pada branch **`v2.0.0`** saja (tanpa branch baru, tanpa menyentuh Railway).

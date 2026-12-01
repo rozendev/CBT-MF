@@ -30,6 +30,7 @@ enum AttemptStatus: int
         'manual_submit',
         'auto_submit_cheat',
         'expiry_cron',
+        'force_finish',
     ];
 
     public static function normalizePauseReason(?string $reason): string
