@@ -70,7 +70,6 @@
         letter-spacing: -0.02em;
         color: var(--rev-ink);
         margin: 0;
-        text-wrap: balance;
     }
 
     /* Ringkasan statistik hairline-divided */
@@ -218,7 +217,6 @@
         font-size: 0.9375rem;
         line-height: 1.6;
         color: var(--rev-ink);
-        text-wrap: pretty;
     }
     .rev-q-text img {
         max-width: 100%;
@@ -290,7 +288,6 @@
         font-size: 0.9375rem;
         line-height: 1.5;
         color: var(--rev-ink);
-        text-wrap: pretty;
     }
     .rev-opt-text img { max-width: 100%; height: auto; border-radius: 6px; }
     .rev-opt-label {

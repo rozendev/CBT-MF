@@ -16,7 +16,7 @@ try {
     <meta name="robots" content="noindex">
     <title>403 Akses Ditolak — <?= esc($appName) ?></title>
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css') ?>" rel="stylesheet">
-    <link href="<?= base_url('assets/css/outfit.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/outfit.css?v=2') ?>" rel="stylesheet">
     <style>
         :root {
             --brand: <?= esc($primaryColor) ?>;

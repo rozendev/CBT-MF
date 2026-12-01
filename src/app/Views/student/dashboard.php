@@ -63,7 +63,6 @@
         letter-spacing: -0.025em;
         color: var(--sd-ink);
         margin: 0;
-        text-wrap: balance;
     }
     .sd-sub {
         font-size: 0.9375rem;
@@ -71,7 +70,6 @@
         color: var(--sd-ink-2);
         margin: var(--s-2) 0 0;
         max-width: 60ch;
-        text-wrap: pretty;
     }
 
     /* Ringkasan: hairline-separated, bukan 3 kartu */
@@ -163,14 +161,12 @@
         color: var(--sd-ink);
         margin: 0;
         padding: var(--s-3) var(--s-5) 0;
-        text-wrap: balance;
         overflow-wrap: anywhere;
     }
     .sd-card-body { padding: var(--s-2) var(--s-5) var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); }
     .sd-desc {
         font-size: 0.875rem; line-height: 1.55; color: var(--sd-ink-2); margin: 0;
         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-        text-wrap: pretty;
     }
     .sd-desc.is-empty { color: var(--sd-ink-3); font-style: italic; }
     .sd-meta { display: grid; gap: var(--s-2); margin: 0; }
@@ -245,7 +241,7 @@
         font-size: 1.5rem; margin-bottom: var(--s-2);
     }
     .sd-empty h2 { font-size: 1.125rem; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; color: var(--sd-ink); margin: 0; }
-    .sd-empty p { font-size: 0.875rem; line-height: 1.55; color: var(--sd-ink-2); margin: 0; max-width: 44ch; text-wrap: pretty; }
+    .sd-empty p { font-size: 0.875rem; line-height: 1.55; color: var(--sd-ink-2); margin: 0; max-width: 44ch; }
 
     /* ── Banner Panduan "Bagaimana Cara Mengerjakan Ujian?" (first-visit localStorage) ── */
     .sd-howto[hidden], .sd-howto-reopen[hidden] { display: none !important; }
@@ -312,7 +308,6 @@
         color: var(--sd-ink-2);
         margin: var(--s-1) 0 0;
         max-width: 60ch;
-        text-wrap: pretty;
     }
     .sd-howto-close {
         flex: 0 0 auto;
@@ -380,7 +375,6 @@
         line-height: 1.5;
         color: var(--sd-ink-2);
         margin: 0;
-        text-wrap: pretty;
     }
     .sd-howto-foot {
         display: flex;

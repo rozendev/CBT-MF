@@ -21,12 +21,12 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
     <link rel="icon" href="<?= $faviconUrl ?>">
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
     <!-- Dynamic Font -->
-    <link href="<?= base_url('assets/css/' . ($fontFamily === 'Inter' ? 'inter' : 'outfit') . '.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/' . ($fontFamily === 'Inter' ? 'inter' : 'outfit') . '.css?v=2') ?>" rel="stylesheet">
     <!-- Bootstrap 5 CSS -->
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <!-- Load icons synchronously for student dashboard -->
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
-    <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
+    <script defer src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
     <!-- Custom CSS -->
     <style>
         :root {
@@ -49,13 +49,10 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
             font-size: 0.95rem;
             line-height: 1.5;
             -webkit-font-smoothing: antialiased;
-            text-rendering: optimizeLegibility;
             overflow-x: hidden;
         }
-        h1, h2, h3, h4, .display-1, .display-2, .display-3 {
-            text-wrap: balance;
-        }
-        p { text-wrap: pretty; }
+        /* text-rendering/text-wrap sengaja dihapus: biaya shaping & line-breaking
+           tambahan ini terasa di CPU entry-level tanpa manfaat visual berarti. */
         .num, .mono, .badge, .page-link, .table td, .footer {
             font-variant-numeric: tabular-nums;
         }

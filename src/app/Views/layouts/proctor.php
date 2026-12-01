@@ -18,7 +18,7 @@ $textColor      = $sanitizeHex((string) $settingModel->getValue('text_color', '#
 
 $rawFont      = trim((string) $settingModel->getValue('font_family', 'Outfit'));
 $fontFamily   = in_array($rawFont, ['Inter', 'Outfit'], true) ? $rawFont : 'Outfit';
-$fontCssPath  = $fontFamily === 'Inter' ? 'assets/css/inter.css?v=1.1' : 'assets/css/outfit.css?v=1.1';
+$fontCssPath  = $fontFamily === 'Inter' ? 'assets/css/inter.css?v=2' : 'assets/css/outfit.css?v=2';
 $borderRadius = max(0, min(24, (int) $settingModel->getValue('border_radius', '12')));
 
 [$pr, $pg, $pb]   = sscanf($primaryColor, '#%02x%02x%02x') ?: [14, 138, 107];
@@ -148,7 +148,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
            BASE
            ════════════════════════════════════════════════════════════ */
         * { box-sizing: border-box; }
-        html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+        html { -webkit-font-smoothing: antialiased; }
         body {
             font-family: var(--font-sans);
             background-color: var(--bg-body);
@@ -162,7 +162,6 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             transition: background-color 0.35s var(--ease), color 0.35s var(--ease);
         }
         [x-cloak] { display: none !important; }
-        h1, h2, h3, h4, .display-1, .display-2, .display-3 { text-wrap: balance; }
         ::selection { background: var(--brand-soft); color: var(--brand-strong); }
         :focus-visible {
             outline: 2px solid var(--brand-color);
@@ -206,9 +205,6 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             z-index: 1030;
             min-height: var(--topbar-height);
             background: var(--bg-surface);
-            background: color-mix(in srgb, var(--bg-surface) 78%, transparent);
-            backdrop-filter: blur(16px) saturate(1.4);
-            -webkit-backdrop-filter: blur(16px) saturate(1.4);
             border-bottom: 1px solid var(--border-color);
             transition: background 0.3s ease, border-color 0.3s ease;
         }
@@ -302,7 +298,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             color: var(--text-secondary);
             text-decoration: none;
             border: 1px solid transparent;
-            transition: all 0.2s var(--ease);
+            transition: color 0.2s var(--ease), background-color 0.2s var(--ease), border-color 0.2s var(--ease);
             white-space: nowrap;
         }
         .topbar-nav-link:hover {
@@ -333,7 +329,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             align-items: center;
             justify-content: center;
             cursor: pointer;
-            transition: all 0.2s var(--ease);
+            transition: color 0.2s var(--ease), background-color 0.2s var(--ease), border-color 0.2s var(--ease);
             text-decoration: none;
             font-size: 1.05rem;
         }
@@ -456,7 +452,6 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             margin-top: 0.45rem;
             margin-bottom: 0;
             max-width: 64ch;
-            text-wrap: pretty;
         }
         .page-head .actions {
             display: flex;
@@ -549,7 +544,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
         .btn {
             border-radius: var(--radius-sm);
             font-weight: 600;
-            transition: all 0.2s var(--ease);
+            transition: color 0.2s var(--ease), background-color 0.2s var(--ease), border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), transform 0.2s var(--ease);
         }
         .btn:active { transform: scale(0.97); }
         .btn-accent, .btn-primary {
@@ -830,6 +825,10 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             .topbar-divider, .topbar-nav-link { display: none; }
             .statgrid { grid-template-columns: 1fr; }
             .statgrid .stat + .stat { border-left: none; border-top: 1px solid var(--border-color); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .rise { animation: none; }
         }
     </style>
 

@@ -67,7 +67,6 @@
         letter-spacing: -0.02em;
         color: var(--res-ink);
         margin: 0 0 var(--s-5);
-        text-wrap: balance;
     }
 
     .res-score-block {
@@ -120,7 +119,6 @@
         line-height: 1.55;
         color: var(--res-ink-2);
         max-width: 52ch;
-        text-wrap: pretty;
     }
 
     .res-done-icon {
@@ -254,7 +252,6 @@
         color: var(--res-ink-2);
         margin: 0;
         max-width: 55ch;
-        text-wrap: pretty;
     }
     .res-actions-btns {
         display: flex;

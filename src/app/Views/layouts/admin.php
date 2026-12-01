@@ -23,7 +23,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
-    <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/outfit.css?v=2') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
@@ -126,8 +126,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
            BASE
            ════════════════════════════════════════════════════════════ */
         * { margin: 0; padding: 0; box-sizing: border-box; }
-        html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-        h1, h2, h3, h4, .display-1, .display-2, .display-3 { text-wrap: balance; }
+        html { -webkit-font-smoothing: antialiased; }
         :focus-visible {
             outline: 2px solid var(--brand-color);
             outline-offset: 2px;
@@ -334,9 +333,6 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             top: 0; left: var(--sidebar-width); right: 0;
             height: var(--topbar-height);
             background: var(--bg-body);
-            background: color-mix(in srgb, var(--bg-body) 72%, transparent);
-            backdrop-filter: blur(16px) saturate(1.4);
-            -webkit-backdrop-filter: blur(16px) saturate(1.4);
             border-bottom: 1px solid var(--border-color);
             display: flex;
             align-items: center;
@@ -353,7 +349,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             font-size: 1.15rem;
             color: var(--text-secondary);
             cursor: pointer;
-            transition: all 0.2s var(--ease);
+            transition: color 0.2s var(--ease), border-color 0.2s var(--ease), background-color 0.2s var(--ease), transform 0.2s var(--ease);
         }
         .btn-toggle-sidebar:hover { color: var(--brand-color); border-color: var(--brand-ring); background: var(--brand-softer); }
         .btn-toggle-sidebar:focus-visible {
@@ -372,7 +368,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             color: var(--text-secondary);
             display: flex; align-items: center; justify-content: center;
             cursor: pointer;
-            transition: all 0.2s var(--ease);
+            transition: color 0.2s var(--ease), background-color 0.2s var(--ease), border-color 0.2s var(--ease);
             text-decoration: none;
             font-size: 1.05rem;
         }
@@ -505,7 +501,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             line-height: 1.15;
             margin: 0;
         }
-        .page-head .sub { color: var(--text-secondary); font-size: 0.92rem; line-height: 1.5; margin-top: 0.5rem; max-width: 60ch; text-wrap: pretty; }
+        .page-head .sub { color: var(--text-secondary); font-size: 0.92rem; line-height: 1.5; margin-top: 0.5rem; max-width: 60ch; }
         .page-head .actions { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
 
         /* ════════════════════════════════════════════════════════════
@@ -585,7 +581,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         .sect::after { content: ""; flex: 1; height: 1px; background: var(--border-color); }
 
         /* Buttons */
-        .btn { border-radius: var(--radius-sm); font-weight: 600; transition: all 0.2s var(--ease); }
+        .btn { border-radius: var(--radius-sm); font-weight: 600; transition: color 0.2s var(--ease), background-color 0.2s var(--ease), border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), transform 0.2s var(--ease); }
         .btn:active { transform: scale(0.97); }
         .btn-accent, .btn-primary {
             --bs-btn-bg: var(--brand-color);
@@ -809,7 +805,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             margin-bottom: 1.1rem;
         }
         .empty h6 { font-weight: 650; letter-spacing: -0.01em; }
-        .empty p { color: var(--text-secondary); font-size: 0.87rem; line-height: 1.5; max-width: 40ch; margin-bottom: 0; text-wrap: pretty; }
+        .empty p { color: var(--text-secondary); font-size: 0.87rem; line-height: 1.5; max-width: 40ch; margin-bottom: 0; }
 
         /* Pagination */
         .pagination { --bs-pagination-color: var(--text-secondary); --bs-pagination-bg: transparent; --bs-pagination-border-color: var(--border-color); --bs-pagination-hover-color: var(--brand-color); --bs-pagination-hover-bg: var(--brand-softer); --bs-pagination-hover-border-color: var(--brand-ring); --bs-pagination-focus-color: var(--brand-color); --bs-pagination-active-bg: var(--brand-color); --bs-pagination-active-border-color: var(--brand-color); }
@@ -828,7 +824,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         .swal2-timer-progress-bar { background: var(--brand-color) !important; }
 
         /* Overlay mobile */
-        .sidebar-overlay { display: none; position: fixed; inset: 0; background: rgba(8, 9, 11, 0.6); backdrop-filter: blur(3px); z-index: 1035; }
+        .sidebar-overlay { display: none; position: fixed; inset: 0; background: rgba(8, 9, 11, 0.68); z-index: 1035; }
 
         /* Text utility sync */
         body, h1, h2, h3, h4, h5, h6, p, label, .h1, .h2, .h3, .h4, .h5, .h6 { color: var(--text-primary); }
@@ -879,6 +875,12 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             .greeting-text { display: none !important; }
             .statgrid { grid-template-columns: 1fr; }
             .statgrid .stat + .stat { border-left: none; border-top: 1px solid var(--border-color); }
+        }
+
+        /* Aksesibilitas & perangkat entry-level: hentikan animasi dekoratif
+           bila pengguna meminta gerak minimal. */
+        @media (prefers-reduced-motion: reduce) {
+            .rise, .breathe, .status-dot.loading { animation: none; }
         }
     </style>
     <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>

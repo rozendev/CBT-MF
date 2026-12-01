@@ -29,7 +29,7 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
-    <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/outfit.css?v=2') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
@@ -252,7 +252,6 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
             color: var(--color-text);
             font-family: 'Outfit', sans-serif;
             -webkit-font-smoothing: antialiased;
-            text-rendering: optimizeLegibility;
             padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); /* Space for bottom nav + gesture bar */
         }
         .noselect { -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none; }
@@ -287,7 +286,6 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
         .st-tabular {
             font-variant-numeric: tabular-nums;
         }
-        h1, h2, h3, h4, h5 { text-wrap: balance; }
         .question-container,
         .desktop-drawer,
         .modal-content,
@@ -315,7 +313,6 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
         .question-text {
             max-width: 68ch;
             line-height: 1.65;
-            text-wrap: pretty;
         }
         .question-text img { max-width: 100%; height: auto; border-radius: var(--st-radius-sm); }
         .question-text .katex-display,
@@ -335,7 +332,6 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
         .answer-content {
             max-width: 65ch;
             line-height: 1.55;
-            text-wrap: pretty;
             min-width: 0;
         }
         .answer-content img { max-width: 100%; height: auto; border-radius: var(--st-radius-micro); }

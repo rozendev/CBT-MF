@@ -57,7 +57,7 @@ if (!$activeTest) {
     <link rel="icon" href="<?= $faviconUrl ?>">
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
 
-    <link href="<?= base_url('assets/css/' . ($fontFamily === 'Inter' ? 'inter' : 'outfit') . '.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/' . ($fontFamily === 'Inter' ? 'inter' : 'outfit') . '.css?v=2') ?>" rel="stylesheet">
     
     <style>
         :root {
@@ -87,9 +87,6 @@ if (!$activeTest) {
             box-sizing: border-box;
         }
 
-        h1, h2, h3 { text-wrap: balance; }
-        p { text-wrap: pretty; }
-
         :focus-visible {
             outline: 3px solid rgba(<?= $primaryRgbStr ?>, 0.35);
             outline-offset: 2px;
@@ -112,7 +109,6 @@ if (!$activeTest) {
             justify-content: center;
             padding: 24px 16px;
             -webkit-font-smoothing: antialiased;
-            text-rendering: optimizeLegibility;
         }
 
         .container {
@@ -148,7 +144,6 @@ if (!$activeTest) {
             letter-spacing: -0.025em;
             margin-bottom: 8px;
             color: var(--text-main);
-            text-wrap: balance;
         }
 
         .logo img {
@@ -163,7 +158,6 @@ if (!$activeTest) {
             line-height: 1.55;
             max-width: 38ch;
             margin-inline: auto;
-            text-wrap: pretty;
         }
 
         /* Form Section */
@@ -659,7 +653,6 @@ if (!$activeTest) {
             font-size: 1.05rem;
             line-height: 1.25;
             margin-bottom: 6px;
-            text-wrap: balance;
         }
 
         .cbt-kiosk-desc {
@@ -667,7 +660,6 @@ if (!$activeTest) {
             line-height: 1.5;
             color: var(--text-muted);
             margin-bottom: 20px;
-            text-wrap: pretty;
         }
 
         .cbt-kiosk-actions {
