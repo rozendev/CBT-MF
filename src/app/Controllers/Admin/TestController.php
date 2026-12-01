@@ -26,9 +26,31 @@ class TestController extends BaseController
         $tests = $this->testModel->orderBy('id', 'DESC')->paginate(15);
         $pager = $this->testModel->pager;
 
+        $outdatedStaticIds = [];
+        foreach ($tests as $t) {
+            if (StaticExamController::isStaticExamOutdated($t)) {
+                $outdatedStaticIds[(int) $t->id] = true;
+            }
+        }
+
+        // Hitung total ujian statis usang lintas halaman yang terlihat oleh aktor ini
+        $staticCheckModel = new TestModel();
+        if ($this->isGuruRole()) {
+            $staticCheckModel->where('user_id', $this->actorUserId());
+        }
+        $allStaticTests      = $staticCheckModel->where('exam_mode', 'static')->findAll();
+        $outdatedStaticTotal = 0;
+        foreach ($allStaticTests as $st) {
+            if (StaticExamController::isStaticExamOutdated($st)) {
+                $outdatedStaticTotal++;
+            }
+        }
+
         return view('admin/tests/index', [
-            'tests' => $tests,
-            'pager' => $pager
+            'tests'               => $tests,
+            'pager'               => $pager,
+            'outdatedStaticIds'   => $outdatedStaticIds,
+            'outdatedStaticTotal' => $outdatedStaticTotal,
         ]);
     }
 

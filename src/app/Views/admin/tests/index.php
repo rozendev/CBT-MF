@@ -359,6 +359,47 @@
     [data-theme="dark"] .t-modal .modal-content { background: var(--bg-raised); }
     .t-modal .btn { border-radius: var(--t-ctl-r); height: 36px; display: inline-flex; align-items: center; padding-inline: 16px; }
 
+    /* Peringatan ujian statis lama (sebelum update aset/template terbaru) */
+    .t-stale-banner {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--s-3);
+        padding: var(--s-3) var(--s-4);
+        margin-bottom: var(--s-4);
+        border-radius: var(--t-r);
+        border: 1px solid rgba(217, 119, 6, 0.35);
+        background: rgba(245, 158, 11, 0.10);
+        color: var(--text-primary);
+        font-size: 0.84rem;
+        line-height: 1.5;
+    }
+    .t-stale-banner > i {
+        color: #d97706;
+        font-size: 1.1rem;
+        margin-top: 2px;
+        flex: 0 0 auto;
+    }
+    .mode-tag.is-stale {
+        background: rgba(245, 158, 11, 0.14);
+        border: 1px solid rgba(217, 119, 6, 0.35);
+        color: #b45309;
+    }
+    [data-theme="dark"] .mode-tag.is-stale { color: #fbbf24; }
+    .t-sheet-stale-note {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--s-2);
+        padding: var(--s-2) var(--s-3);
+        margin-bottom: var(--s-2);
+        border-radius: var(--t-ctl-r);
+        border: 1px solid rgba(217, 119, 6, 0.35);
+        background: rgba(245, 158, 11, 0.10);
+        color: var(--text-primary);
+        font-size: 0.78rem;
+        line-height: 1.45;
+    }
+    .t-sheet-stale-note i { color: #d97706; margin-top: 2px; flex: 0 0 auto; }
+
     @media (max-width: 767.98px) {
         .t-head, .t-foot { padding-inline: var(--s-4); }
         .t-table th:first-child, .t-table td:first-child { padding-left: var(--s-4); }
@@ -374,7 +415,9 @@
 
 <?= $this->section('content') ?>
 <?php
-$totalTests = $pager ? (int) $pager->getTotal() : count($tests);
+$totalTests          = $pager ? (int) $pager->getTotal() : count($tests);
+$outdatedStaticIds   = is_array($outdatedStaticIds ?? null) ? $outdatedStaticIds : [];
+$outdatedStaticTotal = (int) ($outdatedStaticTotal ?? count($outdatedStaticIds));
 $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
 ?>
 <div class="tests-page">
@@ -392,6 +435,16 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
         </a>
     </div>
 </div>
+
+<?php if ($outdatedStaticTotal > 0): ?>
+<div class="t-stale-banner rise" role="alert" style="--d:40ms">
+    <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+    <div>
+        <strong><?= $fmtNum($outdatedStaticTotal) ?> ujian Mode Statis dibuat sebelum pembaruan terbaru.</strong>
+        Berkas HTML statis lama masih memuat aset/template versi sebelumnya. Klik tombol aksi (<i class="bi bi-three-dots-vertical" aria-hidden="true"></i>) lalu pilih <strong>Update HTML</strong> pada ujian bertanda <strong>Perlu Update HTML</strong> agar peserta memakai perbaikan timer, performa mobile, dan font terbaru.
+    </div>
+</div>
+<?php endif; ?>
 
 <section class="t-surface rise" style="--d:80ms" aria-labelledby="testsListTitle">
     <header class="t-head">
@@ -434,8 +487,14 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                                         <div class="t-meta">
                                             <span class="t-id">#<?= (int) $t->id ?></span>
                                             <span class="sep" aria-hidden="true"></span>
+                                            <?php $isStaticOutdated = !empty($outdatedStaticIds[(int) $t->id]); ?>
                                             <?php if ($t->exam_mode == 'static'): ?>
                                                 <span class="mode-tag is-static"><i class="bi bi-lightning-charge-fill" aria-hidden="true"></i> Static Mode</span>
+                                                <?php if ($isStaticOutdated): ?>
+                                                    <span class="mode-tag is-stale" title="Dibuat sebelum pembaruan aset/template terbaru — klik menu aksi (⋮) lalu Update HTML">
+                                                        <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> Perlu Update HTML
+                                                    </span>
+                                                <?php endif; ?>
                                             <?php else: ?>
                                                 <span class="mode-tag"><i class="bi bi-sliders2" aria-hidden="true"></i> Normal Mode</span>
                                             <?php endif; ?>
@@ -498,6 +557,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                                             data-name="<?= esc($t->name, 'attr') ?>"
                                             data-mode="<?= esc($t->exam_mode, 'attr') ?>"
                                             data-static-url="<?= $t->exam_mode == 'static' ? esc(base_url($t->static_page_path), 'attr') : '' ?>"
+                                            data-static-outdated="<?= $isStaticOutdated ? '1' : '0' ?>"
                                             title="Aksi Lainnya"
                                             aria-label="Aksi lainnya untuk <?= esc($t->name, 'attr') ?>">
                                         <i class="bi bi-three-dots-vertical" aria-hidden="true"></i>
@@ -566,6 +626,10 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
 
             <div>
                 <div class="t-sheet-group-label">Mode Statis</div>
+                <div id="actionStaticOutdatedAlert" class="t-sheet-stale-note" style="display: none;" role="alert">
+                    <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+                    <span>Halaman statis ujian ini dibuat sebelum pembaruan terbaru. Klik <strong>Update HTML</strong> untuk memperbarui ke aset &amp; perbaikan terbaru.</span>
+                </div>
                 <div class="t-sheet-grid">
                     <div id="actionStaticOpen">
                         <a href="#" target="_blank" class="t-sheet-tile h-100">
@@ -690,6 +754,11 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
         document.getElementById('actionPreview').href = '<?= base_url('/student/exam/prepare') ?>/' + ctx.id;
 
         const isStatic = ctx.mode === 'static';
+        const isStaticOutdated = isStatic && btn.dataset.staticOutdated === '1';
+        const outdatedAlertEl = document.getElementById('actionStaticOutdatedAlert');
+        if (outdatedAlertEl) {
+            outdatedAlertEl.style.display = isStaticOutdated ? 'flex' : 'none';
+        }
         document.getElementById('actionStaticOpen').style.display = isStatic ? '' : 'none';
         document.getElementById('actionStaticDelete').style.display = isStatic ? '' : 'none';
         document.getElementById('actionStaticGenerate').style.gridColumn = isStatic ? '' : '1 / -1';
