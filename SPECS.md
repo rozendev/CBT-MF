@@ -710,3 +710,20 @@ Keputusan user (2026-11-19):
   - Event WebSocket `extend_time` di `take.php` dan `exam-app.js` kini menerapkan `Math.min(explicitEnd, startedAt + durationMinutes)` agar perpanjangan waktu pada ujian berjendela panjang (mis. 08:00–16:00, durasi 60 mnt) tidak melonjakkan timer peserta menjadi 8 jam.
 - **Trade-off**: `TestController::extendTime()` tetap mempertahankan logika perpanjangan `duration_minutes` + `end_time`; apabila ujian berjendela panjang sudah melewati `end_time` lalu dibuka ulang via `extendTime`, `neededFromBegin` masih dihitung dari `begin_time` (perilaku lama tidak diubah untuk mencegah regresi pada alur reopen).
 - **Peringatan ujian statis lama**: `StaticExamController::isStaticExamOutdated()` membandingkan `static_generated_at` dan hash aset (`exam-app.js`, `exam-app.css`, `outfit.css?v=2`) pada berkas HTML statis terhadap versi template/aset terkini. Daftar ujian (`/admin/tests`) menampilkan banner peringatan global, badge `Perlu Update HTML` per baris, serta pengingat di menu aksi (`#actionSheet`) agar admin segera menekan **Update HTML**.
+
+---
+
+# Optimasi Komposisi Soal & Grup Peserta (`/admin/tests/config`) — 2026-12-01
+
+- **Perbaikan bug**:
+  1. Tambah `topic_id` ke `TestSubjectSetModel::$allowedFields` agar filter Topik/Bab benar-benar tersimpan.
+  2. Perbaiki JS `loadTopics()` di `admin/tests/config.php` dari `this.value[0]` (bug karakter pertama string pada ID >= 10) ke `selectedOptions[0].value` + sync Select2.
+  3. Tambahkan opsi tipe soal `4` (Menjodohkan/Isian) & `5` (Benar/Salah) di dropdown `#question_type`.
+  4. Perbaiki `TestController::updateGroups()` memakai `->asArray()` saat membaca `oldGroupIds` (`TestGroupModel` bertipe `object`, sebelumnya rawan fatal error PHP 8 saat ujian sudah punya grup).
+- **Optimasi DB (tanpa migrasi)**:
+  - Hilangkan N+1 di `TestSubjectSetModel::getSetsByTest()` menjadi 2 batch query `whereIn` (`test_subjects` + `topics`).
+  - Bungkus `updateGroups()` dan `addSubjectSet()` dalam transaksi + `insertBatch()` + validasi/deduplikasi ID.
+- **Optimasi UX ringan**:
+  - 1 query `GROUP BY subject_id` menampilkan jumlah soal aktif per subjek di dropdown + indikator/peringatan stok live bila `quantity` melebihi stok subjek terpilih.
+  - 1 query `GROUP BY group_id` menampilkan jumlah siswa aktif per grup, total estimasi peserta terpilih, serta tombol **Pilih tampil / Bersihkan** yang mengikuti filter pencarian grup.
+- **Trade-off**: estimasi total peserta terpilih adalah penjumlahan jumlah siswa per grup (siswa yang tergabung di lebih dari 1 grup terpilih bisa terhitung ganda pada angka pratinjau UI; otorisasi akses di backend tetap unik per `user_id`). Stok soal di UI menghitung total aktif per subjek sebelum potongan filter topik/tipe/level (tidak memblokir simpan jika admin ingin menambah soal belakangan).

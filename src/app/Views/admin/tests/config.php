@@ -281,7 +281,56 @@
     }
     .tc-grp-tools {
         padding: 0 var(--s-3) var(--s-2);
+        display: grid;
+        gap: var(--s-2);
     }
+    .tc-grp-bulk {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .tc-grp-bulk-btn {
+        flex: 1 1 0;
+        height: 28px;
+        padding: 0 8px;
+        border-radius: var(--tc-micro-r);
+        border: 1px solid var(--border-color);
+        background: var(--bg-surface);
+        color: var(--text-secondary);
+        font-size: 0.72rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: border-color 0.12s var(--ease), color 0.12s var(--ease), background-color 0.12s var(--ease);
+    }
+    .tc-grp-bulk-btn:hover {
+        border-color: var(--brand-color);
+        color: var(--brand-color);
+        background: var(--brand-softer);
+    }
+    .tc-grp-meta-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: var(--s-2);
+    }
+    .tc-grp-count {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.7rem;
+        color: var(--text-tertiary);
+        white-space: nowrap;
+    }
+    .tc-stock-hint {
+        font-size: 0.75rem;
+        line-height: 1.45;
+        color: var(--text-tertiary);
+        margin-top: 6px;
+    }
+    .tc-stock-hint.is-warn {
+        color: #b45309;
+        font-weight: 600;
+    }
+    [data-theme="dark"] .tc-stock-hint.is-warn { color: #fbbf24; }
     .tc-grp-search { position: relative; display: block; }
     .tc-grp-search i {
         position: absolute;
@@ -398,6 +447,14 @@ foreach ($subjectSets as $s) {
 }
 $totalGroups = is_array($allGroups ?? null) ? count($allGroups) : 0;
 $selectedGroupCount = is_array($testGroups ?? null) ? count($testGroups) : 0;
+$subjectQuestionCounts = is_array($subjectQuestionCounts ?? null) ? $subjectQuestionCounts : [];
+$groupStudentCounts    = is_array($groupStudentCounts ?? null) ? $groupStudentCounts : [];
+$selectedStudentTotal  = 0;
+if (is_array($testGroups ?? null)) {
+    foreach ($testGroups as $gid) {
+        $selectedStudentTotal += (int) ($groupStudentCounts[(int) $gid] ?? 0);
+    }
+}
 ?>
 <div class="tc">
 
@@ -519,13 +576,13 @@ $selectedGroupCount = is_array($testGroups ?? null) ? count($testGroups) : 0;
                     <select class="form-select" name="subjects[]" id="set_subjects" multiple required>
                         <?php foreach ($subjectsByModule as $moduleName => $subjects): ?>
                             <optgroup label="<?= esc($moduleName) ?>">
-                                <?php foreach ($subjects as $sub): ?>
-                                    <option value="<?= $sub->id ?>"><?= esc($sub->name) ?></option>
+                                <?php foreach ($subjects as $sub): $qCnt = (int) ($subjectQuestionCounts[(int) $sub->id] ?? 0); ?>
+                                    <option value="<?= (int) $sub->id ?>" data-qcount="<?= $qCnt ?>"><?= esc($sub->name) ?> (<?= $qCnt ?> soal)</option>
                                 <?php endforeach; ?>
                             </optgroup>
                         <?php endforeach; ?>
                     </select>
-                    <div class="tc-hint">Tekan CTRL (atau CMD) untuk memilih banyak subjek. Sistem akan mengacak soal dari subjek-subjek ini.</div>
+                    <div class="tc-hint">Pilih satu atau beberapa subjek. Sistem akan mengacak soal aktif dari subjek yang dipilih.</div>
                 </div>
 
                 <div class="mb-3">
@@ -536,7 +593,7 @@ $selectedGroupCount = is_array($testGroups ?? null) ? count($testGroups) : 0;
                     <div class="tc-hint">Memilih topik akan membatasi pengambilan soal hanya pada mata pelajaran pemilik topik ini.</div>
                 </div>
 
-                <div class="tc-fields-3 mb-4">
+                <div class="tc-fields-3 mb-3">
                     <div>
                         <label class="form-label" for="question_type">Tipe Soal</label>
                         <select class="form-select" id="question_type" name="question_type" required>
@@ -544,6 +601,8 @@ $selectedGroupCount = is_array($testGroups ?? null) ? count($testGroups) : 0;
                             <option value="1">Pilihan Ganda</option>
                             <option value="2">Pilihan Ganda (Banyak)</option>
                             <option value="3">Esai / Teks</option>
+                            <option value="4">Menjodohkan / Isian</option>
+                            <option value="5">Benar / Salah</option>
                         </select>
                     </div>
                     <div>
@@ -556,6 +615,7 @@ $selectedGroupCount = is_array($testGroups ?? null) ? count($testGroups) : 0;
                         <input type="number" class="form-control mono" id="quantity" name="quantity" value="5" min="1" required>
                     </div>
                 </div>
+                <div class="tc-stock-hint mb-3" id="subjectStockHint" aria-live="polite" style="display:none;"></div>
 
                 <button type="submit" class="btn btn-accent tc-submit-btn">
                     <i class="bi bi-plus-lg" aria-hidden="true"></i> Tambahkan Set
@@ -571,7 +631,7 @@ $selectedGroupCount = is_array($testGroups ?? null) ? count($testGroups) : 0;
                 <p class="tc-kicker"><i class="bi bi-people" aria-hidden="true"></i> Akses Kelas</p>
                 <h2 class="tc-title" id="secGroupsTitle">Target Peserta</h2>
             </div>
-            <span class="tc-stat-pill" id="grpSelectedCount"><?= $selectedGroupCount ?> / <?= $totalGroups ?></span>
+            <span class="tc-stat-pill" id="grpSelectedCount"><?= $selectedGroupCount ?> / <?= $totalGroups ?> · <?= $selectedStudentTotal ?> siswa</span>
         </header>
 
         <p class="tc-grp-sub">Pilih grup/kelas mana saja yang berhak mengikuti ujian ini.</p>
@@ -579,13 +639,23 @@ $selectedGroupCount = is_array($testGroups ?? null) ? count($testGroups) : 0;
         <form action="<?= base_url('/admin/tests/config/' . $test->id . '/groups') ?>" method="POST">
             <?= csrf_field() ?>
 
-            <?php if ($totalGroups > 5): ?>
+            <?php if ($totalGroups > 0): ?>
                 <div class="tc-grp-tools">
-                    <label class="tc-grp-search mb-0">
-                        <span class="visually-hidden">Cari grup peserta</span>
-                        <i class="bi bi-search" aria-hidden="true"></i>
-                        <input type="search" class="form-control" id="grpFilterInput" placeholder="Cari grup / kelas…" autocomplete="off">
-                    </label>
+                    <?php if ($totalGroups > 5): ?>
+                        <label class="tc-grp-search mb-0">
+                            <span class="visually-hidden">Cari grup peserta</span>
+                            <i class="bi bi-search" aria-hidden="true"></i>
+                            <input type="search" class="form-control" id="grpFilterInput" placeholder="Cari grup / kelas…" autocomplete="off">
+                        </label>
+                    <?php endif; ?>
+                    <div class="tc-grp-bulk">
+                        <button type="button" class="tc-grp-bulk-btn" id="btnGrpSelectVisible">
+                            <i class="bi bi-check2-all me-1" aria-hidden="true"></i>Pilih tampil
+                        </button>
+                        <button type="button" class="tc-grp-bulk-btn" id="btnGrpClearVisible">
+                            <i class="bi bi-x-lg me-1" aria-hidden="true"></i>Bersihkan
+                        </button>
+                    </div>
                 </div>
             <?php endif; ?>
 
@@ -595,12 +665,16 @@ $selectedGroupCount = is_array($testGroups ?? null) ? count($testGroups) : 0;
                 <?php else: ?>
                     <?php foreach ($allGroups as $group):
                         $isChecked = in_array($group->id, $testGroups);
+                        $gStudents = (int) ($groupStudentCounts[(int) $group->id] ?? 0);
                     ?>
                         <label class="tc-grp-item" data-group-name="<?= esc(strtolower((string) $group->name), 'attr') ?>">
-                            <input class="form-check-input tc-grp-cb" type="checkbox" name="groups[]" value="<?= $group->id ?>"
-                                   <?= $isChecked ? 'checked' : '' ?>>
-                            <span>
-                                <span class="tc-grp-name"><?= esc($group->name) ?></span>
+                            <input class="form-check-input tc-grp-cb" type="checkbox" name="groups[]" value="<?= (int) $group->id ?>"
+                                   data-students="<?= $gStudents ?>" <?= $isChecked ? 'checked' : '' ?>>
+                            <span style="min-width:0; flex:1;">
+                                <span class="tc-grp-meta-row">
+                                    <span class="tc-grp-name"><?= esc($group->name) ?></span>
+                                    <span class="tc-grp-count"><?= $gStudents ?> siswa</span>
+                                </span>
                                 <?php if (!empty($group->description)): ?>
                                     <span class="tc-grp-desc"><?= esc($group->description) ?></span>
                                 <?php endif; ?>
@@ -628,19 +702,64 @@ $selectedGroupCount = is_array($testGroups ?? null) ? count($testGroups) : 0;
 document.addEventListener('DOMContentLoaded', function() {
     const subjectsSelect = document.getElementById('set_subjects');
     const topicSelect    = document.getElementById('set_topic_id');
+    const quantityInput  = document.getElementById('quantity');
+    const stockHintEl    = document.getElementById('subjectStockHint');
     let topicSubjectMap = {};   // topicId -> subjectId (pemilik topik)
     let lockedSubject   = null; // subject terkunci saat topik dipilih
+    let lastTopicSubject = null;
 
-    // Dropdown dinamis Topik/Bab: ikuti subjek pertama yang dipilih
+    function getSelectedSubjectIds() {
+        return Array.from(subjectsSelect?.selectedOptions || []).map(o => o.value).filter(Boolean);
+    }
+
+    function setSingleSelectedSubject(subjectId) {
+        if (!subjectsSelect) return;
+        const target = String(subjectId);
+        Array.from(subjectsSelect.options).forEach(o => {
+            o.selected = (o.value === target);
+        });
+        if (window.jQuery && window.jQuery(subjectsSelect).data('select2')) {
+            window.jQuery(subjectsSelect).trigger('change.select2');
+        }
+    }
+
+    function updateStockHint() {
+        if (!stockHintEl || !subjectsSelect) return;
+        const selected = Array.from(subjectsSelect.selectedOptions || []);
+        if (selected.length === 0) {
+            stockHintEl.style.display = 'none';
+            stockHintEl.classList.remove('is-warn');
+            return;
+        }
+        const totalStock = selected.reduce((sum, opt) => sum + (parseInt(opt.dataset.qcount || '0', 10) || 0), 0);
+        const qty = parseInt(quantityInput?.value || '0', 10) || 0;
+        stockHintEl.style.display = '';
+        if (qty > totalStock) {
+            stockHintEl.classList.add('is-warn');
+            stockHintEl.innerHTML = `<i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Jumlah diminta (${qty}) melebihi stok aktif subjek terpilih (${totalStock} soal). Siswa hanya akan mendapat maksimal ${totalStock} soal.`;
+        } else {
+            stockHintEl.classList.remove('is-warn');
+            stockHintEl.textContent = `Stok soal aktif dari ${selected.length} subjek terpilih: ${totalStock} soal (sebelum filter topik/tipe/level).`;
+        }
+    }
+
+    // Dropdown dinamis Topik/Bab: ikuti subjek pertama yang dipilih (pakai ID utuh, bukan string[0])
     function loadTopics(subjectId, keepSelection) {
         const prev = keepSelection ? topicSelect.value : '';
         topicSubjectMap = {};
+        lastTopicSubject = subjectId || null;
         topicSelect.innerHTML = '<option value="">Tanpa Topik (Semua Bab)</option>';
+        if (window.jQuery && window.jQuery(topicSelect).data('select2')) {
+            window.jQuery(topicSelect).trigger('change.select2');
+        }
         if (!subjectId) return;
-        fetch('<?= base_url('/admin/questions/topics') ?>?subject_id=' + subjectId)
+        fetch('<?= base_url('/admin/questions/topics') ?>?subject_id=' + encodeURIComponent(subjectId), {
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        })
             .then(r => r.json())
             .then(topics => {
-                topics.forEach(t => {
+                if (lastTopicSubject !== subjectId) return;
+                (Array.isArray(topics) ? topics : []).forEach(t => {
                     topicSubjectMap[t.id] = subjectId;
                     const opt = document.createElement('option');
                     opt.value = t.id;
@@ -650,6 +769,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (prev && [...topicSelect.options].some(o => o.value === prev)) {
                     topicSelect.value = prev;
                 }
+                if (window.jQuery && window.jQuery(topicSelect).data('select2')) {
+                    window.jQuery(topicSelect).trigger('change.select2');
+                }
             })
             .catch(() => {});
     }
@@ -657,18 +779,28 @@ document.addEventListener('DOMContentLoaded', function() {
     subjectsSelect.addEventListener('change', function() {
         // Saat topik aktif, pilihan subjek dikunci ke pemilik topik
         if (lockedSubject) {
-            subjectsSelect.value = lockedSubject;
+            setSingleSelectedSubject(lockedSubject);
+            updateStockHint();
             return;
         }
-        loadTopics(this.value ? this.value[0] : null, false);
+        const ids = getSelectedSubjectIds();
+        const primaryId = ids.length > 0 ? ids[0] : null;
+        if (primaryId !== lastTopicSubject) {
+            loadTopics(primaryId, false);
+        }
+        updateStockHint();
     });
+
+    if (quantityInput) {
+        quantityInput.addEventListener('input', updateStockHint);
+    }
 
     // Binding Topik-Subjek: pilih topik => bersihkan multi-subject & kunci ke subject pemilik
     topicSelect.addEventListener('change', function() {
         const topicId = this.value;
         if (topicId && topicSubjectMap[topicId]) {
             lockedSubject = String(topicSubjectMap[topicId]);
-            subjectsSelect.value = lockedSubject;
+            setSingleSelectedSubject(lockedSubject);
             subjectsSelect.style.opacity = '0.6';
             subjectsSelect.style.borderColor = 'var(--brand-color)';
         } else {
@@ -676,18 +808,39 @@ document.addEventListener('DOMContentLoaded', function() {
             subjectsSelect.style.opacity = '';
             subjectsSelect.style.borderColor = '';
         }
+        updateStockHint();
     });
 
-    // Inspector group counter + optional live filter
+    // Inspector group counter + live filter + bulk select visible
     const grpCbs = document.querySelectorAll('.tc-grp-cb');
     const grpCountEl = document.getElementById('grpSelectedCount');
     const totalGrps = grpCbs.length;
     function updateGrpCount() {
         if (!grpCountEl) return;
-        const checked = document.querySelectorAll('.tc-grp-cb:checked').length;
-        grpCountEl.textContent = checked + ' / ' + totalGrps;
+        let checked = 0;
+        let students = 0;
+        grpCbs.forEach(cb => {
+            if (cb.checked) {
+                checked++;
+                students += parseInt(cb.dataset.students || '0', 10) || 0;
+            }
+        });
+        grpCountEl.textContent = `${checked} / ${totalGrps} · ${students} siswa`;
     }
     grpCbs.forEach(cb => cb.addEventListener('change', updateGrpCount));
+
+    const btnSelectVisible = document.getElementById('btnGrpSelectVisible');
+    const btnClearVisible  = document.getElementById('btnGrpClearVisible');
+    function setVisibleGroupsChecked(checked) {
+        document.querySelectorAll('.tc-grp-item').forEach(item => {
+            if (item.hidden) return;
+            const cb = item.querySelector('.tc-grp-cb');
+            if (cb) cb.checked = checked;
+        });
+        updateGrpCount();
+    }
+    if (btnSelectVisible) btnSelectVisible.addEventListener('click', () => setVisibleGroupsChecked(true));
+    if (btnClearVisible)  btnClearVisible.addEventListener('click', () => setVisibleGroupsChecked(false));
 
     const grpFilter = document.getElementById('grpFilterInput');
     const grpEmpty  = document.getElementById('grpFilterEmpty');
@@ -703,6 +856,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (grpEmpty) grpEmpty.classList.toggle('d-none', visible > 0);
         });
     }
+    updateStockHint();
 });
 </script>
 <?= $this->endSection() ?>

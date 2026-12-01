@@ -593,12 +593,52 @@ class TestController extends BaseController
 
         $subjectSets = $testSubjectSetModel->getSetsByTest($id);
 
+        $db = \Config\Database::connect();
+
+        // 1 batch query: jumlah soal aktif per subjek (cocok dengan kriteria ExamService)
+        $subjectQuestionCounts = [];
+        $allSubjectIds = array_map(static fn ($s): int => (int) $s->id, $dbSubjects);
+        if (!empty($allSubjectIds)) {
+            $qCountRows = $db->table('questions')
+                ->select('subject_id, COUNT(*) as total')
+                ->whereIn('subject_id', $allSubjectIds)
+                ->where('is_enabled', 1)
+                ->where('deleted_at', null)
+                ->groupBy('subject_id')
+                ->get()
+                ->getResultArray();
+            foreach ($qCountRows as $row) {
+                $subjectQuestionCounts[(int) $row['subject_id']] = (int) $row['total'];
+            }
+        }
+
+        // 1 batch query: jumlah siswa aktif per grup peserta
+        $groupStudentCounts = [];
+        $allGroupIds = array_map(static fn ($g): int => (int) $g->id, $allGroups);
+        if (!empty($allGroupIds)) {
+            $gCountRows = $db->table('user_groups ug')
+                ->select('ug.group_id, COUNT(DISTINCT ug.user_id) as total')
+                ->join('users u', 'u.id = ug.user_id')
+                ->whereIn('ug.group_id', $allGroupIds)
+                ->where('u.role', 'siswa')
+                ->where('u.is_active', 1)
+                ->where('u.deleted_at', null)
+                ->groupBy('ug.group_id')
+                ->get()
+                ->getResultArray();
+            foreach ($gCountRows as $row) {
+                $groupStudentCounts[(int) $row['group_id']] = (int) $row['total'];
+            }
+        }
+
         return view('admin/tests/config', [
-            'test' => $test,
-            'allGroups' => $allGroups,
-            'testGroups' => $testGroups,
-            'subjectsByModule' => $subjectsByModule,
-            'subjectSets' => $subjectSets
+            'test'                  => $test,
+            'allGroups'             => $allGroups,
+            'testGroups'            => $testGroups,
+            'subjectsByModule'      => $subjectsByModule,
+            'subjectSets'           => $subjectSets,
+            'subjectQuestionCounts' => $subjectQuestionCounts,
+            'groupStudentCounts'    => $groupStudentCounts,
         ]);
     }
 
@@ -615,18 +655,39 @@ class TestController extends BaseController
         $testGroupModel = new \App\Models\TestGroupModel();
         $oldGroupIds = array_map(
             static fn ($row): int => (int) ($row['group_id'] ?? 0),
-            $testGroupModel->select('group_id')->where('test_id', $id)->findAll()
+            $testGroupModel->asArray()->select('group_id')->where('test_id', $id)->findAll()
         );
 
-        // Clear existing
-        $testGroupModel->where('test_id', $id)->delete();
+        $rawGroups = $this->request->getPost('groups') ?? [];
+        $groupIds  = array_values(array_unique(array_filter(
+            array_map('intval', is_array($rawGroups) ? $rawGroups : [$rawGroups]),
+            static fn (int $gid): bool => $gid > 0
+        )));
 
-        $groups = $this->request->getPost('groups') ?? [];
-        foreach ($groups as $groupId) {
-            $testGroupModel->insert([
-                'test_id' => $id,
-                'group_id' => $groupId
-            ]);
+        if (!empty($groupIds)) {
+            $validRows = (new \App\Models\GroupModel())
+                ->asArray()
+                ->select('id')
+                ->where('is_active', 1)
+                ->whereIn('id', $groupIds)
+                ->findAll();
+            $groupIds = array_map(static fn (array $r): int => (int) $r['id'], $validRows);
+        }
+
+        $db = \Config\Database::connect();
+        $db->transStart();
+        $testGroupModel->where('test_id', $id)->delete();
+        if (!empty($groupIds)) {
+            $batch = array_map(
+                static fn (int $gid): array => ['test_id' => (int) $id, 'group_id' => $gid],
+                $groupIds
+            );
+            $testGroupModel->insertBatch($batch);
+        }
+        $db->transComplete();
+
+        if (!$db->transStatus()) {
+            return redirect()->back()->with('error', 'Gagal menyimpan pengaturan grup peserta.');
         }
 
         $this->invalidateStudentDashboardCachesForTest((int) $id, $oldGroupIds);
@@ -682,30 +743,39 @@ class TestController extends BaseController
             if (!$validTopic) {
                 return redirect()->back()->withInput()->with('error', 'Topik yang dipilih tidak sesuai dengan subjek set soal.');
             }
+            $topicId    = (int) $validTopic->id;
+            $subjectIds = [(int) $validTopic->subject_id];
         }
 
         $testSubjectSetModel = new \App\Models\TestSubjectSetModel();
         $testSubjectModel = new \App\Models\TestSubjectModel();
 
         $setData = [
-            'test_id'       => $id,
+            'test_id'       => (int) $id,
             'topic_id'      => $topicId,
-            'question_type' => $this->request->getPost('question_type'),
-            'difficulty'    => $this->request->getPost('difficulty'),
-            'quantity'      => $this->request->getPost('quantity'),
-            'num_answers'   => $this->request->getPost('num_answers') ?: 0,
+            'question_type' => (int) $this->request->getPost('question_type'),
+            'difficulty'    => (int) $this->request->getPost('difficulty'),
+            'quantity'      => (int) $this->request->getPost('quantity'),
+            'num_answers'   => (int) ($this->request->getPost('num_answers') ?: 0),
         ];
 
-        if ($testSubjectSetModel->insert($setData)) {
-            $setId = $testSubjectSetModel->getInsertID();
-            
-            foreach ($subjectIds as $subjectId) {
-                $testSubjectModel->insert([
+        $db = \Config\Database::connect();
+        $db->transStart();
+        $inserted = $testSubjectSetModel->insert($setData);
+        if ($inserted) {
+            $setId = (int) $testSubjectSetModel->getInsertID();
+            $batch = array_map(
+                static fn (int $sid): array => [
                     'test_subject_set_id' => $setId,
-                    'subject_id'          => $subjectId
-                ]);
-            }
+                    'subject_id'          => $sid,
+                ],
+                $subjectIds
+            );
+            $testSubjectModel->insertBatch($batch);
+        }
+        $db->transComplete();
 
+        if ($inserted && $db->transStatus()) {
             return redirect()->back()->with('success', 'Set penarikan soal berhasil ditambahkan.');
         }
 
