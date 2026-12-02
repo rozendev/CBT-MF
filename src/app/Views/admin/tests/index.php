@@ -631,6 +631,7 @@ $buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $owner
 </div>
 <?php endif; ?>
 
+<div id="testsAsyncRegion" style="transition: opacity 0.15s ease;">
 <section class="t-surface rise" style="--d:80ms" aria-labelledby="testsListTitle">
     <header class="t-head">
         <h2 class="t-title" id="testsListTitle">
@@ -653,7 +654,7 @@ $buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $owner
             </label>
             <?php if (!$isGuru && $scope === 'all' && !empty($owners)): ?>
                 <div class="t-select-wrap is-owner">
-                    <select class="form-select" name="owner_id" aria-label="Filter pembuat ujian" onchange="this.form.submit()">
+                    <select class="form-select" name="owner_id" aria-label="Filter pembuat ujian">
                         <option value="">Semua Pembuat</option>
                         <?php foreach ($owners as $own):
                             $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
@@ -670,7 +671,7 @@ $buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $owner
             <?php endif; ?>
             <?php if (!$isArchived): ?>
                 <div class="t-select-wrap">
-                    <select class="form-select" name="status" aria-label="Filter status ujian" onchange="this.form.submit()">
+                    <select class="form-select" name="status" aria-label="Filter status ujian">
                         <option value="">Semua Status</option>
                         <option value="active" <?= $statusFilter === 'active' ? 'selected' : '' ?>>Aktif</option>
                         <option value="inactive" <?= $statusFilter === 'inactive' ? 'selected' : '' ?>>Nonaktif</option>
@@ -681,7 +682,7 @@ $buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $owner
                 <i class="bi bi-funnel" aria-hidden="true"></i> Cari
             </button>
             <?php if ($hasActiveFilter): ?>
-                <a href="<?= esc($buildUrl(['q' => '', 'status' => '', 'owner_id' => null]), 'attr') ?>" class="btn btn-ghost" title="Reset filter">
+                <a href="<?= esc($buildUrl(['q' => '', 'status' => '', 'owner_id' => null]), 'attr') ?>" class="btn btn-ghost" title="Reset filter" data-async-nav>
                     <i class="bi bi-x-lg" aria-hidden="true"></i> Reset
                 </a>
             <?php endif; ?>
@@ -895,6 +896,7 @@ $buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $owner
         </footer>
     <?php endif; ?>
 </section>
+</div><!-- /#testsAsyncRegion -->
 
 <!-- Offcanvas Action Sheet (outside surface to avoid overflow clipping) -->
 <div class="offcanvas offcanvas-bottom t-sheet" tabindex="-1" id="actionSheet" aria-labelledby="actionSheetTitle">
@@ -1130,8 +1132,10 @@ $buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $owner
         Swal.fire({ title: 'Memproses...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
         try {
+            const csrfName = '<?= esc(csrf_token()) ?>';
+            const csrfVal = document.querySelector('input[name="' + csrfName + '"]')?.value || '<?= csrf_hash() ?>';
             const formData = new FormData();
-            formData.append('<?= csrf_token() ?>', '<?= csrf_hash() ?>');
+            formData.append(csrfName, csrfVal);
 
             const res = await fetch(url, {
                 method: 'POST',
@@ -1140,6 +1144,10 @@ $buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $owner
                     'X-Requested-With': 'XMLHttpRequest'
                 }
             });
+            const nextCsrf = res.headers.get('X-CSRF-TOKEN');
+            if (nextCsrf && window.__testsAsyncRegion) {
+                window.__testsAsyncRegion.syncCsrf(nextCsrf);
+            }
             const data = await res.json();
 
             if (data.status === 'success') {
@@ -1150,7 +1158,11 @@ $buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $owner
                     timer: 1500,
                     showConfirmButton: false
                 }).then(() => {
-                    window.location.reload();
+                    if (window.__testsAsyncRegion) {
+                        window.__testsAsyncRegion.refresh();
+                    } else {
+                        window.location.reload();
+                    }
                 });
             } else {
                 Swal.fire('Gagal', data.message || 'Terjadi kesalahan', 'error');
@@ -1267,6 +1279,15 @@ $buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $owner
         const formId = action === 'generate' ? 'generateStaticForm' : 'deleteStaticForm';
         document.getElementById(formId).action = url;
         document.getElementById(formId).submit();
+    }
+</script>
+<script src="<?= base_url('assets/admin-async-region.js?v=' . (@filemtime(FCPATH . 'assets/admin-async-region.js') ?: '1')) ?>"></script>
+<script>
+    if (window.CbtAdminAsyncRegion) {
+        window.__testsAsyncRegion = window.CbtAdminAsyncRegion.bind({
+            regionId: 'testsAsyncRegion',
+            csrfName: '<?= esc(csrf_token()) ?>'
+        });
     }
 </script>
 <?= $this->endSection() ?>

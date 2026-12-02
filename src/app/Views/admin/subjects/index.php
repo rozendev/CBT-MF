@@ -443,6 +443,7 @@ $hasActiveFilter = (!empty($moduleId) || $search !== '' || (!$isGuru && $ownerFi
 </div>
 
 <!-- Toolbar Filter Modul, Scope & Pencarian -->
+<div id="subjectsAsyncRegion" style="transition: opacity 0.15s ease;">
 <div class="sj-surface sj-toolbar rise" style="--d:60ms">
     <form action="<?= base_url('/admin/subjects') ?>" method="GET" class="sj-filter" role="search" aria-label="Cari dan filter subjek">
         <?php if (!$isGuru && $scope === 'all'): ?>
@@ -460,7 +461,7 @@ $hasActiveFilter = (!empty($moduleId) || $search !== '' || (!$isGuru && $ownerFi
                 <i class="bi bi-funnel" aria-hidden="true"></i>
                 <span>Modul</span>
             </label>
-            <select id="filterModuleId" name="module_id" class="form-select" onchange="this.form.submit()">
+            <select id="filterModuleId" name="module_id" class="form-select">
                 <option value="">Semua Modul</option>
                 <?php foreach ($modules as $mod): ?>
                     <option value="<?= (int) $mod->id ?>" <?= ($moduleId == $mod->id) ? 'selected' : '' ?>>
@@ -471,7 +472,7 @@ $hasActiveFilter = (!empty($moduleId) || $search !== '' || (!$isGuru && $ownerFi
         </div>
         <?php if (!$isGuru && $scope === 'all' && !empty($owners)): ?>
             <div class="sj-owner-wrap">
-                <select class="form-select sj-owner-select" name="owner_id" aria-label="Filter pembuat subjek" onchange="this.form.submit()">
+                <select class="form-select sj-owner-select" name="owner_id" aria-label="Filter pembuat subjek">
                     <option value="">Semua Pembuat</option>
                     <?php foreach ($owners as $own):
                         $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
@@ -490,7 +491,7 @@ $hasActiveFilter = (!empty($moduleId) || $search !== '' || (!$isGuru && $ownerFi
             <i class="bi bi-funnel" aria-hidden="true"></i> Cari
         </button>
         <?php if ($hasActiveFilter): ?>
-            <a href="<?= esc($buildUrl(['module_id' => null, 'q' => '', 'owner_id' => null]), 'attr') ?>" class="btn btn-ghost sj-reset">
+            <a href="<?= esc($buildUrl(['module_id' => null, 'q' => '', 'owner_id' => null]), 'attr') ?>" class="btn btn-ghost sj-reset" data-async-nav>
                 <i class="bi bi-x-lg" aria-hidden="true"></i> Reset Filter
             </a>
         <?php endif; ?>
@@ -625,6 +626,7 @@ $hasActiveFilter = (!empty($moduleId) || $search !== '' || (!$isGuru && $ownerFi
         </footer>
     <?php endif; ?>
 </section>
+</div><!-- /#subjectsAsyncRegion -->
 
 </div>
 
@@ -656,7 +658,15 @@ $hasActiveFilter = (!empty($moduleId) || $search !== '' || (!$isGuru && $ownerFi
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
+<script src="<?= base_url('assets/admin-async-region.js?v=' . (@filemtime(FCPATH . 'assets/admin-async-region.js') ?: '1')) ?>"></script>
 <script>
+    if (window.CbtAdminAsyncRegion) {
+        window.CbtAdminAsyncRegion.bind({
+            regionId: 'subjectsAsyncRegion',
+            csrfName: '<?= esc(csrf_token()) ?>'
+        });
+    }
+
     function confirmDelete(id, name) {
         document.getElementById('deleteSubjectName').textContent = name;
         document.getElementById('deleteForm').action = '<?= base_url('/admin/subjects/delete/') ?>' + id;

@@ -529,6 +529,18 @@
             </div>
         </div>
 
+        <div id="vaultExpiredBanner" class="alert alert-warning d-none align-items-center justify-content-between gap-3 mb-4" role="status" style="border-radius: var(--bk-inner-r);">
+            <div class="d-flex align-items-center gap-2">
+                <i class="bi bi-lock-fill fs-5" aria-hidden="true"></i>
+                <div>
+                    <strong>Sesi Vault Berakhir:</strong> Waktu otorisasi brankas telah habis. Buka ulang vault untuk melanjutkan ekspor atau pemulihan.
+                </div>
+            </div>
+            <a href="<?= current_url() ?>" class="btn btn-sm btn-warning fw-semibold flex-shrink-0">
+                <i class="bi bi-unlock-fill me-1" aria-hidden="true"></i>Buka Ulang Vault
+            </a>
+        </div>
+
         <?php if ($sidecarError !== null): ?>
             <div class="alert alert-danger d-flex align-items-center gap-2 mb-4" style="border-radius: var(--bk-inner-r);">
                 <i class="bi bi-exclamation-octagon-fill fs-5" aria-hidden="true"></i>
@@ -792,22 +804,39 @@
     });
 
     <?php if ($unlocked): ?>
-    // Live Step-Up Vault Countdown
+    // Live Step-Up Vault Countdown (tanpa auto-reload mendadak agar input tidak hilang)
     let remaining = <?= (int) $remainingSeconds ?>;
     const countdownEl = document.getElementById('vaultCountdown');
+    const timerChipEl = document.getElementById('vaultTimerChip');
+    const expiredBannerEl = document.getElementById('vaultExpiredBanner');
+    let vaultInterval = null;
     function renderCountdown() {
         if (!countdownEl) return;
-        const m = String(Math.floor(remaining / 60)).padStart(2, '0');
-        const s = String(remaining % 60).padStart(2, '0');
+        const clamped = Math.max(0, remaining);
+        const m = String(Math.floor(clamped / 60)).padStart(2, '0');
+        const s = String(clamped % 60).padStart(2, '0');
         countdownEl.textContent = m + ':' + s;
         if (remaining <= 0) {
-            window.location.reload();
+            if (vaultInterval) {
+                clearInterval(vaultInterval);
+                vaultInterval = null;
+            }
+            if (timerChipEl) {
+                timerChipEl.classList.remove('ok');
+                timerChipEl.classList.add('warn');
+            }
+            if (expiredBannerEl) {
+                expiredBannerEl.classList.remove('d-none');
+                expiredBannerEl.classList.add('d-flex');
+            }
             return;
         }
         remaining--;
     }
     renderCountdown();
-    const vaultInterval = setInterval(renderCountdown, 1000);
+    if (remaining >= 0) {
+        vaultInterval = setInterval(renderCountdown, 1000);
+    }
 
     // Validate export passphrase match client-side
     const exportForm = document.getElementById('exportBackupForm');

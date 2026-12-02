@@ -648,7 +648,6 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
 
                 if (data.length === 0) {
                     tbody.innerHTML = '<tr><td colspan="6" class="text-center py-3 text-muted">Tidak ada progress ujian.</td></tr>';
-                    setTimeout(() => window.location.reload(), 1500);
                     return;
                 }
 

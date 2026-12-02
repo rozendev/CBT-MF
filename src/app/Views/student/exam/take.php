@@ -1476,7 +1476,8 @@ if (!$hasMath && is_array($answers ?? null)) {
                                 st.style.background = '#dcfce7';
                                 st.style.color = '#15803d';
                                 st.textContent = res.message;
-                                setTimeout(() => window.location.reload(), 1000);
+                                window.isSubmitting = true;
+                                setTimeout(() => window.location.reload(), 1200);
                                 return;
                             }
                             if (res && res.status === 'not_required') {
@@ -1504,6 +1505,7 @@ if (!$hasMath && is_array($answers ?? null)) {
                                                 st.style.background = '#dcfce7';
                                                 st.style.color = '#15803d';
                                                 st.textContent = d.message || 'Disetujui! Memuat ulang ujian...';
+                                                window.isSubmitting = true;
                                                 setTimeout(() => window.location.reload(), 1200);
                                             } else if (d.request_status === 'rejected') {
                                                 clearInterval(pollTimer);
@@ -1929,8 +1931,7 @@ if (!$hasMath && is_array($answers ?? null)) {
                         }
                         else if (eventName === 'sync_mode') {
                             if (data.test_id !== null && data.test_id !== undefined && Number(data.test_id) > 0 && Number(data.test_id) === <?= (int) $test->id ?> && data.exam_mode === 'static' && data.static_page_path) {
-                                window.isSubmitting = true;
-                                window.location.href = '<?= base_url() ?>' + data.static_page_path;
+                                this.redirectForModeDrift('<?= base_url() ?>' + data.static_page_path);
                             }
                         }
                         else if (eventName === 'heartbeat') {
@@ -2058,7 +2059,28 @@ if (!$hasMath && is_array($answers ?? null)) {
                     }
                     if (status.duration_minutes > durationMin) this.warningShown = false;
                     durationMin = status.duration_minutes;
-                    if (status.exam_mode === 'static' && status.static_page_path) { this.stopRealtime(); window.isSubmitting = true; window.location.href = '<?= base_url() ?>' + status.static_page_path; }
+                    if (status.exam_mode === 'static' && status.static_page_path) {
+                        this.redirectForModeDrift('<?= base_url() ?>' + status.static_page_path);
+                    }
+                },
+
+                redirectForModeDrift(targetUrl) {
+                    if (!targetUrl || this.modeDriftRedirecting) return;
+                    this.modeDriftRedirecting = true;
+                    this.stopRealtime();
+                    window.isSubmitting = true;
+                    if (typeof Swal !== 'undefined') {
+                        Swal.fire({
+                            title: 'Mode Ujian Diperbarui',
+                            text: 'Mengalihkan ke halaman ujian terbaru...',
+                            icon: 'info',
+                            toast: true,
+                            position: 'top-end',
+                            showConfirmButton: false,
+                            timer: 800
+                        });
+                    }
+                    setTimeout(() => { window.location.href = targetUrl; }, 800);
                 },
 
                 handleCredentialGrace(graceUntilMs, serverTimeMs, message) {

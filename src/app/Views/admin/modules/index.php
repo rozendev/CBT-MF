@@ -426,6 +426,7 @@ $hasActiveFilter = ($search !== '' || (!$isGuru && $ownerFilter !== null && (int
 </div>
 
 <!-- Daftar Modul -->
+<div id="modulesAsyncRegion" style="transition: opacity 0.15s ease;">
 <section class="md-surface rise" style="--d:80ms" aria-labelledby="modulesListTitle">
     <header class="md-head">
         <h2 class="md-title" id="modulesListTitle">
@@ -449,7 +450,7 @@ $hasActiveFilter = ($search !== '' || (!$isGuru && $ownerFilter !== null && (int
             </label>
             <?php if (!$isGuru && $scope === 'all' && !empty($owners)): ?>
                 <div class="md-select-wrap">
-                    <select class="form-select" name="owner_id" aria-label="Filter pembuat modul" onchange="this.form.submit()">
+                    <select class="form-select" name="owner_id" aria-label="Filter pembuat modul">
                         <option value="">Semua Pembuat</option>
                         <?php foreach ($owners as $own):
                             $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
@@ -468,7 +469,7 @@ $hasActiveFilter = ($search !== '' || (!$isGuru && $ownerFilter !== null && (int
                 <i class="bi bi-funnel" aria-hidden="true"></i> Cari
             </button>
             <?php if ($hasActiveFilter): ?>
-                <a href="<?= esc($buildUrl(['q' => '', 'owner_id' => null]), 'attr') ?>" class="btn btn-ghost" title="Reset pencarian">
+                <a href="<?= esc($buildUrl(['q' => '', 'owner_id' => null]), 'attr') ?>" class="btn btn-ghost" title="Reset pencarian" data-async-nav>
                     <i class="bi bi-x-lg" aria-hidden="true"></i> Reset
                 </a>
             <?php endif; ?>
@@ -643,6 +644,7 @@ $hasActiveFilter = ($search !== '' || (!$isGuru && $ownerFilter !== null && (int
         </footer>
     <?php endif; ?>
 </section>
+</div><!-- /#modulesAsyncRegion -->
 
 </div>
 
@@ -700,7 +702,15 @@ $hasActiveFilter = ($search !== '' || (!$isGuru && $ownerFilter !== null && (int
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
+<script src="<?= base_url('assets/admin-async-region.js?v=' . (@filemtime(FCPATH . 'assets/admin-async-region.js') ?: '1')) ?>"></script>
 <script>
+    if (window.CbtAdminAsyncRegion) {
+        window.CbtAdminAsyncRegion.bind({
+            regionId: 'modulesAsyncRegion',
+            csrfName: '<?= esc(csrf_token()) ?>'
+        });
+    }
+
     function confirmArchiveModule(id, name, toArchive) {
         document.getElementById('archiveModuleName').textContent = name;
         const form = document.getElementById('archiveModuleForm');

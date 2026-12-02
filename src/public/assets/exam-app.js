@@ -272,7 +272,8 @@
                                 st.style.background = '#dcfce7';
                                 st.style.color = '#15803d';
                                 st.textContent = '✅ ' + res.message;
-                                setTimeout(() => window.location.reload(), 1000);
+                                window.isSubmitting = true;
+                                setTimeout(() => window.location.reload(), 1200);
                                 return;
                             }
                             if (res && res.status === 'not_required') {
@@ -305,6 +306,7 @@
                                                     st.style.background = '#dcfce7';
                                                     st.style.color = '#15803d';
                                                     st.textContent = '✅ ' + (d.message || 'Disetujui! Memuat ulang ujian...');
+                                                    window.isSubmitting = true;
                                                     setTimeout(() => window.location.reload(), 1200);
                                                 } else if (d.request_status === 'rejected') {
                                                     clearInterval(pollTimer);
@@ -1086,8 +1088,7 @@
                         if (d.test_id !== null && d.test_id !== undefined && Number(d.test_id) > 0 && Number(d.test_id) === Number(EXAM_CONFIG.testId)) {
                             const driftTarget = this.modeDriftTarget(d.exam_mode, d.static_page_path);
                             if (driftTarget) {
-                                window.isSubmitting = true;
-                                window.location.href = driftTarget;
+                                this.redirectForModeDrift(driftTarget);
                             }
                         }
                     }
@@ -1217,7 +1218,26 @@
                 if (status.duration_minutes > this.durationMinutes) this.warningShown = false;
                 this.durationMinutes = status.duration_minutes;
                 const target = this.modeDriftTarget(status.exam_mode, status.static_page_path);
-                if (target) { this.stopRealtime(); window.isSubmitting = true; window.location.href = target; }
+                if (target) { this.redirectForModeDrift(target); }
+            },
+
+            redirectForModeDrift(targetUrl) {
+                if (!targetUrl || this.modeDriftRedirecting) return;
+                this.modeDriftRedirecting = true;
+                this.stopRealtime?.();
+                window.isSubmitting = true;
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        title: 'Mode Ujian Diperbarui',
+                        text: 'Mengalihkan ke halaman ujian terbaru...',
+                        icon: 'info',
+                        toast: true,
+                        position: 'top-end',
+                        showConfirmButton: false,
+                        timer: 800
+                    });
+                }
+                setTimeout(() => { window.location.href = targetUrl; }, 800);
             },
 
             handleCredentialGrace(graceUntilMs, serverTimeMs, message) {
@@ -1456,8 +1476,7 @@
                             if (res && res.exam_mode !== undefined) {
                                 const driftTarget = this.modeDriftTarget(res.exam_mode, res.static_page_path);
                                 if (driftTarget) {
-                                    window.isSubmitting = true;
-                                    window.location.href = driftTarget;
+                                    this.redirectForModeDrift(driftTarget);
                                 }
                             }
                             this.lastSyncTime = Date.now();

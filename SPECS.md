@@ -1,3 +1,30 @@
+# Standarisasi Page Refresh, Auto-Reload & Async Region — disetujui 2026-12-02
+
+- **Tujuan**: menghilangkan *auto-reload* mendadak tanpa aksi user, menyamakan pola pembaruan halaman Admin (in-place / async region tanpa full reload), dan menstandarisasi transisi reload/redirect yang memang wajib di ruang ujian agar UX konsisten pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Hapus Auto-Reload Mendadak (Kategori 1)**:
+     - `views/admin/suspend/index.php`: hapus `setTimeout(() => window.location.reload(), 1500)` saat `fetchAttempts()` mengembalikan array kosong (`data.length === 0`); tampilkan empty-state di modal secara tenang. Jika terjadi mutasi di modal (`resetAttemptStrikes` / `deleteAttempt`), tandai dirty agar ringkasan baris terkait bisa disegarkan tanpa reload mendadak saat membuka modal.
+     - `views/admin/settings/backup.php`: saat timer countdown Step-Up Vault mencapai `00:00`, hentikan interval tanpa `window.location.reload()`, tampilkan banner/state *"Sesi Vault Berakhir"* + tombol manual **"Buka Ulang Vault"** (server tetap menegakkan otorisasi step-up pada submit).
+  2. **Konversi Aksi AJAX ke In-Place / Async Region (Kategori 2a)**:
+     - `views/admin/users/index.php`: ganti `window.location.reload()` pada *Bulk Assign Grup* dan pasca-*Import Siswa* (tombol Selesai & event `hidden.bs.modal`) dengan `navigateUsers(window.location.href, { fromPopState: true })` (plus sinkronkan `<option>` dropdown filter grup bila membuat grup baru) serta reset state modal import.
+     - `views/admin/kiosk/devices.php`: ganti `setTimeout(() => window.location.reload(), 800)` setelah *Buka Kunci Perangkat* dengan penghapusan baris perangkat & pembaruan counter secara in-place di Alpine (menampilkan empty-state saat 0).
+     - `views/admin/tests/index.php`: ganti `window.location.reload()` setelah AJAX *Generate / Hapus Halaman Statis* dengan pembaruan async region (`navigateTests(window.location.href, { fromPopState: true })`) agar scroll, filter, dan notifikasi sukses tetap utuh.
+  3. **Standarisasi Async Region di Halaman Daftar Admin (Kategori 2b)**:
+     - Migrasikan filter dropdown `onchange="this.form.submit()"`, pencarian, reset filter, dan pagination pada `views/admin/modules/index.php`, `views/admin/subjects/index.php`, dan `views/admin/tests/index.php` ke pola async partial swap (`#modulesAsyncRegion`, `#subjectsAsyncRegion`, `#testsAsyncRegion` + `history.pushState` + `popstate` + fallback navigasi penuh bila fetch gagal) konsisten dengan `users/index.php` & `questions/index.php`.
+  4. **Standarisasi Transisi Wajib di Ruang Ujian & Maintenance (Kategori 3 & 4)**:
+     - Seragamkan jeda reload pasca-unban (`approved` / `superseded` / `already_resolved`) menjadi `1200ms` dan set `window.isSubmitting = true` sebelum `window.location.reload()` di `views/student/exam/take.php`, `public/assets/exam-app.js`, dan `views/bundle/exam.php` agar anti-cheat tidak terpicu saat transisi.
+     - Saat *mode drift* (`dynamic` ↔ `static`) pada `take.php`, `exam-app.js`, dan `static_exam_template.php`, tampilkan indikator transisi singkat (*"Mode ujian diperbarui, mengalihkan..."*, ~`800ms`) + `window.isSubmitting = true` sebelum redirect.
+     - Pertahankan `docker/nginx/html/errors/maintenance.html` auto-redirect saat pulih (dengan pesan jelas) dan `views/auth/maintenance.php` tetap manual (tombol *Kembali ke Login*), serta pertahankan tombol manual reload pada error page, `student/dashboard.php`, dan `settings/index.php` (Reset Sistem).
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `views/admin/suspend/index.php`, `views/admin/settings/backup.php`, `views/admin/users/index.php`, `views/admin/kiosk/devices.php`, `views/admin/tests/index.php`, `views/admin/modules/index.php`, `views/admin/subjects/index.php`, `views/student/exam/take.php`, `public/assets/exam-app.js`, `views/bundle/exam.php`, dan `views/admin/static/static_exam_template.php`.
+  - *Shared state*: `history.pushState` / `popstate` URL query filter di halaman daftar Admin, state modal & CSRF token halaman saat mutasi AJAX, state Alpine `kioskDevices`, serta guard `window.isSubmitting` dan anti-cheat di ruang ujian.
+  - *Kompatibilitas*: seluruh endpoint controller tetap mengembalikan HTML/JSON yang sama; bila fetch async region gagal (mis. 401/network/redirect ke login), fallback langsung ke navigasi penuh `window.location.href` sehingga tidak ada jalan buntu.
+- **Trade-off & Batasan Validasi**:
+  - Menunda redirect *mode drift* ~800ms demi notifikasi visual menambah latensi transisi sub-detik, tetapi mencegah siswa mengira halaman mengalami crash/glitch; menahan auto-reload vault di `backup.php` menjaga input admin tetap utuh, dengan jaminan keamanan tetap di sisi server.
+  - Pengujian otomatis (PHPUnit) memverifikasi kontrak perilaku view/JS (ketiadaan reload terlarang di `suspend`/`backup`/`users`/`devices`/`tests`, keberadaan async region di `modules`/`subjects`/`tests`, serta guard `isSubmitting` & transisi di ruang ujian); interaksi DOM riil & *history navigation* di browser tetap membutuhkan verifikasi manual di browser nyata.
+
+---
+
 # Standarisasi Implicit State Presence, Polling & Header API (`/api/*`) — disetujui 2026-12-02
 
 - **Tujuan**: menghilangkan *implicit state*, *double-write* Redis `active_sessions`, *magic number* interval/TTL yang tersebar, serta duplikasi/pembengkakan header HTTP (~1,5 KB) pada `/api/keep-alive` & `/api/*` agar margin skalabilitas 500 → 1.500+ siswa serentak jauh lebih lega pada branch `v2.0.0` (commit lokal saja).

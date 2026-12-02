@@ -167,6 +167,7 @@
                     st.style.background = '#dcfce7';
                     st.style.color = '#15803d';
                     st.textContent = res.message;
+                    window.isSubmitting = true;
                     setTimeout(function () { window.location.reload(); }, 1200);
                     return;
                 }
@@ -205,6 +206,7 @@
                                     st.style.background = '#dcfce7';
                                     st.style.color = '#15803d';
                                     st.textContent = d.message || 'Disetujui! Memuat ulang ruang ujian…';
+                                    window.isSubmitting = true;
                                     setTimeout(function () { window.location.reload(); }, 1200);
                                 } else if (d.request_status === 'rejected') {
                                     clearInterval(ejectedPollTimer);

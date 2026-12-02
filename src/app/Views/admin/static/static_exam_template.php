@@ -1733,7 +1733,14 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                     if (res.server_time_ms) state.timeOffset = Number(res.server_time_ms) - Date.now();
                     if (res.end_time_ms) state.endTimeMs = Number(res.end_time_ms);
                     if (res.exam_mode !== undefined && (res.exam_mode !== 'static' || !res.static_page_path)) {
-                        window.location.href = API_BASE + '/student/exam/take/' + TEST_ID;
+                        if (!finishing) {
+                            finishing = true;
+                            window.isSubmitting = true;
+                            setSaveStatus('Mode ujian diperbarui — mengalihkan ke halaman terbaru...', 'warn');
+                            setTimeout(function () {
+                                window.location.href = API_BASE + '/student/exam/take/' + TEST_ID;
+                            }, 800);
+                        }
                     } else if (res.cred_grace_until_ms && res.cred_grace_until_ms !== credGraceNotified) {
                         credGraceNotified = res.cred_grace_until_ms;
                         var rem = Math.max(0, res.cred_grace_until_ms - (res.server_time_ms || (Date.now() + state.timeOffset)));

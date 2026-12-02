@@ -1049,6 +1049,20 @@ $lockedUsers = [];
 
                 usersAsyncRegion.innerHTML = nextRegion.innerHTML;
 
+                if (options.syncGroupSelects) {
+                    ['usersGroupFilter', 'bgGroupSelect', 'importGroupSelect'].forEach(selId => {
+                        const cur = document.getElementById(selId);
+                        const nxt = doc.getElementById(selId);
+                        if (cur && nxt) {
+                            const prevVal = cur.value;
+                            cur.innerHTML = nxt.innerHTML;
+                            if (Array.from(cur.options).some(o => o.value === prevVal)) {
+                                cur.value = prevVal;
+                            }
+                        }
+                    });
+                }
+
                 const freshCsrf = doc.querySelector('input[name="' + usersCsrfName + '"]')?.value;
                 if (freshCsrf) syncPageCsrf(freshCsrf);
 
@@ -1070,6 +1084,10 @@ $lockedUsers = [];
                 }
             }
         }
+
+        window.__refreshUsersAsyncRegion = function (extraOpts) {
+            return navigateUsers(window.location.href, Object.assign({ fromPopState: true }, extraOpts || {}));
+        };
 
         positionThumb(true);
         if (typeof ResizeObserver !== 'undefined') {
@@ -1241,7 +1259,11 @@ $lockedUsers = [];
                         showConfirmButton: false
                     });
                 }
-                window.location.reload();
+                if (typeof window.__refreshUsersAsyncRegion === 'function') {
+                    await window.__refreshUsersAsyncRegion({ syncGroupSelects: true });
+                } else {
+                    window.location.reload();
+                }
             } catch (err) {
                 if (bgErrorAlert) {
                     bgErrorAlert.textContent = err.message || 'Terjadi kesalahan saat menyimpan grup.';
@@ -1620,24 +1642,35 @@ $lockedUsers = [];
             }
         }
 
+        function resetImportModalUi() {
+            errorAlert.classList.add('d-none');
+            progressDiv.classList.add('d-none');
+            resultDiv.classList.add('d-none');
+            inputsDiv.classList.remove('d-none');
+            modalFooter.classList.remove('d-none');
+            importForm.reset();
+        }
+
         if (btnDone) {
             btnDone.addEventListener('click', function () {
-                window.location.reload();
+                bootstrap.Modal.getInstance(importModalEl)?.hide();
             });
         }
 
         if (importModalEl) {
             importModalEl.addEventListener('hidden.bs.modal', function () {
                 if (importCompleted) {
-                    window.location.reload();
+                    importCompleted = false;
+                    resetImportModalUi();
+                    if (typeof window.__refreshUsersAsyncRegion === 'function') {
+                        window.__refreshUsersAsyncRegion({ syncGroupSelects: true });
+                    } else {
+                        window.location.reload();
+                    }
                     return;
                 }
                 if (!importBusy && !AdminImport.pending(jobKey)) {
-                    errorAlert.classList.add('d-none');
-                    progressDiv.classList.add('d-none');
-                    resultDiv.classList.add('d-none');
-                    inputsDiv.classList.remove('d-none');
-                    modalFooter.classList.remove('d-none');
+                    resetImportModalUi();
                 }
             });
         }

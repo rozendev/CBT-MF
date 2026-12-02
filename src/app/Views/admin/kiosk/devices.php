@@ -167,7 +167,7 @@
         <div class="actions">
             <span class="chip">
                 <i class="bi bi-shield-slash" aria-hidden="true"></i>
-                <span class="kd-mono"><?= $deviceTotal ?></span> terkunci
+                <span class="kd-mono" x-text="devices.length"><?= $deviceTotal ?></span> terkunci
             </span>
             <a href="<?= base_url('/admin/kiosk/live') ?>" class="btn btn-sm btn-ghost">
                 <i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Monitoring
@@ -185,54 +185,52 @@
         <div class="kd-head">
             <h2 class="kd-title">
                 <span>Daftar Blokir Perangkat</span>
-                <span class="kd-count"><?= $deviceTotal ?></span>
+                <span class="kd-count" x-text="devices.length"><?= $deviceTotal ?></span>
             </h2>
         </div>
 
-        <?php if ($devices === []): ?>
-            <div class="empty">
-                <div class="empty-icon"><i class="bi bi-shield-check" aria-hidden="true"></i></div>
-                <h5 class="fw-bold mb-1">Tidak ada perangkat yang terkunci</h5>
-                <p class="text-muted mb-0">Perangkat yang diblokir dari layar monitoring EXAMBRO akan tercatat di sini.</p>
-            </div>
-        <?php else: ?>
-            <div class="table-responsive">
-                <table class="table kd-table align-middle mb-0">
-                    <thead>
+        <div class="empty" x-show="devices.length === 0" <?= $devices !== [] ? 'style="display:none"' : '' ?>>
+            <div class="empty-icon"><i class="bi bi-shield-check" aria-hidden="true"></i></div>
+            <h5 class="fw-bold mb-1">Tidak ada perangkat yang terkunci</h5>
+            <p class="text-muted mb-0">Perangkat yang diblokir dari layar monitoring EXAMBRO akan tercatat di sini.</p>
+        </div>
+
+        <div class="table-responsive" x-show="devices.length > 0" <?= $devices === [] ? 'style="display:none"' : '' ?>>
+            <table class="table kd-table align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>ID Perangkat</th>
+                        <th>Alasan</th>
+                        <th>Dikunci oleh</th>
+                        <th>Waktu</th>
+                        <th>Pemakai terakhir</th>
+                        <th class="text-end">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="device in devices" :key="device.device_id">
                         <tr>
-                            <th>ID Perangkat</th>
-                            <th>Alasan</th>
-                            <th>Dikunci oleh</th>
-                            <th>Waktu</th>
-                            <th>Pemakai terakhir</th>
-                            <th class="text-end">Aksi</th>
+                            <td>
+                                <code class="kd-device-id" :title="device.device_id" x-text="(device.device_id || '').slice(0, 12) + '…'"></code>
+                            </td>
+                            <td x-text="device.reason"></td>
+                            <td class="small" x-text="device.banned_by_name"></td>
+                            <td class="small text-muted kd-mono" x-text="device.banned_at"></td>
+                            <td class="small" x-text="device.last_user_name"></td>
+                            <td class="text-end">
+                                <button type="button"
+                                        class="kd-unlock-btn"
+                                        :disabled="busyDevice === device.device_id"
+                                        @click="unlock(device.device_id)">
+                                    <i class="bi bi-unlock" aria-hidden="true"></i>
+                                    <span>Buka Kunci</span>
+                                </button>
+                            </td>
                         </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($devices as $device): ?>
-                            <tr>
-                                <td>
-                                    <code class="kd-device-id" title="<?= esc($device->device_id, 'attr') ?>"><?= esc(substr($device->device_id, 0, 12)) ?>…</code>
-                                </td>
-                                <td><?= esc($device->reason) ?></td>
-                                <td class="small"><?= esc($device->banned_by_name) ?></td>
-                                <td class="small text-muted kd-mono"><?= esc($device->banned_at) ?></td>
-                                <td class="small"><?= esc($device->last_user_name) ?></td>
-                                <td class="text-end">
-                                    <button type="button"
-                                            class="kd-unlock-btn"
-                                            :disabled="busyDevice === '<?= esc($device->device_id, 'attr') ?>'"
-                                            @click="unlock('<?= esc($device->device_id, 'attr') ?>')">
-                                        <i class="bi bi-unlock" aria-hidden="true"></i>
-                                        <span>Buka Kunci</span>
-                                    </button>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-        <?php endif; ?>
+                    </template>
+                </tbody>
+            </table>
+        </div>
     </div>
 </div>
 <?= $this->endSection() ?>
@@ -242,6 +240,13 @@
 <script>
 function kioskDevices() {
     return {
+        devices: <?= json_encode(array_map(static fn ($d): array => [
+            'device_id'      => (string) ($d->device_id ?? ''),
+            'reason'         => (string) ($d->reason ?? ''),
+            'banned_by_name' => (string) ($d->banned_by_name ?? ''),
+            'banned_at'      => (string) ($d->banned_at ?? ''),
+            'last_user_name' => (string) ($d->last_user_name ?? ''),
+        ], $devices), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>,
         busyDevice: null,
         actionMessage: '',
         actionOk: true,
@@ -273,7 +278,9 @@ function kioskDevices() {
                 .then(d => {
                     this.actionOk = d.status === 'success';
                     this.actionMessage = d.message || (this.actionOk ? 'Berhasil.' : 'Gagal.');
-                    if (this.actionOk) setTimeout(() => window.location.reload(), 800);
+                    if (this.actionOk) {
+                        this.devices = this.devices.filter(item => item.device_id !== deviceId);
+                    }
                 })
                 .catch(e => {
                     console.error('unlock failed:', e);
