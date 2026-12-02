@@ -1,3 +1,19 @@
+# Standarisasi Snappy UX: Matikan Fade-In & Disiplin Skeleton Loading — disetujui 2026-12-02
+
+- **Tujuan**: menghilangkan animasi *fade-in / staggered entrance* (`.rise`, `.animate-in*`) di seluruh dashboard Admin, Proctor, dan halaman Siswa agar perpindahan halaman terasa instan (*snappy*), serta menyediakan primitif *skeleton loading* yang cepat & disiplin di `cbt-theme.css` untuk kebutuhan pemuatan asinkron berikutnya pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Matikan Semua Entrance Fade-In Animation**:
+     - Di `src/public/assets/css/cbt-theme.css`: tetapkan aturan global `.rise, .animate-in, .animate-in-delay, .animate-in-delay-2 { animation: none !important; opacity: 1 !important; transform: none !important; }`.
+     - Hapus `@keyframes rise` dari `views/layouts/admin.php` & `views/layouts/proctor.php`, serta `@keyframes resFadeIn` dari `views/student/exam/result.php`.
+  2. **Primitif Skeleton Loading Cepat & Disiplin (`cbt-theme.css`)**:
+     - Sediakan kelas utilitas `.cbt-skel`, `.cbt-skel-line`, `.cbt-skel-block`, `.cbt-skel-row`, `.cbt-skel-card` dengan sweep cepat (`1.1s`), kontras lembut adaptif light/dark (`--bg-soft` / `--bg-raised`), dan otomatis statis pada `prefers-reduced-motion: reduce`.
+     - Disiplin pemakaian: hanya untuk pemuatan data asinkron nyata (bukan *fake delay* atau animasi masuk konten SSR yang sudah siap).
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `cbt-theme.css`, `layouts/admin.php`, `layouts/proctor.php`, `student/exam/result.php`, serta seluruh 30+ view Admin/Proctor yang masih membawa class `.rise` di markup (tetap kompatibel tanpa error karena `.rise` menjadi no-op).
+  - *Trade-off & Batasan Validasi*: menghilangkan efek masuk bertahap (*staggered choreography*) mengorbankan estetika transisi lambat demi responsivitas instan (hemat hingga ~600–780ms *perceived latency* pada tiap navigasi); verifikasi visual di browser nyata tetap dibutuhkan untuk melihat hasil render langsung.
+
+---
+
 # Standarisasi Theme & Dark Mode Single Source of Truth (`cbt-theme.css` / `cbt-theme.js`) — disetujui 2026-12-02
 
 - **Tujuan**: menghilangkan *implicit state* tema/dark-mode yang tersebar di 4 sistem terpisah (Admin, Proctor, Siswa Web/Ujian, Kiosk EXAMBRO) sehingga seluruh permukaan membaca 1 sumber kebenaran token & skin komponen, siswa mendapatkan dark mode native yang rapi, dan Kiosk EXAMBRO tidak lagi mengalami kontras rusak pada dialog SweetAlert2/komponen global pada branch `v2.0.0` (commit lokal saja).

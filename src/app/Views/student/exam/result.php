@@ -285,13 +285,8 @@
     .res-btn.is-danger-outline:hover { background: var(--res-danger-soft); color: var(--res-danger); }
     .res-btn:focus-visible { outline: 3px solid rgba(var(--color-primary-rgb), 0.35); outline-offset: 2px; }
 
-    @keyframes resFadeIn {
-        from { opacity: 0; transform: translateY(10px); }
-        to { opacity: 1; transform: translateY(0); }
-    }
-    .animate-in { animation: resFadeIn 0.35s var(--res-ease) forwards; }
-    .animate-in-delay { animation: resFadeIn 0.35s var(--res-ease) 0.08s forwards; opacity: 0; }
-    .animate-in-delay-2 { animation: resFadeIn 0.35s var(--res-ease) 0.16s forwards; opacity: 0; }
+    /* Entrance fade-in dimatikan secara global (snappy UX; lihat cbt-theme.css) */
+    .animate-in, .animate-in-delay, .animate-in-delay-2 { animation: none; opacity: 1; transform: none; }
 
     @media (max-width: 575.98px) {
         .res { margin-top: var(--s-2); }

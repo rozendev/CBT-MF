@@ -163,12 +163,8 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
 
         .mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
-        /* Entrance choreography — staggered rise */
-        @keyframes rise {
-            from { opacity: 0; transform: translateY(14px); }
-            to   { opacity: 1; transform: translateY(0); }
-        }
-        .rise { animation: rise 0.6s var(--ease) both; animation-delay: var(--d, 0ms); }
+        /* Entrance fade-in dimatikan secara global (snappy UX; lihat cbt-theme.css) */
+        .rise { animation: none; opacity: 1; transform: none; }
 
         @keyframes breathe {
             0%, 100% { transform: scale(1); opacity: 1; }

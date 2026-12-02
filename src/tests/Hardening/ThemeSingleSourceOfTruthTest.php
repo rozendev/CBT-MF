@@ -78,4 +78,20 @@ final class ThemeSingleSourceOfTruthTest extends TestCase
         $this->assertStringContainsString("setAttribute('data-kiosk-theme','dark')", $kt);
         $this->assertStringContainsString("setAttribute('data-theme','light')", $kt);
     }
+
+    public function testEntranceFadeInAnimationsAreDisabledAndSkeletonPrimitivesExist(): void
+    {
+        $themeCss = $this->readRepoFile('src/public/assets/css/cbt-theme.css');
+        $this->assertStringContainsString('animation: none !important;', $themeCss);
+        $this->assertStringContainsString('.cbt-skel', $themeCss);
+        $this->assertStringContainsString('@keyframes cbt-skel-sweep', $themeCss);
+
+        $admin   = $this->readRepoFile('src/app/Views/layouts/admin.php');
+        $proctor = $this->readRepoFile('src/app/Views/layouts/proctor.php');
+        $result  = $this->readRepoFile('src/app/Views/student/exam/result.php');
+
+        $this->assertStringNotContainsString('@keyframes rise', $admin);
+        $this->assertStringNotContainsString('@keyframes rise', $proctor);
+        $this->assertStringNotContainsString('@keyframes resFadeIn', $result);
+    }
 }

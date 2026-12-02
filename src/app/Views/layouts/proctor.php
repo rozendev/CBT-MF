@@ -185,11 +185,8 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
         .skip-link:focus { left: 0; }
         .mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
-        @keyframes rise {
-            from { opacity: 0; transform: translateY(12px); }
-            to   { opacity: 1; transform: translateY(0); }
-        }
-        .rise { animation: rise 0.5s var(--ease) both; animation-delay: var(--d, 0ms); }
+        /* Entrance fade-in dimatikan secara global (snappy UX; lihat cbt-theme.css) */
+        .rise { animation: none; opacity: 1; transform: none; }
 
         @keyframes spin {
             from { transform: rotate(0deg); }
