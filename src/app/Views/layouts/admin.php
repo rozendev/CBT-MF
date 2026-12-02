@@ -10,7 +10,9 @@ $settingModel = new \App\Models\SettingModel();
 $appName = $settingModel->getValue('app_name', 'CBT-MF');
 $appLogo = $settingModel->getValue('app_logo', '');
 $appFavicon = $settingModel->getValue('app_favicon', '');
+$pwaThemeColor = \App\Libraries\AppearanceHelper::sanitizeHex((string) $settingModel->getValue('primary_color', '#0e8a6b'), '#0e8a6b');
 $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? base_url($appLogo) : base_url('favicon.ico'));
+$pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/pwa-staff-192.png');
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -21,6 +23,13 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
     <title><?= $this->renderSection('page_title') ?> — <?= esc($appName) ?></title>
     <link rel="icon" href="<?= $faviconUrl ?>">
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
+    <link rel="manifest" href="<?= base_url('manifest-staff.webmanifest') ?>">
+    <meta name="theme-color" content="<?= esc($pwaThemeColor, 'attr') ?>">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="<?= esc($appName, 'attr') ?>">
+    <link rel="apple-touch-icon" href="<?= esc($pwaAppleIcon, 'attr') ?>">
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/outfit.css?v=2') ?>" rel="stylesheet">
@@ -1008,6 +1017,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
                     <li><a class="dropdown-item py-2" href="<?= base_url('/admin/tests') ?>"><i class="bi bi-file-earmark-text me-2 text-muted" aria-hidden="true"></i> <?= lang('App.exam_management') ?></a></li>
                     <li><a class="dropdown-item py-2" href="<?= base_url('/admin/results') ?>"><i class="bi bi-bar-chart-fill me-2 text-muted" aria-hidden="true"></i> <?= lang('App.exam_reports') ?></a></li>
                     <li><a class="dropdown-item py-2" href="<?= base_url('/admin/reports') ?>"><i class="bi bi-file-earmark-spreadsheet-fill me-2 text-success" aria-hidden="true"></i> <?= lang('App.menu_reports') ?></a></li>
+                    <li data-pwa-install-wrap hidden><a class="dropdown-item py-2 fw-semibold" href="#" data-pwa-install-btn><i class="bi bi-download me-2 text-primary" aria-hidden="true"></i> Pasang Aplikasi</a></li>
                     <li><hr class="dropdown-divider"></li>
                     <li><a class="dropdown-item py-2 text-danger fw-semibold" href="#" onclick="event.preventDefault(); document.getElementById('logout-form').submit();"><i class="bi bi-box-arrow-right me-2" aria-hidden="true"></i> <?= lang('App.logout') ?></a></li>
                 </ul>
@@ -1051,6 +1061,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
 
     <script src="<?= base_url('vendor/bootstrap/js/bootstrap.bundle.min.js?v=1.1') ?>"></script>
     <script src="<?= base_url('assets/activity-polling.js?v=' . filemtime(FCPATH . 'assets/activity-polling.js')) ?>" data-client="<?= (int) session('user_id') ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
+    <script defer src="<?= base_url('assets/cbt-pwa-staff.js?v=' . (@filemtime(FCPATH . 'assets/cbt-pwa-staff.js') ?: '1')) ?>" data-sw-url="<?= esc(base_url('sw-staff.js'), 'attr') ?>"></script>
     <script>
         // Sidebar toggle logic (Desktop collapse & Mobile offcanvas)
         const sidebar = document.getElementById('sidebar');

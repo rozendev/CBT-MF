@@ -51,6 +51,13 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
     <meta name="csrf-token" content="<?= csrf_hash() ?>">
     <link rel="icon" href="<?= esc($faviconUrl) ?>">
     <link rel="shortcut icon" href="<?= esc($faviconUrl) ?>">
+    <link rel="manifest" href="<?= base_url('manifest-staff.webmanifest') ?>">
+    <meta name="theme-color" content="<?= esc($primaryColor, 'attr') ?>">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="<?= esc($appName, 'attr') ?>">
+    <link rel="apple-touch-icon" href="<?= esc($appLogo !== '' ? base_url($appLogo) : base_url('assets/icons/pwa-staff-192.png'), 'attr') ?>">
 
     <!-- Local vendor assets (no CDN) -->
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
@@ -882,6 +889,11 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
                                 </a>
                             </li>
                         <?php endif; ?>
+                        <li data-pwa-install-wrap hidden>
+                            <button type="button" class="dropdown-item py-2 fw-semibold" data-pwa-install-btn>
+                                <i class="bi bi-download me-2 text-primary" aria-hidden="true"></i> Pasang Aplikasi
+                            </button>
+                        </li>
                         <li><hr class="dropdown-divider"></li>
                         <li>
                             <button type="submit" form="proctor-logout-form" class="dropdown-item py-2 text-danger fw-semibold">
@@ -928,6 +940,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
     <script src="<?= base_url('vendor/bootstrap/js/bootstrap.bundle.min.js?v=1.1') ?>"></script>
     <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
     <script src="<?= base_url('assets/activity-polling.js?v=' . (is_file(FCPATH . 'assets/activity-polling.js') ? filemtime(FCPATH . 'assets/activity-polling.js') : '1.1')) ?>" data-client="<?= (int) session('user_id') ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
+    <script defer src="<?= base_url('assets/cbt-pwa-staff.js?v=' . (@filemtime(FCPATH . 'assets/cbt-pwa-staff.js') ?: '1')) ?>" data-sw-url="<?= esc(base_url('sw-staff.js'), 'attr') ?>"></script>
     <script>
         (function () {
             // Theme toggle instan (selaras dengan layouts/admin.php)

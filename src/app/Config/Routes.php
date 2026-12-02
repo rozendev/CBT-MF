@@ -4,8 +4,9 @@ use CodeIgniter\Router\RouteCollection;
 
 /** @var RouteCollection $routes */
 
-// ── Health Check (public) ─────────────────────────
+// ── Health Check & PWA Manifest Staf (public) ─────
 $routes->get('health', 'HealthController::index');
+$routes->get('manifest-staff.webmanifest', 'PwaController::staffManifest');
 $routes->get('admin/backup-restore-status/(:segment)', 'Admin\BackupController::jobStatus/$1');
 
 // ── Auth Routes (public) ────────────────────────────

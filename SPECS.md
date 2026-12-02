@@ -1,3 +1,27 @@
+# PWA-Lite Khusus Staf (Admin & Pengawas) — disetujui 2026-12-03
+
+- **Tujuan**: menyediakan pengalaman aplikasi *installable* (`display: standalone`) untuk Admin, Guru, dan Pengawas tanpa membuat aplikasi native terpisah, tanpa overhead SSL baru, dan **0% menyentuh halaman siswa/ujian** pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-03)**:
+  1. **Manifest Dinamis (`GET /manifest-staff.webmanifest` → `PwaController::staffManifest()`)**:
+     - Publik (dikecualikan dari `sessionguard` & `multilogin` di `Config\Filters`) agar browser/iOS tetap bisa membaca manifest meski sesi berakhir.
+     - Membaca `app_name`, `app_description`, `primary_color`, `app_logo`/`app_favicon` dari `SettingModel` (Single Source of Truth) dengan fallback ikon PNG lokal `192x192` & `512x512` (`public/assets/icons/pwa-staff-{192,512}.png`).
+     - `start_url: '/login'` (otomatis mengarahkan sesuai role `admin`/`guru`/`proctor`), `scope: '/'`, `display: 'standalone'`, `background_color: '#0b0d0f'`.
+  2. **Service Worker Ultra-Tipis *Network-Only* (`src/public/sw-staff.js`)**:
+     - **0% caching** untuk HTML, `/api/*`, `/student/*`, `/static/*`, token CSRF, dan sesi — menghilangkan risiko *implicit state* cache basi.
+     - Hanya mencegat `request.mode === 'navigate'` untuk prefix `/admin`, `/proctor`, `/login` secara *network-only* dengan fallback halaman offline singkat (tombol manual *Coba Lagi*) bila Wi-Fi/LAN terputus; seluruh request lain dilewatkan langsung oleh browser tanpa campur tangan SW.
+  3. **Registrasi & Tombol "Pasang Aplikasi" Khusus Layout Staf (`src/public/assets/cbt-pwa-staff.js`)**:
+     - Hanya dimuat di `views/layouts/admin.php` dan `views/layouts/proctor.php` (tidak pernah dimuat di `student.php`, `take.php`, `static_exam_template.php`, atau `bundle/*`).
+     - Mendaftarkan `/sw-staff.js` hanya bila `window.isSecureContext && 'serviceWorker' in navigator` (silent no-op di HTTP LAN), menampilkan menu **"Pasang Aplikasi"** hanya saat `beforeinstallprompt` tersedia, serta menyinkronkan `<meta name="theme-color">` dan meta `apple-mobile-web-app-*` untuk iOS.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Config\Routes`, `Config\Filters`, `PwaController`, `public/sw-staff.js`, `public/assets/cbt-pwa-staff.js`, `public/assets/icons/pwa-staff-{192,512}.png`, `views/layouts/admin.php`, `views/layouts/proctor.php`.
+  - *Shared state*: registrasi Service Worker pada origin HTTPS (terbatas pada navigasi `/admin`, `/proctor`, `/login`; `caches` sengaja tidak diisi), `SettingModel` untuk metadata manifest.
+  - *Kompatibilitas*: di HTTP LAN biasa, fitur *install prompt* tidak aktif dan web berjalan identik seperti sebelumnya tanpa error; halaman siswa & Kiosk EXAMBRO 100% terisolasi.
+- **Trade-off & Batasan Validasi**:
+  - Memilih SW *network-only* mengorbankan *offline browsing* demi 0% risiko token CSRF basi & data ujian/monitoring stale — sesuai karakter CBT real-time.
+  - Pengujian otomatis (PHPUnit) memverifikasi respons JSON/header `/manifest-staff.webmanifest`, pengecualian filter, isi *network-only* `sw-staff.js`, dan keterbatasan muat hanya di layout staf; uji *Install App* (`beforeinstallprompt` & mode `standalone`) tetap membutuhkan pengujian di browser nyata pada origin HTTPS.
+
+---
+
 # Standarisasi Snappy UX: Matikan Fade-In & Disiplin Skeleton Loading — disetujui 2026-12-02
 
 - **Tujuan**: menghilangkan animasi *fade-in / staggered entrance* (`.rise`, `.animate-in*`) di seluruh dashboard Admin, Proctor, dan halaman Siswa agar perpindahan halaman terasa instan (*snappy*), serta menyediakan primitif *skeleton loading* yang cepat & disiplin di `cbt-theme.css` untuk kebutuhan pemuatan asinkron berikutnya pada branch `v2.0.0` (commit lokal saja).
