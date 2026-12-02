@@ -258,16 +258,7 @@
     }
     .live-orb { position: relative; }
     .live-orb::after {
-        content: "";
-        position: absolute; inset: -4px;
-        border-radius: 50%;
-        border: 1px solid var(--ok);
-        opacity: 0;
-        animation: orb 2.6s ease-out infinite;
-    }
-    @keyframes orb {
-        0% { transform: scale(0.5); opacity: 0.7; }
-        100% { transform: scale(1.6); opacity: 0; }
+        display: none;
     }
     .log-online-foot {
         padding: var(--s-3) var(--s-5);

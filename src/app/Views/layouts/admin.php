@@ -163,14 +163,9 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
 
         .mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
-        /* Entrance fade-in dimatikan secara global (snappy UX; lihat cbt-theme.css) */
+        /* Entrance fade-in & decorative breathe dimatikan secara global (snappy UX; lihat cbt-theme.css) */
         .rise { animation: none; opacity: 1; transform: none; }
-
-        @keyframes breathe {
-            0%, 100% { transform: scale(1); opacity: 1; }
-            50%      { transform: scale(0.78); opacity: 0.55; }
-        }
-        .breathe { animation: breathe 2.4s ease-in-out infinite; }
+        .breathe { animation: none; }
 
         @keyframes shimmer {
             0%   { background-position: -480px 0; }
@@ -377,37 +372,6 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             border-radius: 12px;
         }
 
-        /* ── Theme toggle ripple ── */
-        #btnThemeToggle { overflow: hidden; }
-        #btnThemeToggle .ripple {
-            position: absolute;
-            border-radius: 50%;
-            transform: scale(0);
-            background: var(--brand-color);
-            opacity: 0.4;
-            pointer-events: none;
-            z-index: 0;
-            animation: ripple-expand 0.6s var(--ease) forwards;
-        }
-        #btnThemeToggle .ripple ~ i { position: relative; z-index: 1; }
-        #themeIcon {
-            transition: transform 0.45s var(--ease);
-            will-change: transform;
-        }
-        @keyframes ripple-expand {
-            to { transform: scale(1); opacity: 0; }
-        }
-
-        /* ── Theme ripple: View Transitions API ──
-           Matikan cross-fade default browser; hanya animasi clip-path
-           circle (WAAPI) di pseudo-element yang berjalan. */
-        ::view-transition-old(root),
-        ::view-transition-new(root) {
-            animation: none;
-            mix-blend-mode: normal;
-        }
-        ::view-transition-old(root) { z-index: 1; }
-        ::view-transition-new(root) { z-index: 9999; }
         .topbar-icon-btn:active { transform: scale(0.94); }
         .topbar-icon-btn .live-dot {
             position: absolute; top: 8px; right: 9px;
@@ -1118,99 +1082,24 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             }, 5000);
         });
 
-        // Theme Toggle Logic
+        // Theme Toggle Logic (instan tanpa ripple 1,4 detik agar snappy)
         const btnThemeToggle = document.getElementById('btnThemeToggle');
         const themeIcon = document.getElementById('themeIcon');
-        let themeRippleBusy = false; // guard: satu ripple per klik
 
         function updateThemeIcon(theme) {
-            themeIcon.className = theme === 'dark' ? 'bi bi-sun-fill' : 'bi bi-moon-stars';
+            if (themeIcon) {
+                themeIcon.className = theme === 'dark' ? 'bi bi-sun-fill' : 'bi bi-moon-stars';
+            }
         }
 
         updateThemeIcon(document.documentElement.getAttribute('data-theme'));
 
-        /**
-         * Circular ripple reveal via native View Transitions API.
-         * Browser tanpa dukungan (fallback) → swap instan tanpa animasi.
-         */
-        function toggleThemeRipple(x, y, applyTheme) {
-            if (!document.startViewTransition) {
-                applyTheme(); // fallback: instant swap, no animation
-                return;
-            }
-            if (themeRippleBusy) return;
-            themeRippleBusy = true;
-
-            const transition = document.startViewTransition(() => {
-                applyTheme();
-            });
-
-            transition.ready.then(() => {
-                const endRadius = Math.hypot(
-                    Math.max(x, innerWidth - x),
-                    Math.max(y, innerHeight - y)
-                );
-
-                document.documentElement.animate(
-                    {
-                        clipPath: [
-                            `circle(0px at ${x}px ${y}px)`,
-                            `circle(${endRadius}px at ${x}px ${y}px)`,
-                        ],
-                    },
-                    {
-                        duration: 600,
-                        delay: 100,                                // "jeda": beat sebelum gelombang membesar
-                        fill: 'backwards',                        // tahan circle(0px) selama delay
-                        easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)', // back-out: overshoot → bounce
-                        pseudoElement: '::view-transition-new(root)',
-                    }
-                );
-            });
-
-            transition.finished.catch(() => {}).finally(() => {
-                themeRippleBusy = false;
-            });
-
-            // Safety net guard reset
-            setTimeout(() => { themeRippleBusy = false; }, 1400);
-        }
-
-        btnThemeToggle.addEventListener('click', (e) => {
-            // ── Micro-ripple tactile di tombol (terpisah dari tema) ──
-            const rect = btnThemeToggle.getBoundingClientRect();
-            const size = Math.max(rect.width, rect.height) * 2;
-            const fromCenter = !e.clientX && !e.clientY; // keyboard activation
-            const bx = fromCenter ? rect.width / 2 : e.clientX - rect.left;
-            const by = fromCenter ? rect.height / 2 : e.clientY - rect.top;
-
-            const ripple = document.createElement('span');
-            ripple.className = 'ripple';
-            ripple.style.width = ripple.style.height = size + 'px';
-            ripple.style.left = (bx - size / 2) + 'px';
-            ripple.style.top = (by - size / 2) + 'px';
-            btnThemeToggle.appendChild(ripple);
-            ripple.addEventListener('animationend', () => ripple.remove());
-
+        btnThemeToggle?.addEventListener('click', () => {
             const currentTheme = document.documentElement.getAttribute('data-theme');
             const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-
-            const applyTheme = () => {
-                document.documentElement.setAttribute('data-theme', newTheme);
-                localStorage.setItem('theme', newTheme);
-                updateThemeIcon(newTheme);
-            };
-
-            // Aksesibilitas: prefers-reduced-motion → swap instan
-            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                applyTheme();
-                return;
-            }
-
-            // Origin ripple = posisi klik pada tombol (bukan tengah layar)
-            const x = e.clientX || window.innerWidth / 2;
-            const y = e.clientY || window.innerHeight / 2;
-            toggleThemeRipple(x, y, applyTheme);
+            document.documentElement.setAttribute('data-theme', newTheme);
+            try { localStorage.setItem('theme', newTheme); } catch (_) {}
+            updateThemeIcon(newTheme);
         });
 
         // Keep-Alive Ping

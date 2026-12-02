@@ -2,9 +2,14 @@
 <body class="k-bundle k-exam noselect">
 
 <div id="loading-screen" class="loading-screen">
-    <div class="kiosk-spinner"></div>
-    <h1 class="k-loading-title">Menyiapkan ruang ujian</h1>
-    <p class="k-muted">Memuat soal dan jawaban yang tersimpan…</p>
+    <div class="k-card cbt-skel-stack" style="width:min(540px,92vw);text-align:left;" role="status" aria-label="Menyiapkan ruang ujian">
+        <span class="cbt-skel cbt-skel-line is-sm" style="width:32%;"></span>
+        <span class="cbt-skel cbt-skel-line is-lg" style="width:70%;"></span>
+        <span class="cbt-skel cbt-skel-block" style="height:88px;"></span>
+        <span class="cbt-skel cbt-skel-line" style="width:88%;"></span>
+        <span class="cbt-skel cbt-skel-line" style="width:80%;"></span>
+        <p class="k-muted" style="margin:6px 0 0;font-size:0.88rem;">Memuat soal dan jawaban yang tersimpan…</p>
+    </div>
 </div>
 
 <!-- LAYAR PERSIAPAN UJIAN

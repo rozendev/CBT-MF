@@ -617,7 +617,7 @@ document.addEventListener('DOMContentLoaded', function () {
             responsive: true,
             maintainAspectRatio: false,
             cutout: '78%',
-            animation: reduceMotion ? false : { animateRotate: true, duration: 900, easing: 'easeOutQuart' },
+            animation: false,
             plugins: {
                 legend: { display: false },
                 tooltip: {

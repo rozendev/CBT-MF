@@ -27,7 +27,16 @@
         </ol>
     </section>
     <div id="list" class="k-exam-list" aria-live="polite">
-        <div class="k-card k-loading" role="status"><span class="k-spinner" aria-hidden="true"></span>Memuat daftar ujian…</div>
+        <div class="k-card cbt-skel-stack" role="status" aria-label="Memuat daftar ujian">
+            <span class="cbt-skel cbt-skel-line is-sm" style="width:30%;"></span>
+            <span class="cbt-skel cbt-skel-line is-lg" style="width:68%;"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:48%;"></span>
+        </div>
+        <div class="k-card cbt-skel-stack" aria-hidden="true">
+            <span class="cbt-skel cbt-skel-line is-sm" style="width:26%;"></span>
+            <span class="cbt-skel cbt-skel-line is-lg" style="width:62%;"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:44%;"></span>
+        </div>
     </div>
 </main>
 

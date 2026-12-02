@@ -742,10 +742,12 @@ $hasActiveFilter = (!empty($subjectId) || $search !== '' || (!$isGuru && $ownerF
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
             </div>
             <div class="modal-body p-4" id="previewModalBody">
-                <div class="text-center py-5">
-                    <div class="spinner-border" style="color: var(--brand-color);" role="status">
-                        <span class="visually-hidden">Memuat...</span>
-                    </div>
+                <div class="cbt-skel-stack" role="status" aria-label="Memuat pratinjau soal">
+                    <span class="cbt-skel cbt-skel-line is-lg" style="width: 42%;"></span>
+                    <span class="cbt-skel cbt-skel-block"></span>
+                    <span class="cbt-skel cbt-skel-line" style="width: 85%;"></span>
+                    <span class="cbt-skel cbt-skel-line" style="width: 72%;"></span>
+                    <span class="visually-hidden">Memuat...</span>
                 </div>
             </div>
             <div class="modal-footer">
@@ -760,7 +762,12 @@ $hasActiveFilter = (!empty($subjectId) || $search !== '' || (!$isGuru && $ownerF
 <script>
     function previewQuestion(id) {
         const modalBody = document.getElementById('previewModalBody');
-        modalBody.innerHTML = '<div class="text-center py-5"><div class="spinner-border" style="color: var(--brand-color);" role="status"><span class="visually-hidden">Memuat...</span></div></div>';
+        modalBody.innerHTML = '<div class="cbt-skel-stack" role="status" aria-label="Memuat pratinjau soal">'
+            + '<span class="cbt-skel cbt-skel-line is-lg" style="width:42%;"></span>'
+            + '<span class="cbt-skel cbt-skel-block"></span>'
+            + '<span class="cbt-skel cbt-skel-line" style="width:85%;"></span>'
+            + '<span class="cbt-skel cbt-skel-line" style="width:72%;"></span>'
+            + '<span class="visually-hidden">Memuat...</span></div>';
 
         const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('previewModal'));
         modal.show();

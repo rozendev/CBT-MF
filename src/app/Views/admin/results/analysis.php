@@ -285,9 +285,23 @@
         </div>
     </div>
 
-    <div class="text-center py-5" x-show="!loaded">
-        <div class="spinner-border text-primary" role="status"></div>
-        <p class="text-muted mt-3 mb-0">Menghitung statistik butir…</p>
+    <div class="cbt-skel-stack" x-show="!loaded" role="status" aria-label="Menghitung statistik butir">
+        <div class="cbt-skel-card">
+            <div class="row g-3">
+                <div class="col-6 col-md-3"><span class="cbt-skel cbt-skel-line is-sm mb-2" style="width:45%;"></span><span class="cbt-skel cbt-skel-line is-lg" style="width:65%;"></span></div>
+                <div class="col-6 col-md-3"><span class="cbt-skel cbt-skel-line is-sm mb-2" style="width:55%;"></span><span class="cbt-skel cbt-skel-line is-lg" style="width:60%;"></span></div>
+                <div class="col-6 col-md-3"><span class="cbt-skel cbt-skel-line is-sm mb-2" style="width:40%;"></span><span class="cbt-skel cbt-skel-line is-lg" style="width:55%;"></span></div>
+                <div class="col-6 col-md-3"><span class="cbt-skel cbt-skel-line is-sm mb-2" style="width:50%;"></span><span class="cbt-skel cbt-skel-line is-lg" style="width:70%;"></span></div>
+            </div>
+        </div>
+        <div class="cbt-skel-card cbt-skel-stack">
+            <span class="cbt-skel cbt-skel-line is-lg" style="width:32%;"></span>
+            <span class="cbt-skel cbt-skel-line"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:94%;"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:88%;"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:96%;"></span>
+        </div>
+        <span class="visually-hidden">Menghitung statistik butir…</span>
     </div>
 
     <div class="alert alert-danger" x-show="loadError" x-text="loadError" x-cloak></div>

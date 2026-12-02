@@ -6,7 +6,12 @@
         <h1 id="pageTitle">Hasil Ujian</h1>
         <p id="pageSubtitle">Ringkasan pengerjaan Anda.</p>
     </div>
-    <section id="summary" class="k-card k-result-card" aria-live="polite"><div class="k-loading" role="status"><span class="k-spinner" aria-hidden="true"></span>Memuat hasil…</div></section>
+    <section id="summary" class="k-card k-result-card cbt-skel-stack" aria-live="polite" role="status" aria-label="Memuat hasil">
+        <span class="cbt-skel cbt-skel-line is-sm" style="width:35%;"></span>
+        <span class="cbt-skel cbt-skel-line is-lg" style="width:55%;"></span>
+        <span class="cbt-skel cbt-skel-block"></span>
+        <span class="cbt-skel cbt-skel-line" style="width:70%;"></span>
+    </section>
     <div id="actions" class="k-actions"></div>
 </main>
 

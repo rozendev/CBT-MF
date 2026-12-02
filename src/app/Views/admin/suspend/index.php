@@ -502,11 +502,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                             </tr>
                         </thead>
                         <tbody id="attemptsTableBody">
-                            <tr>
-                                <td colspan="6" class="text-center py-3">
-                                    <div class="spinner-border text-primary spinner-border-sm" role="status"></div> Memuat data...
-                                </td>
-                            </tr>
+                            <tr><td colspan="6" class="py-3"><div class="cbt-skel-stack" role="status" aria-label="Memuat data"><span class="cbt-skel cbt-skel-line"></span><span class="cbt-skel cbt-skel-line" style="width:86%;"></span><span class="visually-hidden">Memuat data...</span></div></td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -628,7 +624,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
         document.getElementById('formResetAll').setAttribute('action', '<?= base_url('/admin/suspend/reset/') ?>' + userId);
 
         const tbody = document.getElementById('attemptsTableBody');
-        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-3"><div class="spinner-border text-primary spinner-border-sm"></div> Memuat data...</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="py-3"><div class="cbt-skel-stack" role="status" aria-label="Memuat data"><span class="cbt-skel cbt-skel-line"></span><span class="cbt-skel cbt-skel-line" style="width:86%;"></span><span class="visually-hidden">Memuat data...</span></div></td></tr>';
 
         const modal = new bootstrap.Modal(document.getElementById('resetModal'));
         modal.show();

@@ -344,29 +344,6 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
         }
         .topbar-icon-btn:active { transform: scale(0.94); }
 
-        #btnThemeToggle { overflow: hidden; }
-        #btnThemeToggle .ripple {
-            position: absolute;
-            border-radius: 50%;
-            transform: scale(0);
-            background: var(--brand-color);
-            opacity: 0.4;
-            pointer-events: none;
-            z-index: 0;
-            animation: ripple-expand 0.6s var(--ease) forwards;
-        }
-        #btnThemeToggle .ripple ~ i { position: relative; z-index: 1; }
-        @keyframes ripple-expand {
-            to { transform: scale(1); opacity: 0; }
-        }
-        ::view-transition-old(root),
-        ::view-transition-new(root) {
-            animation: none;
-            mix-blend-mode: normal;
-        }
-        ::view-transition-old(root) { z-index: 1; }
-        ::view-transition-new(root) { z-index: 9999; }
-
         .user-profile-btn {
             display: inline-flex;
             align-items: center;
@@ -953,10 +930,9 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
     <script src="<?= base_url('assets/activity-polling.js?v=' . (is_file(FCPATH . 'assets/activity-polling.js') ? filemtime(FCPATH . 'assets/activity-polling.js') : '1.1')) ?>" data-client="<?= (int) session('user_id') ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
     <script>
         (function () {
-            // Theme toggle synced with layouts/admin.php
+            // Theme toggle instan (selaras dengan layouts/admin.php)
             const btnThemeToggle = document.getElementById('btnThemeToggle');
             const themeIcon = document.getElementById('themeIcon');
-            let themeRippleBusy = false;
 
             function updateThemeIcon(theme) {
                 if (themeIcon) {
@@ -965,76 +941,12 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             }
             updateThemeIcon(document.documentElement.getAttribute('data-theme') || 'light');
 
-            function toggleThemeRipple(x, y, applyTheme) {
-                if (!document.startViewTransition) {
-                    applyTheme();
-                    return;
-                }
-                if (themeRippleBusy) return;
-                themeRippleBusy = true;
-
-                const transition = document.startViewTransition(() => {
-                    applyTheme();
-                });
-
-                transition.ready.then(() => {
-                    const endRadius = Math.hypot(
-                        Math.max(x, window.innerWidth - x),
-                        Math.max(y, window.innerHeight - y)
-                    );
-                    document.documentElement.animate(
-                        {
-                            clipPath: [
-                                `circle(0px at ${x}px ${y}px)`,
-                                `circle(${endRadius}px at ${x}px ${y}px)`,
-                            ],
-                        },
-                        {
-                            duration: 600,
-                            delay: 100,
-                            fill: 'backwards',
-                            easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
-                            pseudoElement: '::view-transition-new(root)',
-                        }
-                    );
-                });
-
-                transition.finished.catch(() => {}).finally(() => {
-                    themeRippleBusy = false;
-                });
-                setTimeout(() => { themeRippleBusy = false; }, 1400);
-            }
-
-            btnThemeToggle?.addEventListener('click', (e) => {
-                const rect = btnThemeToggle.getBoundingClientRect();
-                const size = Math.max(rect.width, rect.height) * 2;
-                const fromCenter = !e.clientX && !e.clientY;
-                const bx = fromCenter ? rect.width / 2 : e.clientX - rect.left;
-                const by = fromCenter ? rect.height / 2 : e.clientY - rect.top;
-
-                const ripple = document.createElement('span');
-                ripple.className = 'ripple';
-                ripple.style.width = ripple.style.height = size + 'px';
-                ripple.style.left = (bx - size / 2) + 'px';
-                ripple.style.top = (by - size / 2) + 'px';
-                btnThemeToggle.appendChild(ripple);
-                ripple.addEventListener('animationend', () => ripple.remove());
-
+            btnThemeToggle?.addEventListener('click', () => {
                 const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
                 const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-                const applyTheme = () => {
-                    document.documentElement.setAttribute('data-theme', newTheme);
-                    try { localStorage.setItem('theme', newTheme); } catch (err) {}
-                    updateThemeIcon(newTheme);
-                };
-
-                if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                    applyTheme();
-                    return;
-                }
-                const x = e.clientX || window.innerWidth / 2;
-                const y = e.clientY || window.innerHeight / 2;
-                toggleThemeRipple(x, y, applyTheme);
+                document.documentElement.setAttribute('data-theme', newTheme);
+                try { localStorage.setItem('theme', newTheme); } catch (err) {}
+                updateThemeIcon(newTheme);
             });
 
             // Presence keep-alive

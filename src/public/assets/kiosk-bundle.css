@@ -1083,6 +1083,27 @@
 }
 .k-bundle .swal2-popup select.swal2-select + .select2-container { display: none !important; }
 
+/* Fast disciplined skeleton loading primitives for Kiosk Bundle */
+@keyframes k-skel-sweep {
+    0%   { background-position: 100% 0; }
+    100% { background-position: -100% 0; }
+}
+.k-bundle .cbt-skel {
+    display: block;
+    border-radius: 8px;
+    background: linear-gradient(90deg, var(--kiosk-surface-2) 25%, var(--kiosk-border) 50%, var(--kiosk-surface-2) 75%);
+    background-size: 200% 100%;
+    animation: k-skel-sweep 1.1s linear infinite;
+}
+.k-bundle .cbt-skel-line { height: 13px; width: 100%; border-radius: 6px; }
+.k-bundle .cbt-skel-line.is-sm { height: 10px; }
+.k-bundle .cbt-skel-line.is-lg { height: 20px; }
+.k-bundle .cbt-skel-block { height: 64px; width: 100%; border-radius: 12px; }
+.k-bundle .cbt-skel-stack { display: flex; flex-direction: column; gap: 10px; }
+@media (prefers-reduced-motion: reduce) {
+    .k-bundle .cbt-skel { animation: none; background: var(--kiosk-surface-2); }
+}
+
 /* Small utility subset required by the existing Alpine renderer's markup. */
 .k-bundle .w-100 { width: 100%; }
 .k-bundle .d-none { display: none; }

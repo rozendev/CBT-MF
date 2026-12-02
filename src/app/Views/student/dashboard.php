@@ -15,17 +15,18 @@
         --sd-r: calc(var(--custom-radius, 12px) + 4px);
         --sd-foot-p: 6px;
         --sd-ctl-r: max(0px, calc(var(--sd-r) - var(--sd-foot-p)));
-        --sd-ink: var(--color-text, #131517);
-        --sd-ink-2: #5c626a;
-        --sd-ink-3: #8a9099;
-        --sd-line: #e6e8ea;
-        --sd-line-strong: #d7dade;
-        --sd-soft: #f3f4f6;
-        --sd-surface: var(--color-surface, #fff);
-        /* Sinyal semantik — hanya untuk status */
-        --sd-warn: #a16207;  --sd-warn-soft: #fef3c7;
-        --sd-ok: #15803d;    --sd-ok-soft: #dcfce7;
-        --sd-danger: #b91c1c; --sd-danger-soft: #fee2e2;
+        --sd-ink: var(--text-primary, var(--color-text, #131517));
+        --sd-ink-2: var(--text-secondary, #5c626a);
+        --sd-ink-3: var(--text-tertiary, #8a9099);
+        --sd-line: var(--border-color, #e6e8ea);
+        --sd-line-strong: var(--border-strong, #d7dade);
+        --sd-soft: var(--bg-soft, #f3f4f6);
+        --sd-raised: var(--bg-raised, #fafbfb);
+        --sd-surface: var(--bg-surface, var(--color-surface, #fff));
+        /* Sinyal semantik — merujuk ke cbt-theme.css SSOT */
+        --sd-warn: var(--warn, #a16207);     --sd-warn-soft: var(--warn-soft, #fef3c7);
+        --sd-ok: var(--ok, #15803d);         --sd-ok-soft: var(--ok-soft, #dcfce7);
+        --sd-danger: var(--danger, #b91c1c); --sd-danger-soft: var(--danger-soft, #fee2e2);
         --sd-brand-soft: rgba(var(--color-primary-rgb), 0.10);
         --sd-shadow: 0 0 0 1px var(--sd-line), 0 1px 2px rgba(16, 24, 40, 0.05), 0 12px 28px -20px rgba(16, 24, 40, 0.22);
         --sd-ease: cubic-bezier(0.16, 1, 0.3, 1);
@@ -183,7 +184,7 @@
         align-self: end;
         padding: var(--sd-foot-p);
         border-top: 1px solid var(--sd-line);
-        background: #fafbfb;
+        background: var(--sd-raised);
         display: grid;
         grid-auto-flow: column;
         grid-auto-columns: 1fr;
@@ -338,7 +339,7 @@
         padding: var(--s-4);
         border-radius: var(--ht-step-r);
         border: 1px solid var(--sd-line);
-        background: #fafbfb;
+        background: var(--sd-raised);
         display: flex;
         flex-direction: column;
         gap: var(--s-2);
@@ -384,7 +385,7 @@
         flex-wrap: wrap;
         padding: var(--s-3) var(--ht-p);
         border-top: 1px solid var(--sd-line);
-        background: #fafbfb;
+        background: var(--sd-raised);
     }
     .sd-howto-note {
         display: inline-flex;

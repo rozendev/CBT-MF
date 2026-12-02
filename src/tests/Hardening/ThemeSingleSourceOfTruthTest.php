@@ -93,5 +93,38 @@ final class ThemeSingleSourceOfTruthTest extends TestCase
         $this->assertStringNotContainsString('@keyframes rise', $admin);
         $this->assertStringNotContainsString('@keyframes rise', $proctor);
         $this->assertStringNotContainsString('@keyframes resFadeIn', $result);
+        $this->assertStringNotContainsString('@keyframes ripple-expand', $admin);
+        $this->assertStringNotContainsString('@keyframes ripple-expand', $proctor);
+        $this->assertStringNotContainsString('@keyframes breathe', $admin);
+
+        $logging = $this->readRepoFile('src/app/Views/admin/logging/index.php');
+        $this->assertStringNotContainsString('@keyframes orb', $logging);
+
+        $adminDash = $this->readRepoFile('src/app/Views/admin/dashboard.php');
+        $this->assertStringContainsString('animation: false,', $adminDash);
+
+        // Async Region top progress bar exists in SSOT
+        $this->assertStringContainsString('@keyframes cbt-async-bar', $themeCss);
+        $this->assertStringContainsString('[data-cbt-async-region].is-loading::before', $themeCss);
+
+        // Admin & Kiosk/Static skeleton replacements
+        foreach ([
+            'src/app/Views/admin/results/analysis.php',
+            'src/app/Views/admin/questions/index.php',
+            'src/app/Views/admin/suspend/index.php',
+            'src/app/Views/admin/analytics.php',
+            'src/app/Views/admin/static/static_exam_template.php',
+            'src/app/Views/bundle/dashboard.php',
+            'src/app/Views/bundle/exam.php',
+            'src/app/Views/bundle/results.php',
+            'src/app/Views/bundle/review.php',
+        ] as $path) {
+            $this->assertStringContainsString('cbt-skel', $this->readRepoFile($path), "{$path} harus memakai fast skeleton cbt-skel");
+        }
+
+        // Student dashboard bebas hardcoded #fafbfb
+        $studentDash = $this->readRepoFile('src/app/Views/student/dashboard.php');
+        $this->assertStringNotContainsString('background: #fafbfb;', $studentDash);
+        $this->assertStringContainsString('var(--bg-soft', $studentDash);
     }
 }

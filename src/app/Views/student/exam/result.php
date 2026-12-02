@@ -21,12 +21,12 @@
         --res-line-strong: var(--border-strong, #d7dade);
         --res-soft: var(--bg-body, var(--color-background, #f3f4f6));
         --res-surface: var(--bg-surface, var(--color-surface, #ffffff));
-        --res-ok: #15803d;
-        --res-ok-soft: rgba(21, 128, 61, 0.10);
-        --res-danger: #b91c1c;
-        --res-danger-soft: rgba(185, 28, 28, 0.10);
-        --res-info: #0369a1;
-        --res-info-soft: rgba(3, 105, 161, 0.08);
+        --res-ok: var(--ok, #15803d);
+        --res-ok-soft: var(--ok-soft, rgba(21, 128, 61, 0.10));
+        --res-danger: var(--danger, #b91c1c);
+        --res-danger-soft: var(--danger-soft, rgba(185, 28, 28, 0.10));
+        --res-info: var(--info, #0369a1);
+        --res-info-soft: var(--info-soft, rgba(3, 105, 161, 0.08));
         --res-brand-soft: rgba(var(--color-primary-rgb), 0.10);
         --res-shadow: 0 0 0 1px var(--res-line), 0 1px 2px rgba(16, 24, 40, 0.05), 0 12px 28px -20px rgba(16, 24, 40, 0.22);
         --res-ease: cubic-bezier(0.16, 1, 0.3, 1);

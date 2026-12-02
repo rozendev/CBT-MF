@@ -625,13 +625,17 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
         // and the client reorders DOM elements after receiving the response.
     </script>
 
-    <!-- Loading Screen -->
+    <!-- Loading Screen (Fast Skeleton) -->
     <div class="loading-screen" id="loadingScreen">
-        <div class="spinner-border text-primary mb-3" style="width:3rem;height:3rem;" role="status">
-            <span class="visually-hidden">Memuat...</span>
+        <div class="cbt-skel-card cbt-skel-stack" style="width:min(560px,92vw);text-align:left;" role="status" aria-label="Memuat ujian">
+            <span class="cbt-skel cbt-skel-line is-sm" style="width:34%;"></span>
+            <span class="cbt-skel cbt-skel-line is-lg" style="width:72%;"></span>
+            <span class="cbt-skel cbt-skel-block" style="height:92px;"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:90%;"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:82%;"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:86%;"></span>
+            <p class="text-muted small mb-0 mt-2" id="bootStatus">Menghubungi server…</p>
         </div>
-        <h5 class="text-muted">Memuat ujian...</h5>
-        <p class="text-muted small mt-2" id="bootStatus" style="margin-top:8px;">Menghubungi server…</p>
     </div>
 
     <!-- Image Lightbox Overlay -->

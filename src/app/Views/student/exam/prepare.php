@@ -21,12 +21,12 @@
         --prep-line-strong: var(--border-strong, #d7dade);
         --prep-soft: var(--bg-body, var(--color-background, #f3f4f6));
         --prep-surface: var(--bg-surface, var(--color-surface, #ffffff));
-        --prep-warn: #a16207;
-        --prep-warn-soft: rgba(161, 98, 7, 0.10);
-        --prep-danger: #b91c1c;
-        --prep-danger-soft: rgba(185, 28, 28, 0.08);
-        --prep-info: #0369a1;
-        --prep-info-soft: rgba(3, 105, 161, 0.08);
+        --prep-warn: var(--warn, #a16207);
+        --prep-warn-soft: var(--warn-soft, rgba(161, 98, 7, 0.10));
+        --prep-danger: var(--danger, #b91c1c);
+        --prep-danger-soft: var(--danger-soft, rgba(185, 28, 28, 0.08));
+        --prep-info: var(--info, #0369a1);
+        --prep-info-soft: var(--info-soft, rgba(3, 105, 161, 0.08));
         --prep-brand-soft: rgba(var(--color-primary-rgb), 0.10);
         --prep-shadow: 0 0 0 1px var(--prep-line), 0 1px 2px rgba(16, 24, 40, 0.05), 0 12px 28px -20px rgba(16, 24, 40, 0.22);
         --prep-ease: cubic-bezier(0.16, 1, 0.3, 1);

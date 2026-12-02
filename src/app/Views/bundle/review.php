@@ -7,7 +7,12 @@
         <p>Bandingkan jawaban Anda dengan kuncinya.</p>
     </div>
     <div id="review" class="k-review-list" aria-live="polite">
-        <div class="k-card k-loading" role="status"><span class="k-spinner" aria-hidden="true"></span>Memuat review…</div>
+        <div class="k-card cbt-skel-stack" role="status" aria-label="Memuat review">
+            <span class="cbt-skel cbt-skel-line is-sm" style="width:28%;"></span>
+            <span class="cbt-skel cbt-skel-block"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:76%;"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:62%;"></span>
+        </div>
     </div>
     <button class="k-btn k-btn--ghost k-review-back" type="button"
             onclick="location.href='dashboard.html'">Kembali ke Beranda</button>

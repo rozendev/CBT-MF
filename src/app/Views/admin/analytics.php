@@ -326,11 +326,20 @@
 </div>
 
 <!-- Loading Skeleton -->
-<div id="loadingSpinner" class="an-loading">
-    <div class="d-inline-flex align-items-center gap-2 chip ghost px-3 py-2">
-        <span class="spinner-border spinner-border-sm" role="status" style="color: var(--brand-color); width: 1rem; height: 1rem;"></span>
-        Mengambil data dari Cloudflare...
+<div id="loadingSpinner" class="cbt-skel-stack my-3" role="status" aria-label="Mengambil data dari Cloudflare">
+    <div class="cbt-skel-card">
+        <div class="row g-3">
+            <div class="col-6 col-lg-3"><span class="cbt-skel cbt-skel-line is-sm mb-2" style="width:50%;"></span><span class="cbt-skel cbt-skel-line is-lg" style="width:70%;"></span></div>
+            <div class="col-6 col-lg-3"><span class="cbt-skel cbt-skel-line is-sm mb-2" style="width:55%;"></span><span class="cbt-skel cbt-skel-line is-lg" style="width:65%;"></span></div>
+            <div class="col-6 col-lg-3"><span class="cbt-skel cbt-skel-line is-sm mb-2" style="width:45%;"></span><span class="cbt-skel cbt-skel-line is-lg" style="width:60%;"></span></div>
+            <div class="col-6 col-lg-3"><span class="cbt-skel cbt-skel-line is-sm mb-2" style="width:52%;"></span><span class="cbt-skel cbt-skel-line is-lg" style="width:68%;"></span></div>
+        </div>
     </div>
+    <div class="row g-3">
+        <div class="col-lg-8"><div class="cbt-skel-card"><span class="cbt-skel cbt-skel-block" style="height:180px;"></span></div></div>
+        <div class="col-lg-4"><div class="cbt-skel-card"><span class="cbt-skel cbt-skel-block" style="height:180px;"></span></div></div>
+    </div>
+    <span class="visually-hidden">Mengambil data dari Cloudflare...</span>
 </div>
 
 <!-- Error Message -->
