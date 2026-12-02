@@ -42,6 +42,56 @@
         padding: var(--s-3) var(--s-5);
         border-bottom: 1px solid var(--border-color);
     }
+    .t-filters {
+        display: flex;
+        align-items: center;
+        gap: var(--s-2);
+        flex-wrap: wrap;
+    }
+    .t-search {
+        position: relative;
+        min-width: 220px;
+    }
+    .t-search i {
+        position: absolute;
+        left: 11px;
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 0.85rem;
+        color: var(--text-tertiary);
+        pointer-events: none;
+    }
+    .t-search .form-control {
+        height: 34px;
+        padding-left: 32px;
+        padding-right: 10px;
+        font-size: 0.8125rem;
+        border-radius: var(--t-ctl-r);
+    }
+    .t-filters .form-select {
+        height: 34px;
+        font-size: 0.8125rem;
+        border-radius: var(--t-ctl-r);
+        width: auto;
+        min-width: 132px;
+    }
+    .t-filters .btn {
+        height: 34px;
+        border-radius: var(--t-ctl-r);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.8125rem;
+        padding-inline: 12px;
+    }
+    .t-owner-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 0.72rem;
+        color: var(--text-secondary);
+    }
+    .t-owner-tag i { font-size: 0.72rem; color: var(--text-tertiary); }
     .t-title {
         display: flex;
         align-items: baseline;
@@ -418,6 +468,12 @@
 $totalTests          = $pager ? (int) $pager->getTotal() : count($tests);
 $outdatedStaticIds   = is_array($outdatedStaticIds ?? null) ? $outdatedStaticIds : [];
 $outdatedStaticTotal = (int) ($outdatedStaticTotal ?? count($outdatedStaticIds));
+$search              = (string) ($search ?? '');
+$statusFilter        = (string) ($statusFilter ?? '');
+$ownerFilter         = $ownerFilter ?? null;
+$owners              = is_array($owners ?? null) ? $owners : [];
+$isGuru              = (bool) ($isGuru ?? false);
+$hasActiveFilter     = ($search !== '' || $statusFilter !== '' || ($ownerFilter !== null && (int) $ownerFilter > 0));
 $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
 ?>
 <div class="tests-page">
@@ -452,6 +508,43 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
             Daftar Ujian
             <span class="t-count"><?= $fmtNum($totalTests) ?></span>
         </h2>
+        <form action="<?= base_url('/admin/tests') ?>" method="GET" class="t-filters" role="search" aria-label="Cari dan filter ujian">
+            <label class="t-search mb-0">
+                <span class="visually-hidden">Cari nama ujian</span>
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <input type="search" class="form-control" name="q" value="<?= esc($search) ?>"
+                       placeholder="<?= $isGuru ? 'Cari nama ujian…' : 'Cari nama ujian atau pembuat…' ?>"
+                       autocomplete="off">
+            </label>
+            <?php if (!$isGuru && !empty($owners)): ?>
+                <select class="form-select" name="owner_id" aria-label="Filter pembuat ujian" onchange="this.form.submit()">
+                    <option value="">Semua Pembuat</option>
+                    <?php foreach ($owners as $own):
+                        $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
+                        if ($ownLabel === '') {
+                            $ownLabel = (string) ($own->username ?? ('User #' . $own->id));
+                        }
+                    ?>
+                        <option value="<?= (int) $own->id ?>" <?= (int) $ownerFilter === (int) $own->id ? 'selected' : '' ?>>
+                            <?= esc($ownLabel) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            <?php endif; ?>
+            <select class="form-select" name="status" aria-label="Filter status ujian" onchange="this.form.submit()">
+                <option value="">Semua Status</option>
+                <option value="active" <?= $statusFilter === 'active' ? 'selected' : '' ?>>Aktif</option>
+                <option value="inactive" <?= $statusFilter === 'inactive' ? 'selected' : '' ?>>Nonaktif</option>
+            </select>
+            <button type="submit" class="btn btn-ghost">
+                <i class="bi bi-funnel" aria-hidden="true"></i> Cari
+            </button>
+            <?php if ($hasActiveFilter): ?>
+                <a href="<?= base_url('/admin/tests') ?>" class="btn btn-ghost" title="Reset filter">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i> Reset
+                </a>
+            <?php endif; ?>
+        </form>
     </header>
 
     <div class="table-responsive" style="border-radius: 0;">
@@ -470,9 +563,18 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                     <tr>
                         <td colspan="5">
                             <div class="empty">
-                                <div class="empty-icon"><i class="bi bi-calendar-x" aria-hidden="true"></i></div>
-                                <h6>Belum ada ujian yang dibuat</h6>
-                                <p>Buat ujian pertama Anda untuk mulai menjadwalkan pelaksanaan dan mengundang peserta.</p>
+                                <?php if ($hasActiveFilter): ?>
+                                    <div class="empty-icon"><i class="bi bi-search" aria-hidden="true"></i></div>
+                                    <h6>Tidak ada ujian yang cocok</h6>
+                                    <p>Coba ubah kata kunci pencarian atau reset filter untuk melihat seluruh ujian.</p>
+                                    <a href="<?= base_url('/admin/tests') ?>" class="btn btn-ghost btn-sm mt-2">
+                                        <i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i> Reset Filter
+                                    </a>
+                                <?php else: ?>
+                                    <div class="empty-icon"><i class="bi bi-calendar-x" aria-hidden="true"></i></div>
+                                    <h6>Belum ada ujian yang dibuat</h6>
+                                    <p>Buat ujian pertama Anda untuk mulai menjadwalkan pelaksanaan dan mengundang peserta.</p>
+                                <?php endif; ?>
                             </div>
                         </td>
                     </tr>
@@ -486,6 +588,17 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                                         <div class="t-name"><?= esc($t->name) ?></div>
                                         <div class="t-meta">
                                             <span class="t-id">#<?= (int) $t->id ?></span>
+                                            <?php if (!$isGuru):
+                                                $ownerDisplay = trim((string) (($t->owner_firstname ?? '') . ' ' . ($t->owner_lastname ?? '')));
+                                                if ($ownerDisplay === '') {
+                                                    $ownerDisplay = (string) ($t->owner_username ?? '');
+                                                }
+                                            ?>
+                                                <?php if ($ownerDisplay !== ''): ?>
+                                                    <span class="sep" aria-hidden="true"></span>
+                                                    <span class="t-owner-tag" title="Pembuat ujian"><i class="bi bi-person" aria-hidden="true"></i><?= esc($ownerDisplay) ?></span>
+                                                <?php endif; ?>
+                                            <?php endif; ?>
                                             <span class="sep" aria-hidden="true"></span>
                                             <?php $isStaticOutdated = !empty($outdatedStaticIds[(int) $t->id]); ?>
                                             <?php if ($t->exam_mode == 'static'): ?>

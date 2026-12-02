@@ -43,32 +43,44 @@ class ModuleController extends BaseController
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
-        $name = $this->request->getPost('name');
-        $exists = $this->moduleModel->withDeleted()->where('name', $name)->first();
-        
-        if ($exists) {
-            if ($exists->deleted_at !== null) {
-                if (!$this->canAccessOwnedResource($exists->user_id)) {
-                    return redirect()->back()->withInput()->with('error', 'Modul dengan nama ini sudah pernah dibuat oleh pengguna lain. Gunakan nama modul lain.');
-                }
-                // Restore the soft-deleted module
-                $data = [
-                    'is_enabled' => $this->request->getPost('is_enabled') ? 1 : 0,
-                    'user_id'    => $this->actorUserId(),
-                ];
-                if ($this->moduleModel->reuseDeletedModule($exists->id, $data)) {
-                    $this->activityLog->log('update', session('user_id'), 'module', $exists->id, "Me-restore modul: {$name}");
-                    return redirect()->to('/admin/modules')->with('success', 'Modul berhasil direstore dan ditambahkan.');
-                }
-                return redirect()->back()->withInput()->with('error', 'Gagal merestore modul.');
+        $name    = trim((string) $this->request->getPost('name'));
+        $ownerId = $this->actorUserId();
+
+        // Cek duplikat aktif hanya untuk pemilik yang sama (strict ownership)
+        $activeQuery = $this->moduleModel->where('name', $name);
+        if ($ownerId === null) {
+            $activeQuery->where('user_id IS NULL', null, false);
+        } else {
+            $activeQuery->where('user_id', $ownerId);
+        }
+        if ($activeQuery->first()) {
+            return redirect()->back()->withInput()->with('error', 'Anda sudah memiliki modul dengan nama yang sama.');
+        }
+
+        // Jika ada modul soft-deleted milik pemilik yang sama, restore modul tersebut
+        $deletedQuery = $this->moduleModel->onlyDeleted()->where('name', $name);
+        if ($ownerId === null) {
+            $deletedQuery->where('user_id IS NULL', null, false);
+        } else {
+            $deletedQuery->where('user_id', $ownerId);
+        }
+        $deletedOwned = $deletedQuery->first();
+        if ($deletedOwned) {
+            $data = [
+                'is_enabled' => $this->request->getPost('is_enabled') ? 1 : 0,
+                'user_id'    => $ownerId,
+            ];
+            if ($this->moduleModel->reuseDeletedModule($deletedOwned->id, $data)) {
+                $this->activityLog->log('update', session('user_id'), 'module', $deletedOwned->id, "Me-restore modul: {$name}");
+                return redirect()->to('/admin/modules')->with('success', 'Modul berhasil direstore dan ditambahkan.');
             }
-            return redirect()->back()->withInput()->with('error', 'Modul dengan nama yang sama sudah ada.');
+            return redirect()->back()->withInput()->with('error', 'Gagal merestore modul.');
         }
 
         $data = [
             'name'       => $name,
             'is_enabled' => $this->request->getPost('is_enabled') ? 1 : 0,
-            'user_id'    => session('user_id'),
+            'user_id'    => $ownerId,
         ];
 
         if ($this->moduleModel->skipValidation(true)->insert($data)) {
@@ -111,14 +123,17 @@ class ModuleController extends BaseController
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
-        $name = $this->request->getPost('name');
-        
-        $exists = $this->moduleModel->withDeleted()->where('name', $name)->where('id !=', $id)->first();
-        if ($exists) {
-            if ($exists->deleted_at !== null) {
-                return redirect()->back()->withInput()->with('error', 'Modul dengan nama yang sama sudah pernah dibuat dan dihapus (Soft-Deleted). Silakan hubungi administrator atau buat dengan nama lain untuk menghindari konflik database.');
-            }
-            return redirect()->back()->withInput()->with('error', 'Modul dengan nama yang sama sudah ada.');
+        $name    = trim((string) $this->request->getPost('name'));
+        $ownerId = $module->user_id !== null ? (int) $module->user_id : null;
+
+        $dupQuery = $this->moduleModel->where('name', $name)->where('id !=', $id);
+        if ($ownerId === null) {
+            $dupQuery->where('user_id IS NULL', null, false);
+        } else {
+            $dupQuery->where('user_id', $ownerId);
+        }
+        if ($dupQuery->first()) {
+            return redirect()->back()->withInput()->with('error', 'Pemilik modul ini sudah memiliki modul aktif dengan nama yang sama.');
         }
 
         $data = [

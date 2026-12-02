@@ -582,21 +582,21 @@ $globalAllowReview = $settingModel->getValue('allow_review', false) ? 'Ya' : 'Ti
                             <label class="form-label" for="scoreRight">Skor Benar</label>
                         </div>
                         <input type="number" step="0.01" class="form-control mono" id="scoreRight" name="score_right"
-                               value="<?= esc(old('score_right', $test->score_right ?? 1.00)) ?>" required>
+                               value="<?= esc(old('score_right', $test->score_right ?? ($defaultScoreRight ?? 1.00))) ?>" required>
                     </div>
                     <div class="tf-field">
                         <div class="tf-label-row">
                             <label class="form-label" for="scoreWrong">Skor Salah</label>
                         </div>
                         <input type="number" step="0.01" class="form-control mono" id="scoreWrong" name="score_wrong"
-                               value="<?= esc(old('score_wrong', $test->score_wrong ?? 0.00)) ?>" required>
+                               value="<?= esc(old('score_wrong', $test->score_wrong ?? ($defaultScoreWrong ?? 0.00))) ?>" required>
                     </div>
                     <div class="tf-field">
                         <div class="tf-label-row">
                             <label class="form-label" for="scoreUnanswered">Skor Kosong</label>
                         </div>
                         <input type="number" step="0.01" class="form-control mono" id="scoreUnanswered" name="score_unanswered"
-                               value="<?= esc(old('score_unanswered', $test->score_unanswered ?? 0.00)) ?>" required>
+                               value="<?= esc(old('score_unanswered', $test->score_unanswered ?? ($defaultScoreUnanswered ?? 0.00))) ?>" required>
                     </div>
                     <div class="tf-field">
                         <div class="tf-label-row">
@@ -655,7 +655,7 @@ $globalAllowReview = $settingModel->getValue('allow_review', false) ? 'Ya' : 'Ti
                                 <span class="tf-toggle-label">Acak Urutan Soal</span>
                                 <span class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" role="switch" id="randomQuestionsToggle" name="random_questions" value="1"
-                                           <?= old('random_questions', $test->random_questions ?? '1') == '1' ? 'checked' : '' ?>>
+                                           <?= old('random_questions', $test->random_questions ?? ($defaultRandomQuestions ?? '1')) == '1' ? 'checked' : '' ?>>
                                 </span>
                             </label>
 
@@ -663,7 +663,7 @@ $globalAllowReview = $settingModel->getValue('allow_review', false) ? 'Ya' : 'Ti
                                 <span class="tf-toggle-label">Acak Urutan Jawaban (PG)</span>
                                 <span class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" role="switch" id="randomAnswersToggle" name="random_answers" value="1"
-                                           <?= old('random_answers', $test->random_answers ?? '1') == '1' ? 'checked' : '' ?>>
+                                           <?= old('random_answers', $test->random_answers ?? ($defaultRandomAnswers ?? '1')) == '1' ? 'checked' : '' ?>>
                                 </span>
                             </label>
 
@@ -690,7 +690,7 @@ $globalAllowReview = $settingModel->getValue('allow_review', false) ? 'Ya' : 'Ti
                                 </span>
                                 <span class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" role="switch" id="mcmaPartialToggle" name="mcma_partial_score" value="1"
-                                           <?= old('mcma_partial_score', $test->mcma_partial_score ?? '1') == '1' ? 'checked' : '' ?>>
+                                           <?= old('mcma_partial_score', $test->mcma_partial_score ?? ($defaultMcmaPartial ?? '1')) == '1' ? 'checked' : '' ?>>
                                 </span>
                             </label>
 
@@ -712,7 +712,7 @@ $globalAllowReview = $settingModel->getValue('allow_review', false) ? 'Ya' : 'Ti
                                 </span>
                                 <span class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" role="switch" id="autoSubmitToggle" name="auto_submit_on_cheat" value="1"
-                                           <?= old('auto_submit_on_cheat', $test->auto_submit_on_cheat ?? '0') == '1' ? 'checked' : '' ?>>
+                                           <?= old('auto_submit_on_cheat', $test->auto_submit_on_cheat ?? ($defaultAutoSubmit ?? '0')) == '1' ? 'checked' : '' ?>>
                                 </span>
                             </label>
 

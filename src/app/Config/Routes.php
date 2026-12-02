@@ -100,12 +100,14 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         $routes->post('groups/update/(:num)', 'Admin\GroupController::update/$1');
         $routes->delete('groups/delete/(:num)', 'Admin\GroupController::delete/$1');
 
-        // Settings
+        // Settings (sub-pages per section + legacy fallback)
         $routes->get('settings', 'Admin\SettingController::index');
-        $routes->post('settings/update', 'Admin\SettingController::update');
         $routes->get('settings/system-info', 'Admin\SettingController::getSystemInfo');
         $routes->post('settings/clear-cache', 'Admin\SettingController::clearCache');
         $routes->post('settings/reset', 'Admin\SettingController::resetSettings');
+        $routes->post('settings/update', 'Admin\SettingController::update');
+        $routes->get('settings/(website|appearance|exam|security|system)', 'Admin\SettingController::index/$1');
+        $routes->post('settings/(website|appearance|exam|security|system)', 'Admin\SettingController::update/$1');
 
         // TMF / TCExam Migration Wizard (Admin-Only)
         $routes->get('settings/tmf-migration', 'Admin\TmfMigrationController::index');

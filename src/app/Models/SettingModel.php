@@ -56,6 +56,9 @@ class SettingModel extends Model
                 case 'integer':
                     $value = (int) $setting['value'];
                     break;
+                case 'float':
+                    $value = (float) $setting['value'];
+                    break;
                 case 'boolean':
                     $value = filter_var($setting['value'], FILTER_VALIDATE_BOOLEAN);
                     break;

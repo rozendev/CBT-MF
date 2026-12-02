@@ -20,11 +20,57 @@ class TestController extends BaseController
 
     public function index()
     {
-        if ($this->isGuruRole()) {
-            $this->testModel->where('user_id', $this->actorUserId());
+        $isGuru = $this->isGuruRole();
+        $search = trim((string) ($this->request->getGet('q') ?? ''));
+        $status = trim((string) ($this->request->getGet('status') ?? ''));
+        $ownerFilter = (!$isGuru && $this->request->getGet('owner_id') !== null && $this->request->getGet('owner_id') !== '')
+            ? (int) $this->request->getGet('owner_id')
+            : null;
+
+        $this->testModel
+            ->select('tests.*, users.firstname as owner_firstname, users.lastname as owner_lastname, users.username as owner_username')
+            ->join('users', 'users.id = tests.user_id', 'left');
+
+        if ($isGuru) {
+            $this->testModel->where('tests.user_id', $this->actorUserId());
+        } elseif ($ownerFilter !== null && $ownerFilter > 0) {
+            $this->testModel->where('tests.user_id', $ownerFilter);
         }
-        $tests = $this->testModel->orderBy('id', 'DESC')->paginate(15);
+
+        if ($status === 'active') {
+            $this->testModel->where('tests.is_enabled', 1);
+        } elseif ($status === 'inactive') {
+            $this->testModel->where('tests.is_enabled', 0);
+        }
+
+        if ($search !== '') {
+            $this->testModel->groupStart()
+                ->like('tests.name', $search);
+            if (!$isGuru) {
+                $this->testModel
+                    ->orLike('users.firstname', $search)
+                    ->orLike('users.lastname', $search)
+                    ->orLike('users.username', $search);
+            }
+            $this->testModel->groupEnd();
+        }
+
+        $tests = $this->testModel->orderBy('tests.id', 'DESC')->paginate(15);
         $pager = $this->testModel->pager;
+
+        // Daftar pembuat untuk dropdown filter khusus Admin
+        $owners = [];
+        if (!$isGuru) {
+            $db = \Config\Database::connect();
+            $owners = $db->table('tests')
+                ->select('users.id, users.firstname, users.lastname, users.username')
+                ->join('users', 'users.id = tests.user_id', 'inner')
+                ->where('tests.deleted_at IS NULL', null, false)
+                ->groupBy('users.id, users.firstname, users.lastname, users.username')
+                ->orderBy('users.firstname', 'ASC')
+                ->get()
+                ->getResult();
+        }
 
         $outdatedStaticIds = [];
         foreach ($tests as $t) {
@@ -35,7 +81,7 @@ class TestController extends BaseController
 
         // Hitung total ujian statis usang lintas halaman yang terlihat oleh aktor ini
         $staticCheckModel = new TestModel();
-        if ($this->isGuruRole()) {
+        if ($isGuru) {
             $staticCheckModel->where('user_id', $this->actorUserId());
         }
         $allStaticTests      = $staticCheckModel->where('exam_mode', 'static')->findAll();
@@ -51,6 +97,11 @@ class TestController extends BaseController
             'pager'               => $pager,
             'outdatedStaticIds'   => $outdatedStaticIds,
             'outdatedStaticTotal' => $outdatedStaticTotal,
+            'search'              => $search,
+            'statusFilter'        => $status,
+            'ownerFilter'         => $ownerFilter,
+            'owners'              => $owners,
+            'isGuru'              => $isGuru,
         ]);
     }
 
@@ -59,10 +110,31 @@ class TestController extends BaseController
         $settingModel = new \App\Models\SettingModel();
 
         return view('admin/tests/form', [
-            'test' => null,
-            'defaultDuration' => (int) $settingModel->getValue('default_duration', 90),
-            'defaultPassingGrade' => (float) $settingModel->getValue('default_passing_grade', 0),
+            'test'                   => null,
+            'defaultDuration'        => (int) $settingModel->getValue('default_duration', 90),
+            'defaultPassingGrade'    => (float) $settingModel->getValue('default_passing_grade', 0),
+            'defaultScoreRight'      => (float) $settingModel->getValue('default_score_right', 1.0),
+            'defaultScoreWrong'      => (float) $settingModel->getValue('default_score_wrong', 0.0),
+            'defaultScoreUnanswered' => (float) $settingModel->getValue('default_score_unanswered', 0.0),
+            'defaultMcmaPartial'     => (bool) $settingModel->getValue('mcma_partial_score', true) ? '1' : '0',
+            'defaultRandomQuestions' => (bool) $settingModel->getValue('default_random_questions', true) ? '1' : '0',
+            'defaultRandomAnswers'   => (bool) $settingModel->getValue('default_random_answers', true) ? '1' : '0',
+            'defaultAutoSubmit'      => (bool) $settingModel->getValue('auto_submit', false) ? '1' : '0',
         ]);
+    }
+
+    private function hasDuplicateTestNameForOwner(string $name, ?int $ownerId, ?int $excludeId = null): bool
+    {
+        $builder = $this->testModel->where('name', $name);
+        if ($ownerId === null) {
+            $builder->where('user_id IS NULL', null, false);
+        } else {
+            $builder->where('user_id', $ownerId);
+        }
+        if ($excludeId !== null) {
+            $builder->where('id !=', $excludeId);
+        }
+        return $builder->first() !== null;
     }
 
     public function store()
@@ -72,6 +144,14 @@ class TestController extends BaseController
         }
 
         $data = $this->request->getPost();
+        $data['name'] = trim((string) ($data['name'] ?? ''));
+        $ownerId = $this->actorUserId();
+
+        if ($this->hasDuplicateTestNameForOwner($data['name'], $ownerId)) {
+            return redirect()->back()->withInput()->with('errors', [
+                'name' => 'Anda sudah memiliki ujian dengan nama ini, silakan pilih nama lain.',
+            ]);
+        }
         
         // Handle checkboxes (boolean fields)
         $checkboxFields = [
@@ -141,14 +221,21 @@ class TestController extends BaseController
         }
 
         $rules = $this->testModel->getValidationRules();
-        $rules['name'] = "required|max_length[255]|is_unique[tests.name,id,{$id}]";
 
         if (!$this->validate($rules)) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $data = $this->request->getPost();
+        $data['name'] = trim((string) ($data['name'] ?? ''));
         unset($data['user_id']);
+
+        $ownerId = $test->user_id !== null ? (int) $test->user_id : null;
+        if ($this->hasDuplicateTestNameForOwner($data['name'], $ownerId, (int) $id)) {
+            return redirect()->back()->withInput()->with('errors', [
+                'name' => 'Pemilik ujian ini sudah memiliki ujian aktif dengan nama yang sama, silakan pilih nama lain.',
+            ]);
+        }
         
         $checkboxFields = [
             'results_visible', 'report_visible', 'random_questions', 

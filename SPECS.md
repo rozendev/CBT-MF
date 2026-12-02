@@ -1,3 +1,33 @@
+# Refactor Menu Pengaturan Sub-Pages & Hardening Implicit State — disetujui 2026-12-02
+
+- **Tujuan**: memecah halaman monolitik `/admin/settings` menjadi sub-page terisolasi per kategori, menyambungkan opsi pengaturan yang sebelumnya tidak terbaca/tersembunyi, serta menuntaskan *implicit state* pada simpan, upload, reset, dan clear cache.
+- **Keputusan Desain**:
+  1. **Struktur Navigasi Sub-Page (`/admin/settings/{section}`)**:
+     - Pecah ke 5 sub-page dengan sidebar rail yang sama: `website`, `appearance`, `exam`, `security`, `system` (konsisten dengan `tmf-migration` dan `backup` yang sudah sub-page). `/admin/settings` mengarah ke `website` (atau merender `website` sebagai default).
+     - `POST /admin/settings/{section}` hanya memvalidasi dan menyimpan key milik `{section}` tersebut (`SECTION_KEYS` & `BOOLEAN_KEYS` terisolasi per section), lalu redirect kembali ke `/admin/settings/{section}` yang sama.
+     - View dipecah menjadi layout wrapper/rail bersama + 5 view parsial per section (menggantikan 1 file 1.718 baris).
+  2. **Perbaikan & Penambahan Opsi**:
+     - **Default Ujian (`exam`)**: tambah dukungan tipe `float` di `SettingModel::getValue()`/`KEY_META` untuk `default_score_right`, `default_score_wrong`, `default_score_unanswered` (agar nilai `step="0.5"` tidak terpotong menjadi `int`); sambungkan seluruh default ujian (`default_duration`, `default_passing_grade`, `default_score_*`, `mcma_partial_score`, `default_random_questions`, `default_random_answers`, `auto_submit`) ke `TestController::create()` dan prefill `views/admin/tests/form.php`.
+     - **Keamanan Login (`security`)**: tampilkan 3 opsi yang sudah aktif di `AuthController` & `LoginThrottle` namun sebelumnya tersembunyi di UI: `max_login_attempts`, `lockout_duration` (menit), dan `login_pair_max_attempts`.
+     - **Zona Waktu (`website`)**: jadikan **read-only** menampilkan timezone aktif dari `Config\App::$appTimezone` / `.env` (`APP_TIMEZONE`) dengan catatan penjelas agar tidak memberi ilusi perubahan runtime.
+     - **Manajemen Aset Gambar (`appearance` & `security`)**: tambah opsi hapus untuk `app_logo`, `app_favicon`, `login_background`, dan `anti_cheat_logo`; otomatis hapus file lama di `FCPATH . 'uploads/'` (dengan validasi path aman di dalam `uploads/`) saat file diganti atau dihapus.
+  3. **Perbaikan Implicit State**:
+     - **`resetSettings()`**: berhenti memakai `TRUNCATE TABLE settings`; hanya hapus & isi ulang 5 grup Pengaturan Sistem (`general`, `logo`, `exam`, `security`, `system`), **tidak menyentuh** grup `kiosk` (EXAMBRO/SEB), sertakan `websocket_url` (`''`) di defaults, hapus file upload lama milik `app_logo`/`app_favicon`/`login_background`/`anti_cheat_logo`, serta bersihkan cache & flag `.session_match_ip_*` / `MaintenanceFlag::MODE_MANUAL`.
+     - **Audit Log**: catat perubahan pengaturan (`update_settings`) beserta section & daftar key berubah, serta `reset_settings` ke `ActivityLogModel`.
+     - **Upload Error Flash**: kumpulkan error validasi upload di `handleFileUpload()` dan jangan timpa dengan flash `success` polos (tampilkan `warning`/`error` eksplisit jika ada upload gagal).
+     - **`clearCache()`**: jangan telan exception menjadi `status: success`; kembalikan status error HTTP 500 + pesan jujur bila `service('cache')->clean()` gagal, serta perjelas teks UI bahwa yang dibersihkan adalah cache aplikasi CI4 (termasuk cache setting/dashboard).
+     - **Dirty-state Guard**: tambah `beforeunload` warning (dan konfirmasi saat klik link rail lain) bila form sub-page memiliki perubahan yang belum disimpan.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Config\Routes`, `Admin\SettingController`, `SettingModel`, `Admin\TestController::create()`, `views/admin/tests/form.php`, `views/layouts/admin.php` (active state sidebar), `views/admin/settings/*`, serta `ActivityLogModel`.
+  - *Shared state*: MariaDB (`settings`, `activity_logs`), CI4 cache (`setting_*`), filesystem (`public/uploads/*`, `writable/.session_match_ip_*`, `writable/.maintenance_manual`).
+  - *Kompatibilitas*: `KioskSettingsController` (grup `kiosk` & SEB) tidak berubah jalur dan tidak lagi terdampak oleh `resetSettings()`; `AuthController` & `LoginThrottle` tetap membaca key yang sama (`max_login_attempts`, `lockout_duration`, `login_pair_max_attempts`).
+- **Trade-off & Batasan Validasi**:
+  - Memecah ke sub-page berarti perpindahan kategori memerlukan request halaman baru dan perubahan lintas kategori disimpan per kategori, tetapi menghilangkan risiko *cross-tab boolean overwrite* dan membuat URL dapat di-bookmark/refresh.
+  - Membuat `timezone` read-only menghilangkan fleksibilitas ubah zona waktu dari UI, namun mencegah pergeseran mendadak jadwal/timestamp ujian yang sedang aktif.
+  - Validasi dilakukan dengan unit/integration test PHP untuk isolasi section update, `float` casting `SettingModel`, `resetSettings()` tanpa menyentuh `kiosk`, penghapusan file upload lama, error handling `clearCache()`, dan prefill `TestController::create()`.
+
+---
+
 # Live Proctor Unban, Paksa Kumpul & Undo Paksa Kumpul — disetujui 2026-12-01
 
 - **Tujuan**: memberi pengawas kemampuan melepas ban ujian / reset sesi langsung di Live Proctor (`/proctor/live/{id}`) serta fitur **Paksa Kumpul (Force Finish)** dengan *guardrail* berlapis dan pemulihan **Undo Kumpul** khusus Admin pada branch `v2.0.0` (commit lokal saja).

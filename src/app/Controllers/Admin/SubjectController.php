@@ -80,26 +80,29 @@ class SubjectController extends BaseController
             return $this->denyOwnershipRedirect('/admin/subjects', 'Anda tidak memiliki akses ke modul tujuan tersebut.');
         }
 
-        $name   = $this->request->getPost('name');
-        $exists = $this->subjectModel->withDeleted()->where('module_id', $moduleId)->where('name', $name)->first();
-        if ($exists) {
-            if ($exists->deleted_at !== null) {
-                if (!$this->canAccessOwnedResource($exists->user_id)) {
-                    return redirect()->back()->withInput()->with('error', 'Subjek dengan nama yang sama sudah pernah dibuat oleh pengguna lain.');
-                }
-                // Restore the soft-deleted subject
-                $data = [
-                    'description' => $this->request->getPost('description'),
-                    'is_enabled'  => $this->request->getPost('is_enabled') ? 1 : 0,
-                    'user_id'     => $this->actorUserId(),
-                ];
-                if ($this->subjectModel->reuseDeletedSubject($exists->id, $data)) {
-                    $this->activityLog->log('update', session('user_id'), 'subject', $exists->id, "Me-restore subjek: {$name}");
-                    return redirect()->to('/admin/subjects')->with('success', 'Subjek berhasil direstore dan ditambahkan.');
-                }
-                return redirect()->back()->withInput()->with('error', 'Gagal merestore subjek.');
-            }
+        $name    = trim((string) $this->request->getPost('name'));
+        $ownerId = $this->actorUserId();
+
+        if ($this->subjectModel->where('module_id', $moduleId)->where('name', $name)->first()) {
             return redirect()->back()->withInput()->with('error', 'Subjek dengan nama yang sama sudah ada di modul ini.');
+        }
+
+        $deletedOwned = $this->subjectModel->onlyDeleted()
+            ->where('module_id', $moduleId)
+            ->where('user_id', $ownerId)
+            ->where('name', $name)
+            ->first();
+        if ($deletedOwned) {
+            $data = [
+                'description' => $this->request->getPost('description'),
+                'is_enabled'  => $this->request->getPost('is_enabled') ? 1 : 0,
+                'user_id'     => $ownerId,
+            ];
+            if ($this->subjectModel->reuseDeletedSubject($deletedOwned->id, $data)) {
+                $this->activityLog->log('update', session('user_id'), 'subject', $deletedOwned->id, "Me-restore subjek: {$name}");
+                return redirect()->to('/admin/subjects')->with('success', 'Subjek berhasil direstore dan ditambahkan.');
+            }
+            return redirect()->back()->withInput()->with('error', 'Gagal merestore subjek.');
         }
 
         $data = [
@@ -157,17 +160,13 @@ class SubjectController extends BaseController
         if (!$this->canAccessOwnedResource($targetModule->user_id)) {
             return $this->denyOwnershipRedirect('/admin/subjects', 'Anda tidak memiliki akses ke modul tujuan tersebut.');
         }
-        $name     = $this->request->getPost('name');
-        
-        $exists = $this->subjectModel->withDeleted()
-                                     ->where('module_id', $moduleId)
+        $name = trim((string) $this->request->getPost('name'));
+
+        $exists = $this->subjectModel->where('module_id', $moduleId)
                                      ->where('name', $name)
                                      ->where('id !=', $id)
                                      ->first();
         if ($exists) {
-            if ($exists->deleted_at !== null) {
-                return redirect()->back()->withInput()->with('error', 'Subjek dengan nama yang sama sudah pernah dibuat dan dihapus. Hubungi admin atau buat dengan nama lain untuk menghindari konflik database.');
-            }
             return redirect()->back()->withInput()->with('error', 'Subjek dengan nama yang sama sudah ada di modul ini.');
         }
 

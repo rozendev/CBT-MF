@@ -636,7 +636,7 @@ if (is_array($testGroups ?? null)) {
 
         <p class="tc-grp-sub">Pilih grup/kelas mana saja yang berhak mengikuti ujian ini.</p>
 
-        <form action="<?= base_url('/admin/tests/config/' . $test->id . '/groups') ?>" method="POST">
+        <form action="<?= base_url('/admin/tests/config/' . $test->id . '/groups') ?>" method="POST" id="testGroupsForm">
             <?= csrf_field() ?>
 
             <?php if ($totalGroups > 0): ?>
@@ -686,7 +686,11 @@ if (is_array($testGroups ?? null)) {
             </div>
 
             <div class="tc-rail-foot">
-                <button type="submit" class="tc-btn-secondary">
+                <div id="grpDraftNotice" class="d-none mb-2" style="font-size: 0.75rem; color: var(--warn, #b45309); display: flex; align-items: center; gap: 6px; font-weight: 600;">
+                    <i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i>
+                    <span>Pilihan grup belum disimpan</span>
+                </div>
+                <button type="submit" class="tc-btn-secondary" id="btnSaveGroups">
                     <i class="bi bi-check2-circle" aria-hidden="true"></i> Simpan Akses Peserta
                 </button>
             </div>
@@ -811,10 +815,44 @@ document.addEventListener('DOMContentLoaded', function() {
         updateStockHint();
     });
 
-    // Inspector group counter + live filter + bulk select visible
+    // Inspector group counter + live filter + bulk select visible + draft persistence across set add/delete reloads
     const grpCbs = document.querySelectorAll('.tc-grp-cb');
     const grpCountEl = document.getElementById('grpSelectedCount');
+    const grpForm = document.getElementById('testGroupsForm');
+    const grpDraftNotice = document.getElementById('grpDraftNotice');
     const totalGrps = grpCbs.length;
+    const draftKey = 'cbt_test_config_groups_draft_' + <?= (int) $test->id ?>;
+    const serverSavedIds = Array.from(grpCbs).filter(cb => cb.checked).map(cb => String(cb.value)).sort();
+
+    function getCheckedGroupIds() {
+        return Array.from(grpCbs).filter(cb => cb.checked).map(cb => String(cb.value)).sort();
+    }
+
+    function arraysEqual(a, b) {
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) {
+            if (a[i] !== b[i]) return false;
+        }
+        return true;
+    }
+
+    function syncGroupDraft(saveToStorage) {
+        const current = getCheckedGroupIds();
+        const isDirty = !arraysEqual(current, serverSavedIds);
+        if (grpDraftNotice) {
+            grpDraftNotice.classList.toggle('d-none', !isDirty);
+        }
+        if (saveToStorage) {
+            try {
+                if (isDirty) {
+                    sessionStorage.setItem(draftKey, JSON.stringify(current));
+                } else {
+                    sessionStorage.removeItem(draftKey);
+                }
+            } catch (e) {}
+        }
+    }
+
     function updateGrpCount() {
         if (!grpCountEl) return;
         let checked = 0;
@@ -827,7 +865,33 @@ document.addEventListener('DOMContentLoaded', function() {
         });
         grpCountEl.textContent = `${checked} / ${totalGrps} · ${students} siswa`;
     }
-    grpCbs.forEach(cb => cb.addEventListener('change', updateGrpCount));
+
+    // Pulihkan pilihan grup yang belum disimpan bila halaman reload setelah tambah/hapus set soal
+    try {
+        const rawDraft = sessionStorage.getItem(draftKey);
+        if (rawDraft) {
+            const draftIds = JSON.parse(rawDraft);
+            if (Array.isArray(draftIds)) {
+                const draftSet = new Set(draftIds.map(String));
+                grpCbs.forEach(cb => {
+                    cb.checked = draftSet.has(String(cb.value));
+                });
+                updateGrpCount();
+                syncGroupDraft(false);
+            }
+        }
+    } catch (e) {}
+
+    grpCbs.forEach(cb => cb.addEventListener('change', function() {
+        updateGrpCount();
+        syncGroupDraft(true);
+    }));
+
+    if (grpForm) {
+        grpForm.addEventListener('submit', function() {
+            try { sessionStorage.removeItem(draftKey); } catch (e) {}
+        });
+    }
 
     const btnSelectVisible = document.getElementById('btnGrpSelectVisible');
     const btnClearVisible  = document.getElementById('btnGrpClearVisible');
@@ -838,6 +902,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (cb) cb.checked = checked;
         });
         updateGrpCount();
+        syncGroupDraft(true);
     }
     if (btnSelectVisible) btnSelectVisible.addEventListener('click', () => setVisibleGroupsChecked(true));
     if (btnClearVisible)  btnClearVisible.addEventListener('click', () => setVisibleGroupsChecked(false));

@@ -28,7 +28,7 @@ class TestModel extends Model
     ];
 
     protected $validationRules = [
-        'name'             => 'required|max_length[255]|is_unique[tests.name,id,{id}]',
+        'name'             => 'required|max_length[255]',
         'begin_time'       => 'required|valid_date',
         'end_time'         => 'permit_empty|valid_date',
         'duration_minutes' => 'required|is_natural',
@@ -37,7 +37,8 @@ class TestModel extends Model
 
     protected $validationMessages = [
         'name' => [
-            'is_unique' => 'Nama ujian ini sudah digunakan, silakan pilih nama lain.'
+            'required'   => 'Nama ujian wajib diisi.',
+            'max_length' => 'Nama ujian maksimal 255 karakter.',
         ]
     ];
 
