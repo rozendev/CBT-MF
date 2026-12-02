@@ -1,3 +1,29 @@
+# Standarisasi Implicit State Presence, Polling & Header API (`/api/*`) — disetujui 2026-12-02
+
+- **Tujuan**: menghilangkan *implicit state*, *double-write* Redis `active_sessions`, *magic number* interval/TTL yang tersebar, serta duplikasi/pembengkakan header HTTP (~1,5 KB) pada `/api/keep-alive` & `/api/*` agar margin skalabilitas 500 → 1.500+ siswa serentak jauh lebih lega pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Single Source of Truth Backend (`src/app/Libraries/PresencePolicy.php`) & Hapus Double-Write `AuthFilter`**:
+     - Satukan seluruh konstanta presence/online ke `PresencePolicy`: `ONLINE_WINDOW_SECONDS = 300`, `SESSION_TOUCH_INTERVAL_SECONDS = 60`, `DB_SYNC_INTERVAL_SECONDS = 30`, `WS_PRESENCE_FRESH_SECONDS = 90`, `KIOSK_ONLINE_FRESH_SECONDS = 30`, `KIOSK_STALE_FRESH_SECONDS = 75`, `QUEUE_DEAD_SECONDS = 45`.
+     - Ganti seluruh literal hardcoded pada `SessionGuardFilter`, `SyncController`, `AuthController`, `QueueController`, `LiveController`, `LoggingController`, dan `StateRegistry` agar merujuk ke `PresencePolicy`.
+     - Hapus `zAdd('active_sessions')` dan `zRemRangeByScore('active_sessions', ...)` per-request dari `AuthFilter.php` karena `SessionGuardFilter` sudah men-throttle update tiap 60 detik; pindahkan cleanup `zRemRangeByScore` terpusat ke dalam lock 30 detik di `SyncController::keepAlive()` (selain pengecekan kapasitas login di `AuthController` & `QueueController`). Perbaiki komentar usang di `SyncController.php:21`.
+  2. **Standarisasi Interval Polling di `FrontendConfig` (`window.APP_CONFIG.polling`) sesuai Profil Beban**:
+     - **High fan-out (siswa)**: `keep_alive_student_ms = 60000` (seragam di dashboard & halaman lain; menurunkan beban puncak 1.500 siswa di dashboard dari 150 RPS → 25 RPS), `exam_fallback_status_ms = 15000`, `exam_fallback_sync_ms = 60000`, `queue_poll_ms = 5000`.
+     - **Low fan-out (admin/pengawas)**: `keep_alive_staff_ms = 60000`, `access_request_dashboard_ms = 10000`, `access_request_default_ms = 20000`, `proctor_live_fallback_ms = 10000`, `proctor_periodic_resync_ms = 45000`, `kiosk_live_poll_ms = 10000`, `kiosk_outage_poll_ms = 60000`.
+     - **Ambang staleness & scheduler defaults**: ekspos `kiosk_online_fresh_ms` (`30000`) & `kiosk_stale_fresh_ms` (`75000`) dari `PresencePolicy`, serta `hidden_ms = 180000` & `idle_after_ms = 120000`. Pertahankan key flat lama (`keep_alive_ms`, `queue_poll_ms`, `proctor_poll_ms`) untuk kompatibilitas file HTML statis lama.
+     - Perbarui seluruh pemanggil agar membaca `window.APP_CONFIG` (dengan fallback aman): `views/layouts/student.php`, `views/layouts/admin.php`, `views/layouts/proctor.php`, `views/layouts/_access_request_notifier.php`, `views/proctor/live.php`, `views/admin/kiosk/live.php`, `views/admin/static/static_exam_template.php`, `views/auth/queue.php`, dan `public/assets/activity-polling.js`.
+  3. **Perampingan & Penghapusan Duplikasi Header HTTP Khusus `/api/*` (LAN, Windows Launcher, & Cloudflare-friendly)**:
+     - Di `src/app/Config/Filters.php`: kecualikan `api/*` dari filter `secureheaders` HTML penuh (yang menduplikasi header Nginx dan menyebabkan konflik `Referrer-Policy`), namun tetap jaga header minimal JSON (`X-Content-Type-Options: nosniff`, `Cache-Control: no-store` pada `/api/keep-alive`, serta `X-CSRF-TOKEN` dari `csrfheader`) agar jalur tanpa Nginx seperti Windows Launcher tetap terlindungi.
+     - Di `docker/nginx/default.conf`: tambahkan blok `location ^~ /api/` (mempertahankan maintenance flag gate `.maintenance_deps` & `.maintenance_manual` sama seperti `location /`) yang langsung `fastcgi_pass php:9000` ke `index.php` dengan header minimal (`X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'`, `Referrer-Policy: strict-origin-when-cross-origin`), sehingga CSP halaman HTML (~450 byte) & header duplikat tidak lagi dikirim di setiap request `/api/*`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `PresencePolicy`, `AuthFilter`, `SessionGuardFilter`, `SyncController`, `AuthController`, `QueueController`, `LiveController`, `LoggingController`, `StateRegistry`, `FrontendConfig`, `Config\Filters`, `docker/nginx/default.conf`, serta 8 file view/JS layout & live monitoring.
+  - *Shared state*: Redis sorted set `active_sessions`, `last_db_sync_time`, `sync_lock`, session `active_session_synced_at`, tabel `users.last_active_at`, `window.APP_CONFIG`, serta header response Nginx/CI4.
+  - *Kompatibilitas*: perilaku antrean login (`max_concurrent_connections`), daftar User Online di Log, fallback `http_recent` di Pengawas Live, serta rotasi `X-CSRF-TOKEN` di `activity-polling.js` tetap dipertahankan; file HTML ujian statis lama tetap berfungsi melalui fallback literal JS.
+- **Trade-off & Batasan Validasi**:
+  - Interval `keep-alive` dashboard siswa 60 detik menurunkan beban puncak PHP-FPM 6x, dengan trade-off deteksi pasif saat siswa diam total di dashboard (tanpa klik) bila akunnya di-ban/multi-login bergeser dari maks 10 detik menjadi maks 60 detik (saat klik tetap terdeteksi instan).
+  - Pengujian otomatis (PHPUnit) harus memverifikasi konstanta `PresencePolicy`, ketiadaan write `active_sessions` per-request di `AuthFilter`, cleanup terpusat di `SyncController`, struktur `FrontendConfig::get()['polling']`, dan header response `/api/keep-alive` di CI4; verifikasi ukuran header riil di wire LAN (`curl -i`) & Nginx container tetap membutuhkan uji pada runtime Docker/browser nyata.
+
+---
+
 # Pembuatan Grup Inline & Bulk Assign Grup pada Manajemen Pengguna — disetujui 2026-12-02
 
 - **Tujuan**: menghilangkan kebutuhan bolak-balik ke `/admin/groups` ketika admin lupa membuat grup sebelum mengimpor atau menambah siswa, sekaligus memudahkan pengelompokan siswa yang sudah terlanjur diimpor tanpa grup pada branch `v2.0.0` (commit lokal saja).
