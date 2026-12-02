@@ -816,11 +816,29 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         .progress-bar { background: var(--brand-color); }
 
         /* Toast / Swal2 premium skin */
-        .swal2-popup { border-radius: 22px !important; font-family: 'Outfit', sans-serif; }
+        .swal2-popup {
+            border-radius: 22px !important;
+            font-family: 'Outfit', sans-serif !important;
+            background: var(--bg-surface) !important;
+            color: var(--text-primary) !important;
+            border: 1px solid var(--border-color) !important;
+        }
         .swal2-title { font-weight: 700 !important; letter-spacing: -0.02em; color: var(--text-primary) !important; font-size: 1.35rem !important; }
         .swal2-html-container { color: var(--text-secondary) !important; }
+        .swal2-input, .swal2-textarea, .swal2-select {
+            background: var(--bg-soft) !important;
+            color: var(--text-primary) !important;
+            border-color: var(--border-strong) !important;
+        }
+        .swal2-validation-message {
+            background: var(--danger-soft) !important;
+            color: var(--danger) !important;
+        }
+        .swal2-footer { border-top-color: var(--border-color) !important; color: var(--text-secondary) !important; }
+        .swal2-close { color: var(--text-secondary) !important; }
+        .swal2-close:hover { color: var(--text-primary) !important; }
         .swal2-confirm.swal2-styled { border-radius: 12px !important; font-weight: 600 !important; }
-        .swal2-cancel.swal2-styled { border-radius: 12px !important; background: var(--bg-soft) !important; color: var(--text-primary) !important; }
+        .swal2-cancel.swal2-styled { border-radius: 12px !important; background: var(--bg-soft) !important; color: var(--text-primary) !important; border: 1px solid var(--border-color) !important; }
         .swal2-timer-progress-bar { background: var(--brand-color) !important; }
 
         /* Overlay mobile */

@@ -20,7 +20,14 @@
         if (el.getAttribute('data-native-select') === '1' || el.getAttribute('data-native-select') === 'true') {
             return false;
         }
-        // Jangan sentuh internal picker milik Quill, editor kaya teks, atau elemen internal Select2
+        // Jangan sentuh internal picker milik Quill, SweetAlert2 (.swal2-select tersembunyi),
+        // elemen select yang sengaja disembunyikan, atau elemen internal Select2
+        if (el.classList.contains('swal2-select')) {
+            return false;
+        }
+        if (el.hidden || el.style.display === 'none' || el.classList.contains('d-none')) {
+            return false;
+        }
         if (el.closest('.ql-toolbar, .ql-container, .ql-editor')) {
             return false;
         }

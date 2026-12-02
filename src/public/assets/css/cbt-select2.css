@@ -110,6 +110,9 @@ body.k-exam .select2-container--bootstrap-5 .select2-selection,
 .swal2-popup .select2-container--open {
     z-index: 20600;
 }
+.swal2-popup select.swal2-select + .select2-container {
+    display: none !important;
+}
 
 .select2-container--bootstrap-5 .select2-dropdown {
     background-color: var(--bg-surface, var(--color-surface, #ffffff));

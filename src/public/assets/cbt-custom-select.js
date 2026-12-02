@@ -36,6 +36,8 @@
     function shouldEnhance(el) {
         if (!el || el.tagName !== 'SELECT') return false;
         if (el.getAttribute('data-native-select') === '1' || el.multiple) return false;
+        if (el.classList.contains('swal2-select')) return false;
+        if (el.hidden || el.style.display === 'none' || el.classList.contains('d-none')) return false;
         if (el.closest('.ql-toolbar, .ql-container')) return false;
         // Jika Select2 sudah aktif di halaman ini, serahkan ke Select2
         if (window.jQuery && window.jQuery.fn && typeof window.jQuery.fn.select2 === 'function') {

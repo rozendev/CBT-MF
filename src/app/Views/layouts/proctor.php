@@ -761,8 +761,20 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
         }
         .swal2-title { color: var(--text-primary) !important; font-weight: 700 !important; }
         .swal2-html-container { color: var(--text-secondary) !important; }
+        .swal2-input, .swal2-textarea, .swal2-select {
+            background: var(--bg-soft) !important;
+            color: var(--text-primary) !important;
+            border-color: var(--border-strong) !important;
+        }
+        .swal2-validation-message {
+            background: var(--danger-soft) !important;
+            color: var(--danger) !important;
+        }
+        .swal2-footer { border-top-color: var(--border-color) !important; color: var(--text-secondary) !important; }
+        .swal2-close { color: var(--text-secondary) !important; }
+        .swal2-close:hover { color: var(--text-primary) !important; }
         .swal2-confirm.swal2-styled { border-radius: var(--radius-sm) !important; font-weight: 600 !important; }
-        .swal2-cancel.swal2-styled { border-radius: var(--radius-sm) !important; background: var(--bg-soft) !important; color: var(--text-primary) !important; }
+        .swal2-cancel.swal2-styled { border-radius: var(--radius-sm) !important; background: var(--bg-soft) !important; color: var(--text-primary) !important; border: 1px solid var(--border-color) !important; }
 
         /* Text & Background utility sync */
         .text-body, .text-dark { color: var(--text-primary) !important; }
