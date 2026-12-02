@@ -6,6 +6,7 @@ use App\Controllers\BaseController;
 use App\Libraries\AttemptReasonSchema;
 use App\Libraries\AttemptStatus;
 use App\Libraries\DeviceFlagService;
+use App\Libraries\PresencePolicy;
 use App\Libraries\ProctorAction;
 use App\Libraries\RedisClient;
 use App\Libraries\RolePolicy;
@@ -20,10 +21,10 @@ use App\Models\TestModel;
 
 class LiveController extends BaseController
 {
-    public const WS_PRESENCE_FRESH_SECONDS      = 90;
-    public const KIOSK_ONLINE_FRESH_SECONDS     = 30;
-    public const KIOSK_STALE_FRESH_SECONDS      = 75;
-    public const WEB_RECENT_SECONDS             = 300;
+    public const WS_PRESENCE_FRESH_SECONDS      = PresencePolicy::WS_PRESENCE_FRESH_SECONDS;
+    public const KIOSK_ONLINE_FRESH_SECONDS     = PresencePolicy::KIOSK_ONLINE_FRESH_SECONDS;
+    public const KIOSK_STALE_FRESH_SECONDS      = PresencePolicy::KIOSK_STALE_FRESH_SECONDS;
+    public const WEB_RECENT_SECONDS             = PresencePolicy::ONLINE_WINDOW_SECONDS;
     public const SCHEDULE_RECENT_GRACE_SECONDS  = 3600;
 
     protected TestModel $testModel;

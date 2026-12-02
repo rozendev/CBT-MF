@@ -3,36 +3,46 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
+use App\Libraries\PresencePolicy;
 
 class SyncController extends BaseController
 {
     public function keepAlive()
     {
+        $this->response
+            ->setHeader('X-Content-Type-Options', 'nosniff')
+            ->setHeader('Cache-Control', 'no-store');
+
         $session = session();
         if (!$session->get('logged_in')) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Not logged in']);
         }
 
-        $userId = $session->get('user_id');
-
         try {
             $redis = \App\Libraries\RedisClient::getInstance();
             if ($redis) {
-                // The RoleFilter already updated active_sessions for this user.
-                
-                // Check if we need to sync Redis to MySQL (Write-Behind, max once every 30 seconds)
+                // SessionGuardFilter sudah menyegarkan `active_sessions` tiap
+                // PresencePolicy::SESSION_TOUCH_INTERVAL_SECONDS (60 detik).
+
+                // Sinkronisasi write-behind Redis -> MariaDB & cleanup terpusat
+                // (maksimal sekali tiap PresencePolicy::DB_SYNC_INTERVAL_SECONDS).
                 $lastSync = $redis->get('last_db_sync_time');
                 $now = time();
-                
-                if (!$lastSync || ($now - (int)$lastSync) >= 30) {
+
+                if (!$lastSync || ($now - (int)$lastSync) >= PresencePolicy::DB_SYNC_INTERVAL_SECONDS) {
                     // Acquire lock with random ownership token so timeout cannot release another request's lock
                     $lockToken = bin2hex(random_bytes(16));
                     if ($redis->set('sync_lock', $lockToken, ['nx', 'ex' => 10])) {
                         try {
                             $redis->set('last_db_sync_time', $now);
 
+                            $cutoff = $now - PresencePolicy::ONLINE_WINDOW_SECONDS;
+
+                            // Cleanup terpusat sesi kedaluwarsa agar tidak dieksekusi di setiap request HTTP
+                            $redis->zRemRangeByScore('active_sessions', 0, $cutoff);
+
                             // Get all active users
-                            $activeUsers = $redis->zRangeByScore('active_sessions', $now - 300, '+inf');
+                            $activeUsers = $redis->zRangeByScore('active_sessions', $cutoff, '+inf');
 
                             if (!empty($activeUsers)) {
                                 $db = \Config\Database::connect();

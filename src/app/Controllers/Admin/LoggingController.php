@@ -3,6 +3,7 @@
 namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
+use App\Libraries\PresencePolicy;
 use App\Models\ActivityLogModel;
 use App\Models\IntruderReportModel;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -25,8 +26,8 @@ class LoggingController extends BaseController
 
         $db = \Config\Database::connect();
 
-        // User online (last_active_at dalam 5 menit)
-        $fiveMinsAgo = date('Y-m-d H:i:s', time() - 300);
+        // User online (last_active_at dalam ONLINE_WINDOW_SECONDS)
+        $fiveMinsAgo = date('Y-m-d H:i:s', time() - PresencePolicy::ONLINE_WINDOW_SECONDS);
         $onlineUsers = $db->table('users')
                           ->where('last_active_at >=', $fiveMinsAgo)
                           ->where('deleted_at', null)

@@ -1079,12 +1079,14 @@ function proctorLiveDashboard() {
 
         startFallbackPolling() {
             if (this.wsStopped && this.connectionState === 'auth_required') return;
+            const pollCfg = (APP_CFG && APP_CFG.polling) || {};
+            const fallbackMs = Number(pollCfg.proctor_live_fallback_ms) || Number(APP_CFG.proctor_poll_ms) || 10000;
             if (typeof window !== 'undefined' && window.CbtPolling && typeof window.CbtPolling.create === 'function') {
                 if (!this.fallbackPollJob) {
                     this.fallbackPollJob = window.CbtPolling.create({
                         key: 'proctor-live-' + currentTestId,
                         task: 'live',
-                        interval: 8000,
+                        interval: fallbackMs,
                         when: () => this.connectionState === 'polling_fallback' || this.connectionState === 'pubsub_degraded',
                         run: () => this.syncSnapshot({ refreshToken: !this.proctorToken || this.connectionState === 'polling_fallback' })
                     });
@@ -1097,7 +1099,7 @@ function proctorLiveDashboard() {
                     if (this.connectionState === 'polling_fallback' || this.connectionState === 'pubsub_degraded') {
                         this.syncSnapshot({ refreshToken: !this.proctorToken });
                     }
-                }, 8000);
+                }, fallbackMs);
             }
         },
 
@@ -1228,13 +1230,20 @@ function proctorLiveDashboard() {
 
             this.connectWebSocket();
 
+            const pollCfg = (APP_CFG && APP_CFG.polling) || {};
+            const periodicResyncMs = Number(pollCfg.proctor_periodic_resync_ms) || 45000;
+            const resyncMinAgeMs = Math.max(1000, periodicResyncMs - 5000);
+            const kioskOnlineFreshMs = Number(pollCfg.kiosk_online_fresh_ms) || 30000;
+            const kioskStaleFreshMs = Number(pollCfg.kiosk_stale_fresh_ms) || 75000;
+            const kioskStalenessCheckMs = Number(pollCfg.proctor_live_fallback_ms) || Number(APP_CFG.proctor_poll_ms) || 10000;
+
             if (!this.periodicResyncInterval && typeof setInterval === 'function') {
                 this.periodicResyncInterval = setInterval(() => {
                     if (this.wsStopped) return;
-                    if (this.connectionState === 'live_ws' && (Date.now() - (this.lastSnapshotAtMs || 0)) >= 40000) {
+                    if (this.connectionState === 'live_ws' && (Date.now() - (this.lastSnapshotAtMs || 0)) >= resyncMinAgeMs) {
                         this.syncSnapshot();
                     }
-                }, 45000);
+                }, periodicResyncMs);
             }
             if (!this.kioskStalenessTimer && typeof setInterval === 'function') {
                 this.kioskStalenessTimer = setInterval(() => {
@@ -1242,9 +1251,9 @@ function proctorLiveDashboard() {
                     for (const s of this.students) {
                         if (!s || !s.kiosk_last_seen_ms) continue;
                         const ageMs = nowMs - s.kiosk_last_seen_ms;
-                        if (s.kiosk_heartbeat_state === 'online' && ageMs > 30000) {
-                            s.kiosk_heartbeat_state = ageMs > 75000 ? 'expired' : 'stale';
-                        } else if (s.kiosk_heartbeat_state === 'stale' && ageMs > 75000) {
+                        if (s.kiosk_heartbeat_state === 'online' && ageMs > kioskOnlineFreshMs) {
+                            s.kiosk_heartbeat_state = ageMs > kioskStaleFreshMs ? 'expired' : 'stale';
+                        } else if (s.kiosk_heartbeat_state === 'stale' && ageMs > kioskStaleFreshMs) {
                             s.kiosk_heartbeat_state = 'expired';
                             if (!s.ws_connected && !s.web_recent && s.presence_state === 'kiosk_only') {
                                 s.presence_state = 'offline';
@@ -1252,7 +1261,7 @@ function proctorLiveDashboard() {
                             }
                         }
                     }
-                }, 10000);
+                }, kioskStalenessCheckMs);
             }
         },
 

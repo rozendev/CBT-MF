@@ -237,7 +237,7 @@ final class StateRegistry
                 'states'          => [
                     'live_ws'          => ['description' => 'Student holds fresh WebSocket presence in ws_presence:{testId}.'],
                     'kiosk_only'       => ['description' => 'No WS presence, but native kiosk heartbeat kiosk_live is online/stale.'],
-                    'http_recent'      => ['description' => 'Neither WS nor Kiosk recent, but active_sessions / last_active_at within 300s.'],
+                    'http_recent'      => ['description' => 'Neither WS nor Kiosk recent, but active_sessions / last_active_at within ' . PresencePolicy::ONLINE_WINDOW_SECONDS . 's.'],
                     'offline'          => ['description' => 'Redis available and no active WS, kiosk, or HTTP signals.'],
                     'unknown_degraded' => ['description' => 'Redis unavailable; real-time presence cannot be verified reliably.'],
                 ],
@@ -278,8 +278,8 @@ final class StateRegistry
                 'degraded_policy' => 'explicit_redis_degraded_never_fake_offline',
                 'actions'         => \App\Controllers\Admin\KioskLiveController::KIOSK_LIVE_ACTIONS,
                 'states'          => [
-                    'online'         => ['description' => 'Redis Hash kiosk_live ts age <= 75s.'],
-                    'stale'          => ['description' => 'Redis Hash kiosk_live ts age > 75s (stale heartbeat).'],
+                    'online'         => ['description' => 'Redis Hash kiosk_live ts age <= ' . PresencePolicy::KIOSK_STALE_FRESH_SECONDS . 's.'],
+                    'stale'          => ['description' => 'Redis Hash kiosk_live ts age > ' . PresencePolicy::KIOSK_STALE_FRESH_SECONDS . 's (stale heartbeat).'],
                     'offline'        => ['description' => 'Redis healthy but no kiosk_live heartbeat recorded for participant.'],
                     'redis_degraded' => ['description' => 'Redis unavailable or threw while reading kiosk_live hash.'],
                 ],
@@ -303,7 +303,7 @@ final class StateRegistry
                     'iphone_safari_fallback' => ['description' => 'Explicitly allowed iPhone/iPad Safari fallback when enabled by admin.'],
                     'kiosk_startup_grace'    => ['description' => 'Within GRACE_SECONDS (120s) of attempt started_at.'],
                     'kiosk_entry_grace'      => ['description' => 'PHASE_ENTRY only: valid APK kiosk context or Redis entry grace window.'],
-                    'kiosk_native'           => ['description' => 'Fresh Redis kiosk_live hash heartbeat (<= 75s).'],
+                    'kiosk_native'           => ['description' => 'Fresh Redis kiosk_live hash heartbeat (<= ' . PresencePolicy::KIOSK_STALE_FRESH_SECONDS . 's).'],
                     'redis_unavailable'      => ['description' => 'Redis unreachable during check; fail-open with explicit reason.'],
                     'blocked'                => ['description' => 'Denied with explicit kiosk_reason (no_heartbeat, stale_heartbeat, no_attempt, seb_unverified, seb_config_mismatch, seb_required).'],
                 ],

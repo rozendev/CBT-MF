@@ -276,9 +276,10 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
     <script>
         document.addEventListener('DOMContentLoaded', function() {
             const APP_CFG = window.APP_CONFIG || {};
-            const dashboardPath = /(?:^|\/)(?:student|admin)(?:\/dashboard)?\/?$/.test(window.location.pathname);
+            const POLL_CFG = APP_CFG.polling || {};
+            const keepAliveMs = Number(POLL_CFG.keep_alive_student_ms) || 60000;
             CbtPolling.create({
-                key: 'presence', task: dashboardPath ? 'dashboard' : 'presence', interval: dashboardPath ? 10000 : 60000,
+                key: 'presence', task: 'presence', interval: keepAliveMs,
                 run: signal => CbtPolling.request('<?= base_url('/api/keep-alive') ?>', {
                     method: 'POST', signal, headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '<?= csrf_hash() ?>' }
                 })

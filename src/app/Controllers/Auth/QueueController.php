@@ -3,6 +3,7 @@
 namespace App\Controllers\Auth;
 
 use App\Controllers\BaseController;
+use App\Libraries\PresencePolicy;
 use App\Models\SettingModel;
 use App\Models\ActivityLogModel;
 
@@ -54,7 +55,7 @@ class QueueController extends BaseController
                 $redis->hSet('queue_heartbeats', $userId, $now);
                 $redis->expire('queue_heartbeats', 3600);
 
-                // Bersihkan anggota antrean mati (>45s tanpa ping) lebih dulu
+                // Bersihkan anggota antrean mati (> QUEUE_DEAD_SECONDS tanpa ping) lebih dulu
                 while (true) {
                     $firstInQueue = $redis->zRange('login_queue', 0, 0);
                     if (empty($firstInQueue)) {
@@ -65,14 +66,14 @@ class QueueController extends BaseController
                         break;
                     }
                     $lastPing = (int) $redis->hGet('queue_heartbeats', $firstId);
-                    if ($lastPing > 0 && ($now - $lastPing) <= 45) {
+                    if ($lastPing > 0 && ($now - $lastPing) <= PresencePolicy::QUEUE_DEAD_SECONDS) {
                         break;
                     }
                     $redis->zRem('login_queue', $firstId);
                     $redis->hDel('queue_heartbeats', $firstId);
                 }
 
-                $cutoff   = $now - 300;
+                $cutoff   = $now - PresencePolicy::ONLINE_WINDOW_SECONDS;
                 $dequeued = false;
 
                 if (method_exists($redis, 'eval')) {

@@ -34,23 +34,9 @@ class AuthFilter implements FilterInterface
                 ->with('error', 'Akun Anda telah dinonaktifkan.');
         }
 
-        // Write-Through Active Session Tracking in Redis
-        $userId = $session->get('user_id');
-        if ($userId) {
-            try {
-                $redis = \App\Libraries\RedisClient::getInstance();
-                if ($redis) {
-                    // Update this user's last activity timestamp
-                    $redis->zAdd('active_sessions', time(), $userId);
-                    
-                    // Cleanup inactive sessions (idle > 5 minutes / 300 seconds)
-                    // This is extremely fast in Redis
-                    $redis->zRemRangeByScore('active_sessions', 0, time() - 300);
-                }
-            } catch (\Exception $e) {
-                log_message('error', 'Redis error in AuthFilter: ' . $e->getMessage());
-            }
-        }
+        // Pembaruan timestamp `active_sessions` ditangani secara ter-throttle (60 detik)
+        // di SessionGuardFilter, dan cleanup kedaluwarsa dipusatkan di SyncController::keepAlive()
+        // (serta pengecekan kapasitas login di AuthController & QueueController).
     }
 
     public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)

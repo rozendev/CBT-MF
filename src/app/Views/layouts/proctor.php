@@ -1051,10 +1051,12 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
 
             // Presence keep-alive
             if (window.CbtPolling) {
+                const POLL_CFG = (window.APP_CONFIG && window.APP_CONFIG.polling) || {};
+                const keepAliveMs = Number(POLL_CFG.keep_alive_staff_ms) || 60000;
                 window.CbtPolling.create({
                     key: 'presence',
                     task: 'presence',
-                    interval: 60000,
+                    interval: keepAliveMs,
                     run: signal => window.CbtPolling.request('<?= base_url('/api/keep-alive') ?>', {
                         method: 'POST',
                         signal,

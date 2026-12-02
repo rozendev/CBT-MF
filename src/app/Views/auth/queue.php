@@ -358,7 +358,8 @@ $primaryRgbStr = $primaryRgb[0] . ',' . $primaryRgb[1] . ',' . $primaryRgb[2];
 
             // Polling interval (5 seconds)
             const APP_CFG = window.APP_CONFIG || {};
-            const pollMs = Number(APP_CFG.queue_poll_ms) || 5000;
+            const POLL_CFG = APP_CFG.polling || {};
+            const pollMs = Number(POLL_CFG.queue_poll_ms) || Number(APP_CFG.queue_poll_ms) || 5000;
             const pollSec = Math.max(1, Math.round(pollMs / 1000));
             let remainingSec = pollSec;
             const countdownEl = document.getElementById('queuePollCountdown');

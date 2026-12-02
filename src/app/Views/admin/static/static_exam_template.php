@@ -1752,24 +1752,28 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
             }
             var active = function () { return engaged && !!state.attemptId && !saveFailed && !finishing; };
             var dirty = function () { return active() && fallbackSyncRevision > fallbackSyncedRevision; };
+            var pollCfg = function () { return (window.APP_CONFIG && window.APP_CONFIG.polling) || {}; };
+            var statusMs = function () { return Number(pollCfg().exam_fallback_status_ms) || 15000; };
+            var syncMs = function () { return Number(pollCfg().exam_fallback_sync_ms) || 60000; };
+            var hiddenMs = function () { return Number(pollCfg().hidden_ms) || 180000; };
             if (window.CbtPolling) {
-                window.CbtPolling.create({ key: 'fallback-status', task: 'exam-status', interval: 10000, when: active, run: status }).start();
-                fallbackSyncJob = window.CbtPolling.create({ key: 'fallback-sync', task: 'exam-sync', interval: 60000, when: dirty, run: sync }).start();
+                window.CbtPolling.create({ key: 'fallback-status', task: 'exam-status', interval: statusMs, when: active, run: status }).start();
+                fallbackSyncJob = window.CbtPolling.create({ key: 'fallback-sync', task: 'exam-sync', interval: syncMs, when: dirty, run: sync }).start();
             } else {
                 // Even if the small scheduler asset fails, never flush an idle exam.
                 var running = false, failures = 0, lastSync = 0, lastRead = 0, closed = false;
                 var timer = setInterval(async function () {
                     if (!active() || running || closed || navigator.onLine === false) return;
-                    var interval = document.visibilityState === 'hidden' ? 180000 : 10000;
+                    var interval = document.visibilityState === 'hidden' ? hiddenMs() : statusMs();
                     if (Date.now() - lastRead < interval) return;
                     running = true; lastRead = Date.now();
                     try {
                         await status(AbortSignal.timeout(15000));
-                        if (dirty() && Date.now() - lastSync >= 60000) { await sync(); lastSync = Date.now(); }
+                        if (dirty() && Date.now() - lastSync >= syncMs()) { await sync(); lastSync = Date.now(); }
                         failures = 0;
                     } catch (_) { if (++failures > 3) clearInterval(timer); }
                     finally { running = false; }
-                }, 10000);
+                }, statusMs());
                 window.addEventListener('pagehide', function () { closed = true; clearInterval(timer); });
             }
         }

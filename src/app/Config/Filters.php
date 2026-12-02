@@ -124,7 +124,7 @@ class Filters extends BaseFilters
             'multilogin' => ['except' => ['login', 'logout', 'auth/access-request', 'auth/access-request-status', 'maintenance', 'health', 'admin/backup-restore-status/*', 'student/exam/stream/*', 'api/exam/stream/*', 'api/kiosk/*']],
         ],
         'after' => [
-            'secureheaders',
+            'secureheaders' => ['except' => ['api/*']],
             'csrfheader',
         ],
     ];

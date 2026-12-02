@@ -605,18 +605,22 @@ if (!in_array($currentRole, $notifierRoles, true) || !\App\Libraries\RolePolicy:
         renderPendingBadge();
     }
 
+    const POLL_CFG = (window.APP_CONFIG && window.APP_CONFIG.polling) || {};
     const dashboardPath = /(?:^|\/)(?:admin|proctor)(?:\/dashboard)?\/?$/.test(window.location.pathname);
+    const accessReqInterval = dashboardPath
+        ? (Number(POLL_CFG.access_request_dashboard_ms) || 10000)
+        : (Number(POLL_CFG.access_request_default_ms) || 20000);
     if (window.CbtPolling && typeof window.CbtPolling.create === 'function') {
         window.CbtPolling.create({
             key: 'reports',
             task: 'reports',
-            interval: dashboardPath ? 8000 : 15000,
+            interval: accessReqInterval,
             immediate: true,
             run: pollNotifications
         }).start();
     } else {
         setTimeout(() => pollNotifications(), 800);
-        setInterval(() => pollNotifications(), 10000);
+        setInterval(() => pollNotifications(), accessReqInterval);
     }
 })();
 </script>

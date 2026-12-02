@@ -262,7 +262,7 @@ class AuthController extends BaseController
         $isQueued = false;
         
         try {
-            $redis->zRemRangeByScore('active_sessions', 0, time() - 300); // Clean dead sessions
+            $redis->zRemRangeByScore('active_sessions', 0, time() - \App\Libraries\PresencePolicy::ONLINE_WINDOW_SECONDS); // Clean dead sessions
             $activeCount = $redis->zCard('active_sessions');
             
             // If this user is already in active_sessions (or is staff), let them re-login without queuing

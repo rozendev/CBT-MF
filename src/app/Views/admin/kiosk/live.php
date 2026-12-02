@@ -627,9 +627,10 @@ function kioskLive() {
                 this.selectedTest = String(this.tests[0].id);
                 this.timer?.trigger();
             }
-            this.timer = CbtPolling.create({ key: 'kiosk-live', task: 'live', interval: 10000, immediate: true,
+            const pollCfg = (window.APP_CONFIG && window.APP_CONFIG.polling) || {};
+            this.timer = CbtPolling.create({ key: 'kiosk-live', task: 'live', interval: Number(pollCfg.kiosk_live_poll_ms) || 10000, immediate: true,
                 when: () => !!this.selectedTest, run: signal => this.loadData(signal) }).start();
-            this.outagePoll = CbtPolling.create({ key: 'dependency-status', task: 'presence', interval: 60000,
+            this.outagePoll = CbtPolling.create({ key: 'dependency-status', task: 'presence', interval: Number(pollCfg.kiosk_outage_poll_ms) || 60000,
                 immediate: true, run: signal => this.checkOutage(signal) }).start();
         },
         destroy() { this.timer?.stop(); this.outagePoll?.stop(); },

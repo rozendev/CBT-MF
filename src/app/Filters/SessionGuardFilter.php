@@ -2,6 +2,7 @@
 
 namespace App\Filters;
 
+use App\Libraries\PresencePolicy;
 use App\Libraries\SessionInvalidation;
 use App\Libraries\UserAuthState;
 use CodeIgniter\Filters\FilterInterface;
@@ -82,12 +83,12 @@ class SessionGuardFilter implements FilterInterface
             $session->set('role', (string) $state['role']);
         }
 
-        // Segarkan kehadiran sesi aktif di Redis secara berkala (tiap ~60 detik)
-        // agar peserta yang sedang ujian panjang tidak tergusur dari cleanup 300 detik.
+        // Segarkan kehadiran sesi aktif di Redis secara berkala (sesuai PresencePolicy)
+        // agar peserta yang sedang ujian panjang tidak tergusur dari cleanup ONLINE_WINDOW_SECONDS.
         if ($isLoggedIn && !$isQueued) {
             $now        = time();
             $lastSynced = (int) ($session->get('active_session_synced_at') ?? 0);
-            if ($now - $lastSynced >= 60) {
+            if ($now - $lastSynced >= PresencePolicy::SESSION_TOUCH_INTERVAL_SECONDS) {
                 try {
                     $redis = \App\Libraries\RedisClient::getInstance();
                     if ($redis !== null) {

@@ -1223,9 +1223,10 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
 
         // Keep-Alive Ping
         const APP_CFG = window.APP_CONFIG || {};
-        const dashboardPath = /(?:^|\/)(?:student|admin)(?:\/dashboard)?\/?$/.test(window.location.pathname);
+        const POLL_CFG = APP_CFG.polling || {};
+        const keepAliveMs = Number(POLL_CFG.keep_alive_staff_ms) || 60000;
         CbtPolling.create({
-            key: 'presence', task: dashboardPath ? 'dashboard' : 'presence', interval: dashboardPath ? 10000 : 60000,
+            key: 'presence', task: 'presence', interval: keepAliveMs,
             run: signal => CbtPolling.request('<?= base_url('/api/keep-alive') ?>', {
                 method: 'POST', signal, headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '<?= csrf_hash() ?>' }
             })
