@@ -803,6 +803,49 @@
         });
     }
 
+    // Intercept klik tautan internal (rail Pengaturan & navigasi sidebar) dengan SweetAlert2
+    // agar konsisten dengan dialog konfirmasi lain; `beforeunload` tetap dipertahankan sebagai
+    // pengaman terakhir untuk tutup tab / reload browser (karena browser melarang modal kustom di beforeunload).
+    document.addEventListener('click', function(e) {
+        if (!dirty || isSubmitting) return;
+        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+
+        const link = e.target.closest('a[href]');
+        if (!link) return;
+
+        const rawHref = (link.getAttribute('href') || '').trim();
+        if (!rawHref || rawHref.startsWith('#') || rawHref.toLowerCase().startsWith('javascript:')) return;
+        if (link.hasAttribute('download')) return;
+        const targetAttr = (link.getAttribute('target') || '').trim().toLowerCase();
+        if (targetAttr && targetAttr !== '_self') return;
+
+        const targetUrl = link.href;
+        if (!targetUrl || targetUrl === window.location.href) return;
+
+        e.preventDefault();
+
+        if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+            Swal.fire({
+                title: 'Perubahan Belum Disimpan',
+                text: 'Anda memiliki perubahan pengaturan yang belum disimpan. Jika berpindah halaman sekarang, perubahan tersebut akan hilang.',
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: 'Ya, Tinggalkan',
+                cancelButtonText: 'Tetap di Halaman',
+                confirmButtonColor: '#d64550',
+                reverseButtons: true
+            }).then(function(result) {
+                if (result.isConfirmed) {
+                    isSubmitting = true;
+                    window.location.href = targetUrl;
+                }
+            });
+        } else if (window.confirm('Perubahan pengaturan belum disimpan. Tetap tinggalkan halaman ini?')) {
+            isSubmitting = true;
+            window.location.href = targetUrl;
+        }
+    });
+
     window.addEventListener('beforeunload', function(e) {
         if (dirty && !isSubmitting) {
             e.preventDefault();
