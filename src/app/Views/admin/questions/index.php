@@ -388,7 +388,16 @@
     }
 
     @media (max-width: 767.98px) {
-        .qb-select-field, .qb-search-field, .qb-owner-wrap { flex: 1 1 100%; width: 100%; }
+        .qb-seg {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            width: 100%;
+        }
+        .qb-seg a { justify-content: center; padding-inline: 8px; }
+        .qb-search-field { order: 1; flex: 1 1 0; min-width: 140px; width: auto; }
+        .qb-submit-btn { order: 2; }
+        .qb-select-field, .qb-owner-wrap { order: 3; flex: 1 1 100%; width: 100%; }
+        .qb-filter-reset { order: 4; width: 100%; justify-content: center; }
         .qb-toolbar-meta { display: none; }
         .qb-head, .qb-foot { padding-inline: var(--s-4); }
         .qb-table th:first-child, .qb-table td:first-child { padding-left: var(--s-4); }
