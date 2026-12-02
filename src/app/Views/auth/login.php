@@ -1,18 +1,17 @@
 <?php
-$settingModel = new \App\Models\SettingModel();
-$primaryColor = $settingModel->getValue('primary_color', '#1E293B');
-$navbarColor  = $settingModel->getValue('navbar_color', 'rgba(0,0,0,0.3)');
-$textColor    = $settingModel->getValue('text_color', '#0F172A');
-$appLogo      = $settingModel->getValue('app_logo', '');
-$appFavicon   = $settingModel->getValue('app_favicon', '');
-$faviconUrl   = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? base_url($appLogo) : base_url('favicon.ico'));
-$appName      = $settingModel->getValue('app_name', 'CBT-MF');
-$appDesc      = $settingModel->getValue('app_description', 'Aplikasi Ujian Berbasis Komputer (CBT)');
-$siteAuthor   = $settingModel->getValue('site_author', 'Sekolah/Lembaga');
-$fontFamily   = $settingModel->getValue('font_family', 'Outfit');
-$primaryRgb   = sscanf($primaryColor, "#%02x%02x%02x");
-$primaryRgbStr = $primaryRgb[0] . ',' . $primaryRgb[1] . ',' . $primaryRgb[2];
-$bgImage      = $settingModel->getValue('login_background', '');
+$settingModel  = new \App\Models\SettingModel();
+$primaryColor  = \App\Libraries\AppearanceHelper::sanitizeHex((string) $settingModel->getValue('primary_color', '#1E293B'), '#1E293B');
+$navbarColor   = $settingModel->getValue('navbar_color', 'rgba(0,0,0,0.3)');
+$textColor     = \App\Libraries\AppearanceHelper::sanitizeHex((string) $settingModel->getValue('text_color', '#0F172A'), '#0F172A');
+$appLogo       = $settingModel->getValue('app_logo', '');
+$appFavicon    = $settingModel->getValue('app_favicon', '');
+$faviconUrl    = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? base_url($appLogo) : base_url('favicon.ico'));
+$appName       = $settingModel->getValue('app_name', 'CBT-MF');
+$appDesc       = $settingModel->getValue('app_description', 'Aplikasi Ujian Berbasis Komputer (CBT)');
+$siteAuthor    = $settingModel->getValue('site_author', 'Sekolah/Lembaga');
+$fontFamily    = \App\Libraries\AppearanceHelper::sanitizeFontFamily((string) $settingModel->getValue('font_family', 'Outfit'), 'Outfit');
+$primaryRgbStr = str_replace(' ', '', \App\Libraries\AppearanceHelper::hexToRgbString($primaryColor, '#1E293B'));
+$bgImage       = $settingModel->getValue('login_background', '');
 
 // Only load SweetAlert2 when there is a flash notification to show
 $hasToast = session()->getFlashdata('error') || session()->getFlashdata('success');

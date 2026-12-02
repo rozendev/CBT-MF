@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Hardening;
 
 use App\Controllers\Admin\SettingController;
+use App\Libraries\AppearanceHelper;
 use App\Models\SettingModel;
 use CodeIgniter\Cache\Handlers\DummyHandler;
 use CodeIgniter\Database\Config as DatabaseConfig;
@@ -269,5 +270,94 @@ final class SettingsSubPagesTest extends TestCase
         $payload = json_decode((string) $res->getBody(), true);
         $this->assertSame('error', $payload['status'] ?? null);
         $this->assertStringContainsString('Redis cache down', (string) ($payload['message'] ?? ''));
+    }
+
+    public function testAppearanceUpdateSanitizesColorsFontAndBorderRadius(): void
+    {
+        $model = new SettingModel();
+
+        $this->dispatchUpdate('appearance', [
+            'settings' => [
+                'primary_color'   => 'abc',
+                'secondary_color' => 'javascript:alert(1)',
+                'text_color'      => '#112233',
+                'font_family'     => 'Comic Sans MS; background:red',
+                'border_radius'   => '999',
+            ],
+        ]);
+
+        // #abc diekspansi menjadi #aabbcc
+        $this->assertSame('#aabbcc', $model->getValue('primary_color'));
+        // Nilai ilegal jatuh ke default Ink & Moss
+        $this->assertSame(AppearanceHelper::DEFAULT_SECONDARY, $model->getValue('secondary_color'));
+        $this->assertSame('#112233', $model->getValue('text_color'));
+        $this->assertSame(AppearanceHelper::DEFAULT_FONT, $model->getValue('font_family'));
+        // Radius di-clamp ke maksimum 24
+        $this->assertSame('24', $model->getValue('border_radius'));
+
+        // Uji clamp batas bawah negatif
+        $this->dispatchUpdate('appearance', [
+            'settings' => [
+                'border_radius' => '-10',
+                'font_family'   => 'inter',
+            ],
+        ]);
+        $this->assertSame('0', $model->getValue('border_radius'));
+        $this->assertSame('Inter', $model->getValue('font_family'));
+    }
+
+    public function testAppearanceHelperPresetsMeetWcagAndGdOptimizesLargeImages(): void
+    {
+        // Seluruh preset bawaan wajib lolos kontras WCAG AA (>= 4.5:1)
+        foreach (AppearanceHelper::presets() as $preset) {
+            $textRatio = AppearanceHelper::contrastRatio($preset['text'], $preset['secondary']);
+            $btnRatio  = AppearanceHelper::contrastRatio($preset['primary'], '#ffffff');
+            $this->assertGreaterThanOrEqual(4.5, $textRatio, "Preset {$preset['id']} kontras teks/latar < 4.5");
+            $this->assertGreaterThanOrEqual(4.5, $btnRatio, "Preset {$preset['id']} kontras tombol/putih < 4.5");
+        }
+
+        // hexToRgbString selalu aman meski input rusak
+        $this->assertSame('14, 138, 107', AppearanceHelper::hexToRgbString('#0e8a6b'));
+        $this->assertSame('14, 138, 107', AppearanceHelper::hexToRgbString('not-a-color', '#0e8a6b'));
+
+        // Uji optimasi GD nyata: gambar JPEG 2400x1200 harus di-resize ke maks 1920x960
+        if (! function_exists('imagecreatetruecolor') || ! function_exists('imagejpeg')) {
+            $this->markTestSkipped('Ekstensi PHP GD JPEG tidak tersedia.');
+        }
+
+        $tmpJpg = sys_get_temp_dir() . '/cbt_test_bg_' . uniqid('', true) . '.jpg';
+        $this->tempFiles[] = $tmpJpg;
+        $img = imagecreatetruecolor(2400, 1200);
+        $bg  = imagecolorallocate($img, 14, 138, 107);
+        imagefilledrectangle($img, 0, 0, 2400, 1200, $bg);
+        imagejpeg($img, $tmpJpg, 100);
+        imagedestroy($img);
+
+        $res = AppearanceHelper::optimizeUploadedImage($tmpJpg, 1920, 82);
+        $this->assertTrue($res['optimized']);
+        $this->assertSame(1920, $res['width']);
+        $this->assertSame(960, $res['height']);
+
+        $afterInfo = getimagesize($tmpJpg);
+        $this->assertSame(1920, $afterInfo[0]);
+        $this->assertSame(960, $afterInfo[1]);
+
+        // Uji optimasi GD PNG transparan untuk logo (1024x1024 -> 512x512)
+        if (function_exists('imagepng')) {
+            $tmpPng = sys_get_temp_dir() . '/cbt_test_logo_' . uniqid('', true) . '.png';
+            $this->tempFiles[] = $tmpPng;
+            $logo = imagecreatetruecolor(1024, 1024);
+            imagealphablending($logo, false);
+            imagesavealpha($logo, true);
+            $trans = imagecolorallocatealpha($logo, 0, 0, 0, 127);
+            imagefilledrectangle($logo, 0, 0, 1024, 1024, $trans);
+            imagepng($logo, $tmpPng);
+            imagedestroy($logo);
+
+            $logoRes = AppearanceHelper::optimizeUploadedImage($tmpPng, 512, 84);
+            $this->assertTrue($logoRes['optimized']);
+            $this->assertSame(512, $logoRes['width']);
+            $this->assertSame(512, $logoRes['height']);
+        }
     }
 }

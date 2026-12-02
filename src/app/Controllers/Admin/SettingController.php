@@ -3,6 +3,7 @@
 namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
+use App\Libraries\AppearanceHelper;
 use App\Models\ActivityLogModel;
 use App\Models\SettingModel;
 
@@ -71,26 +72,34 @@ class SettingController extends BaseController
         'app_logo' => [
             'section' => 'appearance',
             'group'   => 'logo',
-            'rules'   => 'is_image[app_logo]|ext_in[app_logo,png,jpg,jpeg,svg]|max_size[app_logo,2048]',
-            'error'   => 'Format logo tidak valid. Harus berupa gambar (PNG/JPG/SVG) maksimal 2MB.',
+            'rules'   => 'is_image[app_logo]|ext_in[app_logo,png,jpg,jpeg,webp,svg]|max_size[app_logo,2048]',
+            'error'   => 'Format logo tidak valid. Harus berupa gambar (PNG/JPG/WebP/SVG) maksimal 2MB.',
+            'max_dim' => 512,
+            'quality' => 84,
         ],
         'app_favicon' => [
             'section' => 'appearance',
             'group'   => 'logo',
-            'rules'   => 'is_image[app_favicon]|ext_in[app_favicon,png,jpg,jpeg,ico,svg]|max_size[app_favicon,2048]',
-            'error'   => 'Format favicon tidak valid. Harus berupa gambar/ico (PNG/JPG/ICO/SVG) maksimal 2MB.',
+            'rules'   => 'is_image[app_favicon]|ext_in[app_favicon,png,jpg,jpeg,webp,ico,svg]|max_size[app_favicon,2048]',
+            'error'   => 'Format favicon tidak valid. Harus berupa gambar/ico (PNG/JPG/WebP/ICO/SVG) maksimal 2MB.',
+            'max_dim' => 128,
+            'quality' => 84,
         ],
         'login_background' => [
             'section' => 'appearance',
             'group'   => 'logo',
-            'rules'   => 'is_image[login_background]|ext_in[login_background,png,jpg,jpeg]|max_size[login_background,5120]',
-            'error'   => 'Format background tidak valid. Harus berupa gambar (PNG/JPG) maksimal 5MB.',
+            'rules'   => 'is_image[login_background]|ext_in[login_background,png,jpg,jpeg,webp]|max_size[login_background,5120]',
+            'error'   => 'Format background tidak valid. Harus berupa gambar (PNG/JPG/WebP) maksimal 5MB.',
+            'max_dim' => 1920,
+            'quality' => 82,
         ],
         'anti_cheat_logo' => [
             'section' => 'security',
             'group'   => 'security',
             'rules'   => 'ext_in[anti_cheat_logo,svg]|max_size[anti_cheat_logo,1024]',
             'error'   => 'Format logo peringatan tidak valid. Harus berupa SVG maksimal 1MB.',
+            'max_dim' => 0,
+            'quality' => 82,
         ],
     ];
 
@@ -228,6 +237,19 @@ class SettingController extends BaseController
                 $value = (string) $value;
             }
 
+            // Sanitasi ketat untuk pengaturan tampilan agar warna/font/radius selalu valid
+            if ($key === 'primary_color') {
+                $value = AppearanceHelper::sanitizeHex($value, AppearanceHelper::DEFAULT_PRIMARY);
+            } elseif ($key === 'secondary_color') {
+                $value = AppearanceHelper::sanitizeHex($value, AppearanceHelper::DEFAULT_SECONDARY);
+            } elseif ($key === 'text_color') {
+                $value = AppearanceHelper::sanitizeHex($value, AppearanceHelper::DEFAULT_TEXT);
+            } elseif ($key === 'font_family') {
+                $value = AppearanceHelper::sanitizeFontFamily($value, AppearanceHelper::DEFAULT_FONT);
+            } elseif ($key === 'border_radius') {
+                $value = (string) AppearanceHelper::sanitizeBorderRadius($value, AppearanceHelper::DEFAULT_RADIUS);
+            }
+
             $existing = $this->settingModel->where('key', $key)->first();
             if ($existing) {
                 if ((string) ($existing['value'] ?? '') !== $value || ($existing['type'] ?? '') !== $type) {
@@ -309,7 +331,14 @@ class SettingController extends BaseController
             $hasNewUpload = $file && $file->getError() !== UPLOAD_ERR_NO_FILE;
 
             if ($hasNewUpload) {
-                $res = $this->handleFileUpload($fieldName, $cfg['group'], $cfg['rules'], $cfg['error']);
+                $res = $this->handleFileUpload(
+                    $fieldName,
+                    $cfg['group'],
+                    $cfg['rules'],
+                    $cfg['error'],
+                    (int) ($cfg['max_dim'] ?? 0),
+                    (int) ($cfg['quality'] ?? 82)
+                );
                 if (!$res['ok'] && $res['error'] !== null) {
                     $uploadErrors[] = $res['error'];
                 } elseif ($res['uploaded']) {
@@ -470,11 +499,11 @@ class SettingController extends BaseController
             ['key' => 'app_description',            'value' => 'Aplikasi Ujian Berbasis Komputer (CBT)', 'type' => 'string', 'group' => 'general'],
             ['key' => 'site_author',                'value' => 'Sekolah/Lembaga', 'type' => 'string',  'group' => 'general'],
             ['key' => 'timezone',                   'value' => (string) (config('App')->appTimezone ?: 'Asia/Jakarta'), 'type' => 'string', 'group' => 'general'],
-            ['key' => 'primary_color',              'value' => '#0d6efd',         'type' => 'string',  'group' => 'logo'],
-            ['key' => 'secondary_color',            'value' => '#f4f6f9',         'type' => 'string',  'group' => 'logo'],
-            ['key' => 'text_color',                 'value' => '#212529',         'type' => 'string',  'group' => 'logo'],
-            ['key' => 'font_family',                'value' => 'Inter',           'type' => 'string',  'group' => 'logo'],
-            ['key' => 'border_radius',              'value' => '8',               'type' => 'string',  'group' => 'logo'],
+            ['key' => 'primary_color',              'value' => AppearanceHelper::DEFAULT_PRIMARY,   'type' => 'string',  'group' => 'logo'],
+            ['key' => 'secondary_color',            'value' => AppearanceHelper::DEFAULT_SECONDARY, 'type' => 'string',  'group' => 'logo'],
+            ['key' => 'text_color',                 'value' => AppearanceHelper::DEFAULT_TEXT,      'type' => 'string',  'group' => 'logo'],
+            ['key' => 'font_family',                'value' => AppearanceHelper::DEFAULT_FONT,      'type' => 'string',  'group' => 'logo'],
+            ['key' => 'border_radius',              'value' => (string) AppearanceHelper::DEFAULT_RADIUS, 'type' => 'string', 'group' => 'logo'],
             ['key' => 'anti_cheat_enabled',         'value' => '1',               'type' => 'boolean', 'group' => 'security'],
             ['key' => 'prevent_multi_login',        'value' => '1',               'type' => 'boolean', 'group' => 'security'],
             ['key' => 'session_match_ip',           'value' => '0',               'type' => 'boolean', 'group' => 'security'],
@@ -556,7 +585,14 @@ class SettingController extends BaseController
     /**
      * @return array{ok: bool, uploaded: bool, error: ?string}
      */
-    private function handleFileUpload(string $fieldName, string $group, string $rules, string $errorMsg): array
+    private function handleFileUpload(
+        string $fieldName,
+        string $group,
+        string $rules,
+        string $errorMsg,
+        int $maxDimension = 0,
+        int $quality = 82
+    ): array
     {
         $file = $this->request->getFile($fieldName);
         if (!$file || $file->getError() === UPLOAD_ERR_NO_FILE) {
@@ -571,15 +607,23 @@ class SettingController extends BaseController
         }
 
         $oldPath    = (string) ($this->settingModel->getValue($fieldName, '') ?? '');
+        $ext        = strtolower((string) $file->getClientExtension());
+        $mime       = strtolower((string) $file->getClientMimeType());
         $newName    = $file->getRandomName();
         $targetPath = FCPATH . 'uploads/' . $newName;
         $file->move(FCPATH . 'uploads', $newName);
 
-        // Sanitize SVG to prevent Stored XSS
-        if (strtolower($file->getClientExtension()) === 'svg' || $file->getClientMimeType() === 'image/svg+xml') {
+        // Sanitize SVG to prevent Stored XSS; optimasi raster via GD untuk PNG/JPG/WebP
+        if ($ext === 'svg' || $mime === 'image/svg+xml') {
             $this->sanitizeSvg($targetPath);
             if (!is_file($targetPath)) {
                 return ['ok' => false, 'uploaded' => false, 'error' => 'File SVG tidak valid dan ditolak demi keamanan.'];
+            }
+        } elseif ($maxDimension > 0 && $ext !== 'ico') {
+            try {
+                AppearanceHelper::optimizeUploadedImage($targetPath, $maxDimension, $quality);
+            } catch (\Throwable $e) {
+                log_message('warning', "Image optimization skipped for {$fieldName}: " . $e->getMessage());
             }
         }
 

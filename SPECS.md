@@ -1,3 +1,29 @@
+# Optimasi & Peningkatan Pengaturan Logo & Tampilan (`/admin/settings/appearance`) — disetujui 2026-12-02
+
+- **Tujuan**: mempercepat muat aset visual di perangkat siswa (optimasi gambar otomatis & dukungan WebP), mencegah konfigurasi warna/tipografi rusak via validasi ketat server + sanitasi render, serta meningkatkan pengalaman kustomisasi tema dengan preset 1-klik, indikator kontras WCAG AA, dan pratinjau langsung 2-tab (`Login` | `Ujian`) pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Optimasi Gambar Otomatis & Validasi Server (`App\Libraries\AppearanceHelper`, `Admin\SettingController`)**:
+     - Izinkan format `.webp` untuk `app_logo`, `app_favicon`, dan `login_background`.
+     - Resize & kompresi gambar raster otomatis via PHP GD saat upload (SVG & ICO tetap utuh; SVG tetap melalui `sanitizeSvg()`): `login_background` maks `1920px` (kualitas 82), `app_logo` maks `512px` (transparansi dipertahankan), `app_favicon` maks `128px` (transparansi dipertahankan), dengan fallback aman menyimpan file asli bila GD tidak tersedia/gagal.
+     - Validasi & sanitasi server pada section `appearance`: `primary_color`/`secondary_color`/`text_color` wajib `#RRGGBB` (fallback default *Ink & Moss* `#0b7d60`, `#f4f5f6`, `#131517` agar lolos WCAG AA ≥ 4.5:1 terhadap teks putih), `border_radius` di-clamp `[0..24]`, `font_family` whitelist `['Inter', 'Outfit']`.
+     - Sanitasi nilai warna sebelum `sscanf` di `views/layouts/student.php` dan `views/auth/login.php` via `AppearanceHelper`.
+  2. **Theme Customizer, Preset & Cek Kontras WCAG (`views/admin/settings/sections/appearance.php`)**:
+     - 5 preset tema 1-klik (*Ink & Moss* [default], *Biru Akademik*, *Indigo*, *Marun*, *Slate*) + tombol lokal **Default Tampilan** (hanya mengisi ulang input tema tanpa mereset grup sistem lain).
+     - Input kode warna HEX editable 2-arah (sinkron dengan color picker & dirty tracker).
+     - Indikator kontras **WCAG AA** real-time untuk *Teks vs Latar* (≥ 4.5:1) dan *Tombol Utama vs Teks Putih* (≥ 4.5:1).
+  3. **Upload Tile & Pratinjau Langsung 2-Tab (`Login` | `Ujian`)**:
+     - Pratinjau file lokal instan (`URL.createObjectURL`) saat memilih file pada tile upload + info ukuran file & validasi ukuran awal di klien.
+     - Pratinjau langsung 2-tab (**Halaman Ujian** | **Halaman Login**) yang menampilkan `app_logo` asli, `login_background` asli, `app_name`, `font_family` asli (muat `inter.css` khusus di section `appearance`), `border_radius`, dan ketiga warna secara real-time.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `App\Libraries\AppearanceHelper`, `Admin\SettingController`, `views/admin/settings/index.php`, `views/admin/settings/sections/appearance.php`, `views/layouts/student.php`, dan `views/auth/login.php`.
+  - *Shared state*: MariaDB (`settings`, `activity_logs`), CI4 cache (`setting_*`), filesystem (`public/uploads/*`).
+  - *Kompatibilitas*: nilai warna/aset lama yang sudah tersimpan di DB tetap dipakai apa adanya; default *Ink & Moss* hanya berlaku untuk instalasi baru, nilai invalid, atau klik reset tampilan.
+- **Trade-off & Batasan Validasi**:
+  - Kompresi GD menambah sedikit beban CPU (~50–200 ms) hanya pada saat admin mengunggah gambar, tetapi memangkas ukuran berkas secara signifikan untuk ratusan siswa yang memuat halaman login/ujian.
+  - Validasi PHPUnit mencakup sanitasi warna/font/radius, kalkulasi kontras WCAG, resize & kompresi nyata PHP GD (JPEG/PNG/WebP), serta `SettingController::update('appearance')`; tampilan pratinjau 2-tab, instant file preview, dan responsivitas CSS perlu diverifikasi di browser fisik.
+
+---
+
 # Admin Anti-Overload & Skala Besar (Scope Switcher, Arsip & Index DB) — disetujui 2026-12-02
 
 - **Tujuan**: mencegah *information overload* bagi Admin ketika jumlah ujian, modul, dan soal tumbuh hingga puluhan ribu (akibat *strict ownership* antar-guru dan akumulasi lintas semester) sekaligus menyiapkan performa query database pada branch `v2.0.0` (commit lokal saja).

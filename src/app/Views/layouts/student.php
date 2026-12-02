@@ -1,10 +1,11 @@
 <?php
-$settingModel = new \App\Models\SettingModel();
-$primaryColor = $settingModel->getValue('primary_color', '#0e8a6b');
-$secondaryColor = $settingModel->getValue('secondary_color', '#f4f5f6');
-$textColor = $settingModel->getValue('text_color', '#131517');
-$fontFamily = $settingModel->getValue('font_family', 'Outfit');
-$borderRadius = $settingModel->getValue('border_radius', '12');
+$settingModel   = new \App\Models\SettingModel();
+$primaryColor   = \App\Libraries\AppearanceHelper::sanitizeHex((string) $settingModel->getValue('primary_color', '#0e8a6b'), '#0e8a6b');
+$primaryRgbStr  = \App\Libraries\AppearanceHelper::hexToRgbString($primaryColor, '#0e8a6b');
+$secondaryColor = \App\Libraries\AppearanceHelper::sanitizeHex((string) $settingModel->getValue('secondary_color', '#f4f5f6'), '#f4f5f6');
+$textColor      = \App\Libraries\AppearanceHelper::sanitizeHex((string) $settingModel->getValue('text_color', '#131517'), '#131517');
+$fontFamily     = \App\Libraries\AppearanceHelper::sanitizeFontFamily((string) $settingModel->getValue('font_family', 'Outfit'), 'Outfit');
+$borderRadius   = (string) \App\Libraries\AppearanceHelper::sanitizeBorderRadius($settingModel->getValue('border_radius', '12'), 12);
 $appLogo = $settingModel->getValue('app_logo', '');
 $appFavicon = $settingModel->getValue('app_favicon', '');
 $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? base_url($appLogo) : base_url('favicon.ico'));
@@ -32,7 +33,7 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
         :root {
             --color-background: <?= $secondaryColor ?>;
             --color-primary: <?= $primaryColor ?>;
-            --color-primary-rgb: <?= sscanf($primaryColor, "#%02x%02x%02x")[0] ?>, <?= sscanf($primaryColor, "#%02x%02x%02x")[1] ?>, <?= sscanf($primaryColor, "#%02x%02x%02x")[2] ?>;
+            --color-primary-rgb: <?= $primaryRgbStr ?>;
             --color-primary-dark: color-mix(in srgb, var(--color-primary) 85%, black);
             --color-surface: #ffffff;
             --color-text: <?= $textColor ?>;

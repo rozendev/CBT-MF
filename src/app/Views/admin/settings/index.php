@@ -3,6 +3,9 @@
 <?= $this->section('page_title') ?>Pengaturan Sistem<?= $this->endSection() ?>
 
 <?= $this->section('styles') ?>
+<?php if (($activeSection ?? '') === 'appearance'): ?>
+<link href="<?= base_url('assets/css/inter.css?v=2') ?>" rel="stylesheet">
+<?php endif; ?>
 <style>
     /* ════════════════════════════════════════════════════════════
        PENGATURAN SISTEM (.sp) — Scoped Design Tokens
@@ -410,14 +413,98 @@
         font-family: var(--mono);
         font-size: 0.8125rem;
         height: var(--sp-ctl-h);
-        background: var(--bg-soft);
+        background: var(--bg-surface);
         border: 1px solid var(--border-color);
         border-radius: var(--sp-ctl-r);
         padding: 0 var(--s-2);
-        color: var(--text-secondary);
-        width: 92px;
+        color: var(--text-primary);
+        width: 96px;
         text-align: center;
+        text-transform: lowercase;
+        transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
     }
+    [data-theme="dark"] .sp .swatch-row .hex { background: var(--bg-body); }
+    .sp .swatch-row .hex:focus { border-color: var(--brand-color); box-shadow: 0 0 0 3px var(--brand-ring); outline: none; }
+    .sp .swatch-row .hex.is-invalid { border-color: var(--danger); }
+
+    /* ── Theme presets & WCAG contrast badges ──────────────── */
+    .sp .preset-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--s-2);
+        width: 100%;
+    }
+    .sp .preset-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--s-2);
+        height: 34px;
+        padding: 0 12px 0 8px;
+        border: 1px solid var(--border-color);
+        border-radius: 9999px;
+        background: var(--bg-raised);
+        color: var(--text-primary);
+        font-size: 0.8rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+    }
+    [data-theme="dark"] .sp .preset-chip { background: var(--bg-soft); }
+    .sp .preset-chip:hover { border-color: var(--brand-color); }
+    .sp .preset-chip.is-active {
+        border-color: var(--brand-color);
+        background: var(--brand-softer);
+        color: var(--brand-strong);
+        box-shadow: 0 0 0 2px var(--brand-ring);
+    }
+    .sp .preset-swatches {
+        display: inline-flex;
+        align-items: center;
+    }
+    .sp .preset-swatches span {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        border: 1.5px solid var(--bg-surface);
+    }
+    .sp .preset-swatches span + span { margin-left: -4px; }
+    .sp .wcag-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--s-2);
+        width: 100%;
+        padding-top: var(--s-1);
+    }
+    .sp .wcag-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 9999px;
+        font-size: 0.74rem;
+        font-weight: 500;
+        border: 1px solid transparent;
+    }
+    .sp .wcag-pill.is-pass {
+        background: var(--ok-soft, rgba(22, 163, 74, 0.12));
+        border-color: rgba(22, 163, 74, 0.25);
+        color: var(--ok, #15803d);
+    }
+    .sp .wcag-pill.is-warn {
+        background: rgba(245, 158, 11, 0.14);
+        border-color: rgba(217, 119, 6, 0.35);
+        color: #b45309;
+    }
+    [data-theme="dark"] .sp .wcag-pill.is-warn { color: #fbbf24; }
+    .sp .ut-meta {
+        font-family: var(--mono);
+        font-size: 0.7rem;
+        line-height: 1.35;
+        color: var(--text-tertiary);
+        margin-top: 6px;
+        min-height: 1em;
+    }
+    .sp .ut-meta.is-err { color: var(--danger); font-weight: 600; }
 
     /* ── Range slider ──────────────────────────────────────── */
     .sp .range-wrap { flex: 1; }
@@ -553,6 +640,106 @@
     .sp .preview-frame .pf-bar .dot:nth-child(2) { background: #f2b84b; }
     .sp .preview-frame .pf-bar .dot:nth-child(3) { background: #58bb74; }
     .sp .preview-frame .pf-bar span { margin-left: auto; font-family: var(--mono); font-size: 0.65rem; letter-spacing: 0.06em; color: var(--text-tertiary); text-transform: uppercase; }
+    .sp .pf-tabs {
+        margin-left: auto;
+        display: inline-flex;
+        padding: 2px;
+        gap: 2px;
+        border-radius: 7px;
+        background: var(--bg-soft);
+        border: 1px solid var(--border-color);
+    }
+    [data-theme="dark"] .sp .pf-tabs { background: var(--bg-body); }
+    .sp .pf-tab {
+        border: 0;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 3px 10px;
+        border-radius: 5px;
+        cursor: pointer;
+        transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+    }
+    .sp .pf-tab.is-active {
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+    }
+    [data-theme="dark"] .sp .pf-tab.is-active { background: var(--bg-raised); }
+    .sp .pf-brand-logo {
+        width: 20px;
+        height: 20px;
+        object-fit: contain;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.92);
+        padding: 1px;
+        flex-shrink: 0;
+    }
+    .sp .pf-sim-opt {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 8px;
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+    }
+    .sp .pf-sim-opt.is-picked {
+        background: rgba(14, 138, 107, 0.06);
+        font-weight: 600;
+    }
+    .sp .pf-opt-key {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #e2e8f0;
+        color: #475569;
+        font-size: 0.65rem;
+        font-weight: 700;
+        display: inline-grid;
+        place-items: center;
+        flex-shrink: 0;
+    }
+    .sp .pf-login-stage {
+        min-height: 262px;
+        padding: var(--s-4);
+        display: grid;
+        place-items: center;
+        background-color: var(--bs-secondary);
+        background-size: cover;
+        background-position: center;
+        transition: background-color 0.25s;
+    }
+    .sp .pf-login-card {
+        width: 100%;
+        max-width: 220px;
+        background: rgba(255, 255, 255, 0.96);
+        padding: var(--s-3);
+        box-shadow: 0 10px 28px -10px rgba(15, 23, 42, 0.35);
+    }
+    .sp .pf-login-logo {
+        max-height: 36px;
+        max-width: 120px;
+        object-fit: contain;
+        margin-inline: auto;
+        display: block;
+    }
+    .sp .pf-login-icon {
+        width: 34px;
+        height: 34px;
+        margin-inline: auto;
+        color: #fff;
+        display: grid;
+        place-items: center;
+        font-size: 1rem;
+    }
+    .sp .pf-fake-input {
+        border: 1px solid #d7dade;
+        background: #f8fafc;
+        color: #94a3b8;
+        font-size: 0.7rem;
+        padding: 5px 8px;
+    }
     .sp .preview-frame .pf-body { padding: var(--s-3); }
     .sp .pf-viewport {
         border: 1px solid var(--border-color);
@@ -854,22 +1041,69 @@
     });
 
     // ── Remove asset buttons (Logo, Favicon, Background, Anti-cheat SVG) ──
+    const localBlobUrls = {};
+
+    function formatBytes(bytes) {
+        if (!bytes || bytes <= 0) return '';
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
+        return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+    }
+
+    function syncPreviewAsset(assetKey, url) {
+        if (assetKey === 'app_logo') {
+            const examLogo = document.getElementById('previewExamLogo');
+            const examFb   = document.getElementById('previewExamLogoFallback');
+            const loginLogo = document.getElementById('previewLoginLogo');
+            const loginFb   = document.getElementById('previewLoginLogoFallback');
+            const hasUrl = !!url;
+            if (examLogo) {
+                if (hasUrl) examLogo.src = url;
+                examLogo.classList.toggle('d-none', !hasUrl);
+            }
+            if (examFb) examFb.classList.toggle('d-none', hasUrl);
+            if (loginLogo) {
+                if (hasUrl) loginLogo.src = url;
+                loginLogo.classList.toggle('d-none', !hasUrl);
+            }
+            if (loginFb) loginFb.classList.toggle('d-none', hasUrl);
+        } else if (assetKey === 'login_background') {
+            const stage = document.getElementById('previewLoginStage');
+            if (stage) {
+                stage.style.backgroundImage = url
+                    ? 'linear-gradient(rgba(15, 23, 42, 0.45), rgba(15, 23, 42, 0.58)), url("' + url.replace(/"/g, '\\"') + '")'
+                    : '';
+            }
+        }
+    }
+
     document.querySelectorAll('.js-remove-asset-btn').forEach(function(btn) {
         btn.addEventListener('click', function() {
             const tile = this.closest('[data-asset-tile]');
             if (!tile) return;
-            const hidden = tile.querySelector('.js-remove-asset-input');
+            const assetKey  = tile.getAttribute('data-asset-tile') || '';
+            const origUrl   = tile.getAttribute('data-orig-url') || '';
+            const hidden    = tile.querySelector('.js-remove-asset-input');
             const fileInput = tile.querySelector('input[type="file"]');
+            const metaEl    = tile.querySelector('[data-file-meta]');
             if (!hidden) return;
 
             const willRemove = hidden.value !== '1';
             hidden.value = willRemove ? '1' : '0';
             if (willRemove && fileInput) {
                 fileInput.value = '';
+                if (metaEl) {
+                    metaEl.textContent = 'Akan dihapus saat disimpan';
+                    metaEl.classList.remove('is-err');
+                }
+            } else if (metaEl) {
+                metaEl.textContent = '';
+                metaEl.classList.remove('is-err');
             }
 
             const preview = tile.querySelector('.ut-preview img, .ac-logo-preview img');
             if (preview) {
+                if (!willRemove && origUrl) preview.src = origUrl;
                 preview.style.opacity = willRemove ? '0.25' : '';
             }
             this.classList.toggle('btn-outline-danger', !willRemove);
@@ -877,25 +1111,71 @@
             this.innerHTML = willRemove
                 ? '<i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i> Batal Hapus'
                 : '<i class="bi bi-trash3 me-1" aria-hidden="true"></i> Hapus';
+            syncPreviewAsset(assetKey, willRemove ? '' : origUrl);
             markDirty(this);
         });
     });
 
-    // Jika admin memilih file baru setelah sempat klik Hapus, batalkan penanda hapus
+    // Pratinjau file lokal instan + cek ukuran file di klien + batal penanda hapus bila file baru dipilih
     document.querySelectorAll('[data-asset-tile] input[type="file"]').forEach(function(input) {
         input.addEventListener('change', function() {
-            if (!this.files || !this.files.length) return;
             const tile = this.closest('[data-asset-tile]');
             if (!tile) return;
+            const assetKey = tile.getAttribute('data-asset-tile') || '';
+            const origUrl  = tile.getAttribute('data-orig-url') || '';
+            const maxKb    = parseInt(tile.getAttribute('data-max-kb') || '0', 10);
+            const metaEl   = tile.querySelector('[data-file-meta]');
+
+            if (!this.files || !this.files.length) {
+                if (metaEl) { metaEl.textContent = ''; metaEl.classList.remove('is-err'); }
+                syncPreviewAsset(assetKey, origUrl);
+                return;
+            }
+
+            const file = this.files[0];
+            if (maxKb > 0 && file.size > maxKb * 1024) {
+                if (metaEl) {
+                    metaEl.textContent = formatBytes(file.size) + ' — melebihi batas ' + (maxKb >= 1024 ? (maxKb / 1024) + ' MB' : maxKb + ' KB');
+                    metaEl.classList.add('is-err');
+                }
+                this.value = '';
+                return;
+            }
+
+            if (metaEl) {
+                metaEl.textContent = formatBytes(file.size) + ' · siap diunggah';
+                metaEl.classList.remove('is-err');
+            }
+
             const hidden = tile.querySelector('.js-remove-asset-input');
             const btn = tile.querySelector('.js-remove-asset-btn');
-            const preview = tile.querySelector('.ut-preview img, .ac-logo-preview img');
             if (hidden) hidden.value = '0';
-            if (preview) preview.style.opacity = '';
             if (btn) {
                 btn.classList.add('btn-outline-danger');
                 btn.classList.remove('btn-danger');
                 btn.innerHTML = '<i class="bi bi-trash3 me-1" aria-hidden="true"></i> Hapus';
+            }
+
+            if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+                if (localBlobUrls[assetKey]) {
+                    try { URL.revokeObjectURL(localBlobUrls[assetKey]); } catch (_) {}
+                }
+                const blobUrl = URL.createObjectURL(file);
+                localBlobUrls[assetKey] = blobUrl;
+
+                const previewBoxEl = tile.querySelector('.ut-preview');
+                if (previewBoxEl) {
+                    let img = previewBoxEl.querySelector('img');
+                    if (!img) {
+                        previewBoxEl.innerHTML = '';
+                        img = document.createElement('img');
+                        img.alt = assetKey;
+                        previewBoxEl.appendChild(img);
+                    }
+                    img.src = blobUrl;
+                    img.style.opacity = '';
+                }
+                syncPreviewAsset(assetKey, blobUrl);
             }
         });
     });
@@ -916,33 +1196,182 @@
         syncMnt();
     }
 
-    // ── Theme Customizer & Live Preview (Appearance section) ──
+    // ── Theme Customizer, Presets, WCAG Contrast & 2-Tab Live Preview (Appearance section) ──
     const radiusInput = document.getElementById('customRadius');
     const radiusValue = document.getElementById('radiusValue');
     const fontSelect  = document.getElementById('customFont');
     const previewBox  = document.getElementById('livePreviewBox');
+    const primaryEl   = document.getElementById('customPrimary');
+    const secondaryEl = document.getElementById('customSecondary');
+    const textEl      = document.getElementById('customTextColor');
+
+    function normalizeHex(raw) {
+        let v = String(raw || '').trim().toLowerCase();
+        if (!v) return null;
+        if (v[0] !== '#') v = '#' + v;
+        if (/^#[0-9a-f]{3}$/.test(v)) {
+            return '#' + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
+        }
+        return /^#[0-9a-f]{6}$/.test(v) ? v : null;
+    }
+
+    function hexLuminance(hex) {
+        const norm = normalizeHex(hex) || '#000000';
+        const rgb = [
+            parseInt(norm.slice(1, 3), 16) / 255,
+            parseInt(norm.slice(3, 5), 16) / 255,
+            parseInt(norm.slice(5, 7), 16) / 255
+        ].map(c => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+        return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    }
+
+    function calcContrast(hexA, hexB) {
+        const lA = hexLuminance(hexA);
+        const lB = hexLuminance(hexB);
+        return (Math.max(lA, lB) + 0.05) / (Math.min(lA, lB) + 0.05);
+    }
+
+    function renderWcagPill(el, label, ratio) {
+        if (!el) return;
+        const pass = ratio >= 4.5;
+        el.classList.toggle('is-pass', pass);
+        el.classList.toggle('is-warn', !pass);
+        const icon = pass ? 'bi-check-circle-fill' : 'bi-exclamation-triangle-fill';
+        const verdict = pass ? 'Lolos AA' : 'Kontras Rendah';
+        el.innerHTML = '<i class="bi ' + icon + '" aria-hidden="true"></i>' +
+            '<span>' + label + ': <strong class="sp-num">' + ratio.toFixed(1) + ':1</strong> · ' + verdict + '</span>';
+    }
+
+    function syncPresetActiveState() {
+        const p = (primaryEl?.value || '').toLowerCase();
+        const s = (secondaryEl?.value || '').toLowerCase();
+        const t = (textEl?.value || '').toLowerCase();
+        document.querySelectorAll('.preset-chip').forEach(function(chip) {
+            const match =
+                (chip.dataset.primary || '').toLowerCase() === p &&
+                (chip.dataset.secondary || '').toLowerCase() === s &&
+                (chip.dataset.text || '').toLowerCase() === t;
+            chip.classList.toggle('is-active', match);
+        });
+    }
 
     function updatePreview() {
         if (!previewBox) return;
-        const font = fontSelect ? fontSelect.value : 'Inter';
-        previewBox.style.setProperty('--custom-font', font + ', sans-serif');
-        const radius = radiusInput ? radiusInput.value + 'px' : '8px';
+        const font = fontSelect ? fontSelect.value : 'Outfit';
+        previewBox.style.setProperty('--custom-font', "'" + font + "', sans-serif");
+        const radius = radiusInput ? radiusInput.value + 'px' : '12px';
         previewBox.style.setProperty('--custom-radius', radius);
-        const primary   = document.getElementById('customPrimary');
-        const secondary = document.getElementById('customSecondary');
-        const textColor = document.getElementById('customTextColor');
-        if (primary) previewBox.style.setProperty('--bs-primary', primary.value);
-        if (secondary) previewBox.style.setProperty('--bs-secondary', secondary.value);
-        if (textColor) previewBox.style.setProperty('--custom-text', textColor.value);
+        if (primaryEl) previewBox.style.setProperty('--bs-primary', primaryEl.value);
+        if (secondaryEl) previewBox.style.setProperty('--bs-secondary', secondaryEl.value);
+        if (textEl) previewBox.style.setProperty('--custom-text', textEl.value);
+
+        if (textEl && secondaryEl) {
+            renderWcagPill(document.getElementById('wcagTextBg'), 'Teks / Latar', calcContrast(textEl.value, secondaryEl.value));
+        }
+        if (primaryEl) {
+            renderWcagPill(document.getElementById('wcagPrimaryBtn'), 'Tombol / Putih', calcContrast(primaryEl.value, '#ffffff'));
+        }
+        syncPresetActiveState();
     }
 
     document.querySelectorAll('input[type="color"]').forEach(function(picker) {
         picker.addEventListener('input', function() {
-            const hexInput = this.parentElement.querySelector('input[type="text"]');
-            if (hexInput) hexInput.value = this.value;
+            const hexInput = this.parentElement.querySelector('.js-hex-input');
+            if (hexInput) {
+                hexInput.value = this.value.toLowerCase();
+                hexInput.classList.remove('is-invalid');
+            }
             updatePreview();
         });
     });
+
+    document.querySelectorAll('.js-hex-input').forEach(function(hexInput) {
+        hexInput.addEventListener('input', function() {
+            const targetId = this.getAttribute('data-color-target');
+            const picker = targetId ? document.getElementById(targetId) : null;
+            const norm = normalizeHex(this.value);
+            if (norm && picker) {
+                picker.value = norm;
+                this.classList.remove('is-invalid');
+                updatePreview();
+                markDirty(picker);
+            } else {
+                this.classList.add('is-invalid');
+            }
+        });
+        hexInput.addEventListener('blur', function() {
+            const targetId = this.getAttribute('data-color-target');
+            const picker = targetId ? document.getElementById(targetId) : null;
+            const norm = normalizeHex(this.value);
+            if (norm) {
+                this.value = norm;
+                this.classList.remove('is-invalid');
+                if (picker) picker.value = norm;
+                updatePreview();
+            } else if (picker) {
+                this.value = picker.value.toLowerCase();
+                this.classList.remove('is-invalid');
+            }
+        });
+    });
+
+    function applyThemeValues(p, s, t, font, radius) {
+        if (primaryEl) {
+            primaryEl.value = p;
+            const h = document.getElementById('primaryHex');
+            if (h) { h.value = p; h.classList.remove('is-invalid'); }
+        }
+        if (secondaryEl) {
+            secondaryEl.value = s;
+            const h = document.getElementById('secondaryHex');
+            if (h) { h.value = s; h.classList.remove('is-invalid'); }
+        }
+        if (textEl) {
+            textEl.value = t;
+            const h = document.getElementById('textHex');
+            if (h) { h.value = t; h.classList.remove('is-invalid'); }
+        }
+        if (fontSelect && font) {
+            fontSelect.value = font;
+        }
+        if (radiusInput && radius !== undefined) {
+            radiusInput.value = String(radius);
+            if (radiusValue) radiusValue.textContent = radius + 'px';
+        }
+        updatePreview();
+        markDirty(primaryEl || fontSelect);
+    }
+
+    document.querySelectorAll('.preset-chip').forEach(function(chip) {
+        chip.addEventListener('click', function() {
+            applyThemeValues(
+                this.dataset.primary,
+                this.dataset.secondary,
+                this.dataset.text,
+                this.dataset.font,
+                this.dataset.radius
+            );
+        });
+    });
+
+    document.getElementById('btnResetAppearanceDefaults')?.addEventListener('click', function() {
+        applyThemeValues('#0b7d60', '#f4f5f6', '#131517', 'Outfit', 12);
+    });
+
+    document.querySelectorAll('[data-pf-tab]').forEach(function(tabBtn) {
+        tabBtn.addEventListener('click', function() {
+            const target = this.getAttribute('data-pf-tab');
+            document.querySelectorAll('[data-pf-tab]').forEach(function(b) {
+                const active = b.getAttribute('data-pf-tab') === target;
+                b.classList.toggle('is-active', active);
+                b.setAttribute('aria-selected', active ? 'true' : 'false');
+            });
+            document.querySelectorAll('[data-pf-panel]').forEach(function(panel) {
+                panel.classList.toggle('d-none', panel.getAttribute('data-pf-panel') !== target);
+            });
+        });
+    });
+
     if (radiusInput && radiusValue) {
         radiusInput.addEventListener('input', function() {
             radiusValue.textContent = this.value + 'px';
