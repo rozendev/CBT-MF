@@ -59,6 +59,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
     <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-theme.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-theme.css') ?: '1')) ?>" rel="stylesheet">
     <script defer src="<?= base_url('vendor/alpinejs/alpine.min.js?v=3.14.8') ?>"></script>
 
     <style>
@@ -751,30 +752,8 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             margin-bottom: 1rem;
         }
 
-        /* SweetAlert2 theme sync */
-        .swal2-popup {
-            border-radius: var(--radius-lg) !important;
-            font-family: var(--font-sans) !important;
-            background: var(--bg-surface) !important;
-            color: var(--text-primary) !important;
-            border: 1px solid var(--border-color) !important;
-        }
-        .swal2-title { color: var(--text-primary) !important; font-weight: 700 !important; }
-        .swal2-html-container { color: var(--text-secondary) !important; }
-        .swal2-input, .swal2-textarea, .swal2-select {
-            background: var(--bg-soft) !important;
-            color: var(--text-primary) !important;
-            border-color: var(--border-strong) !important;
-        }
-        .swal2-validation-message {
-            background: var(--danger-soft) !important;
-            color: var(--danger) !important;
-        }
-        .swal2-footer { border-top-color: var(--border-color) !important; color: var(--text-secondary) !important; }
-        .swal2-close { color: var(--text-secondary) !important; }
-        .swal2-close:hover { color: var(--text-primary) !important; }
-        .swal2-confirm.swal2-styled { border-radius: var(--radius-sm) !important; font-weight: 600 !important; }
-        .swal2-cancel.swal2-styled { border-radius: var(--radius-sm) !important; background: var(--bg-soft) !important; color: var(--text-primary) !important; border: 1px solid var(--border-color) !important; }
+        /* SweetAlert2 skin dikelola terpusat di assets/css/cbt-theme.css */
+        .swal2-popup { font-family: var(--font-sans) !important; }
 
         /* Text & Background utility sync */
         .text-body, .text-dark { color: var(--text-primary) !important; }

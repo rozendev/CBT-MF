@@ -52,6 +52,23 @@
     --color-danger: var(--kiosk-danger);
     --color-warning: #efc663;
 }
+:root[data-theme="dark"] .kiosk-bundle,
+:root[data-kiosk-theme="dark"] .kiosk-bundle {
+    color-scheme: dark;
+    --kiosk-bg: #0f171a;
+    --kiosk-card: #162328;
+    --kiosk-surface-2: #1d2e34;
+    --kiosk-ink: #e8f2f3;
+    --kiosk-ink-soft: #cfe4e6;
+    --kiosk-muted: #a2bcc2;
+    --kiosk-border: #263b42;
+    --kiosk-dark: #0b1316;
+    --kiosk-on-dark: #cfe4e6;
+    --color-background: var(--kiosk-bg);
+    --color-surface: var(--kiosk-card);
+    --color-text: var(--kiosk-ink);
+    --color-text-muted: var(--kiosk-muted);
+}
 .k-bundle, .k-bundle * { box-sizing: border-box; }
 .k-bundle {
     margin: 0;
@@ -1040,9 +1057,31 @@
 .k-bundle .btn-close-white { color: #fff; }
 .k-bundle .image-lightbox { background: #123f46f5; backdrop-filter: none; }
 .k-bundle .image-lightbox-close { width: 48px; height: 48px; text-align: center; }
-.k-bundle .swal2-popup { border-radius: var(--k-radius); color: var(--kiosk-ink); font-family: inherit; }
+.k-bundle .swal2-popup {
+    border-radius: var(--k-radius) !important;
+    background: var(--kiosk-card) !important;
+    color: var(--kiosk-ink) !important;
+    border: 1px solid var(--kiosk-border) !important;
+    font-family: inherit;
+}
+.k-bundle .swal2-title { color: var(--kiosk-ink) !important; }
+.k-bundle .swal2-html-container { color: var(--kiosk-muted) !important; }
+.k-bundle .swal2-input,
+.k-bundle .swal2-textarea,
+.k-bundle .swal2-select {
+    background: var(--kiosk-surface-2) !important;
+    color: var(--kiosk-ink) !important;
+    border-color: var(--kiosk-border) !important;
+}
 .k-bundle .swal2-confirm { background: var(--kiosk-primary) !important; border-radius: var(--k-radius-ctrl); min-height: 48px; }
-.k-bundle .swal2-cancel { border-radius: var(--k-radius-ctrl); min-height: 48px; }
+.k-bundle .swal2-cancel {
+    background: var(--kiosk-surface-2) !important;
+    color: var(--kiosk-ink) !important;
+    border: 1px solid var(--kiosk-border) !important;
+    border-radius: var(--k-radius-ctrl);
+    min-height: 48px;
+}
+.k-bundle .swal2-popup select.swal2-select + .select2-container { display: none !important; }
 
 /* Small utility subset required by the existing Alpine renderer's markup. */
 .k-bundle .w-100 { width: 100%; }

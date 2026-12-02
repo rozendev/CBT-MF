@@ -61,6 +61,8 @@ if (!$hasMath && is_array($answers ?? null)) {
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/outfit.css?v=2') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-theme.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-theme.css') ?: '1')) ?>" rel="stylesheet">
+    <script src="<?= base_url('assets/cbt-theme.js?v=' . (@filemtime(FCPATH . 'assets/cbt-theme.js') ?: '1')) ?>"></script>
     <?php if ($hasMatching): ?>
     <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">

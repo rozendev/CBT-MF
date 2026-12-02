@@ -33,6 +33,8 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
     <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-theme.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-theme.css') ?: '1')) ?>" rel="stylesheet">
+    <script src="<?= base_url('assets/cbt-theme.js?v=' . (@filemtime(FCPATH . 'assets/cbt-theme.js') ?: '1')) ?>"></script>
     <link rel="preload" as="script" fetchpriority="high" href="<?= base_url('assets/exam-app.js?v=' . $assetVersion['app']) ?>">
     <link rel="preload" as="script" fetchpriority="high" href="<?= base_url('vendor/alpinejs/alpine.min.js?v=3.14.8') ?>">
     <link rel="preload" as="script" fetchpriority="high" href="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>">

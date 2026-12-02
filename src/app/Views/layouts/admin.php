@@ -27,6 +27,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
     <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-theme.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-theme.css') ?: '1')) ?>" rel="stylesheet">
     <style>
         /* ════════════════════════════════════════════════════════════
            DESIGN TOKENS — "Ink & Moss"
@@ -815,31 +816,8 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         .progress { background-color: var(--bg-soft); border-radius: 999px; }
         .progress-bar { background: var(--brand-color); }
 
-        /* Toast / Swal2 premium skin */
-        .swal2-popup {
-            border-radius: 22px !important;
-            font-family: 'Outfit', sans-serif !important;
-            background: var(--bg-surface) !important;
-            color: var(--text-primary) !important;
-            border: 1px solid var(--border-color) !important;
-        }
-        .swal2-title { font-weight: 700 !important; letter-spacing: -0.02em; color: var(--text-primary) !important; font-size: 1.35rem !important; }
-        .swal2-html-container { color: var(--text-secondary) !important; }
-        .swal2-input, .swal2-textarea, .swal2-select {
-            background: var(--bg-soft) !important;
-            color: var(--text-primary) !important;
-            border-color: var(--border-strong) !important;
-        }
-        .swal2-validation-message {
-            background: var(--danger-soft) !important;
-            color: var(--danger) !important;
-        }
-        .swal2-footer { border-top-color: var(--border-color) !important; color: var(--text-secondary) !important; }
-        .swal2-close { color: var(--text-secondary) !important; }
-        .swal2-close:hover { color: var(--text-primary) !important; }
-        .swal2-confirm.swal2-styled { border-radius: 12px !important; font-weight: 600 !important; }
-        .swal2-cancel.swal2-styled { border-radius: 12px !important; background: var(--bg-soft) !important; color: var(--text-primary) !important; border: 1px solid var(--border-color) !important; }
-        .swal2-timer-progress-bar { background: var(--brand-color) !important; }
+        /* SweetAlert2 skin dikelola terpusat di assets/css/cbt-theme.css */
+        .swal2-popup { font-family: 'Outfit', sans-serif !important; }
 
         /* Overlay mobile */
         .sidebar-overlay { display: none; position: fixed; inset: 0; background: rgba(8, 9, 11, 0.68); z-index: 1035; }

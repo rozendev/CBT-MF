@@ -30,6 +30,7 @@ class KioskAccessibilityTest {
     fun darkModeScriptInjectsImageSafeCssAndDarkAttribute() {
         val script = KioskAccessibility.buildWebViewThemeScript(true)
         assertTrue(script.contains(KioskAccessibility.DARK_STYLE_ELEMENT_ID))
+        assertTrue(script.contains("data-theme','dark'"))
         assertTrue(script.contains("data-kiosk-theme','dark'"))
         assertTrue(script.contains("filter: none !important"))
         assertTrue(script.contains("background-color: #ffffff !important"))
@@ -41,6 +42,7 @@ class KioskAccessibilityTest {
         val script = KioskAccessibility.buildWebViewThemeScript(false)
         assertTrue(script.contains(KioskAccessibility.DARK_STYLE_ELEMENT_ID))
         assertTrue(script.contains("removeChild"))
+        assertTrue(script.contains("data-theme','light'"))
         assertTrue(script.contains("data-kiosk-theme','light'"))
         assertFalse(script.contains("--kiosk-bg: #0f171a"))
     }

@@ -1,3 +1,26 @@
+# Standarisasi Theme & Dark Mode Single Source of Truth (`cbt-theme.css` / `cbt-theme.js`) — disetujui 2026-12-02
+
+- **Tujuan**: menghilangkan *implicit state* tema/dark-mode yang tersebar di 4 sistem terpisah (Admin, Proctor, Siswa Web/Ujian, Kiosk EXAMBRO) sehingga seluruh permukaan membaca 1 sumber kebenaran token & skin komponen, siswa mendapatkan dark mode native yang rapi, dan Kiosk EXAMBRO tidak lagi mengalami kontras rusak pada dialog SweetAlert2/komponen global pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Single Source of Truth Token & Skin (`src/public/assets/css/cbt-theme.css` + `src/public/assets/cbt-theme.js`)**:
+     - `cbt-theme.css` mendefinisikan token semantik tunggal untuk `:root` (light) dan `:root[data-theme="dark"], :root[data-kiosk-theme="dark"]` (dark), memetakan alias token lama siswa (`--color-background`, `--color-surface`, `--color-text`, `--color-text-muted`) dan kiosk (`--kiosk-bg`, `--kiosk-card`, `--kiosk-ink`, `--kiosk-muted`, `--kiosk-border`, `--kiosk-surface-2`), serta menyatukan skin komponen global (`.swal2-*`, Bootstrap dark surfaces `.card`/`.modal-content`/`.dropdown-menu`/`.form-control`/`.form-select`/`.btn-close`, dan backdrop putih aman untuk `<img>` soal/opsi di dark mode).
+     - `cbt-theme.js` menyediakan helper tunggal `window.CbtTheme` (`get`, `apply`, `toggle`, `bindToggle`) yang menyinkronkan `localStorage` (`theme`), atribut `data-theme`, dan event `kiosk_theme_changed` dari APK.
+  2. **Integrasi Lintas Permukaan Web & Dark Mode Siswa**:
+     - Muat `cbt-theme.css` di `views/layouts/admin.php`, `views/layouts/proctor.php`, `views/layouts/student.php`, `views/student/exam/take.php`, dan `views/admin/static/static_exam_template.php`; hapus duplikasi aturan `.swal2-*` di `admin.php` & `proctor.php`.
+     - Tambahkan toggle dark mode ringan pada navbar `views/layouts/student.php` dan header ruang ujian `views/student/exam/take.php` (serta dukungan token dark mode pada `public/assets/exam-app.css`).
+  3. **Penyelarasan Kiosk EXAMBRO (`kiosk-bundle.css` & `KioskAccessibility.kt`)**:
+     - Tambahkan dukungan token `[data-theme="dark"], [data-kiosk-theme="dark"]` serta skin `.swal2-*` yang konsisten di `public/assets/kiosk-bundle.css` (sehingga APK lama maupun baru otomatis konsisten saat bundle disinkronkan).
+     - Perbarui `cbt-kiosk-app/.../KioskAccessibility.kt`: `buildWebViewThemeScript(isDark)` menyetel **kedua** atribut `data-theme` dan `data-kiosk-theme`, serta melengkapi `.swal2-popup` gelap di `WEBVIEW_DARK_CSS` sebagai fallback aman.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `cbt-theme.css`, `cbt-theme.js`, `views/layouts/admin.php`, `views/layouts/proctor.php`, `views/layouts/student.php`, `views/student/exam/take.php`, `views/admin/static/static_exam_template.php`, `public/assets/exam-app.css`, `public/assets/kiosk-bundle.css`, `cbt-kiosk-app/.../KioskAccessibility.kt`.
+  - *Shared state*: `localStorage.theme`, atribut DOM `html[data-theme]` & `html[data-kiosk-theme]`, custom event `kiosk_theme_changed`, serta CSS custom properties global (`--bg-*`, `--text-*`, `--color-*`, `--kiosk-*`).
+  - *Kompatibilitas*: warna brand dinamis dari `SettingModel` (`--color-primary`, `--brand-color`, `--custom-radius`) tetap menimpa default `cbt-theme.css` karena disuntik di `<style>` inline setelah `<link cbt-theme.css>`; APK Kiosk lama yang hanya menyetel `data-kiosk-theme="dark"` tetap langsung ter-cover.
+- **Trade-off & Batasan Validasi**:
+  - Memusatkan skin SweetAlert2 & Bootstrap dark surface di `cbt-theme.css` memakai `!important` pada properti warna/surface tertentu agar menang atas stylesheet bawaan SweetAlert2 & `WEBVIEW_DARK_CSS` APK lama; urutan `<link>` harus selalu setelah Bootstrap/SweetAlert2 dan sebelum `<style>` halaman.
+  - Pengujian otomatis (PHPUnit) memverifikasi keterhubungan `cbt-theme.css`/`cbt-theme.js` di seluruh layout, ketiadaan duplikasi `.swal2-popup` tanpa `background`, serta konsistensi atribut `data-theme` + `data-kiosk-theme` di `kiosk-bundle.css` & `KioskAccessibility.kt`; verifikasi visual kontras di browser & WebView Android nyata tetap perlu dicek langsung.
+
+---
+
 # Standarisasi Page Refresh, Auto-Reload & Async Region — disetujui 2026-12-02
 
 - **Tujuan**: menghilangkan *auto-reload* mendadak tanpa aksi user, menyamakan pola pembaruan halaman Admin (in-place / async region tanpa full reload), dan menstandarisasi transisi reload/redirect yang memang wajib di ruang ujian agar UX konsisten pada branch `v2.0.0` (commit lokal saja).

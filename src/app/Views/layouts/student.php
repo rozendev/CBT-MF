@@ -27,6 +27,8 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <!-- Load icons synchronously for student dashboard -->
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-theme.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-theme.css') ?: '1')) ?>" rel="stylesheet">
+    <script src="<?= base_url('assets/cbt-theme.js?v=' . (@filemtime(FCPATH . 'assets/cbt-theme.js') ?: '1')) ?>"></script>
     <script defer src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
     <!-- Custom CSS -->
     <style>
@@ -222,6 +224,11 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
                         </a>
                     </li>
                     <?php endif; ?>
+                    <li class="nav-item">
+                        <button type="button" class="btn btn-sm student-nav-logout" data-theme-toggle aria-label="Ganti Tema Gelap/Terang" title="Ganti Tema">
+                            <i class="bi bi-moon-stars-fill" data-theme-toggle-icon aria-hidden="true"></i>
+                        </button>
+                    </li>
                     <li class="nav-item dropdown">
                         <a class="nav-link dropdown-toggle student-nav-lang" href="#" id="langDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
                             <i class="bi bi-globe" aria-hidden="true"></i>
