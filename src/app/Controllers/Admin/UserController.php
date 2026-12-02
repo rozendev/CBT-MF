@@ -26,8 +26,9 @@ class UserController extends BaseController
 
     public function index()
     {
-        $search = $this->request->getGet('search');
-        $role   = $this->request->getGet('role');
+        $search      = $this->request->getGet('search');
+        $role        = $this->request->getGet('role');
+        $groupFilter = trim((string) ($this->request->getGet('group_filter') ?? ''));
 
         $query = $this->userModel;
 
@@ -42,6 +43,23 @@ class UserController extends BaseController
 
         if ($role) {
             $query = $query->where('role', $role);
+        }
+
+        if ($groupFilter === 'none') {
+            $query = $query->where(
+                'NOT EXISTS (SELECT 1 FROM user_groups ug INNER JOIN groups g ON g.id = ug.group_id WHERE ug.user_id = users.id AND g.deleted_at IS NULL)',
+                null,
+                false
+            );
+        } elseif ($groupFilter !== '' && ctype_digit($groupFilter) && (int) $groupFilter > 0) {
+            $gid   = (int) $groupFilter;
+            $query = $query->where(
+                "EXISTS (SELECT 1 FROM user_groups ug WHERE ug.user_id = users.id AND ug.group_id = {$gid})",
+                null,
+                false
+            );
+        } else {
+            $groupFilter = '';
         }
 
         $users = $query->orderBy('id', 'DESC')->paginate(15);
@@ -67,11 +85,12 @@ class UserController extends BaseController
         }
 
         return view('admin/users/index', [
-            'users'     => $users,
-            'pager'     => $pager,
-            'search'    => $search,
-            'role'      => $role,
-            'allGroups' => $this->groupModel->where('is_active', 1)->findAll()
+            'users'       => $users,
+            'pager'       => $pager,
+            'search'      => $search,
+            'role'        => $role,
+            'groupFilter' => $groupFilter,
+            'allGroups'   => $this->groupModel->where('is_active', 1)->orderBy('name', 'ASC')->findAll(),
         ]);
     }
 
@@ -866,16 +885,163 @@ class UserController extends BaseController
     public function import()
     {
         try {
-            $groupId = (int) $this->request->getPost('group_id');
-            if ($groupId && !$this->groupModel->find($groupId)) {
-                throw new \App\Libraries\Import\ImportFailure('Grup tujuan tidak ditemukan.');
+            $rawGroupId = trim((string) ($this->request->getPost('group_id') ?? ''));
+            $groupId    = 0;
+
+            if ($rawGroupId === 'new') {
+                $newGroupName = trim((string) ($this->request->getPost('new_group_name') ?? ''));
+                if ($newGroupName === '') {
+                    throw new \App\Libraries\Import\ImportFailure('Nama grup baru wajib diisi saat memilih "+ Buat Grup / Kelas Baru".');
+                }
+                try {
+                    $resolved = $this->groupModel->findOrCreateByName($newGroupName);
+                } catch (\InvalidArgumentException $e) {
+                    throw new \App\Libraries\Import\ImportFailure($e->getMessage());
+                }
+                $groupId = (int) $resolved['id'];
+                if ($resolved['created']) {
+                    $this->activityLog->log('create', session('user_id'), 'group', $groupId, "Membuat grup baru saat impor siswa: {$resolved['name']}");
+                } elseif ($resolved['reactivated']) {
+                    $this->activityLog->log('update', session('user_id'), 'group', $groupId, "Mengaktifkan kembali grup saat impor siswa: {$resolved['name']}");
+                }
+            } elseif ($rawGroupId !== '') {
+                $groupId = (int) $rawGroupId;
+                if ($groupId > 0 && !$this->groupModel->find($groupId)) {
+                    throw new \App\Libraries\Import\ImportFailure('Grup tujuan tidak ditemukan.');
+                }
             }
+
             $job = \App\Libraries\Import\ImportUpload::enqueue(
                 'students', (int) session('user_id'), $this->request->getFile('excel_file'),
                 ['group_id' => $groupId], (string) $this->request->getPost('import_request_id')
             );
             return $this->response->setStatusCode(202)->setHeader('Cache-Control', 'no-store')->setJSON($job);
         } catch (\Throwable $error) { return ImportController::error($error); }
+    }
+
+    /**
+     * Aksi massal: masukkan pengguna terpilih ke grup yang ada atau buat grup baru inline.
+     * Mendukung mode `add` (default: tambahkan ke grup) dan `replace` (ganti grup lama).
+     */
+    public function bulkAssignGroup()
+    {
+        $rawIds = $this->request->getPost('user_ids');
+        if (!is_array($rawIds)) {
+            $rawIds = $rawIds !== null && $rawIds !== '' ? [$rawIds] : [];
+        }
+        $userIds = array_values(array_unique(array_filter(
+            array_map('intval', $rawIds),
+            static fn (int $uid): bool => $uid > 0
+        )));
+
+        if ($userIds === []) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'status'     => 'error',
+                'message'    => 'Pilih minimal satu pengguna terlebih dahulu.',
+                'csrf_token' => csrf_hash(),
+            ]);
+        }
+
+        $mode = strtolower(trim((string) ($this->request->getPost('mode') ?? 'add')));
+        if (!in_array($mode, ['add', 'replace'], true)) {
+            $mode = 'add';
+        }
+
+        $rawGroupId   = trim((string) ($this->request->getPost('group_id') ?? ''));
+        $newGroupName = trim((string) ($this->request->getPost('new_group_name') ?? ''));
+        $targetGroup  = null;
+        $createdGroup = false;
+
+        if ($rawGroupId === 'new') {
+            try {
+                $resolved     = $this->groupModel->findOrCreateByName($newGroupName);
+                $targetGroup  = (object) ['id' => $resolved['id'], 'name' => $resolved['name']];
+                $createdGroup = $resolved['created'];
+                if ($resolved['created']) {
+                    $this->activityLog->log('create', session('user_id'), 'group', $resolved['id'], "Membuat grup baru via aksi massal: {$resolved['name']}");
+                } elseif ($resolved['reactivated']) {
+                    $this->activityLog->log('update', session('user_id'), 'group', $resolved['id'], "Mengaktifkan kembali grup via aksi massal: {$resolved['name']}");
+                }
+            } catch (\InvalidArgumentException $e) {
+                return $this->response->setStatusCode(422)->setJSON([
+                    'status'     => 'error',
+                    'message'    => $e->getMessage(),
+                    'csrf_token' => csrf_hash(),
+                ]);
+            }
+        } elseif ($rawGroupId !== '' && ctype_digit($rawGroupId) && (int) $rawGroupId > 0) {
+            $found = $this->groupModel->find((int) $rawGroupId);
+            if ($found) {
+                $targetGroup = $found;
+            }
+        }
+
+        if (!$targetGroup) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'status'     => 'error',
+                'message'    => 'Pilih grup tujuan atau buat grup baru terlebih dahulu.',
+                'csrf_token' => csrf_hash(),
+            ]);
+        }
+
+        $validUsers = $this->userModel->select('id')->whereIn('id', $userIds)->findAll();
+        $validIds   = array_map(static fn ($u): int => (int) $u->id, $validUsers);
+        if ($validIds === []) {
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'     => 'error',
+                'message'    => 'Pengguna yang dipilih tidak ditemukan.',
+                'csrf_token' => csrf_hash(),
+            ]);
+        }
+
+        $targetGroupId = (int) $targetGroup->id;
+        $db            = \Config\Database::connect();
+        $db->transStart();
+        if ($mode === 'replace') {
+            $db->table('user_groups')->whereIn('user_id', $validIds)->delete();
+        }
+        foreach ($validIds as $uid) {
+            $this->groupModel->addUserToGroup($uid, $targetGroupId);
+        }
+        $db->transComplete();
+
+        if (!$db->transStatus()) {
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'     => 'error',
+                'message'    => 'Gagal menyimpan keanggotaan grup pengguna.',
+                'csrf_token' => csrf_hash(),
+            ]);
+        }
+
+        try {
+            $cache = service('cache');
+            foreach ($validIds as $uid) {
+                $cache->delete("student_dashboard_tests_{$uid}");
+            }
+        } catch (\Throwable $e) {
+            // Best-effort cache invalidation
+        }
+
+        $count     = count($validIds);
+        $modeLabel = $mode === 'replace' ? 'mengganti grup lama ke' : 'menambahkan ke';
+        $this->activityLog->log(
+            'bulk_assign_group',
+            session('user_id'),
+            'group',
+            $targetGroupId,
+            "Aksi massal: {$modeLabel} grup \"{$targetGroup->name}\" untuk {$count} pengguna"
+        );
+
+        $suffix = $createdGroup ? ' (grup baru otomatis dibuat)' : '';
+        return $this->response->setJSON([
+            'status'         => 'success',
+            'assigned_count' => $count,
+            'group'          => ['id' => $targetGroupId, 'name' => (string) $targetGroup->name],
+            'created_group'  => $createdGroup,
+            'mode'           => $mode,
+            'message'        => "{$count} pengguna berhasil dimasukkan ke grup \"{$targetGroup->name}\"{$suffix}.",
+            'csrf_token'     => csrf_hash(),
+        ]);
     }
 
     /** Legacy URL is now read-only: no parsing, hashing, or database writes. */

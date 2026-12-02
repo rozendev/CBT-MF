@@ -94,4 +94,86 @@ class GroupModel extends Model
                   ->where('group_id', $groupId)
                   ->countAllResults();
     }
+
+    /**
+     * Normalisasi nama grup dan temukan (case-insensitive) atau buat baru.
+     * Jika grup dengan nama sama pernah di-soft-delete atau nonaktif, otomatis diaktifkan kembali.
+     *
+     * @return array{id: int, name: string, created: bool, reactivated: bool}
+     * @throws \InvalidArgumentException jika nama kosong setelah normalisasi
+     */
+    public function findOrCreateByName(string $rawName): array
+    {
+        $clean = trim((string) preg_replace('/\s+/u', ' ', trim($rawName)));
+        $clean = mb_substr($clean, 0, 255);
+        if ($clean === '') {
+            throw new \InvalidArgumentException('Nama grup tidak boleh kosong.');
+        }
+
+        $lower = mb_strtolower($clean, 'UTF-8');
+        $db    = \Config\Database::connect();
+        $row   = $db->table($this->table)
+            ->where('LOWER(name)', $lower)
+            ->get()
+            ->getRow();
+
+        if ($row) {
+            $gid         = (int) $row->id;
+            $reactivated = false;
+            if (! empty($row->deleted_at) || (int) ($row->is_active ?? 1) !== 1) {
+                $db->table($this->table)->where('id', $gid)->update([
+                    'deleted_at' => null,
+                    'is_active'  => 1,
+                    'updated_at' => date('Y-m-d H:i:s'),
+                ]);
+                $reactivated = true;
+            }
+
+            return [
+                'id'          => $gid,
+                'name'        => (string) $row->name,
+                'created'     => false,
+                'reactivated' => $reactivated,
+            ];
+        }
+
+        try {
+            $insertedId = $this->skipValidation(true)->insert([
+                'name'      => $clean,
+                'is_active' => 1,
+            ], true);
+        } catch (\Throwable $e) {
+            if ((int) $e->getCode() === 1062 || str_contains($e->getMessage(), '1062') || str_contains($e->getMessage(), 'UNIQUE') || str_contains($e->getMessage(), 'Duplicate')) {
+                $raced = $db->table($this->table)->where('LOWER(name)', $lower)->get()->getRow();
+                if ($raced) {
+                    $gid = (int) $raced->id;
+                    if (! empty($raced->deleted_at) || (int) ($raced->is_active ?? 1) !== 1) {
+                        $db->table($this->table)->where('id', $gid)->update([
+                            'deleted_at' => null,
+                            'is_active'  => 1,
+                            'updated_at' => date('Y-m-d H:i:s'),
+                        ]);
+                    }
+                    return [
+                        'id'          => $gid,
+                        'name'        => (string) $raced->name,
+                        'created'     => false,
+                        'reactivated' => ! empty($raced->deleted_at),
+                    ];
+                }
+            }
+            throw $e;
+        }
+
+        if ($insertedId === false || (int) $insertedId < 1) {
+            throw new \RuntimeException("Gagal membuat grup '{$clean}'.");
+        }
+
+        return [
+            'id'          => (int) $insertedId,
+            'name'        => $clean,
+            'created'     => true,
+            'reactivated' => false,
+        ];
+    }
 }

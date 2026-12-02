@@ -81,6 +81,7 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         $routes->post('users/update/(:num)', 'Admin\UserController::update/$1');
         $routes->delete('users/delete/(:num)', 'Admin\UserController::delete/$1');
         $routes->post('users/bulk-delete', 'Admin\UserController::bulkDelete');
+        $routes->post('users/bulk-assign-group', 'Admin\UserController::bulkAssignGroup');
         $routes->post('users/unlock/(:num)', 'Admin\UserController::unlock/$1');
         $routes->get('users/template', 'Admin\UserController::template');
         $routes->post('users/import', 'Admin\UserController::import');
@@ -96,6 +97,7 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         $routes->get('groups', 'Admin\GroupController::index');
         $routes->get('groups/create', 'Admin\GroupController::create');
         $routes->post('groups/store', 'Admin\GroupController::store');
+        $routes->post('groups/quick-store', 'Admin\GroupController::quickStore');
         $routes->get('groups/edit/(:num)', 'Admin\GroupController::edit/$1');
         $routes->post('groups/update/(:num)', 'Admin\GroupController::update/$1');
         $routes->delete('groups/delete/(:num)', 'Admin\GroupController::delete/$1');

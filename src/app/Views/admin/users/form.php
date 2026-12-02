@@ -697,12 +697,16 @@ $isCurrentlyLocked = $lockedUntilTs !== false && $lockedUntilTs > time();
             <section class="uf-surface" aria-labelledby="secGroupsTitle">
                 <div class="uf-grp-head">
                     <p class="uf-kicker" id="secGroupsTitle"><i class="bi bi-collection" aria-hidden="true"></i> Keanggotaan Grup</p>
-                    <span class="uf-grp-count" id="grpSelectedCount"><?= count($selectedGroupIds) ?> / <?= $totalGroups ?></span>
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="uf-gen-btn" id="btnQuickCreateGroup" title="Buat grup / kelas baru langsung tanpa meninggalkan form ini">
+                            <i class="bi bi-plus-circle" aria-hidden="true"></i> Grup Baru
+                        </button>
+                        <span class="uf-grp-count" id="grpSelectedCount"><?= count($selectedGroupIds) ?> / <?= $totalGroups ?></span>
+                    </div>
                 </div>
                 <p class="uf-grp-sub mb-0">Menentukan daftar ujian yang tampil pada akun pengguna ini.</p>
 
-                <?php if ($totalGroups > 5): ?>
-                <div class="uf-grp-tools">
+                <div class="uf-grp-tools<?= $totalGroups <= 5 ? ' d-none' : '' ?>" id="grpToolsWrap">
                     <label class="uf-grp-search mb-0">
                         <span class="visually-hidden">Filter nama grup</span>
                         <i class="bi bi-search" aria-hidden="true"></i>
@@ -710,26 +714,22 @@ $isCurrentlyLocked = $lockedUntilTs !== false && $lockedUntilTs > time();
                     </label>
                     <button type="button" class="uf-grp-clear<?= empty($selectedGroupIds) ? ' d-none' : '' ?>" id="btnClearGroups">Reset</button>
                 </div>
-                <?php endif; ?>
 
                 <div class="uf-grp-list" id="grpList">
-                    <?php if ($totalGroups === 0): ?>
-                        <div class="uf-grp-empty">Belum ada grup aktif yang tersedia.</div>
-                    <?php else: ?>
-                        <?php foreach ($allGroups as $group):
-                            $gid = (int) $group->id;
-                            $isChecked = isset($selectedLookup[$gid]);
-                        ?>
-                            <label class="uf-grp-item<?= $isChecked ? ' is-checked' : '' ?>"
-                                   for="group_<?= $gid ?>"
-                                   data-group-name="<?= esc(strtolower((string) $group->name), 'attr') ?>">
-                                <input class="form-check-input grp-cb" type="checkbox" name="groups[]"
-                                       value="<?= $gid ?>" id="group_<?= $gid ?>" <?= $isChecked ? 'checked' : '' ?>>
-                                <span><?= esc($group->name) ?></span>
-                            </label>
-                        <?php endforeach; ?>
-                        <div class="uf-grp-empty d-none" id="grpFilterEmpty">Tidak ada grup yang cocok.</div>
-                    <?php endif; ?>
+                    <div class="uf-grp-empty<?= $totalGroups > 0 ? ' d-none' : '' ?>" id="grpNoneEmpty">Belum ada grup aktif yang tersedia.</div>
+                    <?php foreach ($allGroups as $group):
+                        $gid = (int) $group->id;
+                        $isChecked = isset($selectedLookup[$gid]);
+                    ?>
+                        <label class="uf-grp-item<?= $isChecked ? ' is-checked' : '' ?>"
+                               for="group_<?= $gid ?>"
+                               data-group-name="<?= esc(strtolower((string) $group->name), 'attr') ?>">
+                            <input class="form-check-input grp-cb" type="checkbox" name="groups[]"
+                                   value="<?= $gid ?>" id="group_<?= $gid ?>" <?= $isChecked ? 'checked' : '' ?>>
+                            <span><?= esc($group->name) ?></span>
+                        </label>
+                    <?php endforeach; ?>
+                    <div class="uf-grp-empty d-none" id="grpFilterEmpty">Tidak ada grup yang cocok.</div>
                 </div>
             </section>
 
@@ -770,32 +770,46 @@ $isCurrentlyLocked = $lockedUntilTs !== false && $lockedUntilTs > time();
         });
     }
 
-    // Checklist grup: sinkronkan penghitung + filter tanpa menghapus checkbox tercentang dari DOM
+    // Checklist grup: sinkronkan penghitung + filter + quick-create grup AJAX tanpa keluar form
     var list = document.getElementById('grpList');
     if (!list) return;
-    var cbs = Array.prototype.slice.call(list.querySelectorAll('.grp-cb'));
     var countEl = document.getElementById('grpSelectedCount');
     var clearBtn = document.getElementById('btnClearGroups');
     var filterInput = document.getElementById('grpFilterInput');
     var filterEmpty = document.getElementById('grpFilterEmpty');
-    var total = cbs.length;
+    var noneEmpty = document.getElementById('grpNoneEmpty');
+    var toolsWrap = document.getElementById('grpToolsWrap');
+    var quickBtn = document.getElementById('btnQuickCreateGroup');
+    var csrfName = '<?= esc(csrf_token(), 'js') ?>';
+    var csrfHash = '<?= esc(csrf_hash(), 'js') ?>';
+
+    function getGroupCheckboxes() {
+        return Array.prototype.slice.call(list.querySelectorAll('.grp-cb'));
+    }
 
     function syncGroups() {
+        var cbs = getGroupCheckboxes();
         var checked = 0;
         cbs.forEach(function (cb) {
             if (cb.checked) checked++;
             var row = cb.closest('.uf-grp-item');
             if (row) row.classList.toggle('is-checked', cb.checked);
         });
-        if (countEl) countEl.textContent = checked + ' / ' + total;
+        if (countEl) countEl.textContent = checked + ' / ' + cbs.length;
         if (clearBtn) clearBtn.classList.toggle('d-none', checked === 0);
+        if (noneEmpty) noneEmpty.classList.toggle('d-none', cbs.length > 0);
+        if (toolsWrap) toolsWrap.classList.toggle('d-none', cbs.length <= 5 && checked === 0);
     }
 
-    cbs.forEach(function (cb) { cb.addEventListener('change', syncGroups); });
+    list.addEventListener('change', function (e) {
+        if (e.target && e.target.classList && e.target.classList.contains('grp-cb')) {
+            syncGroups();
+        }
+    });
 
     if (clearBtn) {
         clearBtn.addEventListener('click', function () {
-            cbs.forEach(function (cb) { cb.checked = false; });
+            getGroupCheckboxes().forEach(function (cb) { cb.checked = false; });
             syncGroups();
         });
     }
@@ -804,7 +818,7 @@ $isCurrentlyLocked = $lockedUntilTs !== false && $lockedUntilTs > time();
         filterInput.addEventListener('input', function () {
             var q = (filterInput.value || '').trim().toLowerCase();
             var visible = 0;
-            cbs.forEach(function (cb) {
+            getGroupCheckboxes().forEach(function (cb) {
                 var row = cb.closest('.uf-grp-item');
                 if (!row) return;
                 var match = q === '' || (row.getAttribute('data-group-name') || '').indexOf(q) !== -1;
@@ -812,6 +826,104 @@ $isCurrentlyLocked = $lockedUntilTs !== false && $lockedUntilTs > time();
                 if (match) visible++;
             });
             if (filterEmpty) filterEmpty.classList.toggle('d-none', visible > 0);
+        });
+    }
+
+    if (quickBtn) {
+        quickBtn.addEventListener('click', async function () {
+            var groupName = '';
+            if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+                var res = await Swal.fire({
+                    title: 'Buat Grup / Kelas Baru',
+                    input: 'text',
+                    inputLabel: 'Nama Grup / Kelas',
+                    inputPlaceholder: 'Contoh: XII IPA 3 atau Kelas 9A',
+                    showCancelButton: true,
+                    confirmButtonText: 'Buat & Pilih',
+                    cancelButtonText: 'Batal',
+                    confirmButtonColor: '#0e8a6b',
+                    inputValidator: function (value) {
+                        if (!value || !value.trim()) return 'Nama grup wajib diisi.';
+                    }
+                });
+                if (!res.isConfirmed) return;
+                groupName = String(res.value || '').trim();
+            } else {
+                var typed = window.prompt('Masukkan nama grup / kelas baru:');
+                if (!typed || !typed.trim()) return;
+                groupName = typed.trim();
+            }
+
+            try {
+                var fd = new FormData();
+                fd.append(csrfName, csrfHash);
+                fd.append('name', groupName);
+
+                var resp = await fetch('<?= base_url('/admin/groups/quick-store') ?>', {
+                    method: 'POST',
+                    body: fd,
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                var data = await resp.json().catch(function () { return {}; });
+                if (data.csrf_token) {
+                    csrfHash = data.csrf_token;
+                    document.querySelectorAll('input[name="' + csrfName + '"]').forEach(function (el) {
+                        el.value = csrfHash;
+                    });
+                }
+                if (!resp.ok || data.status !== 'success' || !data.group) {
+                    throw new Error(data.message || 'Gagal membuat grup baru.');
+                }
+
+                var gid = String(data.group.id);
+                var gname = String(data.group.name);
+                var existingCb = document.getElementById('group_' + gid);
+                if (existingCb) {
+                    existingCb.checked = true;
+                } else {
+                    var label = document.createElement('label');
+                    label.className = 'uf-grp-item is-checked';
+                    label.setAttribute('for', 'group_' + gid);
+                    label.setAttribute('data-group-name', gname.toLowerCase());
+
+                    var cb = document.createElement('input');
+                    cb.className = 'form-check-input grp-cb';
+                    cb.type = 'checkbox';
+                    cb.name = 'groups[]';
+                    cb.value = gid;
+                    cb.id = 'group_' + gid;
+                    cb.checked = true;
+
+                    var span = document.createElement('span');
+                    span.textContent = gname;
+
+                    label.appendChild(cb);
+                    label.appendChild(span);
+                    if (filterEmpty) {
+                        list.insertBefore(label, filterEmpty);
+                    } else {
+                        list.appendChild(label);
+                    }
+                }
+                syncGroups();
+
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        toast: true,
+                        position: 'top-end',
+                        icon: 'success',
+                        title: data.message || 'Grup ditambahkan',
+                        showConfirmButton: false,
+                        timer: 2200
+                    });
+                }
+            } catch (err) {
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({ icon: 'error', title: 'Gagal', text: err.message || 'Tidak dapat membuat grup baru.' });
+                } else {
+                    alert(err.message || 'Tidak dapat membuat grup baru.');
+                }
+            }
         });
     }
 })();

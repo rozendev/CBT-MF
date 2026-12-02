@@ -1,3 +1,27 @@
+# Pembuatan Grup Inline & Bulk Assign Grup pada Manajemen Pengguna — disetujui 2026-12-02
+
+- **Tujuan**: menghilangkan kebutuhan bolak-balik ke `/admin/groups` ketika admin lupa membuat grup sebelum mengimpor atau menambah siswa, sekaligus memudahkan pengelompokan siswa yang sudah terlanjur diimpor tanpa grup pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Buat Grup Langsung di Modal Import Siswa (`#importModal` & `UserController::import()`)**:
+     - Tambah opsi `+ Buat Grup / Kelas Baru...` (`group_id = "new"`) beserta input `new_group_name` di modal impor siswa.
+     - `UserController::import()` memanggil `GroupModel::findOrCreateByName()` (normalisasi spasi, pencocokan *case-insensitive*, reaktivasi grup soft-deleted/nonaktif, + audit log `ActivityLogModel`) lalu memakai ID grup tersebut sebagai grup cadangan `StudentImporter`.
+     - Saat `group_id` dikosongkan, tampilkan pengingat ringan non-blokir di modal (admin tetap bisa langsung klik Mulai Impor bila Excel sudah memakai kolom `GROUP`).
+  2. **Aksi Massal "Masukkan ke Grup" + Filter "Tanpa Grup" (`/admin/users`)**:
+     - Tambah filter `group_filter` (`''`, `'none'` untuk *Tanpa Grup*, atau ID grup) pada `UserController::index()` dan toolbar `/admin/users` (terintegrasi dengan navigasi asinkron `#usersAsyncRegion`).
+     - Tambah endpoint `POST /admin/users/bulk-assign-group` (`UserController::bulkAssignGroup()`) dengan dukungan memilih grup yang ada atau `+ Buat Grup Baru` (`group_id = "new"`), pilihan mode **`add` (default: tambahkan ke grup)** atau **`replace` (ganti grup lama)**, transaksi DB, invalidasi cache `student_dashboard_tests_{uid}`, dan audit log `ActivityLogModel`.
+  3. **Quick-Create Grup AJAX di Form Tambah/Edit User (`views/admin/users/form.php`)**:
+     - Tambah endpoint Admin-only `POST /admin/groups/quick-store` (`GroupController::quickStore()`) yang mengembalikan JSON grup baru/reaktif + token CSRF terbaru.
+     - Tombol `+ Grup Baru` di panel Keanggotaan Grup membuka dialog SweetAlert2, langsung menambahkan & mencentang grup baru di checklist tanpa meninggalkan form.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Config\Routes`, `GroupModel`, `Admin\GroupController`, `Admin\UserController`, `views/admin/users/index.php`, `views/admin/users/form.php`, dan `ActivityLogModel`.
+  - *Shared state*: MariaDB (`groups`, `user_groups`, `activity_logs`), CI4 cache (`student_dashboard_tests_*`), serta token CSRF halaman saat permintaan AJAX.
+  - *Kompatibilitas*: seluruh alur impor siswa lama (kolom `GROUP` di `.xlsx`, grup cadangan existing, maupun tanpa grup) tetap kompatibel penuh; seluruh rute berada di dalam grup `role:admin`.
+- **Trade-off & Batasan Validasi**:
+  - Pencocokan nama grup secara *case-insensitive* + normalisasi spasi mencegah duplikat seperti `XII IPA 1` vs `xii  ipa 1`, namun variasi tanda baca (mis. `XII-IPA-1` vs `XII IPA 1`) tetap dianggap nama berbeda.
+  - Validasi dilakukan dengan PHPUnit SQLite3 in-memory untuk `GroupModel::findOrCreateByName()`, `GroupController::quickStore()`, `UserController::index()` (filter `Tanpa Grup` & per-grup), `UserController::import()` (`group_id=new`), dan `UserController::bulkAssignGroup()` (mode `add`/`replace` + cache invalidation + audit log); interaksi SweetAlert2/Select2 dan navigasi asinkron perlu diverifikasi di browser fisik.
+
+---
+
 # Automasi Installer Linux Terminal (`install.sh` & `cbt.sh install`) — disetujui 2026-12-02
 
 - **Tujuan**: menyetarakan kemudahan instalasi Linux dengan Windows Portable melalui terminal (tanpa input kredensial DB/Redis/container manual berulang) sekaligus menghilangkan risiko *default/weak credentials* dengan auto-generate sandi kriptografis yang tersimpan di `.env` & `src/.env` (`chmod 0600`) pada branch `v2.0.0` (commit lokal saja).

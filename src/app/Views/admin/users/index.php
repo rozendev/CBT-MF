@@ -224,9 +224,28 @@
     .u-foot .pagination { margin: 0; }
     .u-foot .page-link { font-variant-numeric: tabular-nums; min-width: 32px; text-align: center; border-radius: var(--u-ctl-r) !important; }
 
+    .u-group-wrap {
+        flex: 0 0 auto;
+        width: 175px;
+    }
+    .u-group-wrap .form-select {
+        height: var(--u-ctl-h);
+        border-radius: max(0px, calc(var(--u-r) - var(--tb-p)));
+        font-size: 0.8125rem;
+        width: 100%;
+    }
+    .u-group-wrap .select2-container { width: 100% !important; }
+    .u-group-wrap .select2-container--bootstrap-5 .select2-selection {
+        min-height: var(--u-ctl-h);
+        height: var(--u-ctl-h);
+        padding: 0 2rem 0 0.7rem;
+        font-size: 0.8125rem;
+        border-radius: max(0px, calc(var(--u-r) - var(--tb-p)));
+    }
+
     @media (max-width: 767.98px) {
         .u-search { justify-content: stretch; }
-        .u-search-field { flex: 1 1 auto; }
+        .u-search-field, .u-group-wrap { flex: 1 1 100%; width: 100%; }
         .u-head, .u-foot { padding-inline: var(--s-4); }
         .u-table th:first-child, .u-table td:first-child { padding-left: var(--s-4); }
         .u-table th:last-child, .u-table td:last-child { padding-right: var(--s-4); }
@@ -246,9 +265,14 @@ $roleTabs = [
     'proctor' => 'Proctor',
     'admin'   => 'Admin',
 ];
-$activeRole = array_key_exists((string) ($role ?? ''), $roleTabs) ? (string) ($role ?? '') : '';
-$roleUrl = static function (string $r) use ($search): string {
-    $q = array_filter(['role' => $r, 'search' => (string) ($search ?? '')], static fn ($v) => $v !== '');
+$activeRole  = array_key_exists((string) ($role ?? ''), $roleTabs) ? (string) ($role ?? '') : '';
+$groupFilter = (string) ($groupFilter ?? '');
+$roleUrl = static function (string $r) use ($search, $groupFilter): string {
+    $q = array_filter([
+        'role'         => $r,
+        'search'       => (string) ($search ?? ''),
+        'group_filter' => $groupFilter,
+    ], static fn ($v) => $v !== '');
     return base_url('/admin/users') . ($q ? '?' . http_build_query($q) : '');
 };
 $roleIcon = [
@@ -297,13 +321,24 @@ $lockedUsers = [];
 
     <form action="<?= base_url('/admin/users') ?>" method="GET" class="u-search" id="usersSearchForm" role="search">
         <input type="hidden" name="role" id="usersRoleInput" value="<?= esc($activeRole) ?>"<?= $activeRole === '' ? ' disabled' : '' ?>>
+        <div class="u-group-wrap">
+            <select id="usersGroupSelect" name="group_filter" class="form-select" aria-label="Filter berdasarkan grup">
+                <option value="">Semua Grup</option>
+                <option value="none" <?= $groupFilter === 'none' ? 'selected' : '' ?>>Tanpa Grup</option>
+                <?php foreach ($allGroups as $g): ?>
+                    <option value="<?= (int) $g->id ?>" <?= $groupFilter === (string) $g->id ? 'selected' : '' ?>>
+                        <?= esc($g->name) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        </div>
         <label class="u-search-field mb-0">
             <span class="visually-hidden">Cari pengguna</span>
             <i class="bi bi-search" aria-hidden="true"></i>
             <input type="search" class="form-control" id="usersSearchInput" name="search" value="<?= esc($search ?? '') ?>" placeholder="Cari username, nama, email…" autocomplete="off">
         </label>
         <button type="submit" class="btn btn-ghost">Cari</button>
-        <a href="<?= base_url('/admin/users') ?>" id="usersResetLink" data-users-reset class="btn btn-link text-decoration-none<?= (empty($search) && empty($role)) ? ' d-none' : '' ?>" style="color: var(--text-secondary);">Reset</a>
+        <a href="<?= base_url('/admin/users') ?>" id="usersResetLink" data-users-reset class="btn btn-link text-decoration-none<?= (empty($search) && empty($role) && $groupFilter === '') ? ' d-none' : '' ?>" style="color: var(--text-secondary);">Reset</a>
     </form>
 </div>
 
@@ -317,6 +352,9 @@ $lockedUsers = [];
                 <span class="u-count"><?= $fmtNum($totalUsers) ?></span>
             </h2>
             <div class="u-bulk">
+                <button type="button" class="btn btn-ghost d-none" id="btnBulkAssignGroup" onclick="openBulkAssignGroupModal()">
+                    <i class="bi bi-collection me-1" aria-hidden="true"></i> Masukkan ke Grup (<span id="bulkGrpCount" class="num">0</span>)
+                </button>
                 <button type="button" class="btn btn-ghost d-none" id="btnBulkResetPw" onclick="openBulkPasswordModal('selected')">
                     <i class="bi bi-key me-1" aria-hidden="true"></i> Reset Sandi (<span id="bulkPwCount" class="num">0</span>)
                 </button>
@@ -537,14 +575,22 @@ $lockedUsers = [];
                         </div>
                         
                         <div class="mb-3">
-                            <label class="form-label fw-bold">Pilih Grup / Kelas Cadangan (Opsional)</label>
-                            <select name="group_id" class="form-select">
+                            <label class="form-label fw-bold" for="importGroupSelect">Pilih Grup / Kelas Cadangan (Opsional)</label>
+                            <select name="group_id" id="importGroupSelect" class="form-select">
                                 <option value="">-- Tanpa grup cadangan (ikuti kolom GROUP jika ada) --</option>
+                                <option value="new">+ Buat Grup / Kelas Baru...</option>
                                 <?php foreach ($allGroups as $g): ?>
-                                    <option value="<?= $g->id ?>"><?= esc($g->name) ?></option>
+                                    <option value="<?= (int) $g->id ?>"><?= esc($g->name) ?></option>
                                 <?php endforeach; ?>
                             </select>
-                            <div class="form-text small text-muted">Dipakai apabila file tidak memiliki kolom <code>GROUP</code> atau sel grup pada baris siswa dikosongkan.</div>
+                            <div id="importNewGroupWrap" class="mt-2 d-none">
+                                <label class="form-label small fw-semibold mb-1" for="importNewGroupName">Nama Grup / Kelas Baru</label>
+                                <input type="text" name="new_group_name" id="importNewGroupName" class="form-control" maxlength="255" placeholder="Contoh: XII IPA 3 atau Kelas 9A" autocomplete="off">
+                                <div class="form-text small text-muted">Grup akan dibuat otomatis (atau dipakai jika nama sama sudah ada) lalu ditetapkan sebagai grup cadangan impor ini.</div>
+                            </div>
+                            <div id="importNoGroupHint" class="form-text small text-muted">
+                                <i class="bi bi-info-circle me-1" aria-hidden="true"></i>Tanpa grup cadangan, siswa hanya akan masuk grup jika file Excel memiliki kolom <code>GROUP</code>/<code>Kelas</code>.
+                            </div>
                         </div>
                         
                         <div class="mb-3">
@@ -619,6 +665,69 @@ $lockedUsers = [];
                     <button type="submit" class="btn btn-accent px-4" id="btnImportSubmit"><i class="bi bi-upload me-2"></i>Mulai Import</button>
                 </div>
             </form>
+        </div>
+    </div>
+</div>
+
+<!-- Bulk Assign Group Modal -->
+<div class="modal fade" id="bulkAssignGroupModal" tabindex="-1" aria-labelledby="bulkAssignGroupTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header border-0 pb-0">
+                <h5 class="modal-title fw-bold" id="bulkAssignGroupTitle">
+                    <i class="bi bi-collection me-2" style="color: var(--brand-color);" aria-hidden="true"></i>Masukkan ke Grup
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+            </div>
+            <div class="modal-body py-3">
+                <p class="small text-secondary mb-3">
+                    Tetapkan grup untuk <strong id="bgSelectedCountText" class="mono">0</strong> pengguna terpilih tanpa perlu membuka menu Grup.
+                </p>
+
+                <div class="mb-3">
+                    <label class="form-label fw-semibold" for="bgGroupSelect">Pilih Grup / Kelas Tujuan</label>
+                    <select class="form-select" id="bgGroupSelect">
+                        <option value="">-- Pilih Grup / Kelas --</option>
+                        <option value="new">+ Buat Grup / Kelas Baru...</option>
+                        <?php foreach ($allGroups as $g): ?>
+                            <option value="<?= (int) $g->id ?>"><?= esc($g->name) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div class="mb-3 d-none" id="bgNewGroupWrap">
+                    <label class="form-label small fw-semibold mb-1" for="bgNewGroupName">Nama Grup / Kelas Baru</label>
+                    <input type="text" class="form-control" id="bgNewGroupName" maxlength="255" placeholder="Contoh: XII IPA 3 atau Kelas 9A" autocomplete="off">
+                </div>
+
+                <div class="mb-2">
+                    <label class="form-label fw-semibold small mb-2">Perilaku terhadap grup lama pengguna</label>
+                    <div class="d-grid gap-2">
+                        <label class="p-2 rounded-3 d-flex align-items-start gap-2 mb-0" style="background: var(--bg-soft); border: 1px solid var(--border-color); cursor: pointer;">
+                            <input class="form-check-input mt-1" type="radio" name="bg_mode" value="add" checked>
+                            <span class="small">
+                                <strong class="d-block">Tambahkan ke grup (Default)</strong>
+                                <span class="text-secondary">Grup lama pengguna tetap dipertahankan.</span>
+                            </span>
+                        </label>
+                        <label class="p-2 rounded-3 d-flex align-items-start gap-2 mb-0" style="background: var(--bg-soft); border: 1px solid var(--border-color); cursor: pointer;">
+                            <input class="form-check-input mt-1" type="radio" name="bg_mode" value="replace">
+                            <span class="small">
+                                <strong class="d-block">Ganti grup lama</strong>
+                                <span class="text-secondary">Lepas semua grup lama lalu pindahkan ke grup tujuan ini.</span>
+                            </span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="alert alert-danger d-none py-2 small mt-3 mb-0" id="bgErrorAlert"></div>
+            </div>
+            <div class="modal-footer border-0 pt-0 justify-content-between">
+                <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Batal</button>
+                <button type="button" class="btn btn-accent px-4" id="btnBgSubmit">
+                    <i class="bi bi-check2 me-1" aria-hidden="true"></i> Simpan ke Grup
+                </button>
+            </div>
         </div>
     </div>
 </div>
@@ -772,20 +881,25 @@ $lockedUsers = [];
         const checkAllEl = document.getElementById('checkAll');
         const btnDel = document.getElementById('btnBulkDelete');
         const btnPw  = document.getElementById('btnBulkResetPw');
+        const btnGrp = document.getElementById('btnBulkAssignGroup');
         const cntDel = document.getElementById('bulkCount');
         const cntPw  = document.getElementById('bulkPwCount');
+        const cntGrp = document.getElementById('bulkGrpCount');
         const allBoxes = document.querySelectorAll('#usersAsyncRegion .user-checkbox');
         const checkedCount = document.querySelectorAll('#usersAsyncRegion .user-checkbox:checked').length;
 
         if (cntDel) cntDel.textContent = String(checkedCount);
         if (cntPw) cntPw.textContent = String(checkedCount);
+        if (cntGrp) cntGrp.textContent = String(checkedCount);
 
         if (checkedCount > 0) {
             if (btnDel) btnDel.classList.remove('d-none');
             if (btnPw) btnPw.classList.remove('d-none');
+            if (btnGrp) btnGrp.classList.remove('d-none');
         } else {
             if (btnDel) btnDel.classList.add('d-none');
             if (btnPw) btnPw.classList.add('d-none');
+            if (btnGrp) btnGrp.classList.add('d-none');
         }
         if (checkAllEl) {
             checkAllEl.checked = allBoxes.length > 0 && checkedCount === allBoxes.length;
@@ -813,6 +927,7 @@ $lockedUsers = [];
         const searchForm = document.getElementById('usersSearchForm');
         const roleInput  = document.getElementById('usersRoleInput');
         const searchInp  = document.getElementById('usersSearchInput');
+        const groupSel   = document.getElementById('usersGroupSelect');
         const resetLink  = document.getElementById('usersResetLink');
         if (!segNav || !usersAsyncRegion) return;
 
@@ -848,14 +963,16 @@ $lockedUsers = [];
             positionThumb(Boolean(instant));
         }
 
-        function syncTabHrefs(searchVal) {
+        function syncTabHrefs(searchVal, groupVal) {
             const base = '<?= base_url('/admin/users') ?>';
             const s = (searchVal || '').trim();
+            const g = (groupVal || '').trim();
             segNav.querySelectorAll('a[data-role]').forEach(a => {
                 const r = a.getAttribute('data-role') || '';
                 const params = new URLSearchParams();
                 if (r !== '') params.set('role', r);
                 if (s !== '') params.set('search', s);
+                if (g !== '') params.set('group_filter', g);
                 const qs = params.toString();
                 a.href = qs ? (base + '?' + qs) : base;
             });
@@ -864,11 +981,12 @@ $lockedUsers = [];
         function syncToolbarFromUrl(urlObj, preserveSearchFocus) {
             const r = urlObj.searchParams.get('role') || '';
             const s = urlObj.searchParams.get('search') || '';
+            const g = urlObj.searchParams.get('group_filter') || '';
             const validRoles = ['', 'siswa', 'guru', 'proctor', 'admin'];
             const activeR = validRoles.includes(r) ? r : '';
 
             setActiveRoleTab(activeR, false);
-            syncTabHrefs(s);
+            syncTabHrefs(s, g);
 
             if (roleInput) {
                 roleInput.value = activeR;
@@ -877,8 +995,11 @@ $lockedUsers = [];
             if (searchInp && (!preserveSearchFocus || document.activeElement !== searchInp)) {
                 searchInp.value = s;
             }
+            if (groupSel && groupSel.value !== g) {
+                groupSel.value = g;
+            }
             if (resetLink) {
-                resetLink.classList.toggle('d-none', activeR === '' && s.trim() === '');
+                resetLink.classList.toggle('d-none', activeR === '' && s.trim() === '' && g.trim() === '');
             }
         }
 
@@ -963,21 +1084,34 @@ $lockedUsers = [];
             const link = e.target.closest('a[data-role]');
             if (!link) return;
             e.preventDefault();
-            // Pertahankan isi kotak cari terkini bila admin baru mengetik lalu langsung klik tab role
+            // Pertahankan isi kotak cari & filter grup terkini saat klik tab role
             const curSearch = searchInp ? searchInp.value.trim() : '';
-            syncTabHrefs(curSearch);
+            const curGroup  = groupSel ? groupSel.value.trim() : '';
+            syncTabHrefs(curSearch, curGroup);
             navigateUsers(link.href);
         });
+
+        function buildFilterUrl() {
+            const urlObj = new URL(searchForm.action, window.location.origin);
+            const r = (roleInput && !roleInput.disabled) ? roleInput.value.trim() : '';
+            const s = searchInp ? searchInp.value.trim() : '';
+            const g = groupSel ? groupSel.value.trim() : '';
+            if (r !== '') urlObj.searchParams.set('role', r);
+            if (s !== '') urlObj.searchParams.set('search', s);
+            if (g !== '') urlObj.searchParams.set('group_filter', g);
+            return urlObj.toString();
+        }
 
         if (searchForm) {
             searchForm.addEventListener('submit', function (e) {
                 e.preventDefault();
-                const urlObj = new URL(searchForm.action, window.location.origin);
-                const r = (roleInput && !roleInput.disabled) ? roleInput.value.trim() : '';
-                const s = searchInp ? searchInp.value.trim() : '';
-                if (r !== '') urlObj.searchParams.set('role', r);
-                if (s !== '') urlObj.searchParams.set('search', s);
-                navigateUsers(urlObj.toString(), { preserveSearchFocus: true });
+                navigateUsers(buildFilterUrl(), { preserveSearchFocus: true });
+            });
+        }
+
+        if (groupSel) {
+            groupSel.addEventListener('change', function () {
+                navigateUsers(buildFilterUrl(), { preserveSearchFocus: false });
             });
         }
 
@@ -986,6 +1120,7 @@ $lockedUsers = [];
                 if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                 e.preventDefault();
                 if (searchInp) searchInp.value = '';
+                if (groupSel) groupSel.value = '';
                 navigateUsers(resetLink.href);
             });
         }
@@ -1008,6 +1143,139 @@ $lockedUsers = [];
         if (count === 0) return;
         document.getElementById('bulkDeleteCountText').textContent = count;
         new bootstrap.Modal(document.getElementById('bulkDeleteModal')).show();
+    }
+
+    // ── Bulk Assign Group Modal Logic ──
+    const bgModalEl      = document.getElementById('bulkAssignGroupModal');
+    const bgGroupSelect  = document.getElementById('bgGroupSelect');
+    const bgNewGroupWrap = document.getElementById('bgNewGroupWrap');
+    const bgNewGroupName = document.getElementById('bgNewGroupName');
+    const bgErrorAlert   = document.getElementById('bgErrorAlert');
+    const btnBgSubmit    = document.getElementById('btnBgSubmit');
+
+    function syncBgGroupInput() {
+        const isNew = bgGroupSelect && bgGroupSelect.value === 'new';
+        if (bgNewGroupWrap) bgNewGroupWrap.classList.toggle('d-none', !isNew);
+        if (isNew && bgNewGroupName) {
+            setTimeout(() => bgNewGroupName.focus(), 60);
+        }
+    }
+
+    if (bgGroupSelect) {
+        bgGroupSelect.addEventListener('change', syncBgGroupInput);
+    }
+
+    function openBulkAssignGroupModal() {
+        const ids = Array.from(document.querySelectorAll('#usersAsyncRegion .user-checkbox:checked'))
+            .map(cb => Number(cb.value))
+            .filter(n => n > 0);
+        if (ids.length === 0) return;
+
+        const cntEl = document.getElementById('bgSelectedCountText');
+        if (cntEl) cntEl.textContent = String(ids.length);
+        if (bgErrorAlert) { bgErrorAlert.classList.add('d-none'); bgErrorAlert.textContent = ''; }
+        if (bgGroupSelect) bgGroupSelect.value = '';
+        if (bgNewGroupName) bgNewGroupName.value = '';
+        const addRadio = document.querySelector('input[name="bg_mode"][value="add"]');
+        if (addRadio) addRadio.checked = true;
+        syncBgGroupInput();
+        bootstrap.Modal.getOrCreateInstance(bgModalEl).show();
+    }
+
+    if (btnBgSubmit) {
+        btnBgSubmit.addEventListener('click', async function () {
+            const ids = Array.from(document.querySelectorAll('#usersAsyncRegion .user-checkbox:checked'))
+                .map(cb => Number(cb.value))
+                .filter(n => n > 0);
+            const groupVal = bgGroupSelect ? bgGroupSelect.value : '';
+            const newName  = bgNewGroupName ? bgNewGroupName.value.trim() : '';
+            const modeVal  = document.querySelector('input[name="bg_mode"]:checked')?.value || 'add';
+
+            if (bgErrorAlert) bgErrorAlert.classList.add('d-none');
+
+            if (ids.length === 0) {
+                if (bgErrorAlert) { bgErrorAlert.textContent = 'Pilih minimal satu pengguna terlebih dahulu.'; bgErrorAlert.classList.remove('d-none'); }
+                return;
+            }
+            if (!groupVal) {
+                if (bgErrorAlert) { bgErrorAlert.textContent = 'Pilih grup tujuan atau "+ Buat Grup / Kelas Baru..." terlebih dahulu.'; bgErrorAlert.classList.remove('d-none'); }
+                return;
+            }
+            if (groupVal === 'new' && !newName) {
+                if (bgErrorAlert) { bgErrorAlert.textContent = 'Masukkan nama grup baru terlebih dahulu.'; bgErrorAlert.classList.remove('d-none'); }
+                bgNewGroupName?.focus();
+                return;
+            }
+
+            const origHtml = btnBgSubmit.innerHTML;
+            btnBgSubmit.disabled = true;
+            btnBgSubmit.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Menyimpan...';
+
+            try {
+                const fd = new FormData();
+                fd.append(usersCsrfName, usersCsrfHash);
+                fd.append('group_id', groupVal);
+                fd.append('new_group_name', newName);
+                fd.append('mode', modeVal);
+                ids.forEach(id => fd.append('user_ids[]', String(id)));
+
+                const res = await fetch('<?= base_url('/admin/users/bulk-assign-group') ?>', {
+                    method: 'POST',
+                    body: fd,
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                const data = await res.json().catch(() => ({}));
+                if (data.csrf_token) syncPageCsrf(data.csrf_token);
+
+                if (!res.ok || data.status !== 'success') {
+                    throw new Error(data.message || 'Gagal menetapkan grup pengguna.');
+                }
+
+                bootstrap.Modal.getInstance(bgModalEl)?.hide();
+                if (typeof Swal !== 'undefined') {
+                    await Swal.fire({
+                        icon: 'success',
+                        title: 'Berhasil',
+                        text: data.message,
+                        timer: 1600,
+                        showConfirmButton: false
+                    });
+                }
+                window.location.reload();
+            } catch (err) {
+                if (bgErrorAlert) {
+                    bgErrorAlert.textContent = err.message || 'Terjadi kesalahan saat menyimpan grup.';
+                    bgErrorAlert.classList.remove('d-none');
+                }
+            } finally {
+                btnBgSubmit.disabled = false;
+                btnBgSubmit.innerHTML = origHtml;
+            }
+        });
+    }
+
+    // ── Import Modal inline "+ Buat Grup Baru" toggle ──
+    const importGroupSelect  = document.getElementById('importGroupSelect');
+    const importNewGroupWrap = document.getElementById('importNewGroupWrap');
+    const importNewGroupName = document.getElementById('importNewGroupName');
+    const importNoGroupHint  = document.getElementById('importNoGroupHint');
+
+    function syncImportGroupField() {
+        const val = importGroupSelect ? importGroupSelect.value : '';
+        const isNew = val === 'new';
+        if (importNewGroupWrap) importNewGroupWrap.classList.toggle('d-none', !isNew);
+        if (importNewGroupName) {
+            importNewGroupName.required = isNew;
+            if (isNew) {
+                setTimeout(() => importNewGroupName.focus(), 60);
+            }
+        }
+        if (importNoGroupHint) importNoGroupHint.classList.toggle('d-none', val !== '');
+    }
+
+    if (importGroupSelect) {
+        importGroupSelect.addEventListener('change', syncImportGroupField);
+        syncImportGroupField();
     }
 
     function triggerSheetDownload(url) {
