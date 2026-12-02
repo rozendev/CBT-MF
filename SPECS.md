@@ -1,3 +1,28 @@
+# Automasi Installer Linux Terminal (`install.sh` & `cbt.sh install`) — disetujui 2026-12-02
+
+- **Tujuan**: menyetarakan kemudahan instalasi Linux dengan Windows Portable melalui terminal (tanpa input kredensial DB/Redis/container manual berulang) sekaligus menghilangkan risiko *default/weak credentials* dengan auto-generate sandi kriptografis yang tersimpan di `.env` & `src/.env` (`chmod 0600`) pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Automasi Penuh Kredensial Internal & Pencegahan Sandi Lemah (`scripts/cbt.sh`)**:
+     - Nilai teknis (`DB_DATABASE=cbt-mf`, `DB_USERNAME=cbt_user`, `CONTAINER_PREFIX=ujian`, `DB_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `REDIS_PASSWORD`, `INTRUDER_TOKEN`, `BACKUP_SERVICE_SECRET`) otomatis di-generate secara kriptografis (48–64 hex) saat instalasi baru dan otomatis dipertahankan dari `.env` lama saat re-install.
+     - Sandi Admin yang diketik manual divalidasi minimal 8 karakter, tidak boleh sama dengan username Admin, dan menolak daftar sandi lemah/default umum (`admin`, `admin123`, `password`, `12345678`, dll.). Mengosongkan input sandi Admin otomatis men-generate sandi kuat 16 karakter (huruf besar, kecil, angka tanpa karakter ambigu) dan menampilkannya di ringkasan akhir.
+     - Auto-detect IP LAN server sebagai default `app.baseURL` (fallback `http://localhost:8080/` atau nilai `src/.env` lama) serta normalisasi trailing slash `/`.
+  2. **Tiga Mode Instalasi di `scripts/cbt.sh install`**:
+     - **Default (Mode Cepat)**: 0 pertanyaan DB/Redis/prefix; hanya menanyakan Base URL (Enter = default auto-detect), akun Admin (Enter pada sandi = auto-generate kuat), dan Cloudflare Tunnel Token (opsional).
+     - **Zero-Prompt (`--auto` / `-y`)**: tanpa prompt sama sekali dan tanpa `pause`, mendukung flag opsional `--url`, `--admin-user`, `--admin-pass`, `--cf-token`, `--prefix`, `--dbname`, `--dbuser`.
+     - **Mode Kustom (`--custom`)**: mempertahankan seluruh prompt manual (nama DB, user DB, prefix container, sandi DB [Enter = auto-generate], Redis, Cloudflare, Base URL, Admin) untuk kebutuhan multi-instance/sysadmin.
+  3. **Entrypoint Root (`./install.sh`)**:
+     - Skrip tipis di root repositori yang memeriksa ketersediaan runtime container (`docker`/`podman` + compose); jika belum terpasang memberi panduan instalasi singkat tanpa mengeksekusi skrip eksternal diam-diam, lalu meneruskan seluruh argumen ke `scripts/cbt.sh install "$@"`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `install.sh`, `scripts/cbt.sh` (`run_install`, registry `CMD`), serta pengujian `scripts/tests/test_cbt_install.py`, `test_cbt_db_unban.py`, dan `test_rootless_podman_volumes.py`.
+  - *Shared state*: `.env` akar (`0600`), `src/.env` (`0600`), `.runtime/nginx/html/errors/{403,404}.html`, dan volume MariaDB/Redis/config container.
+  - *Kompatibilitas*: seluruh subperintah `scripts/cbt.sh` lain (`docker`, `config`, `db`, `migrate`, `tune`, `backup`, `reset-install`) dan jalur Podman rootless tetap menggunakan struktur `.env` yang sama.
+- **Trade-off & Batasan Validasi**:
+  - Memilih installer terminal (bukan Web Setup Wizard) tetap membutuhkan akses shell Linux, tetapi menutup risiko jendela setup terbuka di jaringan LAN/publik/VPS sebelum akun Admin terbentuk.
+  - Menolak sandi Admin < 8 karakter atau sandi umum menambah sedikit syarat saat input manual, tetapi menekan risiko kompromi akun Admin sejak hari pertama pemasangan.
+  - Validasi dilakukan dengan `bash -n` (cek sintaks saja) dan suite Python `unittest` dengan stub `docker` untuk menguji mode `--auto`, mode cepat, mode `--custom`, penolakan sandi lemah, normalisasi URL, izin file `0600`, dan reuse `.env`; pemasangan penuh terhadap daemon Docker/Podman & MariaDB live tetap perlu diverifikasi di host ber-container.
+
+---
+
 # Optimasi & Peningkatan Pengaturan Logo & Tampilan (`/admin/settings/appearance`) — disetujui 2026-12-02
 
 - **Tujuan**: mempercepat muat aset visual di perangkat siswa (optimasi gambar otomatis & dukungan WebP), mencegah konfigurasi warna/tipografi rusak via validasi ketat server + sanitasi render, serta meningkatkan pengalaman kustomisasi tema dengan preset 1-klik, indikator kontras WCAG AA, dan pratinjau langsung 2-tab (`Login` | `Ujian`) pada branch `v2.0.0` (commit lokal saja).

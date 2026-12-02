@@ -533,7 +533,7 @@ reg ""      backup      run_backup          0 "Backup database dan Redis"
 reg ""      log-rotate  run_log_rotate      0 "Rotasi log aplikasi"
 reg ""      reset-install run_reset         1 "Reset instalasi (hapus semua data)"
 reg ""      test-k6     do_test_k6          0 "Uji beban k6"
-reg ""      install     run_install         0 "Installer interaktif"
+reg ""      install     run_install         0 "Installer cepat/otomatis (--auto, --custom, --help)"
 reg ""      help        do_help             0 "Tampilkan bantuan"
 
 find_cmd() {
@@ -1727,11 +1727,214 @@ run_reset() {
     ok "RESET SELESAI. Sistem kembali ke kondisi belum diinstall."
 }
 
+generate_strong_secret() {
+    local bytes="${1:-24}"
+    if command -v openssl >/dev/null 2>&1; then
+        openssl rand -hex "$bytes"
+    else
+        LC_ALL=C tr -dc 'a-f0-9' </dev/urandom | head -c $((bytes * 2))
+    fi
+}
+
+generate_human_password() {
+    # 16 karakter acak kriptografis tanpa karakter ambigu (0/O/1/l/I) dan tanpa kutip/spasi,
+    # dijamin memuat minimal 1 huruf besar, 1 huruf kecil, dan 1 angka (~92 bit entropi).
+    local upper lower digit rest raw
+    upper=$(LC_ALL=C tr -dc 'ABCDEFGHJKLMNPQRSTUVWXYZ' </dev/urandom | head -c 2)
+    lower=$(LC_ALL=C tr -dc 'abcdefghijkmnopqrstuvwxyz' </dev/urandom | head -c 2)
+    digit=$(LC_ALL=C tr -dc '23456789' </dev/urandom | head -c 2)
+    rest=$(LC_ALL=C tr -dc 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789' </dev/urandom | head -c 10)
+    raw="${upper}${lower}${digit}${rest}"
+    # Acak posisi karakter agar kelas karakter tidak selalu di awal
+    if command -v shuf >/dev/null 2>&1; then
+        printf '%s' "$raw" | fold -w1 | shuf | tr -d '\n'
+    else
+        printf '%s' "$raw"
+    fi
+}
+
+validate_admin_password_strength() {
+    local pass="$1" user="$2" lower_pass lower_user
+    if [ -z "$pass" ]; then
+        printf 'Password Admin tidak boleh kosong.'
+        return 1
+    fi
+    if [ "${#pass}" -lt 8 ]; then
+        printf 'Password Admin minimal 8 karakter (agar tidak mudah ditebak).'
+        return 1
+    fi
+    lower_pass=$(printf '%s' "$pass" | tr '[:upper:]' '[:lower:]')
+    lower_user=$(printf '%s' "$user" | tr '[:upper:]' '[:lower:]')
+    if [ "$lower_pass" = "$lower_user" ]; then
+        printf 'Password Admin tidak boleh sama dengan username.'
+        return 1
+    fi
+    case "$lower_pass" in
+        admin|admin123|admin1234|administrator|password|password123|12345678|123456789|1234567890|qwerty123|cbt12345|cbtmf123|ujian123|sekolah123)
+            printf 'Password Admin terlalu umum/lemah. Gunakan kombinasi yang lebih unik atau tekan Enter untuk generate otomatis.'
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+detect_default_base_url() {
+    local existing_url ip_addr
+    existing_url=$(env_get "$PROJECT_DIR/src/.env" app.baseURL)
+    if [ -n "$existing_url" ]; then
+        printf '%s' "$existing_url"
+        return 0
+    fi
+    ip_addr=""
+    if command -v ip >/dev/null 2>&1; then
+        ip_addr=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')
+    fi
+    if [ -z "$ip_addr" ] && command -v hostname >/dev/null 2>&1; then
+        ip_addr=$(hostname -I 2>/dev/null | awk '{print $1}')
+    fi
+    if printf '%s' "$ip_addr" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' && [[ "$ip_addr" != 127.* ]]; then
+        printf 'http://%s:8080/' "$ip_addr"
+    else
+        printf 'http://localhost:8080/'
+    fi
+}
+
+normalize_base_url() {
+    local url="$1"
+    url="${url#"${url%%[![:space:]]*}"}"
+    url="${url%"${url##*[![:space:]]}"}"
+    case "$url" in
+        http://*|https://*) ;;
+        *) url="http://${url}" ;;
+    esac
+    case "$url" in
+        */) ;;
+        *) url="${url}/" ;;
+    esac
+    printf '%s' "$url"
+}
+
+print_install_usage() {
+    cat <<'EOF'
+Pemakaian: ./scripts/cbt.sh install [opsi]
+           ./install.sh [opsi]
+
+Mode:
+  (tanpa flag)       Mode cepat: kredensial DB/Redis/Token di-generate otomatis,
+                     hanya menanyakan Base URL, akun Admin (Enter = sandi kuat otomatis),
+                     dan Cloudflare Tunnel (opsional).
+  --auto, --quick, -y
+                     Mode otomatis penuh (0 prompt): langsung generate seluruh kredensial
+                     kuat, jalankan container, migrasi DB, dan cetak info login Admin.
+  --custom           Mode kustom penuh (pilih nama DB, user DB, prefix container, sandi DB).
+
+Opsi tambahan:
+  --url <URL>        Set Base URL aplikasi (mis. https://cbt.sekolah.sch.id/)
+  --admin-user <U>   Set username Admin awal (default: admin)
+  --admin-pass <P>   Set password Admin awal (min 8 karakter; kosong = generate otomatis)
+  --cf-token <TOK>   Set Cloudflare Tunnel Token (opsional)
+  --prefix <PFX>     Set prefix nama container (default: ujian)
+  --dbname <NAME>    Set nama database (default: cbt-mf)
+  --dbuser <USER>    Set username database (default: cbt_user)
+  -h, --help         Tampilkan bantuan ini
+EOF
+}
+
 run_install() {
     # Installer berjalan dengan aturan lama: isinya belum diaudit untuk
     # mode ketat, dan satu-satunya cara mengujinya adalah instalasi dari
     # nol. Hapus dua baris ini bila nanti sudah diaudit.
     set +e +u +o pipefail
+
+    local install_mode="quick"
+    local opt_baseurl="" opt_admin_user="" opt_admin_pass="" opt_cf_token="" opt_cf_set=0
+    local opt_prefix="" opt_dbname="" opt_dbuser=""
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --auto|--quick|-y|--yes)
+                install_mode="auto"
+                shift
+                ;;
+            --custom|--advanced)
+                install_mode="custom"
+                shift
+                ;;
+            --url|--base-url)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan nilai URL."
+                opt_baseurl="$2"
+                shift 2
+                ;;
+            --url=*)
+                opt_baseurl="${1#*=}"
+                shift
+                ;;
+            --admin-user)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan username."
+                opt_admin_user="$2"
+                shift 2
+                ;;
+            --admin-user=*)
+                opt_admin_user="${1#*=}"
+                shift
+                ;;
+            --admin-pass)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan password."
+                opt_admin_pass="$2"
+                shift 2
+                ;;
+            --admin-pass=*)
+                opt_admin_pass="${1#*=}"
+                shift
+                ;;
+            --cf-token)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan token."
+                opt_cf_token="$2"
+                opt_cf_set=1
+                shift 2
+                ;;
+            --cf-token=*)
+                opt_cf_token="${1#*=}"
+                opt_cf_set=1
+                shift
+                ;;
+            --prefix)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan prefix."
+                opt_prefix="$2"
+                shift 2
+                ;;
+            --prefix=*)
+                opt_prefix="${1#*=}"
+                shift
+                ;;
+            --dbname)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan nama database."
+                opt_dbname="$2"
+                shift 2
+                ;;
+            --dbname=*)
+                opt_dbname="${1#*=}"
+                shift
+                ;;
+            --dbuser)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan username database."
+                opt_dbuser="$2"
+                shift 2
+                ;;
+            --dbuser=*)
+                opt_dbuser="${1#*=}"
+                shift
+                ;;
+            -h|--help)
+                print_install_usage
+                set -euo pipefail
+                return 0
+                ;;
+            *)
+                die "Opsi installer tidak dikenal: $1 (lihat './scripts/cbt.sh install --help')"
+                ;;
+        esac
+    done
 
     # Installer sengaja tidak berhenti di kegagalan pertama supaya sisa
     # langkahnya tetap jalan dan pesannya terkumpul. Konsekuensinya status
@@ -1741,81 +1944,202 @@ run_install() {
 
     require_container_and_compose
 
+    # Baca nilai lama dari .env jika re-install agar kredensial volume tidak menyimpang
+    local existing_dbname existing_dbuser existing_dbpass existing_prefix existing_cf_token default_baseurl
+    existing_dbname=$(env_get "$PROJECT_DIR/.env" DB_DATABASE)
+    existing_dbuser=$(env_get "$PROJECT_DIR/.env" DB_USERNAME)
+    existing_dbpass=$(env_get "$PROJECT_DIR/.env" DB_PASSWORD)
+    existing_cf_token=$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_TOKEN)
+    existing_prefix=$(env_get "$PROJECT_DIR/.env" CONTAINER_PHP)
+    existing_prefix="${existing_prefix%_php}"
+    default_baseurl=$(detect_default_base_url)
+
+    local input_dbname="${opt_dbname:-${existing_dbname:-cbt-mf}}"
+    local input_dbuser="${opt_dbuser:-${existing_dbuser:-cbt_user}}"
+    local input_prefix="${opt_prefix:-${existing_prefix:-ujian}}"
+    local input_cf_token="${existing_cf_token:-}"
+    if [ "$opt_cf_set" -eq 1 ]; then
+        input_cf_token="$opt_cf_token"
+    fi
+    local input_baseurl="${opt_baseurl:-$default_baseurl}"
+    local input_admin_user="${opt_admin_user:-admin}"
+    local input_admin_pass="${opt_admin_pass:-}"
+    local input_redispass=""
+    local input_dbpass=""
+    local admin_pass_generated=0
+    local db_pass_generated=0
+
     print_header
-    echo -e "${CYAN}=== 🛠️ CBT-MF Interactive Installer ===${NC}"
-    echo "Installer ini akan memandu Anda untuk mengatur kredensial database,"
-    echo "Cloudflare Tunnel, dan membuat akun Admin awal."
-    echo "------------------------------------------------------------"
-    
-    # Semua read memakai -r (backslash tidak diluruhkan) dan statusnya wajib
-    # diperiksa: EOF dari pipe/redirect tidak boleh berubah menjadi default
-    # senyap, apalagi membuat loop verifikasi password berputar selamanya.
-    read -r -p "Masukkan nama database [cbt-mf]: " input_dbname \
-        || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
-    input_dbname=${input_dbname:-cbt-mf}
+    if [ "$install_mode" = "auto" ]; then
+        echo -e "${CYAN}=== 🛠️ CBT-MF Automated Installer (--auto) ===${NC}"
+        echo "Seluruh rahasia internal (DB, Root, Redis, Token) di-generate otomatis & disimpan ke .env (0600)."
+        echo "------------------------------------------------------------"
 
-    read -r -p "Masukkan username database [cbt_user]: " input_dbuser \
-        || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
-    input_dbuser=${input_dbuser:-cbt_user}
-
-    read -r -p "Masukkan Prefix Nama Container [ujian]: " input_prefix \
-        || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
-    input_prefix=${input_prefix:-ujian}
-
-    read -r -sp "Masukkan Cloudflare Tunnel Token (Kosongkan jika tidak pakai): " input_cf_token \
-        || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
-    echo ""
-
-    read -r -p "Masukkan Base URL Aplikasi [http://localhost:8080/]: " input_baseurl \
-        || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
-    input_baseurl=${input_baseurl:-"http://localhost:8080/"}
-
-    read -r -p "Masukkan Username Admin Baru [admin]: " input_admin_user \
-        || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
-    input_admin_user=${input_admin_user:-admin}
-
-    echo "---"
-    read -r -sp "Masukkan password Redis (Kosongkan untuk generate otomatis): " input_redispass \
-        || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
-    echo ""
-    
-    # Looping until password is provided and matches verification.
-    # 'read -sp' yang terkena EOF mengembalikan gagal tanpa mengisi variabel;
-    # dibiarkan begitu saja, dua loop ini berputar selamanya. Maka EOF = batal.
-    while true; do
-        read -r -sp "Masukkan password database: " input_dbpass \
-            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
-        echo ""
-        read -r -sp "Verifikasi password database: " input_dbpass_verify \
-            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
-        echo ""
-
-        if [ -z "$input_dbpass" ]; then
-            echo -e "${RED}Error: Password tidak boleh kosong! Silakan ulangi.${NC}"
-        elif [ "$input_dbpass" != "$input_dbpass_verify" ]; then
-            echo -e "${RED}Error: Password tidak cocok! Silakan ulangi.${NC}"
+        if [ -n "$input_admin_pass" ]; then
+            local pw_err
+            if ! pw_err=$(validate_admin_password_strength "$input_admin_pass" "$input_admin_user"); then
+                die "$pw_err"
+            fi
         else
-            break
+            input_admin_pass=$(generate_human_password)
+            admin_pass_generated=1
         fi
-    done
+    elif [ "$install_mode" = "quick" ]; then
+        echo -e "${CYAN}=== 🛠️ CBT-MF Quick Installer (Linux) ===${NC}"
+        echo "Kredensial database, Redis, & token keamanan di-generate otomatis ke .env (0600)."
+        echo "Gunakan '--custom' bila ingin mengatur nama DB/prefix secara manual, atau '--auto' tanpa prompt."
+        echo "------------------------------------------------------------"
 
-    while true; do
-        read -r -sp "Masukkan password untuk Admin: " input_admin_pass \
-            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
-        echo ""
-        read -r -sp "Verifikasi password Admin: " input_admin_pass_verify \
-            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
-        echo ""
+        if [ -z "$opt_baseurl" ]; then
+            read -r -p "Base URL Aplikasi [$default_baseurl]: " input_baseurl \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            input_baseurl=${input_baseurl:-"$default_baseurl"}
+        fi
 
-        if [ -z "$input_admin_pass" ]; then
-            echo -e "${RED}Error: Password Admin tidak boleh kosong! Silakan ulangi.${NC}"
-        elif [ "$input_admin_pass" != "$input_admin_pass_verify" ]; then
-            echo -e "${RED}Error: Password Admin tidak cocok! Silakan ulangi.${NC}"
+        if [ -z "$opt_admin_user" ]; then
+            read -r -p "Username Admin Awal [admin]: " input_admin_user \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            input_admin_user=${input_admin_user:-admin}
+        fi
+
+        if [ -z "$opt_admin_pass" ]; then
+            while true; do
+                read -r -sp "Password Admin (Tekan Enter untuk generate sandi kuat otomatis): " input_admin_pass \
+                    || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+                echo ""
+                if [ -z "$input_admin_pass" ]; then
+                    input_admin_pass=$(generate_human_password)
+                    admin_pass_generated=1
+                    info "Password Admin kuat di-generate otomatis (akan ditampilkan di akhir instalasi)."
+                    break
+                fi
+
+                local pw_err
+                if ! pw_err=$(validate_admin_password_strength "$input_admin_pass" "$input_admin_user"); then
+                    echo -e "${RED}Error: ${pw_err}${NC}"
+                    continue
+                fi
+
+                read -r -sp "Verifikasi Password Admin: " input_admin_pass_verify \
+                    || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+                echo ""
+                if [ "$input_admin_pass" != "$input_admin_pass_verify" ]; then
+                    echo -e "${RED}Error: Password Admin tidak cocok! Silakan ulangi.${NC}"
+                else
+                    break
+                fi
+            done
         else
-            break
+            local pw_err
+            if ! pw_err=$(validate_admin_password_strength "$input_admin_pass" "$input_admin_user"); then
+                die "$pw_err"
+            fi
         fi
-    done
-    
+
+        if [ "$opt_cf_set" -eq 0 ]; then
+            read -r -sp "Cloudflare Tunnel Token (Opsional, Enter untuk lewati): " input_cf_token \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            echo ""
+            if [ -z "$input_cf_token" ] && [ -n "$existing_cf_token" ]; then
+                input_cf_token="$existing_cf_token"
+            fi
+        fi
+    else
+        echo -e "${CYAN}=== 🛠️ CBT-MF Custom Installer (--custom) ===${NC}"
+        echo "Mode kustom penuh untuk mengatur nama DB, prefix container, dan kredensial secara manual."
+        echo "------------------------------------------------------------"
+
+        read -r -p "Masukkan nama database [$input_dbname]: " tmp_in \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        input_dbname=${tmp_in:-$input_dbname}
+
+        read -r -p "Masukkan username database [$input_dbuser]: " tmp_in \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        input_dbuser=${tmp_in:-$input_dbuser}
+
+        read -r -p "Masukkan Prefix Nama Container [$input_prefix]: " tmp_in \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        input_prefix=${tmp_in:-$input_prefix}
+
+        read -r -sp "Masukkan Cloudflare Tunnel Token (Kosongkan jika tidak pakai): " tmp_in \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        echo ""
+        if [ -n "$tmp_in" ]; then
+            input_cf_token="$tmp_in"
+        fi
+
+        read -r -p "Masukkan Base URL Aplikasi [$input_baseurl]: " tmp_in \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        input_baseurl=${tmp_in:-"$input_baseurl"}
+
+        read -r -p "Masukkan Username Admin Baru [$input_admin_user]: " tmp_in \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        input_admin_user=${tmp_in:-$input_admin_user}
+
+        echo "---"
+        read -r -sp "Masukkan password Redis (Enter = generate otomatis): " input_redispass \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        echo ""
+
+        while true; do
+            read -r -sp "Masukkan password database (Enter = generate otomatis): " input_dbpass \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            echo ""
+            if [ -z "$input_dbpass" ]; then
+                break
+            fi
+            if [ "${#input_dbpass}" -lt 12 ]; then
+                echo -e "${RED}Error: Password database manual minimal 12 karakter (atau tekan Enter untuk generate otomatis).${NC}"
+                continue
+            fi
+            read -r -sp "Verifikasi password database: " input_dbpass_verify \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            echo ""
+            if [ "$input_dbpass" != "$input_dbpass_verify" ]; then
+                echo -e "${RED}Error: Password database tidak cocok! Silakan ulangi.${NC}"
+            else
+                break
+            fi
+        done
+
+        while true; do
+            read -r -sp "Masukkan password untuk Admin (Enter = generate otomatis): " input_admin_pass \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            echo ""
+            if [ -z "$input_admin_pass" ]; then
+                input_admin_pass=$(generate_human_password)
+                admin_pass_generated=1
+                info "Password Admin kuat di-generate otomatis."
+                break
+            fi
+            local pw_err
+            if ! pw_err=$(validate_admin_password_strength "$input_admin_pass" "$input_admin_user"); then
+                echo -e "${RED}Error: ${pw_err}${NC}"
+                continue
+            fi
+            read -r -sp "Verifikasi password Admin: " input_admin_pass_verify \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            echo ""
+            if [ "$input_admin_pass" != "$input_admin_pass_verify" ]; then
+                echo -e "${RED}Error: Password Admin tidak cocok! Silakan ulangi.${NC}"
+            else
+                break
+            fi
+        done
+    fi
+
+    input_baseurl=$(normalize_base_url "$input_baseurl")
+
+    # Auto-generate atau pertahankan DB_PASSWORD agar tidak pernah memakai sandi default/lemah
+    if [ -z "$input_dbpass" ]; then
+        if [ -n "$existing_dbpass" ]; then
+            input_dbpass="$existing_dbpass"
+        else
+            input_dbpass=$(generate_strong_secret 24)
+            db_pass_generated=1
+        fi
+    fi
+
     echo -e "\n${YELLOW}Menyimpan konfigurasi...${NC}"
     
     # Identifier dipakai sebagai nama database/container dan sebagian masuk ke
@@ -2169,12 +2493,13 @@ EOF
             echo -e "${RED}Error: Gagal memastikan database $input_dbname ada di volume lama!${NC}"
             install_failed=1
         fi
+        local sql_dbpass="${input_dbpass//\\/\\\\}"
         if ! db_exec_root -e "CREATE USER IF NOT EXISTS '$input_dbuser'@'%'
-            IDENTIFIED BY '$input_dbpass';"; then
+            IDENTIFIED BY '$sql_dbpass';"; then
             echo -e "${RED}Error: Gagal memastikan user database $input_dbuser ada!${NC}"
             install_failed=1
         else
-            db_exec_root -e "GRANT ALL PRIVILEGES ON \`$input_dbname\`.* TO '$input_dbuser'@'%'; FLUSH PRIVILEGES;" \
+            db_exec_root -e "ALTER USER '$input_dbuser'@'%' IDENTIFIED BY '$sql_dbpass'; GRANT ALL PRIVILEGES ON \`$input_dbname\`.* TO '$input_dbuser'@'%'; FLUSH PRIVILEGES;" \
                 || { echo -e "${RED}Error: Gagal memberi hak akses $input_dbuser pada $input_dbname!${NC}"; install_failed=1; }
         fi
 
@@ -2258,9 +2583,17 @@ EOF
                     "; then
                         echo -e "\n${GREEN}✅ Migrasi dan Setup Selesai!${NC}"
                         echo -e "\n=== 🛠️ DAFTAR CONTAINER ===\nPHP: $PHP_CONTAINER\nMariaDB: $DB_CONTAINER\nNginx: $NGINX_CONTAINER\nRedis: $REDIS_CONTAINER\nWebSocket: $WEBSOCKET_CONTAINER\nImport Worker: $IMPORT_WORKER_CONTAINER"
-                        echo -e "\nInstalasi berhasil. Silakan login ke aplikasi menggunakan:"
-                        echo -e "URL: ${CYAN}$input_baseurl${NC}"
-                        echo -e "Username: $input_admin_user"
+                        echo -e "\n=== 🔐 AKSES LOGIN ADMIN ==="
+                        echo -e "URL      : ${CYAN}$input_baseurl${NC}"
+                        echo -e "Username : ${BOLD}$input_admin_user${NC}"
+                        if [ "$admin_pass_generated" -eq 1 ]; then
+                            echo -e "Password : ${YELLOW}${BOLD}$input_admin_pass${NC}  ${DIM}(dibuat otomatis — simpan sekarang)${NC}"
+                        else
+                            echo -e "Password : ${DIM}(sesuai sandi yang Anda masukkan)${NC}"
+                        fi
+                        if [ "$db_pass_generated" -eq 1 ]; then
+                            echo -e "${DIM}Info: Kredensial DB, Root MariaDB, Redis, & token keamanan di-generate otomatis dan disimpan di .env (mode 0600).${NC}"
+                        fi
                     else
                         echo -e "${RED}Error: Gagal membuat akun Admin di database!${NC}"
                         install_failed=1
@@ -2284,7 +2617,9 @@ EOF
                 || warn "Gagal membuka INSTALLER_LOCKED di src/.env; perbaiki manual sebelum memakai sistem."
         fi
     fi
-    pause
+    if [ "$install_mode" != "auto" ] && [ -t 0 ]; then
+        pause
+    fi
     set -euo pipefail
     return "$install_failed"
 }
