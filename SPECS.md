@@ -1,3 +1,32 @@
+# Sinkronisasi Dashboard & Layout Admin dengan Pengaturan Tampilan (`/admin/settings/appearance`) — disetujui 2026-12-03
+
+- **Tujuan**: menghilangkan *hardcode* warna/font/radius pada `views/layouts/admin.php` (`#0e8a6b`, `#f4f5f6`, `#131517`, `Outfit`, `20px/14px/10px`) agar seluruh panel & dashboard Admin mengikuti Pengaturan Tampilan (`primary_color`, `secondary_color`, `text_color`, `font_family`, `border_radius`) secara konsisten dengan `layouts/proctor.php` & `layouts/student.php` pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (usulan)**:
+  1. **Single Source of Truth Resolusi Tema (`AppearanceHelper::resolveTheme()`)**:
+     - Tambahkan helper terpusat di `src/app/Libraries/AppearanceHelper.php` yang mengembalikan array siap pakai untuk layout (`primary_color`, `primary_rgb`, `brand_on_color` berbasis luminance WCAG, `secondary_color`, `text_color`, `font_family`, `font_css`, `border_radius`).
+     - Seluruh layout (`layouts/admin.php`, opsional juga merapikan duplikasi `$sanitizeHex` di `layouts/proctor.php` & `layouts/student.php`) membaca dari 1 sumber yang sama.
+  2. **Penerapan Token Dinamis di `views/layouts/admin.php`**:
+     - **Font**: muat `assets/css/inter.css` atau `assets/css/outfit.css` sesuai `font_family` dan terapkan `--font-sans` pada `body` serta `.swal2-popup`.
+     - **Warna Mode Terang (`:root`)**:
+       - `--brand-base`, `--brand-rgb`, `--brand-color`, `--brand-strong` (`color-mix` 84% + hitam), `--brand-soft`, `--brand-softer`, `--brand-ring`, `--brand-on` (teks putih/gelap otomatis berdasarkan kontras warna primer), serta aksen sidebar (`--rail-hover`, `--rail-active`, `--rail-active-text`, `--rail-accent`).
+       - `--bg-body` ← `secondary_color`, `--text-primary` ← `text_color`.
+     - **Warna Mode Gelap (`[data-theme="dark"]`)**:
+       - Pertahankan permukaan gelap netral (`#0a0b0d` / `#121417`) dan teks terang (`#eceef0`) agar keterbacaan dark mode tidak rusak bila `secondary_color`/`text_color` diatur untuk mode terang; aksen `--brand-color` / `--rail-accent` dicerahkan otomatis via `color-mix(in srgb, var(--brand-base) 78%, #ffffff)` sehingga tetap nyaman dibaca di latar gelap.
+     - **Radius**: `--custom-radius` ← `border_radius`, menurunkan skala konsentris `--radius-sm` (`calc(var(--custom-radius) * 0.75)`), `--radius-md` (`var(--custom-radius)`), `--radius-lg` (`calc(var(--custom-radius) * 1.35)`).
+  3. **Komponen & Grafik Dashboard (`views/admin/dashboard.php`)**:
+     - Pastikan warna tombol `.btn-accent` / `.btn-primary` memakai `color: var(--brand-on, #ffffff)` agar tombol tetap terbaca bila admin memilih warna primer terang.
+     - Pastikan grafik Chart.js di `admin/dashboard.php` membaca `getComputedStyle(document.documentElement).getPropertyValue('--brand-color')` sehingga ikut berubah mengikuti warna primer.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `AppearanceHelper`, `views/layouts/admin.php`, `views/admin/dashboard.php`, serta seluruh halaman turunan `extends('layouts/admin')` (termasuk `users`, `tests`, `questions`, `results`, `settings`, `kiosk`, `suspend`, `logging`).
+  - *Shared state*: tabel `settings` (`primary_color`, `secondary_color`, `text_color`, `font_family`, `border_radius`), cache `setting_*` di `SettingModel`, dan CSS custom properties global (`--brand-*`, `--bg-body`, `--text-primary`, `--radius-*`, `--font-sans`).
+  - *Kompatibilitas*: nilai default (`#0e8a6b`, `#f4f5f6`, `#131517`, `Outfit`, `12px`) menghasilkan tampilan identik dengan tema *"Ink & Moss"* saat ini bila admin belum mengubah Pengaturan Tampilan.
+- **Trade-off & Batasan Validasi**:
+  - Di mode gelap, `secondary_color` & `text_color` sengaja tidak menimpa latar/teks gelap (hanya aksen `--brand-color` yang disesuaikan) agar pilihan warna mode terang tidak merusak kontras mode gelap.
+  - `color-mix()` didukung seluruh browser modern (Chrome 111+, Safari 16.2+, Firefox 113+); disediakan deklarasi fallback tepat di atasnya untuk WebView lama.
+  - Pengujian otomatis (PHPUnit) akan memverifikasi `AppearanceHelper::resolveTheme()`, penyuntikan token dinamis di `layouts/admin.php`, serta ketiadaan hardcode `#0e8a6b`/`Outfit` di definisi token utama; verifikasi visual kontras di beberapa preset warna (terang & gelap) tetap perlu dicek langsung di browser.
+
+---
+
 # PWA-Lite Khusus Staf (Admin & Pengawas) — disetujui 2026-12-03
 
 - **Tujuan**: menyediakan pengalaman aplikasi *installable* (`display: standalone`) untuk Admin, Guru, dan Pengawas tanpa membuat aplikasi native terpisah, tanpa overhead SSL baru, dan **0% menyentuh halaman siswa/ujian** pada branch `v2.0.0` (commit lokal saja).

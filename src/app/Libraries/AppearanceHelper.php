@@ -158,6 +158,56 @@ class AppearanceHelper
         return round(($lighter + 0.05) / ($darker + 0.05), 2);
     }
 
+    /**
+     * Single Source of Truth resolusi token tema dari SettingModel untuk seluruh
+     * layout (Admin, Proctor, Siswa).
+     *
+     * @return array{
+     *   primary_color: string,
+     *   primary_rgb: string,
+     *   brand_on_color: string,
+     *   secondary_color: string,
+     *   text_color: string,
+     *   font_family: string,
+     *   font_css: string,
+     *   border_radius: int
+     * }
+     */
+    public static function resolveTheme(?\App\Models\SettingModel $setting = null): array
+    {
+        $primary   = self::DEFAULT_PRIMARY;
+        $secondary = self::DEFAULT_SECONDARY;
+        $text      = self::DEFAULT_TEXT;
+        $font      = self::DEFAULT_FONT;
+        $radius    = self::DEFAULT_RADIUS;
+
+        try {
+            $model     = $setting ?? new \App\Models\SettingModel();
+            $primary   = self::sanitizeHex((string) $model->getValue('primary_color', self::DEFAULT_PRIMARY), self::DEFAULT_PRIMARY);
+            $secondary = self::sanitizeHex((string) $model->getValue('secondary_color', self::DEFAULT_SECONDARY), self::DEFAULT_SECONDARY);
+            $text      = self::sanitizeHex((string) $model->getValue('text_color', self::DEFAULT_TEXT), self::DEFAULT_TEXT);
+            $font      = self::sanitizeFontFamily((string) $model->getValue('font_family', self::DEFAULT_FONT), self::DEFAULT_FONT);
+            $radius    = self::sanitizeBorderRadius($model->getValue('border_radius', (string) self::DEFAULT_RADIUS), self::DEFAULT_RADIUS);
+        } catch (\Throwable $e) {
+            // Fallback aman ke default Ink & Moss bila DB tidak terjangkau
+        }
+
+        $contrastWhite = self::contrastRatio($primary, '#ffffff');
+        $contrastDark  = self::contrastRatio($primary, '#111827');
+        $brandOn       = $contrastDark > $contrastWhite ? '#111827' : '#ffffff';
+
+        return [
+            'primary_color'   => $primary,
+            'primary_rgb'     => self::hexToRgbString($primary, self::DEFAULT_PRIMARY),
+            'brand_on_color'  => $brandOn,
+            'secondary_color' => $secondary,
+            'text_color'      => $text,
+            'font_family'     => $font,
+            'font_css'        => $font === 'Inter' ? 'assets/css/inter.css?v=2' : 'assets/css/outfit.css?v=2',
+            'border_radius'   => $radius,
+        ];
+    }
+
     private static function relativeLuminance(string $hex): float
     {
         $channels = [

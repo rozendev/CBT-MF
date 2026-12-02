@@ -7,24 +7,15 @@ $appLogo        = (string) $settingModel->getValue('app_logo', '');
 $appFavicon     = (string) $settingModel->getValue('app_favicon', '');
 $faviconUrl     = $appFavicon !== '' ? base_url($appFavicon) : ($appLogo !== '' ? base_url($appLogo) : base_url('favicon.ico'));
 
-$sanitizeHex = static function (string $raw, string $fallback): string {
-    $trimmed = trim($raw);
-    return preg_match('/^#[0-9a-fA-F]{6}$/', $trimmed) === 1 ? strtolower($trimmed) : $fallback;
-};
-
-$primaryColor   = $sanitizeHex((string) $settingModel->getValue('primary_color', '#0e8a6b'), '#0e8a6b');
-$secondaryColor = $sanitizeHex((string) $settingModel->getValue('secondary_color', '#f4f5f6'), '#f4f5f6');
-$textColor      = $sanitizeHex((string) $settingModel->getValue('text_color', '#131517'), '#131517');
-
-$rawFont      = trim((string) $settingModel->getValue('font_family', 'Outfit'));
-$fontFamily   = in_array($rawFont, ['Inter', 'Outfit'], true) ? $rawFont : 'Outfit';
-$fontCssPath  = $fontFamily === 'Inter' ? 'assets/css/inter.css?v=2' : 'assets/css/outfit.css?v=2';
-$borderRadius = max(0, min(24, (int) $settingModel->getValue('border_radius', '12')));
-
-[$pr, $pg, $pb]   = sscanf($primaryColor, '#%02x%02x%02x') ?: [14, 138, 107];
-$primaryRgb       = "{$pr}, {$pg}, {$pb}";
-$primaryLuminance = (0.299 * $pr + 0.587 * $pg + 0.114 * $pb) / 255;
-$brandOnColor     = $primaryLuminance > 0.62 ? '#111827' : '#ffffff';
+$themeTokens    = \App\Libraries\AppearanceHelper::resolveTheme($settingModel);
+$primaryColor   = $themeTokens['primary_color'];
+$primaryRgb     = $themeTokens['primary_rgb'];
+$brandOnColor   = $themeTokens['brand_on_color'];
+$secondaryColor = $themeTokens['secondary_color'];
+$textColor      = $themeTokens['text_color'];
+$fontFamily     = $themeTokens['font_family'];
+$fontCssPath    = $themeTokens['font_css'];
+$borderRadius   = $themeTokens['border_radius'];
 
 $displayName = trim((string) ($userName ?? ''));
 if ($displayName === '') {

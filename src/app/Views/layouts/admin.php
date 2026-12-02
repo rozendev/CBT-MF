@@ -10,7 +10,16 @@ $settingModel = new \App\Models\SettingModel();
 $appName = $settingModel->getValue('app_name', 'CBT-MF');
 $appLogo = $settingModel->getValue('app_logo', '');
 $appFavicon = $settingModel->getValue('app_favicon', '');
-$pwaThemeColor = \App\Libraries\AppearanceHelper::sanitizeHex((string) $settingModel->getValue('primary_color', '#0e8a6b'), '#0e8a6b');
+$themeTokens = \App\Libraries\AppearanceHelper::resolveTheme($settingModel);
+$primaryColor = $themeTokens['primary_color'];
+$primaryRgb = $themeTokens['primary_rgb'];
+$brandOnColor = $themeTokens['brand_on_color'];
+$secondaryColor = $themeTokens['secondary_color'];
+$textColor = $themeTokens['text_color'];
+$fontFamily = $themeTokens['font_family'];
+$fontCssPath = $themeTokens['font_css'];
+$borderRadius = $themeTokens['border_radius'];
+$pwaThemeColor = $primaryColor;
 $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? base_url($appLogo) : base_url('favicon.ico'));
 $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/pwa-staff-192.png');
 ?>
@@ -32,7 +41,7 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
     <link rel="apple-touch-icon" href="<?= esc($pwaAppleIcon, 'attr') ?>">
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
-    <link href="<?= base_url('assets/css/outfit.css?v=2') ?>" rel="stylesheet">
+    <link href="<?= base_url($fontCssPath) ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
@@ -47,24 +56,28 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
             --sidebar-collapsed-width: 76px;
             --topbar-height: 72px;
 
-            /* Light */
-            --bg-body: #f4f5f6;
+            /* Light (mengikuti Pengaturan Tampilan via AppearanceHelper::resolveTheme) */
+            --bg-body: <?= $secondaryColor ?>;
             --bg-surface: #ffffff;
             --bg-raised: #fbfcfc;
             --bg-soft: #eef0f1;
-            --text-primary: #131517;
+            --text-primary: <?= $textColor ?>;
             --text-secondary: #5c626a;
             --text-tertiary: #9aa0a8;
             --border-color: #e6e8ea;
             --border-strong: #d7dade;
             --card-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 16px 40px -24px rgba(16, 24, 40, 0.12);
 
-            /* Accent — desaturated emerald (no purple) */
-            --brand-color: #0e8a6b;
-            --brand-strong: #0b7259;
-            --brand-soft: rgba(14, 138, 107, 0.10);
-            --brand-softer: rgba(14, 138, 107, 0.06);
-            --brand-ring: rgba(14, 138, 107, 0.35);
+            /* Accent dinamis dari primary_color */
+            --brand-base: <?= $primaryColor ?>;
+            --brand-rgb: <?= $primaryRgb ?>;
+            --brand-color: <?= $primaryColor ?>;
+            --brand-strong: <?= $primaryColor ?>;
+            --brand-strong: color-mix(in srgb, var(--brand-base) 84%, #000000);
+            --brand-soft: rgba(<?= $primaryRgb ?>, 0.10);
+            --brand-softer: rgba(<?= $primaryRgb ?>, 0.06);
+            --brand-ring: rgba(<?= $primaryRgb ?>, 0.35);
+            --brand-on: <?= $brandOnColor ?>;
 
             --danger: #d64550;
             --danger-soft: rgba(214, 69, 80, 0.10);
@@ -79,18 +92,20 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
             --rail: #ffffff;
             --rail-line: rgba(16, 24, 40, 0.08);
             --rail-text: #5c626a;
-            --rail-heading: #131517;
+            --rail-heading: <?= $textColor ?>;
             --rail-label: rgba(19, 21, 23, 0.42);
-            --rail-hover: rgba(14, 138, 107, 0.06);
-            --rail-active: rgba(14, 138, 107, 0.10);
-            --rail-active-text: #0b7259;
-            --rail-accent: #0e8a6b;
+            --rail-hover: rgba(<?= $primaryRgb ?>, 0.06);
+            --rail-active: rgba(<?= $primaryRgb ?>, 0.10);
+            --rail-active-text: var(--brand-strong);
+            --rail-accent: var(--brand-color);
 
+            --font-sans: '<?= esc($fontFamily) ?>', system-ui, -apple-system, sans-serif;
             --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
             --ease: cubic-bezier(0.16, 1, 0.3, 1);
-            --radius-lg: 20px;
-            --radius-md: 14px;
-            --radius-sm: 10px;
+            --custom-radius: <?= (int) $borderRadius ?>px;
+            --radius-sm: calc(var(--custom-radius) * 0.75);
+            --radius-md: var(--custom-radius);
+            --radius-lg: calc(var(--custom-radius) * 1.35);
         }
 
         [data-theme="dark"] {
@@ -112,15 +127,19 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
             --rail-heading: #f2f4f6;
             --rail-label: rgba(255, 255, 255, 0.32);
             --rail-hover: rgba(255, 255, 255, 0.055);
-            --rail-active: rgba(14, 138, 107, 0.14);
-            --rail-active-text: #6fdfb8;
-            --rail-accent: #34c79b;
+            --rail-active: rgba(<?= $primaryRgb ?>, 0.18);
+            --rail-active-text: <?= $primaryColor ?>;
+            --rail-active-text: color-mix(in srgb, var(--brand-base) 68%, #ffffff);
+            --rail-accent: <?= $primaryColor ?>;
+            --rail-accent: color-mix(in srgb, var(--brand-base) 78%, #ffffff);
 
-            --brand-color: #34c79b;
-            --brand-strong: #4ad4ab;
-            --brand-soft: rgba(52, 199, 155, 0.13);
-            --brand-softer: rgba(52, 199, 155, 0.07);
-            --brand-ring: rgba(52, 199, 155, 0.4);
+            --brand-color: <?= $primaryColor ?>;
+            --brand-color: color-mix(in srgb, var(--brand-base) 78%, #ffffff);
+            --brand-strong: <?= $primaryColor ?>;
+            --brand-strong: color-mix(in srgb, var(--brand-base) 68%, #ffffff);
+            --brand-soft: rgba(<?= $primaryRgb ?>, 0.18);
+            --brand-softer: rgba(<?= $primaryRgb ?>, 0.10);
+            --brand-ring: rgba(<?= $primaryRgb ?>, 0.42);
 
             --danger: #ef6b74;
             --danger-soft: rgba(239, 107, 116, 0.13);
@@ -157,7 +176,7 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
         }
         .skip-link:focus { left: 0; }
         body {
-            font-family: 'Outfit', system-ui, sans-serif;
+            font-family: var(--font-sans);
             background: var(--bg-body);
             color: var(--text-primary);
             overflow-x: hidden;
@@ -562,9 +581,9 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
             --bs-btn-active-border-color: var(--brand-strong);
             background: var(--brand-color);
             border-color: var(--brand-color);
-            color: #fff;
+            color: var(--brand-on, #fff);
         }
-        .btn-accent:hover, .btn-primary:hover { background: var(--brand-strong); border-color: var(--brand-strong); color: #fff; }
+        .btn-accent:hover, .btn-primary:hover { background: var(--brand-strong); border-color: var(--brand-strong); color: var(--brand-on, #fff); }
         .btn-ghost {
             background: var(--bg-soft);
             border: 1px solid var(--border-color);
@@ -786,7 +805,7 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
         .progress-bar { background: var(--brand-color); }
 
         /* SweetAlert2 skin dikelola terpusat di assets/css/cbt-theme.css */
-        .swal2-popup { font-family: 'Outfit', sans-serif !important; }
+        .swal2-popup { font-family: var(--font-sans) !important; }
 
         /* Overlay mobile */
         .sidebar-overlay { display: none; position: fixed; inset: 0; background: rgba(8, 9, 11, 0.68); z-index: 1035; }

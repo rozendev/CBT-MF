@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Hardening;
 
+use App\Libraries\AppearanceHelper;
+use CodeIgniter\Database\Config as DatabaseConfig;
+use Config\Services;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
 
 /**
  * Guard anti-regresi Single Source of Truth tema & dark mode lintas permukaan
@@ -126,5 +130,67 @@ final class ThemeSingleSourceOfTruthTest extends TestCase
         $studentDash = $this->readRepoFile('src/app/Views/student/dashboard.php');
         $this->assertStringNotContainsString('background: #fafbfb;', $studentDash);
         $this->assertStringContainsString('var(--bg-soft', $studentDash);
+    }
+
+    public function testAdminAndProctorLayoutsFollowAppearanceSettingsViaAppearanceHelper(): void
+    {
+        $sqliteConn = DatabaseConfig::connect([
+            'DBDriver' => 'SQLite3',
+            'database' => ':memory:',
+            'DBDebug'  => true,
+        ], false);
+        $sqliteConn->query("CREATE TABLE settings (id INTEGER PRIMARY KEY AUTOINCREMENT, `key` TEXT UNIQUE, `value` TEXT, `type` TEXT DEFAULT 'string')");
+        $sqliteConn->table('settings')->insertBatch([
+            ['key' => 'primary_color', 'value' => '#facc15', 'type' => 'string'],
+            ['key' => 'secondary_color', 'value' => '#f8fafc', 'type' => 'string'],
+            ['key' => 'text_color', 'value' => '#0f172a', 'type' => 'string'],
+            ['key' => 'font_family', 'value' => 'Inter', 'type' => 'string'],
+            ['key' => 'border_radius', 'value' => '16', 'type' => 'string'],
+        ]);
+
+        $cache = Services::cache();
+        $keys  = ['primary_color', 'secondary_color', 'text_color', 'font_family', 'border_radius'];
+        foreach ($keys as $k) {
+            $cache->delete("setting_{$k}");
+        }
+
+        $dbRef         = new ReflectionClass(DatabaseConfig::class);
+        $insProp       = $dbRef->getProperty('instances');
+        $prevInstances = $insProp->getValue();
+        $dbConfig      = config('Database');
+        $prevGroup     = $dbConfig->defaultGroup;
+
+        try {
+            $insProp->setValue(null, ['default' => $sqliteConn, 'tests' => $sqliteConn]);
+            $dbConfig->defaultGroup = 'default';
+
+            $resolved = AppearanceHelper::resolveTheme();
+            $this->assertSame('#facc15', $resolved['primary_color']);
+            $this->assertSame('250, 204, 21', $resolved['primary_rgb']);
+            $this->assertSame('#111827', $resolved['brand_on_color'], 'Warna primer terang wajib memilih teks gelap WCAG.');
+            $this->assertSame('#f8fafc', $resolved['secondary_color']);
+            $this->assertSame('#0f172a', $resolved['text_color']);
+            $this->assertSame('Inter', $resolved['font_family']);
+            $this->assertSame('assets/css/inter.css?v=2', $resolved['font_css']);
+            $this->assertSame(16, $resolved['border_radius']);
+        } finally {
+            foreach ($keys as $k) {
+                $cache->delete("setting_{$k}");
+            }
+            $insProp->setValue(null, $prevInstances);
+            $dbConfig->defaultGroup = $prevGroup;
+            $sqliteConn->close();
+        }
+
+        $admin   = $this->readRepoFile('src/app/Views/layouts/admin.php');
+        $proctor = $this->readRepoFile('src/app/Views/layouts/proctor.php');
+        $dash    = $this->readRepoFile('src/app/Views/admin/dashboard.php');
+
+        $this->assertStringContainsString('AppearanceHelper::resolveTheme(', $admin);
+        $this->assertStringContainsString('AppearanceHelper::resolveTheme(', $proctor);
+        $this->assertStringNotContainsString('--brand-color: #0e8a6b;', $admin);
+        $this->assertStringNotContainsString("font-family: 'Outfit', system-ui, sans-serif;", $admin);
+        $this->assertStringContainsString('color: var(--brand-on, #fff);', $admin);
+        $this->assertStringContainsString("v('--brand-color'", $dash);
     }
 }
