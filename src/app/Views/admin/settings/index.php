@@ -845,8 +845,33 @@
         .sp .s-grid-3, .sp .s-grid-2 { grid-template-columns: minmax(0, 1fr); }
         .sp .s-panel-head { padding: var(--s-4); }
         .sp .s-row { padding: var(--s-4); }
-        .sp .savebar { width: calc(100% - var(--s-6)); justify-content: space-between; bottom: var(--s-4); }
-        .sp .savebar .sb-status { font-size: 0.75rem; }
+        .sp .savebar {
+            left: 12px;
+            right: 12px;
+            width: auto;
+            max-width: calc(100vw - 24px);
+            bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+            transform: translateY(12px);
+            justify-content: space-between;
+            gap: 10px;
+            padding: 10px 12px;
+        }
+        .sp .savebar.visible { transform: translateY(0); }
+        .sp .savebar .sb-status {
+            font-size: 0.78rem;
+            white-space: normal;
+            min-width: 0;
+            flex: 1 1 auto;
+            line-height: 1.3;
+        }
+        .sp .savebar .btn {
+            flex: 0 0 auto;
+            white-space: nowrap;
+            height: auto;
+            min-height: 40px;
+            padding: 8px 14px;
+        }
+        .sp { padding-bottom: 88px; }
     }
 
     @media (max-width: 575.98px) {
@@ -854,6 +879,17 @@
         .sp .s-ctrl { width: 100%; flex-wrap: wrap; }
         .sp .s-ctrl .form-control, .sp .s-ctrl .form-select { width: 100%; }
         .sp .range-wrap .form-range { width: 100%; }
+    }
+    @media (max-width: 420px) {
+        .sp .savebar {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 8px;
+        }
+        .sp .savebar .btn {
+            width: 100%;
+            justify-content: center;
+        }
     }
 </style>
 <?= $this->endSection() ?>

@@ -64,7 +64,26 @@ if (!function_exists('kioskSettingChecked')) {
         min-width: 0;
     }
     @media (max-width: 991.98px) {
+        .kiosk-cfg { padding-bottom: 84px; }
         .kiosk-cfg .kc-inspector { position: static; }
+        .kiosk-cfg .kc-inspector .kc-surface { overflow: visible; }
+        .kiosk-cfg .kc-submit-wrap {
+            position: fixed;
+            left: 12px;
+            right: 12px;
+            bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+            z-index: 1040;
+            padding: 10px 12px;
+            border-radius: 14px;
+            background: var(--bg-surface);
+            border: 1px solid var(--border-color);
+            box-shadow: 0 10px 28px -12px rgba(15, 23, 42, 0.35);
+        }
+        [data-theme="dark"] .kiosk-cfg .kc-submit-wrap {
+            background: var(--bg-raised);
+            box-shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.72);
+        }
+        .kiosk-cfg .kc-submit-btn { min-height: 44px; }
     }
 
     .kiosk-cfg .kc-surface {
@@ -750,10 +769,12 @@ $offlineExitEnabled  = kioskSettingChecked($kioskSettings, 'kiosk_offline_exit_e
                             </li>
                         </ul>
 
-                        <button type="submit" class="btn btn-accent kc-submit-btn w-100">
-                            <i class="bi bi-check2" aria-hidden="true"></i>
-                            <span>Simpan Perubahan EXAMBRO</span>
-                        </button>
+                        <div class="kc-submit-wrap">
+                            <button type="submit" class="btn btn-accent kc-submit-btn w-100">
+                                <i class="bi bi-check2" aria-hidden="true"></i>
+                                <span>Simpan Perubahan EXAMBRO</span>
+                            </button>
+                        </div>
 
                         <div class="kc-rail-links">
                             <a href="<?= base_url('/admin/kiosk/live') ?>" class="kc-rail-link">
