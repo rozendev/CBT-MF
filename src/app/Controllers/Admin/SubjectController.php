@@ -20,11 +20,24 @@ class SubjectController extends BaseController
         $this->activityLog  = new ActivityLogModel();
     }
 
-    private function getOwnedModulesQuery()
+    private function getOwnedModulesQuery(?int $ownerId = null, bool $includeArchived = false, ?int $alwaysIncludeId = null)
     {
         $query = $this->moduleModel->where('is_enabled', 1);
         if ($this->isGuruRole()) {
             $query->where('user_id', $this->actorUserId());
+        } elseif ($ownerId !== null) {
+            $query->where('user_id', $ownerId);
+        }
+
+        if (!$includeArchived) {
+            if ($alwaysIncludeId !== null && $alwaysIncludeId > 0) {
+                $query->groupStart()
+                    ->where('archived_at IS NULL', null, false)
+                    ->orWhere('id', $alwaysIncludeId)
+                    ->groupEnd();
+            } else {
+                $query->where('archived_at IS NULL', null, false);
+            }
         }
 
         return $query->orderBy('name', 'ASC');
@@ -32,8 +45,15 @@ class SubjectController extends BaseController
 
     public function index()
     {
+        $scopeInfo   = $this->resolveOwnerScope();
+        $isGuru      = $scopeInfo['is_guru'];
+        $scope       = $scopeInfo['scope'];
+        $ownerFilter = $scopeInfo['owner_filter'];
+        $effectiveId = $scopeInfo['effective_owner_id'];
+        $search      = trim((string) ($this->request->getGet('q') ?? ''));
+
         $moduleId = $this->request->getGet('module_id');
-        if ($this->isGuruRole() && $moduleId !== null && $moduleId !== '') {
+        if ($isGuru && $moduleId !== null && $moduleId !== '') {
             $filterModule = $this->moduleModel->find((int) $moduleId);
             if ($filterModule && !$this->canAccessOwnedResource($filterModule->user_id)) {
                 return $this->denyOwnershipRedirect('/admin/subjects', 'Anda tidak memiliki akses ke modul ini.');
@@ -41,18 +61,51 @@ class SubjectController extends BaseController
         }
 
         $query = $this->subjectModel->getSubjectsWithDetails($moduleId ? (int) $moduleId : null);
-        if ($this->isGuruRole()) {
-            $query->where('subjects.user_id', $this->actorUserId());
+        if ($effectiveId !== null) {
+            $query->where('subjects.user_id', $effectiveId);
         }
+
+        if ($search !== '') {
+            $query->groupStart()
+                ->like('subjects.name', $search)
+                ->orLike('subjects.description', $search)
+                ->orLike('modules.name', $search);
+            if (!$isGuru && $scope === 'all') {
+                $query->orLike('users.firstname', $search)
+                    ->orLike('users.lastname', $search)
+                    ->orLike('users.username', $search);
+            }
+            $query->groupEnd();
+        }
+
         $subjects = $query->paginate(15);
         $pager    = $this->subjectModel->pager;
-        $modules  = $this->getOwnedModulesQuery()->findAll();
+        $modules  = $this->getOwnedModulesQuery($effectiveId, true)->findAll();
+
+        $owners = [];
+        if (!$isGuru) {
+            $db     = \Config\Database::connect();
+            $owners = $db->table('subjects')
+                ->select('users.id, users.firstname, users.lastname, users.username')
+                ->join('users', 'users.id = subjects.user_id', 'inner')
+                ->where('subjects.deleted_at IS NULL', null, false)
+                ->groupBy('users.id, users.firstname, users.lastname, users.username')
+                ->orderBy('users.firstname', 'ASC')
+                ->get()
+                ->getResult();
+        }
 
         return view('admin/subjects/index', [
-            'subjects' => $subjects,
-            'pager'    => $pager,
-            'modules'  => $modules,
-            'moduleId' => $moduleId,
+            'subjects'    => $subjects,
+            'pager'       => $pager,
+            'modules'     => $modules,
+            'moduleId'    => $moduleId,
+            'isGuru'      => $isGuru,
+            'scope'       => $scope,
+            'ownerFilter' => $ownerFilter,
+            'owners'      => $owners,
+            'search'      => $search,
+            'actorUserId' => $this->actorUserId(),
         ]);
     }
 
@@ -60,7 +113,7 @@ class SubjectController extends BaseController
     {
         return view('admin/subjects/form', [
             'subject' => null,
-            'modules' => $this->getOwnedModulesQuery()->findAll(),
+            'modules' => $this->getOwnedModulesQuery(null, false)->findAll(),
         ]);
     }
 
@@ -78,6 +131,9 @@ class SubjectController extends BaseController
         }
         if (!$this->canAccessOwnedResource($targetModule->user_id)) {
             return $this->denyOwnershipRedirect('/admin/subjects', 'Anda tidak memiliki akses ke modul tujuan tersebut.');
+        }
+        if (!empty($targetModule->archived_at)) {
+            return redirect()->back()->withInput()->with('error', 'Modul tujuan sedang diarsipkan. Pulihkan modul terlebih dahulu untuk menambah subjek baru.');
         }
 
         $name    = trim((string) $this->request->getPost('name'));
@@ -134,7 +190,7 @@ class SubjectController extends BaseController
 
         return view('admin/subjects/form', [
             'subject' => $subject,
-            'modules' => $this->getOwnedModulesQuery()->findAll(),
+            'modules' => $this->getOwnedModulesQuery(null, false, (int) $subject->module_id)->findAll(),
         ]);
     }
 
@@ -159,6 +215,9 @@ class SubjectController extends BaseController
         }
         if (!$this->canAccessOwnedResource($targetModule->user_id)) {
             return $this->denyOwnershipRedirect('/admin/subjects', 'Anda tidak memiliki akses ke modul tujuan tersebut.');
+        }
+        if (!empty($targetModule->archived_at) && (int) $subject->module_id !== $moduleId) {
+            return redirect()->back()->withInput()->with('error', 'Tidak dapat memindahkan subjek ke modul yang sedang diarsipkan.');
         }
         $name = trim((string) $this->request->getPost('name'));
 

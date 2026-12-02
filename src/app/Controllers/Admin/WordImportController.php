@@ -11,6 +11,7 @@ class WordImportController extends BaseController
     public function index()
     {
         $moduleModel = new ModuleModel();
+        $moduleModel->where('archived_at IS NULL', null, false);
         if ($this->isGuruRole()) {
             $moduleModel->where('user_id', $this->actorUserId());
         }
@@ -27,20 +28,22 @@ class WordImportController extends BaseController
         $moduleId      = trim((string) $this->request->getPost('module_id'));
         $newModuleName = trim((string) $this->request->getPost('new_module_name'));
 
-        if ($this->isGuruRole()) {
-            $moduleModel = new ModuleModel();
-            if ($moduleId === 'new') {
-                if ($newModuleName !== '') {
-                    $existingModule = $moduleModel->withDeleted()->where('name', $newModuleName)->first();
-                    if ($existingModule && !$this->canAccessOwnedResource($existingModule->user_id)) {
-                        return $this->denyOwnershipJson("Modul '{$newModuleName}' sudah dimiliki pengguna lain.");
-                    }
-                }
-            } elseif ($moduleId !== '' && ctype_digit($moduleId)) {
-                $targetModule = $moduleModel->find((int) $moduleId);
-                if ($targetModule && !$this->canAccessOwnedResource($targetModule->user_id)) {
-                    return $this->denyOwnershipJson('Anda tidak memiliki akses untuk mengimpor soal ke modul tersebut.');
-                }
+        $moduleModel = new ModuleModel();
+        if ($moduleId !== '' && ctype_digit($moduleId)) {
+            $targetModule = $moduleModel->find((int) $moduleId);
+            if ($targetModule && !$this->canAccessOwnedResource($targetModule->user_id)) {
+                return $this->denyOwnershipJson('Anda tidak memiliki akses untuk mengimpor soal ke modul tersebut.');
+            }
+            if ($targetModule && !empty($targetModule->archived_at)) {
+                return $this->response->setStatusCode(422)->setJSON([
+                    'status'  => 'error',
+                    'message' => 'Modul tujuan sedang diarsipkan. Pulihkan modul terlebih dahulu atau pilih modul aktif.',
+                ]);
+            }
+        } elseif ($this->isGuruRole() && $moduleId === 'new' && $newModuleName !== '') {
+            $existingModule = $moduleModel->withDeleted()->where('name', $newModuleName)->first();
+            if ($existingModule && !$this->canAccessOwnedResource($existingModule->user_id)) {
+                return $this->denyOwnershipJson("Modul '{$newModuleName}' sudah dimiliki pengguna lain.");
             }
         }
 

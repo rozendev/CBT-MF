@@ -24,7 +24,7 @@ class TestModel extends Model
         'passing_score', 'random_questions', 'random_answers', 'show_menu',
         'allow_noanswer', 'mcma_partial_score', 'is_repeatable',
         'auto_logout_on_timeout', 'auto_submit_on_cheat', 'require_kiosk', 'is_enabled', 'user_id',
-        'exam_mode', 'static_page_path', 'static_generated_at'
+        'exam_mode', 'static_page_path', 'static_generated_at', 'archived_at'
     ];
 
     protected $validationRules = [

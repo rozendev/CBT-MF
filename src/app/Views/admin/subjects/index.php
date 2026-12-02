@@ -103,6 +103,65 @@
         border-radius: var(--tb-inner-r);
         font-size: 0.8125rem;
     }
+    .sj-seg {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px;
+        gap: 2px;
+        border-radius: var(--tb-inner-r);
+        background: var(--bg-soft);
+        border: 1px solid var(--border-color);
+    }
+    [data-theme="dark"] .sj-seg { background: var(--bg-body); }
+    .sj-seg a {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding-inline: 10px;
+        border-radius: 6px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        text-decoration: none;
+        white-space: nowrap;
+        transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+    }
+    .sj-seg a:hover { color: var(--text-primary); }
+    .sj-seg a.is-active {
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+    }
+    [data-theme="dark"] .sj-seg a.is-active { background: var(--bg-raised); }
+    .sj-search {
+        position: relative;
+        flex: 0 1 240px;
+        min-width: min(100%, 190px);
+    }
+    .sj-search i {
+        position: absolute;
+        left: 11px;
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 0.85rem;
+        color: var(--text-tertiary);
+        pointer-events: none;
+    }
+    .sj-search .form-control {
+        height: var(--sj-ctl-h);
+        padding-left: 32px;
+        padding-right: 10px;
+        font-size: 0.84375rem;
+        border-radius: var(--tb-inner-r);
+    }
+    .sj-owner-select {
+        height: var(--sj-ctl-h);
+        font-size: 0.84375rem;
+        border-radius: var(--tb-inner-r);
+        width: auto;
+        min-width: 155px;
+    }
 
     /* ── List card header & operational table ── */
     .sj-head {
@@ -299,7 +358,35 @@
 <?= $this->section('content') ?>
 <?php
 $totalSubjects = $pager ? (int) $pager->getTotal() : count($subjects);
+$isGuru        = (bool) ($isGuru ?? false);
+$scope         = (string) ($scope ?? 'mine');
+$ownerFilter   = $ownerFilter ?? null;
+$owners        = is_array($owners ?? null) ? $owners : [];
+$search        = (string) ($search ?? '');
+$actorUserId   = (int) ($actorUserId ?? (session('user_id') ?? 0));
 $fmtNum        = static fn ($n): string => number_format((int) $n, 0, ',', '.');
+
+$buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $ownerFilter, $search, $moduleId): string {
+    $params    = [];
+    $nextScope = $overrides['scope'] ?? $scope;
+    if (!$isGuru && $nextScope === 'all') {
+        $params['scope'] = 'all';
+    }
+    $nextOwner = array_key_exists('owner_id', $overrides) ? $overrides['owner_id'] : $ownerFilter;
+    if (!$isGuru && $nextScope === 'all' && $nextOwner !== null && (int) $nextOwner > 0) {
+        $params['owner_id'] = (int) $nextOwner;
+    }
+    $nextModule = array_key_exists('module_id', $overrides) ? $overrides['module_id'] : $moduleId;
+    if ($nextModule !== null && $nextModule !== '' && (int) $nextModule > 0) {
+        $params['module_id'] = (int) $nextModule;
+    }
+    $nextSearch = array_key_exists('q', $overrides) ? (string) $overrides['q'] : $search;
+    if ($nextSearch !== '') {
+        $params['q'] = $nextSearch;
+    }
+    return base_url('/admin/subjects') . ($params ? '?' . http_build_query($params) : '');
+};
+$hasActiveFilter = (!empty($moduleId) || $search !== '' || (!$isGuru && $ownerFilter !== null && (int) $ownerFilter > 0));
 ?>
 <div class="sj">
 
@@ -317,9 +404,19 @@ $fmtNum        = static fn ($n): string => number_format((int) $n, 0, ',', '.');
     </div>
 </div>
 
-<!-- Toolbar Filter Modul -->
+<!-- Toolbar Filter Modul, Scope & Pencarian -->
 <div class="sj-surface sj-toolbar rise" style="--d:60ms">
-    <form action="<?= base_url('/admin/subjects') ?>" method="GET" class="sj-filter">
+    <form action="<?= base_url('/admin/subjects') ?>" method="GET" class="sj-filter" role="search" aria-label="Cari dan filter subjek">
+        <?php if (!$isGuru && $scope === 'all'): ?>
+            <input type="hidden" name="scope" value="all">
+        <?php endif; ?>
+        <label class="sj-search mb-0">
+            <span class="visually-hidden">Cari subjek</span>
+            <i class="bi bi-search" aria-hidden="true"></i>
+            <input type="search" class="form-control" name="q" value="<?= esc($search) ?>"
+                   placeholder="<?= (!$isGuru && $scope === 'all') ? 'Cari subjek, modul, atau pembuat…' : 'Cari subjek atau modul…' ?>"
+                   autocomplete="off">
+        </label>
         <div class="sj-filter-wrap">
             <label for="filterModuleId" class="sj-filter-label">
                 <i class="bi bi-funnel" aria-hidden="true"></i>
@@ -329,17 +426,48 @@ $fmtNum        = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                 <option value="">Semua Modul</option>
                 <?php foreach ($modules as $mod): ?>
                     <option value="<?= (int) $mod->id ?>" <?= ($moduleId == $mod->id) ? 'selected' : '' ?>>
-                        <?= esc($mod->name) ?>
+                        <?= esc($mod->name) ?><?= !empty($mod->archived_at) ? ' (Arsip)' : '' ?>
                     </option>
                 <?php endforeach; ?>
             </select>
         </div>
-        <?php if (!empty($moduleId)): ?>
-            <a href="<?= base_url('/admin/subjects') ?>" class="btn btn-ghost sj-reset">
+        <?php if (!$isGuru && $scope === 'all' && !empty($owners)): ?>
+            <select class="form-select sj-owner-select" name="owner_id" aria-label="Filter pembuat subjek" onchange="this.form.submit()">
+                <option value="">Semua Pembuat</option>
+                <?php foreach ($owners as $own):
+                    $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
+                    if ($ownLabel === '') {
+                        $ownLabel = (string) ($own->username ?? ('User #' . $own->id));
+                    }
+                ?>
+                    <option value="<?= (int) $own->id ?>" <?= (int) $ownerFilter === (int) $own->id ? 'selected' : '' ?>>
+                        <?= esc($ownLabel) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        <?php endif; ?>
+        <button type="submit" class="btn btn-ghost sj-reset">
+            <i class="bi bi-funnel" aria-hidden="true"></i> Cari
+        </button>
+        <?php if ($hasActiveFilter): ?>
+            <a href="<?= esc($buildUrl(['module_id' => null, 'q' => '', 'owner_id' => null]), 'attr') ?>" class="btn btn-ghost sj-reset">
                 <i class="bi bi-x-lg" aria-hidden="true"></i> Reset Filter
             </a>
         <?php endif; ?>
     </form>
+
+    <?php if (!$isGuru): ?>
+        <nav class="sj-seg" aria-label="Cakupan pembuat subjek">
+            <a href="<?= esc($buildUrl(['scope' => 'mine', 'owner_id' => null, 'module_id' => null]), 'attr') ?>" class="<?= $scope === 'mine' ? 'is-active' : '' ?>">
+                <i class="bi bi-person" aria-hidden="true"></i>
+                <span>Milik Saya</span>
+            </a>
+            <a href="<?= esc($buildUrl(['scope' => 'all', 'owner_id' => null, 'module_id' => null]), 'attr') ?>" class="<?= $scope === 'all' ? 'is-active' : '' ?>">
+                <i class="bi bi-people" aria-hidden="true"></i>
+                <span>Semua Pembuat</span>
+            </a>
+        </nav>
+    <?php endif; ?>
 </div>
 
 <!-- Daftar Subjek -->
@@ -375,12 +503,24 @@ $fmtNum        = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                         </td>
                     </tr>
                 <?php else: ?>
-                    <?php foreach ($subjects as $subject): ?>
+                    <?php foreach ($subjects as $subject):
+                        $authorDisplay = trim((string) (($subject->author_name ?? '') . ' ' . ($subject->author_lastname ?? '')));
+                        if ($authorDisplay === '') {
+                            $authorDisplay = (string) ($subject->author_username ?? 'System');
+                        }
+                        $qLinkParams = ['subject_id' => (int) $subject->id];
+                        if (!$isGuru && ($scope === 'all' || (int) ($subject->user_id ?? 0) !== $actorUserId)) {
+                            $qLinkParams['scope'] = 'all';
+                            if ((int) ($subject->user_id ?? 0) > 0) {
+                                $qLinkParams['owner_id'] = (int) $subject->user_id;
+                            }
+                        }
+                    ?>
                         <tr>
                             <td>
-                                <span class="sj-mod-tag" title="<?= esc($subject->module_name, 'attr') ?>">
-                                    <i class="bi bi-folder" aria-hidden="true"></i>
-                                    <span><?= esc($subject->module_name) ?></span>
+                                <span class="sj-mod-tag" title="<?= esc($subject->module_name . (!empty($subject->module_archived_at) ? ' (Arsip)' : ''), 'attr') ?>">
+                                    <i class="bi <?= !empty($subject->module_archived_at) ? 'bi-archive' : 'bi-folder' ?>" aria-hidden="true"></i>
+                                    <span><?= esc($subject->module_name) ?><?= !empty($subject->module_archived_at) ? ' (Arsip)' : '' ?></span>
                                 </span>
                             </td>
                             <td>
@@ -393,7 +533,7 @@ $fmtNum        = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                                 </div>
                             </td>
                             <td>
-                                <span class="sj-author"><?= esc($subject->author_name ?? 'System') ?></span>
+                                <span class="sj-author"><?= esc($authorDisplay) ?></span>
                             </td>
                             <td>
                                 <?php if ($subject->is_enabled): ?>
@@ -404,7 +544,7 @@ $fmtNum        = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                             </td>
                             <td class="text-end">
                                 <div class="row-actions">
-                                    <a href="<?= base_url('/admin/questions?subject_id=' . (int) $subject->id) ?>"
+                                    <a href="<?= base_url('/admin/questions?' . http_build_query($qLinkParams)) ?>"
                                        class="icon-btn"
                                        title="Lihat Soal"
                                        aria-label="Lihat soal <?= esc($subject->name, 'attr') ?>">

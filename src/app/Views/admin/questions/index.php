@@ -87,6 +87,74 @@
         text-decoration: none;
     }
     .qb-filter-reset:hover { color: var(--text-primary); background: var(--bg-soft); }
+    .qb-seg {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px;
+        gap: 2px;
+        border-radius: max(0px, calc(var(--qb-r) - var(--tb-p)));
+        background: var(--bg-soft);
+        border: 1px solid var(--border-color);
+    }
+    [data-theme="dark"] .qb-seg { background: var(--bg-body); }
+    .qb-seg a {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding-inline: 10px;
+        border-radius: 6px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        text-decoration: none;
+        white-space: nowrap;
+        transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+    }
+    .qb-seg a:hover { color: var(--text-primary); }
+    .qb-seg a.is-active {
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+    }
+    [data-theme="dark"] .qb-seg a.is-active { background: var(--bg-raised); }
+    .qb-search-field {
+        position: relative;
+        flex: 0 1 260px;
+        min-width: min(100%, 190px);
+    }
+    .qb-search-field i {
+        position: absolute;
+        left: var(--s-3);
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 0.85rem;
+        line-height: 1;
+        color: var(--text-tertiary);
+        pointer-events: none;
+    }
+    .qb-search-field .form-control {
+        height: var(--qb-ctl-h);
+        padding: 0 10px 0 calc(var(--s-3) + 14px + var(--s-2));
+        border-radius: max(0px, calc(var(--qb-r) - var(--tb-p)));
+        font-size: 0.875rem;
+    }
+    .qb-owner-select {
+        height: var(--qb-ctl-h);
+        border-radius: max(0px, calc(var(--qb-r) - var(--tb-p)));
+        font-size: 0.84375rem;
+        width: auto;
+        min-width: 155px;
+    }
+    .qb-submit-btn {
+        height: var(--qb-ctl-h);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding-inline: var(--s-3);
+        border-radius: max(0px, calc(var(--qb-r) - var(--tb-p)));
+        font-size: 0.8125rem;
+    }
 
     .qb-toolbar-meta {
         display: inline-flex;
@@ -320,7 +388,34 @@ $types = [
     5 => ['label' => 'Benar / Salah', 'icon' => 'bi-toggle-on'],
 ];
 $totalQuestions = $pager ? (int) $pager->getTotal() : count($questions);
-$fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
+$isGuru         = (bool) ($isGuru ?? false);
+$scope          = (string) ($scope ?? 'mine');
+$ownerFilter    = $ownerFilter ?? null;
+$owners         = is_array($owners ?? null) ? $owners : [];
+$search         = (string) ($search ?? '');
+$fmtNum         = static fn ($n): string => number_format((int) $n, 0, ',', '.');
+
+$buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $ownerFilter, $search, $subjectId): string {
+    $params    = [];
+    $nextScope = $overrides['scope'] ?? $scope;
+    if (!$isGuru && $nextScope === 'all') {
+        $params['scope'] = 'all';
+    }
+    $nextOwner = array_key_exists('owner_id', $overrides) ? $overrides['owner_id'] : $ownerFilter;
+    if (!$isGuru && $nextScope === 'all' && $nextOwner !== null && (int) $nextOwner > 0) {
+        $params['owner_id'] = (int) $nextOwner;
+    }
+    $nextSubject = array_key_exists('subject_id', $overrides) ? $overrides['subject_id'] : $subjectId;
+    if ($nextSubject !== null && $nextSubject !== '' && (int) $nextSubject > 0) {
+        $params['subject_id'] = (int) $nextSubject;
+    }
+    $nextSearch = array_key_exists('q', $overrides) ? (string) $overrides['q'] : $search;
+    if ($nextSearch !== '') {
+        $params['q'] = $nextSearch;
+    }
+    return base_url('/admin/questions') . ($params ? '?' . http_build_query($params) : '');
+};
+$hasActiveFilter = (!empty($subjectId) || $search !== '' || (!$isGuru && $ownerFilter !== null && (int) $ownerFilter > 0));
 ?>
 
 <div class="qb">
@@ -350,7 +445,16 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
 <div id="qbAsyncRegion" class="qb-async-region">
 <!-- Toolbar filter konsentris -->
 <div class="qb-surface qb-toolbar rise" style="--d:60ms">
-    <form id="qbFilterForm" action="<?= base_url('/admin/questions') ?>" method="GET" class="qb-filter-form" role="search">
+    <form id="qbFilterForm" action="<?= base_url('/admin/questions') ?>" method="GET" class="qb-filter-form" role="search" aria-label="Cari dan filter bank soal">
+        <?php if (!$isGuru && $scope === 'all'): ?>
+            <input type="hidden" name="scope" value="all">
+        <?php endif; ?>
+        <label class="qb-search-field mb-0">
+            <span class="visually-hidden">Cari teks pertanyaan</span>
+            <i class="bi bi-search" aria-hidden="true"></i>
+            <input type="search" id="qbSearchInput" name="q" class="form-control" value="<?= esc($search) ?>"
+                   placeholder="Cari teks pertanyaan…" autocomplete="off">
+        </label>
         <label class="qb-select-field mb-0">
             <span class="visually-hidden">Filter subjek soal</span>
             <i class="bi bi-funnel" aria-hidden="true"></i>
@@ -367,12 +471,43 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                 <?php endforeach; ?>
             </select>
         </label>
-        <?php if (!empty($subjectId)): ?>
-            <a href="<?= base_url('/admin/questions') ?>" class="qb-filter-reset">
+        <?php if (!$isGuru && $scope === 'all' && !empty($owners)): ?>
+            <select id="qbOwnerSelect" name="owner_id" class="form-select qb-owner-select" aria-label="Filter pembuat soal">
+                <option value="">Semua Pembuat</option>
+                <?php foreach ($owners as $own):
+                    $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
+                    if ($ownLabel === '') {
+                        $ownLabel = (string) ($own->username ?? ('User #' . $own->id));
+                    }
+                ?>
+                    <option value="<?= (int) $own->id ?>" <?= (int) $ownerFilter === (int) $own->id ? 'selected' : '' ?>>
+                        <?= esc($ownLabel) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        <?php endif; ?>
+        <button type="submit" class="btn btn-ghost qb-submit-btn">
+            <i class="bi bi-search" aria-hidden="true"></i> Cari
+        </button>
+        <?php if ($hasActiveFilter): ?>
+            <a href="<?= esc($buildUrl(['subject_id' => null, 'q' => '', 'owner_id' => null]), 'attr') ?>" class="qb-filter-reset">
                 <i class="bi bi-x-circle" aria-hidden="true"></i> Reset
             </a>
         <?php endif; ?>
     </form>
+
+    <?php if (!$isGuru): ?>
+        <nav class="qb-seg" aria-label="Cakupan pembuat bank soal">
+            <a href="<?= esc($buildUrl(['scope' => 'mine', 'owner_id' => null, 'subject_id' => null]), 'attr') ?>" class="qb-scope-link <?= $scope === 'mine' ? 'is-active' : '' ?>">
+                <i class="bi bi-person" aria-hidden="true"></i>
+                <span>Milik Saya</span>
+            </a>
+            <a href="<?= esc($buildUrl(['scope' => 'all', 'owner_id' => null, 'subject_id' => null]), 'attr') ?>" class="qb-scope-link <?= $scope === 'all' ? 'is-active' : '' ?>">
+                <i class="bi bi-people" aria-hidden="true"></i>
+                <span>Semua Pembuat</span>
+            </a>
+        </nav>
+    <?php endif; ?>
 
     <div class="qb-toolbar-meta" aria-label="Total butir soal">
         <span>Total:</span>
@@ -444,7 +579,18 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                                 </td>
                                 <td>
                                     <div class="qb-subj"><?= esc($q->subject_name) ?></div>
-                                    <div class="qb-mod"><?= esc($q->module_name) ?></div>
+                                    <?php
+                                        $qOwnerDisplay = '';
+                                        if (!$isGuru && $scope === 'all') {
+                                            $qOwnerDisplay = trim((string) (($q->owner_firstname ?? '') . ' ' . ($q->owner_lastname ?? '')));
+                                            if ($qOwnerDisplay === '') {
+                                                $qOwnerDisplay = (string) ($q->owner_username ?? '');
+                                            }
+                                        }
+                                    ?>
+                                    <div class="qb-mod">
+                                        <?= esc($q->module_name) ?><?= !empty($q->module_archived_at) ? ' (Arsip)' : '' ?><?= $qOwnerDisplay !== '' ? ' · ' . esc($qOwnerDisplay) : '' ?>
+                                    </div>
                                 </td>
                                 <td>
                                     <span class="qb-type-tag">
@@ -664,6 +810,17 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
             }
         }
 
+        function submitFilterForm(form) {
+            const params = new URLSearchParams(new FormData(form));
+            ['subject_id', 'q', 'owner_id'].forEach(key => {
+                if (!String(params.get(key) || '').trim()) {
+                    params.delete(key);
+                }
+            });
+            const qs = params.toString();
+            swapRegion(form.action + (qs ? '?' + qs : ''), true);
+        }
+
         if (region) {
             region.addEventListener('change', function(e) {
                 if (e.target.id === 'checkAll') {
@@ -671,19 +828,27 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                     updateBulkDeleteButton();
                 } else if (e.target.classList.contains('question-checkbox')) {
                     updateBulkDeleteButton();
-                } else if (e.target.id === 'qbSubjectSelect') {
+                } else if (e.target.id === 'qbSubjectSelect' || e.target.id === 'qbOwnerSelect') {
                     const form = e.target.closest('form');
                     if (form) {
-                        const params = new URLSearchParams(new FormData(form));
-                        if (!params.get('subject_id')) params.delete('subject_id');
-                        const qs = params.toString();
-                        swapRegion(form.action + (qs ? '?' + qs : ''), true);
+                        if (e.target.id === 'qbOwnerSelect') {
+                            const subjEl = form.querySelector('#qbSubjectSelect');
+                            if (subjEl) subjEl.value = '';
+                        }
+                        submitFilterForm(form);
                     }
                 }
             });
 
+            region.addEventListener('submit', function(e) {
+                if (e.target.id === 'qbFilterForm') {
+                    e.preventDefault();
+                    submitFilterForm(e.target);
+                }
+            });
+
             region.addEventListener('click', function(e) {
-                const link = e.target.closest('a.qb-filter-reset, .qb-foot a.page-link');
+                const link = e.target.closest('a.qb-scope-link, a.qb-filter-reset, .qb-foot a.page-link');
                 if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                 const href = link.getAttribute('href');
                 if (!href || href === '#') return;

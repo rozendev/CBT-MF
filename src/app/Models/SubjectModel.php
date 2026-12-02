@@ -27,7 +27,7 @@ class SubjectModel extends Model
      */
     public function getSubjectsWithDetails(?int $moduleId = null)
     {
-        $builder = $this->select('subjects.*, modules.name as module_name, users.firstname as author_name')
+        $builder = $this->select('subjects.*, modules.name as module_name, modules.archived_at as module_archived_at, users.firstname as author_name, users.lastname as author_lastname, users.username as author_username')
                         ->join('modules', 'modules.id = subjects.module_id')
                         ->join('users', 'users.id = subjects.user_id', 'left');
 

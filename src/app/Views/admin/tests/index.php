@@ -42,6 +42,69 @@
         padding: var(--s-3) var(--s-5);
         border-bottom: 1px solid var(--border-color);
     }
+    .t-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-3);
+        flex-wrap: wrap;
+        padding: var(--s-2) var(--s-5);
+        border-bottom: 1px solid var(--border-color);
+        background: var(--bg-raised);
+    }
+    [data-theme="dark"] .t-bar { background: var(--bg-soft); }
+    .t-seg-group {
+        display: flex;
+        align-items: center;
+        gap: var(--s-3);
+        flex-wrap: wrap;
+    }
+    .t-seg {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px;
+        gap: 2px;
+        border-radius: var(--t-ctl-r);
+        background: var(--bg-soft);
+        border: 1px solid var(--border-color);
+    }
+    [data-theme="dark"] .t-seg { background: var(--bg-body); }
+    .t-seg a {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding-inline: 10px;
+        border-radius: 6px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        text-decoration: none;
+        white-space: nowrap;
+        transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+    }
+    .t-seg a:hover { color: var(--text-primary); }
+    .t-seg a.is-active {
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+    }
+    [data-theme="dark"] .t-seg a.is-active { background: var(--bg-raised); }
+    .t-seg .pill-n {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.7rem;
+        padding: 1px 6px;
+        border-radius: 9999px;
+        background: var(--bg-soft);
+        color: var(--text-tertiary);
+    }
+    .t-seg a.is-active .pill-n {
+        background: var(--brand-softer);
+        color: var(--brand-strong);
+    }
+    .st.arch { color: var(--text-secondary); }
+    .st.arch .st-dot { background: #d97706; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.16); }
     .t-filters {
         display: flex;
         align-items: center;
@@ -451,7 +514,7 @@
     .t-sheet-stale-note i { color: #d97706; margin-top: 2px; flex: 0 0 auto; }
 
     @media (max-width: 767.98px) {
-        .t-head, .t-foot { padding-inline: var(--s-4); }
+        .t-head, .t-bar, .t-foot { padding-inline: var(--s-4); }
         .t-table th:first-child, .t-table td:first-child { padding-left: var(--s-4); }
         .t-table th:last-child, .t-table td:last-child { padding-right: var(--s-4); }
         .t-sheet-head, .t-sheet-body { padding-inline: var(--s-4); }
@@ -473,8 +536,37 @@ $statusFilter        = (string) ($statusFilter ?? '');
 $ownerFilter         = $ownerFilter ?? null;
 $owners              = is_array($owners ?? null) ? $owners : [];
 $isGuru              = (bool) ($isGuru ?? false);
-$hasActiveFilter     = ($search !== '' || $statusFilter !== '' || ($ownerFilter !== null && (int) $ownerFilter > 0));
+$scope               = (string) ($scope ?? 'mine');
+$isArchived          = (bool) ($isArchived ?? false);
+$activeCount         = (int) ($activeCount ?? 0);
+$archivedCount       = (int) ($archivedCount ?? 0);
+$hasActiveFilter     = ($search !== '' || $statusFilter !== '' || (!$isGuru && $ownerFilter !== null && (int) $ownerFilter > 0));
 $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
+
+$buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $ownerFilter, $search, $statusFilter, $isArchived): string {
+    $params    = [];
+    $nextScope = $overrides['scope'] ?? $scope;
+    if (!$isGuru && $nextScope === 'all') {
+        $params['scope'] = 'all';
+    }
+    $nextOwner = array_key_exists('owner_id', $overrides) ? $overrides['owner_id'] : $ownerFilter;
+    if (!$isGuru && $nextScope === 'all' && $nextOwner !== null && (int) $nextOwner > 0) {
+        $params['owner_id'] = (int) $nextOwner;
+    }
+    $nextArchived = array_key_exists('archived', $overrides) ? (bool) $overrides['archived'] : $isArchived;
+    if ($nextArchived) {
+        $params['archived'] = '1';
+    }
+    $nextStatus = array_key_exists('status', $overrides) ? (string) $overrides['status'] : $statusFilter;
+    if (!$nextArchived && $nextStatus !== '') {
+        $params['status'] = $nextStatus;
+    }
+    $nextSearch = array_key_exists('q', $overrides) ? (string) $overrides['q'] : $search;
+    if ($nextSearch !== '') {
+        $params['q'] = $nextSearch;
+    }
+    return base_url('/admin/tests') . ($params ? '?' . http_build_query($params) : '');
+};
 ?>
 <div class="tests-page">
 
@@ -492,7 +584,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
     </div>
 </div>
 
-<?php if ($outdatedStaticTotal > 0): ?>
+<?php if (!$isArchived && $outdatedStaticTotal > 0): ?>
 <div class="t-stale-banner rise" role="alert" style="--d:40ms">
     <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
     <div>
@@ -505,18 +597,24 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
 <section class="t-surface rise" style="--d:80ms" aria-labelledby="testsListTitle">
     <header class="t-head">
         <h2 class="t-title" id="testsListTitle">
-            Daftar Ujian
+            <?= $isArchived ? 'Arsip Ujian' : 'Daftar Ujian' ?>
             <span class="t-count"><?= $fmtNum($totalTests) ?></span>
         </h2>
         <form action="<?= base_url('/admin/tests') ?>" method="GET" class="t-filters" role="search" aria-label="Cari dan filter ujian">
+            <?php if (!$isGuru && $scope === 'all'): ?>
+                <input type="hidden" name="scope" value="all">
+            <?php endif; ?>
+            <?php if ($isArchived): ?>
+                <input type="hidden" name="archived" value="1">
+            <?php endif; ?>
             <label class="t-search mb-0">
                 <span class="visually-hidden">Cari nama ujian</span>
                 <i class="bi bi-search" aria-hidden="true"></i>
                 <input type="search" class="form-control" name="q" value="<?= esc($search) ?>"
-                       placeholder="<?= $isGuru ? 'Cari nama ujian…' : 'Cari nama ujian atau pembuat…' ?>"
+                       placeholder="<?= (!$isGuru && $scope === 'all') ? 'Cari nama ujian atau pembuat…' : 'Cari nama ujian…' ?>"
                        autocomplete="off">
             </label>
-            <?php if (!$isGuru && !empty($owners)): ?>
+            <?php if (!$isGuru && $scope === 'all' && !empty($owners)): ?>
                 <select class="form-select" name="owner_id" aria-label="Filter pembuat ujian" onchange="this.form.submit()">
                     <option value="">Semua Pembuat</option>
                     <?php foreach ($owners as $own):
@@ -531,21 +629,53 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                     <?php endforeach; ?>
                 </select>
             <?php endif; ?>
-            <select class="form-select" name="status" aria-label="Filter status ujian" onchange="this.form.submit()">
-                <option value="">Semua Status</option>
-                <option value="active" <?= $statusFilter === 'active' ? 'selected' : '' ?>>Aktif</option>
-                <option value="inactive" <?= $statusFilter === 'inactive' ? 'selected' : '' ?>>Nonaktif</option>
-            </select>
+            <?php if (!$isArchived): ?>
+                <select class="form-select" name="status" aria-label="Filter status ujian" onchange="this.form.submit()">
+                    <option value="">Semua Status</option>
+                    <option value="active" <?= $statusFilter === 'active' ? 'selected' : '' ?>>Aktif</option>
+                    <option value="inactive" <?= $statusFilter === 'inactive' ? 'selected' : '' ?>>Nonaktif</option>
+                </select>
+            <?php endif; ?>
             <button type="submit" class="btn btn-ghost">
                 <i class="bi bi-funnel" aria-hidden="true"></i> Cari
             </button>
             <?php if ($hasActiveFilter): ?>
-                <a href="<?= base_url('/admin/tests') ?>" class="btn btn-ghost" title="Reset filter">
+                <a href="<?= esc($buildUrl(['q' => '', 'status' => '', 'owner_id' => null]), 'attr') ?>" class="btn btn-ghost" title="Reset filter">
                     <i class="bi bi-x-lg" aria-hidden="true"></i> Reset
                 </a>
             <?php endif; ?>
         </form>
     </header>
+
+    <div class="t-bar">
+        <div class="t-seg-group">
+            <nav class="t-seg" aria-label="Status arsip ujian">
+                <a href="<?= esc($buildUrl(['archived' => false]), 'attr') ?>" class="<?= !$isArchived ? 'is-active' : '' ?>">
+                    <i class="bi bi-file-earmark-text" aria-hidden="true"></i>
+                    <span>Aktif</span>
+                    <span class="pill-n"><?= $fmtNum($activeCount) ?></span>
+                </a>
+                <a href="<?= esc($buildUrl(['archived' => true, 'status' => '']), 'attr') ?>" class="<?= $isArchived ? 'is-active' : '' ?>">
+                    <i class="bi bi-archive" aria-hidden="true"></i>
+                    <span>Arsip</span>
+                    <span class="pill-n"><?= $fmtNum($archivedCount) ?></span>
+                </a>
+            </nav>
+
+            <?php if (!$isGuru): ?>
+                <nav class="t-seg" aria-label="Cakupan pembuat ujian">
+                    <a href="<?= esc($buildUrl(['scope' => 'mine', 'owner_id' => null]), 'attr') ?>" class="<?= $scope === 'mine' ? 'is-active' : '' ?>">
+                        <i class="bi bi-person" aria-hidden="true"></i>
+                        <span>Milik Saya</span>
+                    </a>
+                    <a href="<?= esc($buildUrl(['scope' => 'all', 'owner_id' => null]), 'attr') ?>" class="<?= $scope === 'all' ? 'is-active' : '' ?>">
+                        <i class="bi bi-people" aria-hidden="true"></i>
+                        <span>Semua Pembuat</span>
+                    </a>
+                </nav>
+            <?php endif; ?>
+        </div>
+    </div>
 
     <div class="table-responsive" style="border-radius: 0;">
         <table class="table table-hover align-middle t-table">
@@ -566,14 +696,18 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                                 <?php if ($hasActiveFilter): ?>
                                     <div class="empty-icon"><i class="bi bi-search" aria-hidden="true"></i></div>
                                     <h6>Tidak ada ujian yang cocok</h6>
-                                    <p>Coba ubah kata kunci pencarian atau reset filter untuk melihat seluruh ujian.</p>
-                                    <a href="<?= base_url('/admin/tests') ?>" class="btn btn-ghost btn-sm mt-2">
+                                    <p>Coba ubah kata kunci pencarian atau reset filter untuk melihat ujian lainnya.</p>
+                                    <a href="<?= esc($buildUrl(['q' => '', 'status' => '', 'owner_id' => null]), 'attr') ?>" class="btn btn-ghost btn-sm mt-2">
                                         <i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i> Reset Filter
                                     </a>
+                                <?php elseif ($isArchived): ?>
+                                    <div class="empty-icon"><i class="bi bi-archive" aria-hidden="true"></i></div>
+                                    <h6>Tidak ada ujian di arsip</h6>
+                                    <p>Ujian yang diarsipkan akan tersimpan rapi di sini tanpa menghapus riwayat nilai dan laporan.</p>
                                 <?php else: ?>
                                     <div class="empty-icon"><i class="bi bi-calendar-x" aria-hidden="true"></i></div>
                                     <h6>Belum ada ujian yang dibuat</h6>
-                                    <p>Buat ujian pertama Anda untuk mulai menjadwalkan pelaksanaan dan mengundang peserta.</p>
+                                    <p><?= (!$isGuru && $scope === 'mine') ? 'Buat ujian pertama Anda, atau beralih ke Semua Pembuat untuk melihat ujian milik guru lain.' : 'Buat ujian pertama Anda untuk mulai menjadwalkan pelaksanaan dan mengundang peserta.' ?></p>
                                 <?php endif; ?>
                             </div>
                         </td>
@@ -642,7 +776,12 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <?php if ($t->is_enabled): ?>
+                                <?php $testIsArchived = !empty($t->archived_at); ?>
+                                <?php if ($testIsArchived): ?>
+                                    <span class="st arch" title="Diarsipkan pada <?= esc($t->archived_at, 'attr') ?>">
+                                        <span class="st-dot" aria-hidden="true"></span> Diarsipkan
+                                    </span>
+                                <?php elseif ($t->is_enabled): ?>
                                     <span class="st ok"><span class="st-dot" aria-hidden="true"></span> Aktif</span>
                                 <?php else: ?>
                                     <span class="st off"><span class="st-dot" aria-hidden="true"></span> Nonaktif</span>
@@ -650,6 +789,23 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                             </td>
                             <td class="text-end">
                                 <div class="row-actions">
+                                    <?php if ($testIsArchived): ?>
+                                        <button type="button"
+                                                class="icon-btn"
+                                                title="Pulihkan dari Arsip"
+                                                aria-label="Pulihkan <?= esc($t->name, 'attr') ?>"
+                                                onclick="archiveTest(<?= (int) $t->id ?>, '<?= esc(addslashes((string) $t->name)) ?>', false)">
+                                            <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                                        </button>
+                                    <?php else: ?>
+                                        <button type="button"
+                                                class="icon-btn"
+                                                title="Arsipkan Ujian"
+                                                aria-label="Arsipkan <?= esc($t->name, 'attr') ?>"
+                                                onclick="archiveTest(<?= (int) $t->id ?>, '<?= esc(addslashes((string) $t->name)) ?>', true)">
+                                            <i class="bi bi-archive" aria-hidden="true"></i>
+                                        </button>
+                                    <?php endif; ?>
                                     <a href="<?= base_url('/admin/tests/config/' . $t->id) ?>"
                                        class="icon-btn"
                                        title="Konfigurasi Soal &amp; Peserta"
@@ -669,6 +825,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                                             data-id="<?= (int) $t->id ?>"
                                             data-name="<?= esc($t->name, 'attr') ?>"
                                             data-mode="<?= esc($t->exam_mode, 'attr') ?>"
+                                            data-archived="<?= $testIsArchived ? '1' : '0' ?>"
                                             data-static-url="<?= $t->exam_mode == 'static' ? esc(base_url($t->static_page_path), 'attr') : '' ?>"
                                             data-static-outdated="<?= $isStaticOutdated ? '1' : '0' ?>"
                                             title="Aksi Lainnya"
@@ -776,7 +933,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
 
             <div>
                 <div class="t-sheet-group-label">Lainnya</div>
-                <div class="t-sheet-grid is-3">
+                <div class="t-sheet-grid">
                     <button type="button" onclick="doExtendTime()" class="t-sheet-tile">
                         <span class="t-sheet-ico"><i class="bi bi-clock-history" aria-hidden="true"></i></span>
                         <div>
@@ -789,6 +946,13 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                         <div>
                             <div class="t-sheet-tile-title">Reset Peserta</div>
                             <div class="t-sheet-tile-sub">Ulangi ujian</div>
+                        </div>
+                    </button>
+                    <button type="button" id="actionArchiveTile" onclick="doArchiveFromSheet()" class="t-sheet-tile">
+                        <span class="t-sheet-ico"><i class="bi bi-archive" id="actionArchiveIcon" aria-hidden="true"></i></span>
+                        <div>
+                            <div class="t-sheet-tile-title" id="actionArchiveTitle">Arsipkan Ujian</div>
+                            <div class="t-sheet-tile-sub" id="actionArchiveSub">Nonaktif &amp; simpan riwayat</div>
                         </div>
                     </button>
                     <button type="button" onclick="doDelete()" class="t-sheet-tile is-danger">
@@ -845,13 +1009,16 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
 <form id="resetAttemptsForm" method="POST" class="d-none">
     <?= csrf_field() ?>
 </form>
+<form id="archiveTestForm" method="POST" class="d-none">
+    <?= csrf_field() ?>
+</form>
 
 </div>
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
 <script>
-    let ctx = { id: null, name: '', mode: 'normal', staticUrl: '' };
+    let ctx = { id: null, name: '', mode: 'normal', staticUrl: '', archived: false };
 
     const actionSheet = document.getElementById('actionSheet');
     actionSheet.addEventListener('show.bs.offcanvas', function (e) {
@@ -860,6 +1027,22 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
         ctx.name = btn.dataset.name;
         ctx.mode = btn.dataset.mode;
         ctx.staticUrl = btn.dataset.staticUrl;
+        ctx.archived = btn.dataset.archived === '1';
+
+        const archIcon = document.getElementById('actionArchiveIcon');
+        const archTitle = document.getElementById('actionArchiveTitle');
+        const archSub = document.getElementById('actionArchiveSub');
+        if (archIcon && archTitle && archSub) {
+            if (ctx.archived) {
+                archIcon.className = 'bi bi-arrow-counterclockwise';
+                archTitle.textContent = 'Pulihkan dari Arsip';
+                archSub.textContent = 'Kembalikan ke daftar aktif';
+            } else {
+                archIcon.className = 'bi bi-archive';
+                archTitle.textContent = 'Arsipkan Ujian';
+                archSub.textContent = 'Nonaktif & simpan riwayat';
+            }
+        }
 
         document.getElementById('actionSheetTitle').textContent = ctx.name;
         document.getElementById('actionEdit').href = '<?= base_url('/admin/tests/edit') ?>/' + ctx.id;
@@ -958,6 +1141,35 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
             if (result.isConfirmed) {
                 const form = document.getElementById('resetAttemptsForm');
                 form.action = '<?= base_url('/admin/tests/reset-attempts') ?>/' + ctx.id;
+                form.submit();
+            }
+        });
+    }
+
+    function doArchiveFromSheet() {
+        closeSheet();
+        archiveTest(ctx.id, ctx.name, !ctx.archived);
+    }
+
+    function archiveTest(id, name, toArchive) {
+        const safeName = String(name || '').replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[c]);
+        Swal.fire({
+            title: toArchive ? 'Arsipkan Ujian Ini?' : 'Pulihkan Ujian dari Arsip?',
+            html: toArchive
+                ? `Ujian <b>${safeName}</b> akan dipindahkan ke tab Arsip dan <b>dinonaktifkan otomatis</b> agar tidak muncul di dashboard siswa baru.<br><br><span class="text-muted small">Seluruh riwayat nilai, attempt, dan laporan tetap utuh dan dapat dibuka kapan saja.</span>`
+                : `Ujian <b>${safeName}</b> akan dipulihkan ke daftar Aktif.<br><br><span class="text-muted small">Status ujian tetap Nonaktif hingga Anda mengaktifkannya kembali.</span>`,
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: toArchive ? 'Ya, Arsipkan' : 'Ya, Pulihkan',
+            cancelButtonText: 'Batal',
+        }).then((result) => {
+            if (result.isConfirmed) {
+                const form = document.getElementById('archiveTestForm');
+                form.action = (toArchive
+                    ? '<?= base_url('/admin/tests/archive') ?>/'
+                    : '<?= base_url('/admin/tests/unarchive') ?>/') + id;
                 form.submit();
             }
         });

@@ -43,9 +43,10 @@ class QuestionModel extends Model
      */
     public function getQuestionsWithDetails(int $subjectId = 0)
     {
-        $builder = $this->select('questions.*, subjects.name as subject_name, modules.name as module_name')
+        $builder = $this->select('questions.*, subjects.name as subject_name, subjects.user_id as owner_user_id, modules.name as module_name, modules.archived_at as module_archived_at, users.firstname as owner_firstname, users.lastname as owner_lastname, users.username as owner_username')
                         ->join('subjects', 'subjects.id = questions.subject_id')
-                        ->join('modules', 'modules.id = subjects.module_id');
+                        ->join('modules', 'modules.id = subjects.module_id')
+                        ->join('users', 'users.id = subjects.user_id', 'left');
         
         if ($subjectId > 0) {
             $builder->where('questions.subject_id', $subjectId);

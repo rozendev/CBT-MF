@@ -19,16 +19,79 @@ class ModuleController extends BaseController
 
     public function index()
     {
+        $scopeInfo   = $this->resolveOwnerScope();
+        $isGuru      = $scopeInfo['is_guru'];
+        $scope       = $scopeInfo['scope'];
+        $ownerFilter = $scopeInfo['owner_filter'];
+        $effectiveId = $scopeInfo['effective_owner_id'];
+        $isArchived  = $this->isArchivedFilterActive();
+        $search      = trim((string) ($this->request->getGet('q') ?? ''));
+
         $query = $this->moduleModel->getModulesWithDetails();
-        if ($this->isGuruRole()) {
-            $query->where('modules.user_id', $this->actorUserId());
+        if ($effectiveId !== null) {
+            $query->where('modules.user_id', $effectiveId);
         }
+
+        if ($isArchived) {
+            $query->where('modules.archived_at IS NOT NULL', null, false);
+        } else {
+            $query->where('modules.archived_at IS NULL', null, false);
+        }
+
+        if ($search !== '') {
+            $query->groupStart()
+                ->like('modules.name', $search);
+            if (!$isGuru && $scope === 'all') {
+                $query->orLike('users.firstname', $search)
+                    ->orLike('users.lastname', $search)
+                    ->orLike('users.username', $search);
+            }
+            $query->groupEnd();
+        }
+
         $modules = $query->paginate(10);
         $pager   = $this->moduleModel->pager;
 
+        $db = \Config\Database::connect();
+
+        // Hitung jumlah modul aktif & arsip pada scope saat ini untuk badge tab
+        $activeCountBuilder = $db->table('modules')
+            ->where('deleted_at IS NULL', null, false)
+            ->where('archived_at IS NULL', null, false);
+        $archivedCountBuilder = $db->table('modules')
+            ->where('deleted_at IS NULL', null, false)
+            ->where('archived_at IS NOT NULL', null, false);
+        if ($effectiveId !== null) {
+            $activeCountBuilder->where('user_id', $effectiveId);
+            $archivedCountBuilder->where('user_id', $effectiveId);
+        }
+        $activeCount   = (int) $activeCountBuilder->countAllResults();
+        $archivedCount = (int) $archivedCountBuilder->countAllResults();
+
+        $owners = [];
+        if (!$isGuru) {
+            $owners = $db->table('modules')
+                ->select('users.id, users.firstname, users.lastname, users.username')
+                ->join('users', 'users.id = modules.user_id', 'inner')
+                ->where('modules.deleted_at IS NULL', null, false)
+                ->groupBy('users.id, users.firstname, users.lastname, users.username')
+                ->orderBy('users.firstname', 'ASC')
+                ->get()
+                ->getResult();
+        }
+
         return view('admin/modules/index', [
-            'modules' => $modules,
-            'pager'   => $pager
+            'modules'       => $modules,
+            'pager'         => $pager,
+            'isGuru'        => $isGuru,
+            'scope'         => $scope,
+            'ownerFilter'   => $ownerFilter,
+            'owners'        => $owners,
+            'search'        => $search,
+            'isArchived'    => $isArchived,
+            'activeCount'   => $activeCount,
+            'archivedCount' => $archivedCount,
+            'actorUserId'   => $this->actorUserId(),
         ]);
     }
 
@@ -147,6 +210,43 @@ class ModuleController extends BaseController
         }
 
         return redirect()->back()->withInput()->with('error', 'Gagal memperbarui modul.');
+    }
+
+    public function archive($id)
+    {
+        $module = $this->moduleModel->find($id);
+        if (!$module) {
+            return redirect()->to('/admin/modules')->with('error', 'Modul tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($module->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/modules', 'Anda tidak memiliki akses untuk mengarsipkan modul ini.');
+        }
+
+        $now = date('Y-m-d H:i:s');
+        if ($this->moduleModel->skipValidation(true)->update($id, ['archived_at' => $now])) {
+            $this->activityLog->log('archive_module', session('user_id'), 'module', (int) $id, "Mengarsipkan modul: {$module->name}");
+            return redirect()->back()->with('success', "Modul \"{$module->name}\" berhasil diarsipkan. Soal dan ujian lama yang memakainya tetap utuh.");
+        }
+
+        return redirect()->back()->with('error', 'Gagal mengarsipkan modul.');
+    }
+
+    public function unarchive($id)
+    {
+        $module = $this->moduleModel->find($id);
+        if (!$module) {
+            return redirect()->to('/admin/modules')->with('error', 'Modul tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($module->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/modules', 'Anda tidak memiliki akses untuk memulihkan modul ini.');
+        }
+
+        if ($this->moduleModel->skipValidation(true)->update($id, ['archived_at' => null])) {
+            $this->activityLog->log('unarchive_module', session('user_id'), 'module', (int) $id, "Memulihkan modul dari arsip: {$module->name}");
+            return redirect()->back()->with('success', "Modul \"{$module->name}\" berhasil dipulihkan dari arsip.");
+        }
+
+        return redirect()->back()->with('error', 'Gagal memulihkan modul dari arsip.');
     }
 
     public function delete($id)

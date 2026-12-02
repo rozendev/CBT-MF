@@ -91,6 +91,69 @@ abstract class BaseController extends Controller
     }
 
     /**
+     * Resolusi scope kepemilikan untuk 4 halaman daftar konten (Modul, Subjek, Bank Soal, Ujian).
+     *
+     * - Role `guru` selalu terkunci pada `actorUserId()` dan mengabaikan parameter `scope`/`owner_id`.
+     * - Role `admin` memakai `scope=mine` sebagai default untuk mencegah information overload.
+     * - Jika Admin memilih `owner_id` eksplisit (> 0), otomatis mengaktifkan `scope=all` untuk `owner_id` tersebut.
+     *
+     * @return array{
+     *     is_guru: bool,
+     *     scope: string,
+     *     owner_filter: ?int,
+     *     effective_owner_id: ?int
+     * }
+     */
+    protected function resolveOwnerScope(): array
+    {
+        if ($this->isGuruRole()) {
+            return [
+                'is_guru'            => true,
+                'scope'              => 'mine',
+                'owner_filter'       => null,
+                'effective_owner_id' => $this->actorUserId(),
+            ];
+        }
+
+        $rawScope = strtolower(trim((string) ($this->request->getGet('scope') ?? '')));
+        $rawOwner = $this->request->getGet('owner_id');
+        $ownerId  = ($rawOwner !== null && $rawOwner !== '' && is_numeric($rawOwner))
+            ? (int) $rawOwner
+            : null;
+        if ($ownerId !== null && $ownerId <= 0) {
+            $ownerId = null;
+        }
+
+        if ($ownerId !== null) {
+            return [
+                'is_guru'            => false,
+                'scope'              => 'all',
+                'owner_filter'       => $ownerId,
+                'effective_owner_id' => $ownerId,
+            ];
+        }
+
+        $scope = ($rawScope === 'all') ? 'all' : 'mine';
+
+        return [
+            'is_guru'            => false,
+            'scope'              => $scope,
+            'owner_filter'       => null,
+            'effective_owner_id' => $scope === 'mine' ? $this->actorUserId() : null,
+        ];
+    }
+
+    /**
+     * Apakah filter tab Arsip sedang aktif (`?archived=1`).
+     */
+    protected function isArchivedFilterActive(): bool
+    {
+        $raw = strtolower(trim((string) ($this->request->getGet('archived') ?? '')));
+
+        return in_array($raw, ['1', 'true', 'archived'], true);
+    }
+
+    /**
      * Tolak akses lintas pemilik dengan 403 JSON (AJAX) atau redirect dengan flash error.
      */
     protected function denyOwnershipRedirect(string $redirectTo, string $message = 'Anda tidak memiliki akses ke resource ini.')

@@ -171,6 +171,8 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
     $routes->post('modules/store', 'Admin\ModuleController::store');
     $routes->get('modules/edit/(:num)', 'Admin\ModuleController::edit/$1');
     $routes->post('modules/update/(:num)', 'Admin\ModuleController::update/$1');
+    $routes->post('modules/archive/(:num)', 'Admin\ModuleController::archive/$1');
+    $routes->post('modules/unarchive/(:num)', 'Admin\ModuleController::unarchive/$1');
     $routes->delete('modules/delete/(:num)', 'Admin\ModuleController::delete/$1');
 
     // Subjects
@@ -203,6 +205,8 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
     $routes->post('tests/update/(:num)', 'Admin\TestController::update/$1');
     $routes->post('tests/extend-time/(:num)', 'Admin\TestController::extendTime/$1');
     $routes->post('tests/reset-attempts/(:num)', 'Admin\TestController::resetAttempts/$1');
+    $routes->post('tests/archive/(:num)', 'Admin\TestController::archive/$1');
+    $routes->post('tests/unarchive/(:num)', 'Admin\TestController::unarchive/$1');
     $routes->delete('tests/delete/(:num)', 'Admin\TestController::delete/$1');
     
     // Test Configurations (Peserta & Set Soal)

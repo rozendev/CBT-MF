@@ -20,33 +20,38 @@ class TestController extends BaseController
 
     public function index()
     {
-        $isGuru = $this->isGuruRole();
-        $search = trim((string) ($this->request->getGet('q') ?? ''));
-        $status = trim((string) ($this->request->getGet('status') ?? ''));
-        $ownerFilter = (!$isGuru && $this->request->getGet('owner_id') !== null && $this->request->getGet('owner_id') !== '')
-            ? (int) $this->request->getGet('owner_id')
-            : null;
+        $scopeInfo   = $this->resolveOwnerScope();
+        $isGuru      = $scopeInfo['is_guru'];
+        $scope       = $scopeInfo['scope'];
+        $ownerFilter = $scopeInfo['owner_filter'];
+        $effectiveId = $scopeInfo['effective_owner_id'];
+        $isArchived  = $this->isArchivedFilterActive();
+        $search      = trim((string) ($this->request->getGet('q') ?? ''));
+        $status      = trim((string) ($this->request->getGet('status') ?? ''));
 
         $this->testModel
             ->select('tests.*, users.firstname as owner_firstname, users.lastname as owner_lastname, users.username as owner_username')
             ->join('users', 'users.id = tests.user_id', 'left');
 
-        if ($isGuru) {
-            $this->testModel->where('tests.user_id', $this->actorUserId());
-        } elseif ($ownerFilter !== null && $ownerFilter > 0) {
-            $this->testModel->where('tests.user_id', $ownerFilter);
+        if ($effectiveId !== null) {
+            $this->testModel->where('tests.user_id', $effectiveId);
         }
 
-        if ($status === 'active') {
-            $this->testModel->where('tests.is_enabled', 1);
-        } elseif ($status === 'inactive') {
-            $this->testModel->where('tests.is_enabled', 0);
+        if ($isArchived) {
+            $this->testModel->where('tests.archived_at IS NOT NULL', null, false);
+        } else {
+            $this->testModel->where('tests.archived_at IS NULL', null, false);
+            if ($status === 'active') {
+                $this->testModel->where('tests.is_enabled', 1);
+            } elseif ($status === 'inactive') {
+                $this->testModel->where('tests.is_enabled', 0);
+            }
         }
 
         if ($search !== '') {
             $this->testModel->groupStart()
                 ->like('tests.name', $search);
-            if (!$isGuru) {
+            if (!$isGuru && $scope === 'all') {
                 $this->testModel
                     ->orLike('users.firstname', $search)
                     ->orLike('users.lastname', $search)
@@ -58,10 +63,25 @@ class TestController extends BaseController
         $tests = $this->testModel->orderBy('tests.id', 'DESC')->paginate(15);
         $pager = $this->testModel->pager;
 
+        $db = \Config\Database::connect();
+
+        // Hitung jumlah ujian aktif & arsip pada scope saat ini untuk badge tab
+        $activeCountBuilder = $db->table('tests')
+            ->where('deleted_at IS NULL', null, false)
+            ->where('archived_at IS NULL', null, false);
+        $archivedCountBuilder = $db->table('tests')
+            ->where('deleted_at IS NULL', null, false)
+            ->where('archived_at IS NOT NULL', null, false);
+        if ($effectiveId !== null) {
+            $activeCountBuilder->where('user_id', $effectiveId);
+            $archivedCountBuilder->where('user_id', $effectiveId);
+        }
+        $activeCount   = (int) $activeCountBuilder->countAllResults();
+        $archivedCount = (int) $archivedCountBuilder->countAllResults();
+
         // Daftar pembuat untuk dropdown filter khusus Admin
         $owners = [];
         if (!$isGuru) {
-            $db = \Config\Database::connect();
             $owners = $db->table('tests')
                 ->select('users.id, users.firstname, users.lastname, users.username')
                 ->join('users', 'users.id = tests.user_id', 'inner')
@@ -74,15 +94,16 @@ class TestController extends BaseController
 
         $outdatedStaticIds = [];
         foreach ($tests as $t) {
-            if (StaticExamController::isStaticExamOutdated($t)) {
+            if (empty($t->archived_at) && StaticExamController::isStaticExamOutdated($t)) {
                 $outdatedStaticIds[(int) $t->id] = true;
             }
         }
 
-        // Hitung total ujian statis usang lintas halaman yang terlihat oleh aktor ini
+        // Hitung total ujian statis usang (non-arsip) lintas halaman yang terlihat pada scope aktif ini
         $staticCheckModel = new TestModel();
-        if ($isGuru) {
-            $staticCheckModel->where('user_id', $this->actorUserId());
+        $staticCheckModel->where('archived_at IS NULL', null, false);
+        if ($effectiveId !== null) {
+            $staticCheckModel->where('user_id', $effectiveId);
         }
         $allStaticTests      = $staticCheckModel->where('exam_mode', 'static')->findAll();
         $outdatedStaticTotal = 0;
@@ -98,10 +119,14 @@ class TestController extends BaseController
             'outdatedStaticIds'   => $outdatedStaticIds,
             'outdatedStaticTotal' => $outdatedStaticTotal,
             'search'              => $search,
-            'statusFilter'        => $status,
+            'statusFilter'        => $isArchived ? '' : $status,
             'ownerFilter'         => $ownerFilter,
             'owners'              => $owners,
             'isGuru'              => $isGuru,
+            'scope'               => $scope,
+            'isArchived'          => $isArchived,
+            'activeCount'         => $activeCount,
+            'archivedCount'       => $archivedCount,
         ]);
     }
 
@@ -164,6 +189,7 @@ class TestController extends BaseController
         foreach ($checkboxFields as $field) {
             $data[$field] = $this->request->getPost($field) ? 1 : 0;
         }
+        unset($data['archived_at']);
 
         $triStateFields = ['show_score_after_exam', 'show_correct_answers', 'allow_review'];
         foreach ($triStateFields as $field) {
@@ -247,6 +273,12 @@ class TestController extends BaseController
         foreach ($checkboxFields as $field) {
             $data[$field] = $this->request->getPost($field) ? 1 : 0;
         }
+
+        // Ujian yang sedang diarsipkan selalu dipaksa nonaktif hingga dipulihkan dari arsip.
+        if (!empty($test->archived_at)) {
+            $data['is_enabled'] = 0;
+        }
+        unset($data['archived_at']);
 
         $triStateFields = ['show_score_after_exam', 'show_correct_answers', 'allow_review'];
         foreach ($triStateFields as $field) {
@@ -414,6 +446,66 @@ class TestController extends BaseController
         }
 
         return redirect()->back()->with('error', 'Gagal mereset sesi peserta ujian.');
+    }
+
+    /**
+     * Arsipkan ujian: set `archived_at = NOW()` dan otomatis nonaktifkan (`is_enabled = 0`)
+     * agar tidak tampil di dashboard siswa baru, sambil menjaga seluruh attempt/nilai/laporan tetap utuh.
+     */
+    public function archive($id)
+    {
+        $test = $this->testModel->find($id);
+        if (!$test) {
+            return redirect()->to('/admin/tests')->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses untuk mengarsipkan ujian ini.');
+        }
+
+        $now = date('Y-m-d H:i:s');
+        if ($this->testModel->skipValidation(true)->update($id, [
+            'archived_at' => $now,
+            'is_enabled'  => 0,
+        ])) {
+            try {
+                service('cache')->delete("test_details_{$id}");
+            } catch (\Throwable $e) {
+            }
+            $this->invalidateStudentDashboardCachesForTest((int) $id);
+            $this->activityLog->log('archive_test', session('user_id'), 'test', (int) $id, "Mengarsipkan ujian (otomatis nonaktif): {$test->name}");
+
+            return redirect()->back()->with('success', "Ujian \"{$test->name}\" berhasil diarsipkan dan dinonaktifkan. Riwayat nilai serta laporan tetap utuh.");
+        }
+
+        return redirect()->back()->with('error', 'Gagal mengarsipkan ujian.');
+    }
+
+    /**
+     * Pulihkan ujian dari arsip: set `archived_at = NULL`. Status `is_enabled` dibiarkan apa adanya
+     * (Nonaktif) agar tidak langsung aktif ke dashboard siswa sebelum diaktifkan secara sadar.
+     */
+    public function unarchive($id)
+    {
+        $test = $this->testModel->find($id);
+        if (!$test) {
+            return redirect()->to('/admin/tests')->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses untuk memulihkan ujian ini.');
+        }
+
+        if ($this->testModel->skipValidation(true)->update($id, ['archived_at' => null])) {
+            try {
+                service('cache')->delete("test_details_{$id}");
+            } catch (\Throwable $e) {
+            }
+            $this->invalidateStudentDashboardCachesForTest((int) $id);
+            $this->activityLog->log('unarchive_test', session('user_id'), 'test', (int) $id, "Memulihkan ujian dari arsip: {$test->name}");
+
+            return redirect()->back()->with('success', "Ujian \"{$test->name}\" berhasil dipulihkan dari arsip.");
+        }
+
+        return redirect()->back()->with('error', 'Gagal memulihkan ujian dari arsip.');
     }
 
     public function delete($id)
@@ -665,7 +757,9 @@ class TestController extends BaseController
 
         $subjectQuery = $subjectModel->select('subjects.*, modules.name as module_name')
             ->join('modules', 'modules.id = subjects.module_id')
-            ->where('subjects.is_enabled', 1);
+            ->where('subjects.is_enabled', 1)
+            ->where('modules.deleted_at IS NULL', null, false)
+            ->where('modules.archived_at IS NULL', null, false);
         if ($this->isGuruRole()) {
             $subjectQuery->where('subjects.user_id', $this->actorUserId());
         }
@@ -814,13 +908,20 @@ class TestController extends BaseController
         }
 
         $subjectModel  = new \App\Models\SubjectModel();
-        $foundSubjects = $subjectModel->whereIn('id', $subjectIds)->findAll();
+        $foundSubjects = $subjectModel
+            ->select('subjects.*, modules.archived_at as module_archived_at')
+            ->join('modules', 'modules.id = subjects.module_id')
+            ->whereIn('subjects.id', $subjectIds)
+            ->findAll();
         if (count($foundSubjects) !== count($subjectIds)) {
             return redirect()->back()->withInput()->with('error', 'Sebagian subjek yang dipilih tidak ditemukan.');
         }
         foreach ($foundSubjects as $subject) {
             if (!$this->canAccessOwnedResource($subject->user_id)) {
                 return $this->denyOwnershipRedirect("/admin/tests/config/{$id}", 'Anda tidak memiliki akses ke subjek yang dipilih.');
+            }
+            if (!empty($subject->module_archived_at)) {
+                return redirect()->back()->withInput()->with('error', 'Subjek yang dipilih berasal dari modul terarsip. Pulihkan modul terlebih dahulu untuk menambah set soal baru.');
             }
         }
 

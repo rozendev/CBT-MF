@@ -14,7 +14,7 @@ class ModuleModel extends Model
     protected $useTimestamps    = true;
 
     protected $allowedFields = [
-        'name', 'is_enabled', 'user_id'
+        'name', 'is_enabled', 'user_id', 'archived_at'
     ];
 
     protected $validationRules = [
@@ -26,7 +26,7 @@ class ModuleModel extends Model
      */
     public function getModulesWithDetails()
     {
-        return $this->select('modules.*, users.firstname as author_name, COUNT(subjects.id) as subject_count')
+        return $this->select('modules.*, users.firstname as author_name, users.lastname as author_lastname, users.username as author_username, COUNT(subjects.id) as subject_count')
                     ->join('users', 'users.id = modules.user_id', 'left')
                     ->join('subjects', 'subjects.module_id = modules.id AND subjects.deleted_at IS NULL', 'left')
                     ->groupBy('modules.id')
@@ -39,6 +39,9 @@ class ModuleModel extends Model
     public function reuseDeletedModule($id, $data)
     {
         $data['deleted_at'] = null;
+        if ($this->db->fieldExists('archived_at', $this->table) && ! array_key_exists('archived_at', $data)) {
+            $data['archived_at'] = null;
+        }
         return $this->db->table($this->table)->where('id', $id)->update($data);
     }
 }

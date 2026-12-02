@@ -365,7 +365,7 @@ $selectedModule = old('module_id', $subject->module_id ?? request()->getGet('mod
                             <option value="">-- Pilih Modul --</option>
                             <?php foreach ($modules as $mod): ?>
                                 <option value="<?= (int) $mod->id ?>" <?= $selectedModule == $mod->id ? 'selected' : '' ?>>
-                                    <?= esc($mod->name) ?>
+                                    <?= esc($mod->name) ?><?= !empty($mod->archived_at) ? ' (Arsip)' : '' ?>
                                 </option>
                             <?php endforeach; ?>
                         </select>

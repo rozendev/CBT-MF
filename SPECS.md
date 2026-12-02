@@ -1,3 +1,37 @@
+# Admin Anti-Overload & Skala Besar (Scope Switcher, Arsip & Index DB) — disetujui 2026-12-02
+
+- **Tujuan**: mencegah *information overload* bagi Admin ketika jumlah ujian, modul, dan soal tumbuh hingga puluhan ribu (akibat *strict ownership* antar-guru dan akumulasi lintas semester) sekaligus menyiapkan performa query database pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Scope Switcher & Filter Guru khusus Admin (default: `Milik Saya`)**:
+     - Berlaku pada 4 menu: **Modul** (`/admin/modules`), **Subjek** (`/admin/subjects`), **Bank Soal** (`/admin/questions`), dan **Ujian** (`/admin/tests`).
+     - Admin mendapatkan toggle **`Milik Saya` (`scope=mine`, default)** | **`Semua Pembuat` (`scope=all`)** plus dropdown filter pembuat (`owner_id`) saat `scope=all` (dan pencarian `q` yang konsisten di keempat menu).
+     - Saat `owner_id` dipilih secara eksplisit, otomatis aktifkan `scope=all` untuk `owner_id` tersebut.
+     - Role `guru` tetap terkunci keras (*strict ownership*) ke `actorUserId()` dan mengabaikan parameter `scope` / `owner_id` dari query string.
+  2. **Fitur Arsip (`archived_at`) pada Ujian & Modul**:
+     - Tambah migrasi kolom nullable `archived_at DATETIME NULL` pada tabel `tests` dan `modules` (plus `allowedFields` di `TestModel` & `ModuleModel`).
+     - Tambah aksi **Arsipkan** (`POST /admin/tests/archive/{id}`, `POST /admin/modules/archive/{id}`) dan **Pulihkan dari Arsip** (`POST /admin/tests/unarchive/{id}`, `POST /admin/modules/unarchive/{id}`) dengan pemeriksaan `canAccessOwnedResource()` + audit log `ActivityLogModel`.
+     - Tab/filter **`Aktif` (default, `archived_at IS NULL`)** vs **`Arsip` (`archived_at IS NOT NULL`)** pada Daftar Ujian & Daftar Modul.
+     - **Guardrail perilaku data terarsip**:
+       - Ujian yang diarsipkan otomatis dinonaktifkan (`is_enabled = 0`) agar tidak muncul di dashboard siswa baru, namun seluruh `test_attempts`, `test_logs`, nilai, dan laporan di `ReportController` / `ResultController` tetap utuh dan dapat dibuka.
+       - Modul yang diarsipkan tidak muncul di dropdown pembuatan subjek/set soal baru, namun soal & ujian lama yang sudah memakainya tetap utuh dan tidak rusak.
+  3. **Optimasi Index Database untuk Puluhan Ribu Soal**:
+     - Tambah migrasi index komposit idempoten (cek `information_schema.STATISTICS` dulu):
+       - `tests`: `idx_tests_owner_active_archived (user_id, deleted_at, archived_at, id)`
+       - `modules`: `idx_modules_owner_active_archived (user_id, deleted_at, archived_at, id)`
+       - `subjects`: `idx_subjects_owner_deleted (user_id, deleted_at, id)`
+       - `questions`: `idx_questions_subject_deleted (subject_id, deleted_at, id)`
+     - Tambah `FULLTEXT INDEX ft_questions_text (description)` pada kolom teks soal aktual (`questions.description`, bukan `question_text` yang ada di `test_logs`), dan gunakan pencarian `MATCH(questions.description) AGAINST(? IN BOOLEAN MODE)` (dengan fallback aman ke `LIKE` untuk kata < 3 karakter, simbol khusus, atau driver non-MySQL/SQLite saat test) di `QuestionController::index()`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Config\Routes`, `Admin\ModuleController`, `Admin\SubjectController`, `Admin\QuestionController`, `Admin\TestController`, `ModuleModel`, `TestModel`, `views/admin/modules/index.php`, `views/admin/subjects/index.php`, `views/admin/questions/index.php`, `views/admin/tests/index.php`, serta `ActivityLogModel`.
+  - *Shared state*: MariaDB (`tests`, `modules`, `subjects`, `questions`, `activity_logs`), CI4 cache (`test_details_*`, `student_dashboard_tests_*` diinvalidasi saat `archive`/`unarchive` ujian).
+  - *Kompatibilitas*: `ReportController`, `ResultController`, `ItemAnalysisController`, dan riwayat siswa tetap membaca ujian terarsip (karena `archived_at` terpisah dari `deleted_at`).
+- **Trade-off & Batasan Validasi**:
+  - Default `scope=mine` bagi Admin membuat layar harian bersih tanpa banjir data guru lain, dengan *trade-off* Admin butuh 1 klik ke `Semua Pembuat` ketika ingin mengaudit/mencari ujian milik guru lain.
+  - `FULLTEXT INDEX` MariaDB mempercepat pencarian pada puluhan ribu `LONGTEXT` soal secara drastis dibanding `LIKE '%...%'`, namun kata pendek (< 3 karakter) atau simbol khusus tetap memerlukan fallback `LIKE`.
+  - Validasi dilakukan dengan PHPUnit (isolasi `scope`/`owner_id` Admin vs Guru, siklus `archive`/`unarchive` + invalidasi cache + audit log, serta fallback pencarian) dan verifikasi migrasi di MariaDB live saat container aktif.
+
+---
+
 # Refactor Menu Pengaturan Sub-Pages & Hardening Implicit State — disetujui 2026-12-02
 
 - **Tujuan**: memecah halaman monolitik `/admin/settings` menjadi sub-page terisolasi per kategori, menyambungkan opsi pengaturan yang sebelumnya tidak terbaca/tersembunyi, serta menuntaskan *implicit state* pada simpan, upload, reset, dan clear cache.
