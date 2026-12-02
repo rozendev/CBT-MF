@@ -54,6 +54,70 @@
         });
     }
 
+    function matchesAllTokens(haystack, tokens) {
+        for (var i = 0; i < tokens.length; i++) {
+            if (haystack.indexOf(tokens[i]) === -1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Matcher Select2 yang sadar <optgroup>:
+     * - Jika kata kunci cocok dengan label <optgroup> (mis. nama Modul "BAHASA INDONESIA"),
+     *   tampilkan seluruh <option> (subjek) di dalam optgroup tersebut agar bisa dipilih.
+     * - Mendukung pencarian gabungan lintas modul + subjek (mis. "bahasa sumatif").
+     * - Tidak pernah mengembalikan header <optgroup> kosong tanpa child.
+     */
+    function optgroupAwareMatcher(params, data) {
+        if (!data) {
+            return null;
+        }
+        var rawTerm = (params && params.term) ? String(params.term).trim() : '';
+        if (rawTerm === '') {
+            return data;
+        }
+        var tokens = rawTerm.toLowerCase().split(/\s+/).filter(Boolean);
+        if (tokens.length === 0) {
+            return data;
+        }
+
+        if (Array.isArray(data.children)) {
+            if (data.children.length === 0) {
+                return null;
+            }
+            var groupText = String(data.text || '').toLowerCase();
+            if (matchesAllTokens(groupText, tokens)) {
+                return Object.assign({}, data, { children: data.children.slice() });
+            }
+            var filteredChildren = [];
+            for (var c = 0; c < data.children.length; c++) {
+                var child = data.children[c];
+                var childText = String((child && child.text) || '').toLowerCase();
+                var childExtra = (child && child.element && child.element.getAttribute)
+                    ? String(child.element.getAttribute('data-search-text') || '').toLowerCase()
+                    : '';
+                if (matchesAllTokens(groupText + ' ' + childText + ' ' + childExtra, tokens)) {
+                    filteredChildren.push(child);
+                }
+            }
+            if (filteredChildren.length > 0) {
+                return Object.assign({}, data, { children: filteredChildren });
+            }
+            return null;
+        }
+
+        if (typeof data.text === 'undefined') {
+            return null;
+        }
+        var optText = String(data.text || '').toLowerCase();
+        var optExtra = (data.element && data.element.getAttribute)
+            ? String(data.element.getAttribute('data-search-text') || '').toLowerCase()
+            : '';
+        return matchesAllTokens(optText + ' ' + optExtra, tokens) ? data : null;
+    }
+
     function buildSelect2Options(el) {
         var $ = window.jQuery;
         var isCompact = el.classList.contains('tf-dt24-sel');
@@ -77,6 +141,7 @@
             theme: 'bootstrap-5',
             width: isCompact ? 'style' : '100%',
             minimumResultsForSearch: minSearch,
+            matcher: optgroupAwareMatcher,
             language: {
                 noResults: function () { return 'Tidak ada hasil cocok'; },
                 searching: function () { return 'Mencari...'; }
@@ -313,7 +378,8 @@
         init: init,
         enhanceAll: enhanceAll,
         enhanceSelect: enhanceSelect,
-        refreshSelect: refreshSelect
+        refreshSelect: refreshSelect,
+        matcher: optgroupAwareMatcher
     };
 
     if (document.readyState === 'loading') {
