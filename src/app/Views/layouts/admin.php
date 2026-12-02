@@ -175,11 +175,15 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
             text-decoration: none;
         }
         .skip-link:focus { left: 0; }
+        html {
+            overflow-x: clip;
+        }
         body {
             font-family: var(--font-sans);
             background: var(--bg-body);
             color: var(--text-primary);
-            overflow-x: hidden;
+            overflow-x: clip;
+            max-width: 100%;
             transition: background 0.35s var(--ease), color 0.35s var(--ease);
             font-size: 0.95rem;
         }
@@ -854,8 +858,8 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
             .sidebar { transform: translateX(-100%); width: var(--sidebar-width) !important; box-shadow: 24px 0 60px rgba(0,0,0,0.35); }
             .sidebar.show { transform: translateX(0); }
             .sidebar-overlay.show { display: block; }
-            .topbar { left: 0 !important; padding: 0 1rem; }
-            .main-content { margin-left: 0 !important; padding: 1.5rem 1rem 2.5rem; }
+            .topbar { left: 0 !important; right: 0 !important; max-width: 100vw; padding: 0 1rem; }
+            .main-content { margin-left: 0 !important; max-width: 100%; min-width: 0; padding: 1.5rem 1rem 2.5rem; }
             .greeting-text { display: none !important; }
             .statgrid { grid-template-columns: 1fr; }
             .statgrid .stat + .stat { border-left: none; border-top: 1px solid var(--border-color); }

@@ -34,6 +34,8 @@ if (!function_exists('kioskSettingChecked')) {
             0 0 0 1px var(--border-color),
             0 1px 2px rgba(16, 24, 40, 0.05),
             0 12px 32px -20px rgba(16, 24, 40, 0.18);
+        max-width: 100%;
+        min-width: 0;
     }
     [data-theme="dark"] .kiosk-cfg {
         --kc-shadow:
@@ -52,6 +54,7 @@ if (!function_exists('kioskSettingChecked')) {
     }
     .kiosk-cfg .kc-main {
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         gap: var(--s-5);
         min-width: 0;
     }
@@ -69,6 +72,8 @@ if (!function_exists('kioskSettingChecked')) {
         border-radius: var(--kc-r);
         box-shadow: var(--kc-shadow);
         overflow: clip;
+        min-width: 0;
+        max-width: 100%;
     }
     [data-theme="dark"] .kiosk-cfg .kc-surface { background: var(--bg-raised); }
 
@@ -129,6 +134,12 @@ if (!function_exists('kioskSettingChecked')) {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
         gap: var(--s-4);
+        min-width: 0;
+    }
+    .kiosk-cfg .kc-form-band > *,
+    .kiosk-cfg .kc-tile > div,
+    .kiosk-cfg .kc-head > div {
+        min-width: 0;
     }
     .kiosk-cfg .kc-label {
         display: block;
@@ -271,6 +282,7 @@ if (!function_exists('kioskSettingChecked')) {
     .kiosk-cfg .kc-code-chip {
         display: inline-flex;
         align-items: center;
+        max-width: 100%;
         padding: 2px var(--s-2);
         border-radius: var(--kc-micro);
         border: 1px solid var(--border-color);
@@ -280,11 +292,12 @@ if (!function_exists('kioskSettingChecked')) {
         font-variant-numeric: tabular-nums;
         font-size: 0.75rem;
         word-break: break-all;
+        overflow-wrap: anywhere;
     }
     [data-theme="dark"] .kiosk-cfg .kc-code-chip { background: var(--bg-body); }
 
     /* Inspector rail */
-    .kiosk-cfg .kc-rail { padding: var(--s-3); display: grid; gap: var(--s-3); }
+    .kiosk-cfg .kc-rail { padding: var(--s-3); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); min-width: 0; }
     .kiosk-cfg .kc-rail-head { padding: var(--s-2) var(--s-2) 0; }
     .kiosk-cfg .kc-eyebrow {
         font-family: var(--mono);
@@ -395,6 +408,13 @@ if (!function_exists('kioskSettingChecked')) {
         .kiosk-cfg .kc-form-band { padding-inline: var(--s-4); }
         .kiosk-cfg .kc-table thead th,
         .kiosk-cfg .kc-table td { padding-inline: var(--s-4); }
+        .kiosk-cfg .page-head .actions { width: 100%; }
+        .kiosk-cfg .page-head .actions .btn {
+            max-width: 100%;
+            white-space: normal;
+            text-align: left;
+            overflow-wrap: anywhere;
+        }
     }
 </style>
 <?= $this->endSection() ?>
