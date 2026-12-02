@@ -71,24 +71,24 @@ BYOD bisa berjalan tanpa aplikasi terpisah.
 ### Pemasangan
 
 ```bash
-git clone https://github.com/rozendev/CBT-MF.git
-cd CBT-MF
-bash scripts/cbt.sh install
+git clone https://github.com/rozendev/CBT-MF.git && cd CBT-MF && ./install.sh --auto
 ```
 
-Installer bersifat interaktif dan mendeteksi `docker` atau `podman` secara
-otomatis (dapat dipaksa lewat `CBT_CONTAINER_CLI=podman`). Ia menanyakan nama
-database, username dan password database, prefix nama container, token
-Cloudflare Tunnel (boleh dikosongkan), base URL aplikasi, password Redis, serta
-username dan password akun administrator pertama. Password admin adalah yang
-Anda ketik sendiri; tidak ada kredensial bawaan.
-
-Setelah pertanyaan selesai, installer menulis `.env` akar (`0600`) dan
+Perintah 1 baris di atas menjalankan pemasangan otomatis penuh tanpa prompt:
+mendeteksi `docker` atau `podman` (dapat dipaksa lewat `CBT_CONTAINER_CLI=podman`)
+serta IP LAN server secara otomatis, men-generate seluruh kredensial kuat secara
+acak (database, root MariaDB, Redis, token keamanan, dan password admin 16
+karakter — tanpa kredensial default/lemah), menulis `.env` akar (`0600`) dan
 `src/.env` (`0600` di host), menyinkronkan konfigurasi aplikasi ke named volume
 internal `/var/www/cbt-config/.env` (tersembunyi dari Nginx), membangun dan
 menyalakan seluruh container, menginisialisasi named volumes dengan kepemilikan
 `33:33` (`www-data`), menjalankan `composer install`, migrasi database, lalu
-membuat akun administrator.
+mencetak URL serta kredensial login Admin di akhir.
+
+Opsi mode lain dari dalam direktori `CBT-MF`:
+- `./install.sh` — mode cepat interaktif (hanya menanyakan Base URL, akun Admin, dan Cloudflare Tunnel opsional; kredensial DB/Redis tetap otomatis).
+- `./install.sh --auto --url https://cbt.sekolah.sch.id/` — mode otomatis dengan Base URL kustom.
+- `./install.sh --custom` — mode kustom penuh (nama DB, user DB, prefix container, sandi manual).
 
 > [!NOTE]
 > Direktori tulis-runtime (`vendor/`, `writable/`, `public/uploads/`,
