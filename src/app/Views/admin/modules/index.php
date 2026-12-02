@@ -109,10 +109,12 @@
         align-items: center;
         gap: var(--s-2);
         flex-wrap: wrap;
+        justify-content: flex-end;
     }
     .md-search {
         position: relative;
-        min-width: 210px;
+        width: 220px;
+        flex: 0 1 220px;
     }
     .md-search i {
         position: absolute;
@@ -130,12 +132,25 @@
         font-size: 0.8125rem;
         border-radius: var(--md-ctl-r);
     }
+    .md-select-wrap {
+        flex: 0 0 auto;
+        width: 184px;
+    }
     .md-filters .form-select {
         height: 34px;
         font-size: 0.8125rem;
         border-radius: var(--md-ctl-r);
-        width: auto;
-        min-width: 145px;
+        width: 100%;
+    }
+    .md-filters .select2-container {
+        width: 100% !important;
+    }
+    .md-filters .select2-container--bootstrap-5 .select2-selection {
+        min-height: 34px;
+        height: 34px;
+        padding: 0 2rem 0 0.65rem;
+        font-size: 0.8125rem;
+        border-radius: var(--md-ctl-r);
     }
     .md-filters .btn {
         height: 34px;
@@ -145,6 +160,7 @@
         gap: 6px;
         font-size: 0.8125rem;
         padding-inline: 12px;
+        flex: 0 0 auto;
     }
     .st.arch { color: var(--text-secondary); }
     .st.arch .st-dot { background: #d97706; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.16); }
@@ -335,6 +351,8 @@
 
     @media (max-width: 767.98px) {
         .md-head, .md-bar, .md-foot { padding-inline: var(--s-4); }
+        .md-filters { width: 100%; justify-content: flex-start; }
+        .md-search, .md-select-wrap { flex: 1 1 100%; width: 100%; }
         .md-table th:first-child, .md-table td:first-child { padding-left: var(--s-4); }
         .md-table th:last-child, .md-table td:last-child { padding-right: var(--s-4); }
     }
@@ -419,19 +437,21 @@ $hasActiveFilter = ($search !== '' || (!$isGuru && $ownerFilter !== null && (int
                        autocomplete="off">
             </label>
             <?php if (!$isGuru && $scope === 'all' && !empty($owners)): ?>
-                <select class="form-select" name="owner_id" aria-label="Filter pembuat modul" onchange="this.form.submit()">
-                    <option value="">Semua Pembuat</option>
-                    <?php foreach ($owners as $own):
-                        $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
-                        if ($ownLabel === '') {
-                            $ownLabel = (string) ($own->username ?? ('User #' . $own->id));
-                        }
-                    ?>
-                        <option value="<?= (int) $own->id ?>" <?= (int) $ownerFilter === (int) $own->id ? 'selected' : '' ?>>
-                            <?= esc($ownLabel) ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
+                <div class="md-select-wrap">
+                    <select class="form-select" name="owner_id" aria-label="Filter pembuat modul" onchange="this.form.submit()">
+                        <option value="">Semua Pembuat</option>
+                        <?php foreach ($owners as $own):
+                            $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
+                            if ($ownLabel === '') {
+                                $ownLabel = (string) ($own->username ?? ('User #' . $own->id));
+                            }
+                        ?>
+                            <option value="<?= (int) $own->id ?>" <?= (int) $ownerFilter === (int) $own->id ? 'selected' : '' ?>>
+                                <?= esc($ownLabel) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
             <?php endif; ?>
             <button type="submit" class="btn btn-ghost">
                 <i class="bi bi-funnel" aria-hidden="true"></i> Cari

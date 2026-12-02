@@ -66,6 +66,7 @@
         line-height: 1;
         color: var(--text-tertiary);
         pointer-events: none;
+        z-index: 2;
     }
     .qb-select-field .form-select {
         height: var(--qb-ctl-h);
@@ -73,6 +74,16 @@
         border-radius: max(0px, calc(var(--qb-r) - var(--tb-p)));
         font-size: 0.875rem;
         line-height: 1.3;
+    }
+    .qb-select-field .select2-container {
+        width: 100% !important;
+    }
+    .qb-select-field .select2-container--bootstrap-5 .select2-selection {
+        min-height: var(--qb-ctl-h);
+        height: var(--qb-ctl-h);
+        padding: 0 2rem 0 calc(var(--s-3) + 14px + var(--s-2));
+        border-radius: max(0px, calc(var(--qb-r) - var(--tb-p)));
+        font-size: 0.875rem;
     }
     .qb-filter-reset {
         height: var(--qb-ctl-h);
@@ -139,12 +150,25 @@
         border-radius: max(0px, calc(var(--qb-r) - var(--tb-p)));
         font-size: 0.875rem;
     }
+    .qb-owner-wrap {
+        flex: 0 0 auto;
+        width: 184px;
+    }
     .qb-owner-select {
         height: var(--qb-ctl-h);
         border-radius: max(0px, calc(var(--qb-r) - var(--tb-p)));
         font-size: 0.84375rem;
-        width: auto;
-        min-width: 155px;
+        width: 100%;
+    }
+    .qb-owner-wrap .select2-container {
+        width: 100% !important;
+    }
+    .qb-owner-wrap .select2-container--bootstrap-5 .select2-selection {
+        min-height: var(--qb-ctl-h);
+        height: var(--qb-ctl-h);
+        padding: 0 2rem 0 0.7rem;
+        border-radius: max(0px, calc(var(--qb-r) - var(--tb-p)));
+        font-size: 0.84375rem;
     }
     .qb-submit-btn {
         height: var(--qb-ctl-h);
@@ -364,7 +388,7 @@
     }
 
     @media (max-width: 767.98px) {
-        .qb-select-field { flex: 1 1 100%; }
+        .qb-select-field, .qb-search-field, .qb-owner-wrap { flex: 1 1 100%; width: 100%; }
         .qb-toolbar-meta { display: none; }
         .qb-head, .qb-foot { padding-inline: var(--s-4); }
         .qb-table th:first-child, .qb-table td:first-child { padding-left: var(--s-4); }
@@ -472,19 +496,21 @@ $hasActiveFilter = (!empty($subjectId) || $search !== '' || (!$isGuru && $ownerF
             </select>
         </label>
         <?php if (!$isGuru && $scope === 'all' && !empty($owners)): ?>
-            <select id="qbOwnerSelect" name="owner_id" class="form-select qb-owner-select" aria-label="Filter pembuat soal">
-                <option value="">Semua Pembuat</option>
-                <?php foreach ($owners as $own):
-                    $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
-                    if ($ownLabel === '') {
-                        $ownLabel = (string) ($own->username ?? ('User #' . $own->id));
-                    }
-                ?>
-                    <option value="<?= (int) $own->id ?>" <?= (int) $ownerFilter === (int) $own->id ? 'selected' : '' ?>>
-                        <?= esc($ownLabel) ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
+            <div class="qb-owner-wrap">
+                <select id="qbOwnerSelect" name="owner_id" class="form-select qb-owner-select" aria-label="Filter pembuat soal">
+                    <option value="">Semua Pembuat</option>
+                    <?php foreach ($owners as $own):
+                        $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
+                        if ($ownLabel === '') {
+                            $ownLabel = (string) ($own->username ?? ('User #' . $own->id));
+                        }
+                    ?>
+                        <option value="<?= (int) $own->id ?>" <?= (int) $ownerFilter === (int) $own->id ? 'selected' : '' ?>>
+                            <?= esc($ownLabel) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
         <?php endif; ?>
         <button type="submit" class="btn btn-ghost qb-submit-btn">
             <i class="bi bi-search" aria-hidden="true"></i> Cari

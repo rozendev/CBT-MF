@@ -110,10 +110,12 @@
         align-items: center;
         gap: var(--s-2);
         flex-wrap: wrap;
+        justify-content: flex-end;
     }
     .t-search {
         position: relative;
-        min-width: 220px;
+        width: 220px;
+        flex: 0 1 220px;
     }
     .t-search i {
         position: absolute;
@@ -131,12 +133,28 @@
         font-size: 0.8125rem;
         border-radius: var(--t-ctl-r);
     }
+    .t-select-wrap {
+        flex: 0 0 auto;
+        width: 152px;
+    }
+    .t-select-wrap.is-owner {
+        width: 184px;
+    }
     .t-filters .form-select {
         height: 34px;
         font-size: 0.8125rem;
         border-radius: var(--t-ctl-r);
-        width: auto;
-        min-width: 132px;
+        width: 100%;
+    }
+    .t-filters .select2-container {
+        width: 100% !important;
+    }
+    .t-filters .select2-container--bootstrap-5 .select2-selection {
+        min-height: 34px;
+        height: 34px;
+        padding: 0 2rem 0 0.65rem;
+        font-size: 0.8125rem;
+        border-radius: var(--t-ctl-r);
     }
     .t-filters .btn {
         height: 34px;
@@ -146,6 +164,7 @@
         gap: 6px;
         font-size: 0.8125rem;
         padding-inline: 12px;
+        flex: 0 0 auto;
     }
     .t-owner-tag {
         display: inline-flex;
@@ -515,6 +534,8 @@
 
     @media (max-width: 767.98px) {
         .t-head, .t-bar, .t-foot { padding-inline: var(--s-4); }
+        .t-filters { width: 100%; justify-content: flex-start; }
+        .t-search, .t-select-wrap, .t-select-wrap.is-owner { flex: 1 1 100%; width: 100%; }
         .t-table th:first-child, .t-table td:first-child { padding-left: var(--s-4); }
         .t-table th:last-child, .t-table td:last-child { padding-right: var(--s-4); }
         .t-sheet-head, .t-sheet-body { padding-inline: var(--s-4); }
@@ -615,26 +636,30 @@ $buildUrl = static function (array $overrides = []) use ($isGuru, $scope, $owner
                        autocomplete="off">
             </label>
             <?php if (!$isGuru && $scope === 'all' && !empty($owners)): ?>
-                <select class="form-select" name="owner_id" aria-label="Filter pembuat ujian" onchange="this.form.submit()">
-                    <option value="">Semua Pembuat</option>
-                    <?php foreach ($owners as $own):
-                        $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
-                        if ($ownLabel === '') {
-                            $ownLabel = (string) ($own->username ?? ('User #' . $own->id));
-                        }
-                    ?>
-                        <option value="<?= (int) $own->id ?>" <?= (int) $ownerFilter === (int) $own->id ? 'selected' : '' ?>>
-                            <?= esc($ownLabel) ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
+                <div class="t-select-wrap is-owner">
+                    <select class="form-select" name="owner_id" aria-label="Filter pembuat ujian" onchange="this.form.submit()">
+                        <option value="">Semua Pembuat</option>
+                        <?php foreach ($owners as $own):
+                            $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
+                            if ($ownLabel === '') {
+                                $ownLabel = (string) ($own->username ?? ('User #' . $own->id));
+                            }
+                        ?>
+                            <option value="<?= (int) $own->id ?>" <?= (int) $ownerFilter === (int) $own->id ? 'selected' : '' ?>>
+                                <?= esc($ownLabel) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
             <?php endif; ?>
             <?php if (!$isArchived): ?>
-                <select class="form-select" name="status" aria-label="Filter status ujian" onchange="this.form.submit()">
-                    <option value="">Semua Status</option>
-                    <option value="active" <?= $statusFilter === 'active' ? 'selected' : '' ?>>Aktif</option>
-                    <option value="inactive" <?= $statusFilter === 'inactive' ? 'selected' : '' ?>>Nonaktif</option>
-                </select>
+                <div class="t-select-wrap">
+                    <select class="form-select" name="status" aria-label="Filter status ujian" onchange="this.form.submit()">
+                        <option value="">Semua Status</option>
+                        <option value="active" <?= $statusFilter === 'active' ? 'selected' : '' ?>>Aktif</option>
+                        <option value="inactive" <?= $statusFilter === 'inactive' ? 'selected' : '' ?>>Nonaktif</option>
+                    </select>
+                </div>
             <?php endif; ?>
             <button type="submit" class="btn btn-ghost">
                 <i class="bi bi-funnel" aria-hidden="true"></i> Cari

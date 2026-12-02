@@ -94,6 +94,22 @@
         box-shadow: none !important;
         cursor: pointer;
     }
+    .sj-filter-wrap .select2-container {
+        flex: 1 1 auto;
+        min-width: 0;
+        width: auto !important;
+    }
+    .sj-filter-wrap .select2-container--bootstrap-5 .select2-selection {
+        min-height: 34px;
+        height: 34px;
+        border: 0 !important;
+        border-radius: 0 !important;
+        background-color: transparent !important;
+        box-shadow: none !important;
+        padding: 0 2rem 0 var(--s-3);
+        font-size: 0.84375rem;
+        font-weight: 500;
+    }
     .sj-reset {
         height: var(--sj-ctl-h);
         display: inline-flex;
@@ -155,12 +171,25 @@
         font-size: 0.84375rem;
         border-radius: var(--tb-inner-r);
     }
+    .sj-owner-wrap {
+        flex: 0 0 auto;
+        width: 184px;
+    }
     .sj-owner-select {
         height: var(--sj-ctl-h);
         font-size: 0.84375rem;
         border-radius: var(--tb-inner-r);
-        width: auto;
-        min-width: 155px;
+        width: 100%;
+    }
+    .sj-owner-wrap .select2-container {
+        width: 100% !important;
+    }
+    .sj-owner-wrap .select2-container--bootstrap-5 .select2-selection {
+        min-height: var(--sj-ctl-h);
+        height: var(--sj-ctl-h);
+        padding: 0 2rem 0 0.7rem;
+        font-size: 0.84375rem;
+        border-radius: var(--tb-inner-r);
     }
 
     /* ── List card header & operational table ── */
@@ -347,7 +376,7 @@
         .sj-head, .sj-foot { padding-inline: var(--s-4); }
         .sj-table th:first-child, .sj-table td:first-child { padding-left: var(--s-4); }
         .sj-table th:last-child, .sj-table td:last-child { padding-right: var(--s-4); }
-        .sj-filter-wrap { flex: 1 1 100%; }
+        .sj-filter-wrap, .sj-search, .sj-owner-wrap { flex: 1 1 100%; width: 100%; }
     }
     @media (prefers-reduced-motion: reduce) {
         .icon-btn, .sj-filter-wrap { transition: none; }
@@ -432,19 +461,21 @@ $hasActiveFilter = (!empty($moduleId) || $search !== '' || (!$isGuru && $ownerFi
             </select>
         </div>
         <?php if (!$isGuru && $scope === 'all' && !empty($owners)): ?>
-            <select class="form-select sj-owner-select" name="owner_id" aria-label="Filter pembuat subjek" onchange="this.form.submit()">
-                <option value="">Semua Pembuat</option>
-                <?php foreach ($owners as $own):
-                    $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
-                    if ($ownLabel === '') {
-                        $ownLabel = (string) ($own->username ?? ('User #' . $own->id));
-                    }
-                ?>
-                    <option value="<?= (int) $own->id ?>" <?= (int) $ownerFilter === (int) $own->id ? 'selected' : '' ?>>
-                        <?= esc($ownLabel) ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
+            <div class="sj-owner-wrap">
+                <select class="form-select sj-owner-select" name="owner_id" aria-label="Filter pembuat subjek" onchange="this.form.submit()">
+                    <option value="">Semua Pembuat</option>
+                    <?php foreach ($owners as $own):
+                        $ownLabel = trim((string) (($own->firstname ?? '') . ' ' . ($own->lastname ?? '')));
+                        if ($ownLabel === '') {
+                            $ownLabel = (string) ($own->username ?? ('User #' . $own->id));
+                        }
+                    ?>
+                        <option value="<?= (int) $own->id ?>" <?= (int) $ownerFilter === (int) $own->id ? 'selected' : '' ?>>
+                            <?= esc($ownLabel) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
         <?php endif; ?>
         <button type="submit" class="btn btn-ghost sj-reset">
             <i class="bi bi-funnel" aria-hidden="true"></i> Cari
