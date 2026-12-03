@@ -89,7 +89,7 @@ class ReportController extends BaseController
             ", [$actorId, $actorId])->getResult();
         } else {
             $students = $this->userModel->where('role', 'siswa')->orderBy('firstname', 'ASC')->findAll();
-            $groups   = $this->groupModel->orderBy('name', 'ASC')->findAll();
+            $groups   = $this->groupModel->getAllCached();
 
             $tests = $db->query("
                 SELECT t.id, t.name, COUNT(ta.id) as attempt_count

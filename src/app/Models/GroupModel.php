@@ -24,6 +24,71 @@ class GroupModel extends Model
         'name' => 'required|max_length[255]|is_unique[groups.name,id,{id}]',
     ];
 
+    public const CACHE_KEY_ALL = 'master_groups_all';
+    public const CACHE_TTL     = 86400; // 24 jam (di-invalidate otomatis saat mutasi)
+
+    protected $afterInsert = ['clearMasterCache'];
+    protected $afterUpdate = ['clearMasterCache'];
+    protected $afterDelete = ['clearMasterCache'];
+
+    /**
+     * Ambil seluruh grup aktif (non-deleted) terurut nama dari cache 24 jam.
+     *
+     * @return list<object>
+     */
+    public function getAllCached(): array
+    {
+        try {
+            $cache  = service('cache');
+            $cached = $cache->get(self::CACHE_KEY_ALL);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        } catch (\Throwable $e) {
+            $cache = null;
+        }
+
+        $rows = $this->orderBy('name', 'ASC')->findAll();
+
+        if (isset($cache) && $cache !== null) {
+            try {
+                $cache->save(self::CACHE_KEY_ALL, $rows, self::CACHE_TTL);
+            } catch (\Throwable $e) {
+                // Abaikan jika driver cache sedang tidak tersedia
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Ambil hanya grup dengan is_active = 1 dari cache 24 jam.
+     *
+     * @return list<object>
+     */
+    public function getActiveCached(): array
+    {
+        return array_values(array_filter(
+            $this->getAllCached(),
+            static fn ($group): bool => (int) ($group->is_active ?? 0) === 1
+        ));
+    }
+
+    public static function invalidateCache(): void
+    {
+        try {
+            service('cache')->delete(self::CACHE_KEY_ALL);
+        } catch (\Throwable $e) {
+            // Abaikan jika driver cache sedang tidak tersedia
+        }
+    }
+
+    protected function clearMasterCache(array $data): array
+    {
+        self::invalidateCache();
+        return $data;
+    }
+
     /**
      * Get groups a user belongs to
      */
@@ -126,6 +191,7 @@ class GroupModel extends Model
                     'is_active'  => 1,
                     'updated_at' => date('Y-m-d H:i:s'),
                 ]);
+                self::invalidateCache();
                 $reactivated = true;
             }
 
@@ -153,6 +219,7 @@ class GroupModel extends Model
                             'is_active'  => 1,
                             'updated_at' => date('Y-m-d H:i:s'),
                         ]);
+                        self::invalidateCache();
                     }
                     return [
                         'id'          => $gid,

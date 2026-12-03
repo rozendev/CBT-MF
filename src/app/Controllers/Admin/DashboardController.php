@@ -115,7 +115,7 @@ class DashboardController extends BaseController
                 'labels' => ['Sudah Mengerjakan', 'Sedang Mengerjakan', 'Belum Mengerjakan'],
                 'data'   => [$studentsDone, $studentsInProgress, $studentsNotTaken],
             ];
-            $cache->save($cacheKey, $chartData, 120);
+            $cache->save($cacheKey, $chartData, 30);
         }
 
         $totalStudents = $chartData['data'][0] + $chartData['data'][1] + $chartData['data'][2];
@@ -136,14 +136,7 @@ class DashboardController extends BaseController
                   AND s.user_id = ?
             ", [$actorId])->getRow();
 
-            $subRow = $db->query("
-                SELECT COUNT(s.id) AS total
-                FROM subjects s
-                JOIN modules m ON m.id = s.module_id
-                WHERE s.deleted_at IS NULL
-                  AND m.deleted_at IS NULL
-                  AND s.user_id = ?
-            ", [$actorId])->getRow();
+            $subjectsTotal = count((new \App\Models\SubjectModel())->getFilteredCached(null, $actorId));
 
             $testRow = $db->query("
                 SELECT COUNT(id) AS total,
@@ -155,7 +148,7 @@ class DashboardController extends BaseController
 
             $stats = [
                 'questions_total' => $qRow ? (int) $qRow->total : 0,
-                'subjects_total'  => $subRow ? (int) $subRow->total : 0,
+                'subjects_total'  => $subjectsTotal,
                 'tests_total'     => $testRow ? (int) $testRow->total : 0,
                 'tests_active'    => $testRow ? (int) $testRow->active_count : 0,
                 'students_total'  => $totalStudents,
@@ -172,13 +165,7 @@ class DashboardController extends BaseController
                   AND m.deleted_at IS NULL
             ")->getRow();
 
-            $subRow = $db->query("
-                SELECT COUNT(s.id) AS total
-                FROM subjects s
-                JOIN modules m ON m.id = s.module_id
-                WHERE s.deleted_at IS NULL
-                  AND m.deleted_at IS NULL
-            ")->getRow();
+            $subjectsTotal = count((new \App\Models\SubjectModel())->getAllWithModuleCached());
 
             $testRow = $db->query("
                 SELECT COUNT(id) AS total,
@@ -192,9 +179,7 @@ class DashboardController extends BaseController
                 ->where('deleted_at', null)
                 ->countAllResults();
 
-            $liveGroups = (int) $db->table('groups')
-                ->where('deleted_at', null)
-                ->countAllResults();
+            $liveGroups = count((new \App\Models\GroupModel())->getAllCached());
 
             // Keep cached doughnut 'Belum Mengerjakan' bucket synchronized with live student count
             $chartData['data'][2] = max(0, $liveStudents - (int) $chartData['data'][0] - (int) $chartData['data'][1]);
@@ -205,7 +190,7 @@ class DashboardController extends BaseController
 
             $stats = [
                 'questions_total' => $qRow ? (int) $qRow->total : 0,
-                'subjects_total'  => $subRow ? (int) $subRow->total : 0,
+                'subjects_total'  => $subjectsTotal,
                 'tests_total'     => $testRow ? (int) $testRow->total : 0,
                 'tests_active'    => $testRow ? (int) $testRow->active_count : 0,
                 'students_total'  => $liveStudents,

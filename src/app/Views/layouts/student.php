@@ -18,17 +18,19 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="<?= esc($appDescription) ?>">
     <title><?= $this->renderSection('page_title') ?> — <?= esc($appName) ?></title>
     <link rel="icon" href="<?= $faviconUrl ?>">
-    <link rel="shortcut icon" href="<?= $faviconUrl ?>">
     <!-- Dynamic Font -->
     <link href="<?= base_url('assets/css/' . ($fontFamily === 'Inter' ? 'inter' : 'outfit') . '.css?v=2') ?>" rel="stylesheet">
     <!-- Bootstrap 5 CSS -->
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
-    <!-- Load icons synchronously for student dashboard -->
-    <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
+    <!-- Non-blocking icons CSS (font-display: swap) agar tidak menahan FCP/LCP -->
+    <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.2') ?>" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.2') ?>" rel="stylesheet"></noscript>
     <link href="<?= base_url('assets/css/cbt-theme.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-theme.css') ?: '1')) ?>" rel="stylesheet">
-    <script src="<?= base_url('assets/cbt-theme.js?v=' . (@filemtime(FCPATH . 'assets/cbt-theme.js') ?: '1')) ?>"></script>
+    <script>(function(){try{var k=document.documentElement.getAttribute('data-kiosk-theme');var t=(k==='dark'||k==='light')?k:(localStorage.getItem('theme')||'light');document.documentElement.setAttribute('data-theme',t==='dark'?'dark':'light');}catch(_){}})();</script>
+    <script defer src="<?= base_url('assets/cbt-theme.js?v=' . (@filemtime(FCPATH . 'assets/cbt-theme.js') ?: '1')) ?>"></script>
     <script defer src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
     <!-- Custom CSS -->
     <style>
@@ -205,7 +207,7 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
         <div class="container">
             <a class="navbar-brand d-flex align-items-center" href="<?= base_url('/student') ?>">
                 <?php if ($appLogo): ?>
-                    <img src="<?= base_url($appLogo) ?>" alt="Logo" style="height: 30px; margin-right: 10px; border-radius: 6px;">
+                    <img src="<?= base_url($appLogo) ?>" alt="Logo" width="30" height="30" style="width: 30px; height: 30px; object-fit: contain; margin-right: 10px; border-radius: 6px;">
                 <?php else: ?>
                     <i class="bi bi-mortarboard-fill me-2 fs-4" aria-hidden="true"></i>
                 <?php endif; ?>

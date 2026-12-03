@@ -42,6 +42,8 @@ class TestModel extends Model
         ]
     ];
 
+    public const CACHE_TTL = 86400; // 24 jam (di-invalidate otomatis saat update/delete)
+
     protected $afterUpdate = ['clearCache'];
     protected $afterDelete = ['clearCache'];
 
@@ -57,7 +59,7 @@ class TestModel extends Model
             $test = $this->find($id);
             if ($test) {
                 try {
-                    $cache->save($cacheKey, $test, 300); // 5 minutes
+                    $cache->save($cacheKey, $test, self::CACHE_TTL);
                 } catch (\Exception $e) {}
             }
         }

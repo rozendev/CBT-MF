@@ -28,10 +28,14 @@
         --sd-ok: var(--ok, #15803d);         --sd-ok-soft: var(--ok-soft, #dcfce7);
         --sd-danger: var(--danger, #b91c1c); --sd-danger-soft: var(--danger-soft, #fee2e2);
         --sd-brand-soft: rgba(var(--color-primary-rgb), 0.10);
+        --sd-accent: var(--color-primary);
         --sd-shadow: 0 0 0 1px var(--sd-line), 0 1px 2px rgba(16, 24, 40, 0.05), 0 12px 28px -20px rgba(16, 24, 40, 0.22);
         --sd-ease: cubic-bezier(0.16, 1, 0.3, 1);
         max-width: 1120px;
         margin-inline: auto;
+    }
+    [data-theme="dark"] .sd {
+        --sd-accent: color-mix(in srgb, var(--color-primary) 48%, #ffffff);
     }
     .sd .num { font-variant-numeric: tabular-nums; }
 
@@ -54,7 +58,7 @@
         line-height: 1.3;
         letter-spacing: 0.06em;
         text-transform: uppercase;
-        color: var(--color-primary);
+        color: var(--sd-accent);
         margin: 0 0 var(--s-2);
     }
     .sd-hello {
@@ -255,7 +259,7 @@
         border-radius: 9999px;
         border: 1px solid var(--sd-line-strong);
         background: var(--sd-surface);
-        color: var(--color-primary);
+        color: var(--sd-accent);
         font-size: 0.8125rem;
         font-weight: 600;
         cursor: pointer;

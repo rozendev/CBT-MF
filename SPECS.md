@@ -1,3 +1,32 @@
+# Strategi Cache Berjenjang: TTL Panjang untuk Master Data Statis & TTL Singkat untuk Data Dinamis — disetujui 2026-12-03
+
+- **Tujuan**: menaikkan *cache hit rate* pada data master admin yang sangat jarang berubah namun sering diakses di setiap halaman (`modules`, `subjects`/bank soal, `topics`, `groups`, `settings`, metadata `tests`) menggunakan **TTL panjang (`86400` detik / 24 jam) + invalidasi otomatis di setiap mutasi**, sambil memperpendek TTL data dinamis (`30`–`60` detik) agar tidak terjadi *stale data* pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-03)**:
+  1. **Master Data Statis — TTL Panjang `86400` detik (24 jam) + Event-Driven Invalidation**:
+     - `ModuleModel`: tambah helper cache terpusat `getAllCached()` (key `master_modules_all`, TTL `86400`s) serta filter PHP (`getEnabledCached()`, dll.); invalidasi otomatis di `afterInsert`, `afterUpdate`, `afterDelete`, dan `reuseDeletedModule()` (sekaligus meng-invalidate cache `SubjectModel` karena `subjects` me-join `modules.name` & `modules.archived_at`).
+     - `SubjectModel` (Bank Soal): tambah `getAllWithModuleCached()` (key `master_subjects_all`, TTL `86400`s) + helper filter per `module_id` / `user_id` di PHP; invalidasi otomatis di `afterInsert`, `afterUpdate`, `afterDelete`, dan `reuseDeletedSubject()` (sekaligus meng-invalidate cache `TopicModel`).
+     - `TopicModel`: tambah `getAllCached()` (key `master_topics_all`, TTL `86400`s) sehingga `getTopicsBySubject(int $subjectId)` menyaring dari 1 key kanonis (invalidasi cukup 1 key); invalidasi di `afterInsert`, `afterUpdate`, `afterDelete`, dan `reuseDeletedTopic()`.
+     - `GroupModel`: tambah `getAllCached()` dan `getActiveCached()` (key `master_groups_all`, TTL `86400`s); invalidasi di `afterInsert`, `afterUpdate`, `afterDelete`, serta jalur reaktivasi query builder di `findOrCreateByName()`.
+     - `SettingModel`: naikkan TTL `setting_{key}` dari `3600`s → `86400`s + tambah *in-process static cache* (`$localCache`) agar panggilan berulang dalam 1 HTTP request tidak melakukan round-trip Redis berulang; bersihkan `$localCache` di `clearCacheByKey()`, `setValue()`, dan tambah `clearLocalCache()` untuk reset/test.
+     - `TestModel::findCached()`: naikkan TTL `test_details_{id}` dari `300`s → `86400`s (sudah memiliki invalidasi `afterUpdate`/`afterDelete`).
+  2. **Data Dinamis — TTL Sangat Singkat (Anti-Stale)**:
+     - `Admin\DashboardController`: turunkan TTL `admin_dashboard_chart` / `admin_dashboard_chart_guru_{id}` dari `120`s → **`30` detik**. Hitungan statis `groups_total` & `subjects_total` (untuk admin) mengambil langsung dari master cache (`GroupModel::getAllCached()`, `SubjectModel::getAllWithModuleCached()`) tanpa query ulang.
+     - `Admin\AnalyticsController`: turunkan TTL `analytics_summary_*` dari `300`s → **`60` detik**.
+  3. **Pemakaian Master Cache di Controller Admin**:
+     - Arahkan pembacaan daftar/dropdown master data yang sering dipanggil (`SubjectController`, `QuestionController`, `TopicController`, `TestController`, `UserController`, `ReportController`, `TmfMigrationController`, `DashboardController`) agar menggunakan helper `*Cached()` dari model terkait tanpa mengubah struktur respons/tampilan.
+  4. **Kelengkapan Jalur Invalidasi**:
+     - Seluruh mutasi melalui Model (`insert`, `update`, `delete`), metode bypass query builder (`reuseDeletedModule`, `reuseDeletedSubject`, `reuseDeletedTopic`, `findOrCreateByName`), dan reset pengaturan (`SettingController::resetToDefaults` yang sudah memanggil `cache()->clean()` + `SettingModel::clearLocalCache()`) membersihkan cache terkait secara konsisten.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `ModuleModel`, `SubjectModel`, `TopicModel`, `GroupModel`, `SettingModel`, `TestModel`, `Admin\{Dashboard,Subject,Question,Topic,Test,User,Report,TmfMigration,Setting,Analytics}Controller`, serta importer (`TmfImporter`, `WordImporter`, `StudentImporter`) yang memanggil model-model tersebut.
+  - *Shared state*: Redis key baru `master_modules_all`, `master_subjects_all`, `master_topics_all`, `master_groups_all` (via `Config\Cache` prefix `cbt_cache:`), `setting_*`, `test_details_*`, dan *in-process* `SettingModel::$localCache`. Tidak ada perubahan skema DB maupun session/ujian siswa (`exam_answers:*`).
+  - *Kompatibilitas*: `AnswerModel` / `QuestionModel` / jalur ujian siswa tidak diubah kontraknya; jika Redis gagal sementara, fallback langsung ke query MariaDB seperti sebelumnya.
+- **Trade-off & Batasan Validasi**:
+  - Cache 1 key kanonis per tabel master (`master_*_all`) memaksimalkan *hit rate* dan membuat invalidasi sangat sederhana (O(1) delete tanpa `KEYS`/`SCAN`), dengan kompensasi ukuran payload tumbuh linear terhadap jumlah baris master (masih sangat kecil—puluhan hingga ratusan baris—tidak diterapkan pada tabel besar seperti `questions` atau `users`).
+  - Menurunkan TTL data dinamis (`30`s–`60`s) sedikit menambah query agregasi saat dashboard/analitik dibuka berkala, namun mencegah angka peserta ujian terlihat basi saat ujian berlangsung.
+  - Validasi akan dilakukan lewat `php -l` (cek sintaks saja) dan pengujian PHPUnit baru yang mengeksekusi cache hit/miss, invalidasi pada `insert`/`update`/`delete`/`reuseDeleted*`/`findOrCreateByName`, serta isolasi `SettingModel::$localCache`.
+
+---
+
 # Isolasi Ruang/Grup Pengawas (`ProctorScope`) & Delegasi Keamanan Pengawas Berbasis Toggle — disetujui 2026-12-03
 
 - **Tujuan**: memperbaiki kebocoran peserta lintas ruang pada akun `proctor` yang telah ditugaskan ke grup/ruang tertentu (mis. Pengawas `6A` masih melihat siswa `6B`), serta mendelegasikan kewenangan operasional keamanan ujian (Paksa Kumpul, Eject, Suspend & Lock, dan Buka Kunci Perangkat Kiosk) ke role `proctor` secara *toggleable* di `/admin/settings/security` — sekaligus mencabut tombol Paksa Kumpul default dari role `guru` (dengan toggle opsional) pada branch `v2.0.0` (commit lokal saja).

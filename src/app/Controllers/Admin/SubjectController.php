@@ -20,27 +20,30 @@ class SubjectController extends BaseController
         $this->activityLog  = new ActivityLogModel();
     }
 
-    private function getOwnedModulesQuery(?int $ownerId = null, bool $includeArchived = false, ?int $alwaysIncludeId = null)
+    /**
+     * Ambil daftar modul aktif dari cache 24 jam dengan filter kepemilikan & arsip.
+     *
+     * @return list<object>
+     */
+    private function getOwnedModulesCached(?int $ownerId = null, bool $includeArchived = false, ?int $alwaysIncludeId = null): array
     {
-        $query = $this->moduleModel->where('is_enabled', 1);
-        if ($this->isGuruRole()) {
-            $query->where('user_id', $this->actorUserId());
-        } elseif ($ownerId !== null) {
-            $query->where('user_id', $ownerId);
-        }
+        $effectiveOwner = $this->isGuruRole() ? $this->actorUserId() : $ownerId;
+        $modules        = $this->moduleModel->getAllCached();
 
-        if (!$includeArchived) {
-            if ($alwaysIncludeId !== null && $alwaysIncludeId > 0) {
-                $query->groupStart()
-                    ->where('archived_at IS NULL', null, false)
-                    ->orWhere('id', $alwaysIncludeId)
-                    ->groupEnd();
-            } else {
-                $query->where('archived_at IS NULL', null, false);
+        return array_values(array_filter($modules, static function ($module) use ($effectiveOwner, $includeArchived, $alwaysIncludeId): bool {
+            if ((int) ($module->is_enabled ?? 0) !== 1) {
+                return false;
             }
-        }
-
-        return $query->orderBy('name', 'ASC');
+            if ($effectiveOwner !== null && (int) ($module->user_id ?? 0) !== $effectiveOwner) {
+                return false;
+            }
+            if (!$includeArchived && !empty($module->archived_at)) {
+                if ($alwaysIncludeId === null || (int) $module->id !== $alwaysIncludeId) {
+                    return false;
+                }
+            }
+            return true;
+        }));
     }
 
     public function index()
@@ -80,7 +83,7 @@ class SubjectController extends BaseController
 
         $subjects = $query->paginate(15);
         $pager    = $this->subjectModel->pager;
-        $modules  = $this->getOwnedModulesQuery($effectiveId, true)->findAll();
+        $modules  = $this->getOwnedModulesCached($effectiveId, true);
 
         $owners = [];
         if (!$isGuru) {
@@ -113,7 +116,7 @@ class SubjectController extends BaseController
     {
         return view('admin/subjects/form', [
             'subject' => null,
-            'modules' => $this->getOwnedModulesQuery(null, false)->findAll(),
+            'modules' => $this->getOwnedModulesCached(null, false),
         ]);
     }
 
@@ -190,7 +193,7 @@ class SubjectController extends BaseController
 
         return view('admin/subjects/form', [
             'subject' => $subject,
-            'modules' => $this->getOwnedModulesQuery(null, false, (int) $subject->module_id)->findAll(),
+            'modules' => $this->getOwnedModulesCached(null, false, (int) $subject->module_id),
         ]);
     }
 

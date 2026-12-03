@@ -752,20 +752,15 @@ class TestController extends BaseController
         $subjectModel = new \App\Models\SubjectModel();
         $testSubjectSetModel = new \App\Models\TestSubjectSetModel();
 
-        $allGroups = $groupModel->where('is_active', 1)->findAll();
+        $allGroups = $groupModel->getActiveCached();
         $testGroups = array_column($testGroupModel->getTestGroups($id), 'id');
 
-        $subjectQuery = $subjectModel->select('subjects.*, modules.name as module_name')
-            ->join('modules', 'modules.id = subjects.module_id')
-            ->where('subjects.is_enabled', 1)
-            ->where('modules.deleted_at IS NULL', null, false)
-            ->where('modules.archived_at IS NULL', null, false);
-        if ($this->isGuruRole()) {
-            $subjectQuery->where('subjects.user_id', $this->actorUserId());
-        }
-        $dbSubjects = $subjectQuery->orderBy('modules.name', 'ASC')
-            ->orderBy('subjects.name', 'ASC')
-            ->findAll();
+        $dbSubjects = $subjectModel->getFilteredCached(
+            null,
+            $this->isGuruRole() ? $this->actorUserId() : null,
+            true,
+            true
+        );
         
         $subjectsByModule = [];
         foreach ($dbSubjects as $sub) {

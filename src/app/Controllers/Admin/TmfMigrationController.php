@@ -44,8 +44,8 @@ class TmfMigrationController extends BaseController
 
         return view('admin/settings/tmf_migration', [
             'title'       => 'Migrasi Data TMF / TCExam',
-            'modules'     => $this->moduleModel->orderBy('name', 'ASC')->findAll(),
-            'groups'      => $this->groupModel->orderBy('name', 'ASC')->findAll(),
+            'modules'     => $this->moduleModel->getAllCached(),
+            'groups'      => $this->groupModel->getAllCached(),
             'workerAlive' => $queue->workerAlive(),
         ]);
     }

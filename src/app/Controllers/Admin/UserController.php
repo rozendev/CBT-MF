@@ -90,7 +90,7 @@ class UserController extends BaseController
             'search'      => $search,
             'role'        => $role,
             'groupFilter' => $groupFilter,
-            'allGroups'   => $this->groupModel->where('is_active', 1)->orderBy('name', 'ASC')->findAll(),
+            'allGroups'   => $this->groupModel->getActiveCached(),
         ]);
     }
 
@@ -99,7 +99,7 @@ class UserController extends BaseController
         return view('admin/users/form', [
             'user'       => null,
             'userGroups' => [],
-            'allGroups'  => $this->groupModel->where('is_active', 1)->findAll()
+            'allGroups'  => $this->groupModel->getActiveCached()
         ]);
     }
 
@@ -217,7 +217,7 @@ class UserController extends BaseController
         return view('admin/users/form', [
             'user'       => $user,
             'userGroups' => $userGroups,
-            'allGroups'  => $this->groupModel->where('is_active', 1)->findAll()
+            'allGroups'  => $this->groupModel->getActiveCached()
         ]);
     }
 

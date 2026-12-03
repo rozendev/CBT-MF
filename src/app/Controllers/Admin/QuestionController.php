@@ -37,30 +37,20 @@ class QuestionController extends BaseController
      */
     private function getGroupedSubjects(?int $ownerId = null, bool $includeArchived = false, ?int $alwaysIncludeSubject = null): array
     {
-        $query = $this->subjectModel->select('subjects.*, modules.name as module_name, modules.archived_at as module_archived_at')
-            ->join('modules', 'modules.id = subjects.module_id')
-            ->where('modules.deleted_at IS NULL', null, false);
+        $effectiveOwner = $this->isGuruRole() ? $this->actorUserId() : $ownerId;
+        $allSubjects    = $this->subjectModel->getAllWithModuleCached();
 
-        if ($this->isGuruRole()) {
-            $query->where('subjects.user_id', $this->actorUserId());
-        } elseif ($ownerId !== null) {
-            $query->where('subjects.user_id', $ownerId);
-        }
-
-        if (!$includeArchived) {
-            if ($alwaysIncludeSubject !== null && $alwaysIncludeSubject > 0) {
-                $query->groupStart()
-                    ->where('modules.archived_at IS NULL', null, false)
-                    ->orWhere('subjects.id', $alwaysIncludeSubject)
-                    ->groupEnd();
-            } else {
-                $query->where('modules.archived_at IS NULL', null, false);
+        $dbSubjects = array_values(array_filter($allSubjects, static function ($sub) use ($effectiveOwner, $includeArchived, $alwaysIncludeSubject): bool {
+            if ($effectiveOwner !== null && (int) ($sub->user_id ?? 0) !== $effectiveOwner) {
+                return false;
             }
-        }
-
-        $dbSubjects = $query->orderBy('modules.name', 'ASC')
-            ->orderBy('subjects.name', 'ASC')
-            ->findAll();
+            if (!$includeArchived && !empty($sub->module_archived_at)) {
+                if ($alwaysIncludeSubject === null || (int) $sub->id !== $alwaysIncludeSubject) {
+                    return false;
+                }
+            }
+            return true;
+        }));
 
         $subjectsByModule = [];
         foreach ($dbSubjects as $sub) {

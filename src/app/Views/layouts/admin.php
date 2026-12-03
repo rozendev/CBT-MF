@@ -990,6 +990,30 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
             <?php endif; ?>
             <?php endif; ?>
         </nav>
+        <script>
+            (function () {
+                const nav = document.querySelector('#sidebar .sidebar-nav');
+                if (!nav) return;
+                const key = 'cbt_admin_sidebar_scroll';
+                try {
+                    const saved = sessionStorage.getItem(key);
+                    if (saved !== null) {
+                        const top = parseInt(saved, 10);
+                        if (!Number.isNaN(top) && top >= 0) {
+                            nav.scrollTop = top;
+                        }
+                    } else {
+                        const active = nav.querySelector('.nav-item.active');
+                        if (active) active.scrollIntoView({ block: 'nearest' });
+                    }
+                    const saveScroll = () => {
+                        try { sessionStorage.setItem(key, String(nav.scrollTop)); } catch (_) {}
+                    };
+                    nav.addEventListener('scroll', saveScroll, { passive: true });
+                    window.addEventListener('pagehide', saveScroll);
+                } catch (_) {}
+            })();
+        </script>
     </aside>
 
     <!-- Topbar — Glass Strip -->

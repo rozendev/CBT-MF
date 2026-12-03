@@ -566,6 +566,7 @@ class SettingController extends BaseController
         }
 
         // Bersihkan cache setting di CI4 dan flag filesystem terkait
+        \App\Models\SettingModel::clearLocalCache();
         try {
             service('cache')->clean();
         } catch (\Throwable $e) {
