@@ -1,0 +1,7 @@
+# Override opsional untuk membuka port HTTP Nginx ke host.
+# Hanya disertakan otomatis oleh scripts/cbt.sh (dan COMPOSE_FILE di .env)
+# ketika Cloudflare Tunnel TIDAK aktif atau sedang di-pause sementara.
+services:
+  nginx:
+    ports:
+      - "${APP_PORT}:80"

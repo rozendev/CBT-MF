@@ -59,7 +59,7 @@ REQUIRED_TABLES = {"users", "settings", "tests", "questions", "answers", "migrat
 
 HEX32_RE = re.compile(r"^[a-f0-9]{32}$")
 HEX64_RE = re.compile(r"^[a-f0-9]{64}$")
-SAFE_DB_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,54}$")
+SAFE_DB_NAME_RE = re.compile(r"^[A-Za-z0-9_+@^-]{1,54}$")
 ROLLBACK_FILE_RE = re.compile(r"^pre_restore_\d{8}_\d{6}_[a-f0-9]{8}\.cbtbak$")
 
 BACKUP_ROOT = Path(os.environ.get("CBT_BACKUP_ROOT", "/var/www/html/writable/backups"))

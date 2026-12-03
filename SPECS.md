@@ -1,3 +1,45 @@
+# Multi-Instance Out-of-the-Box, Zero-Default Credentials, Auto Port Allocation & Cloudflare Host-Port Isolation — disetujui 2026-12-03
+
+- **Tujuan**: memungkinkan pemasangan beberapa instance CBT-MF secara paralel di satu mesin Linux secara *out-of-the-box* tanpa konflik volume/container/port, menghilangkan seluruh *default environment* dan *default credentials* dengan pembangkitan acak penuh (termasuk nama database huruf+angka+simbol), menambahkan *auto port allocation* mulai `8080`, serta menutup total port host saat Cloudflare Tunnel aktif untuk memperkecil permukaan serangan (*attack surface*) pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-03)**:
+  1. **Isolasi Multi-Instance & Compose Fail-Closed (`docker-compose.yml`, `docker-compose.host-port.yml`, `scripts/cbt.sh`)**:
+     - Hapus `name: cbt-mf` hardcoded dan blok `ports: ["8080:80"]` dari `docker-compose.yml` sehingga konfigurasi dasar bersifat *fail-closed* (0 port terbuka ke host).
+     - Tambahkan berkas tipis `docker-compose.host-port.yml` yang hanya mendefinisikan `services.nginx.ports: ["${APP_PORT}:80"]`.
+     - `cbt_compose()` selalu meneruskan `-p "$COMPOSE_PROJECT_NAME"` secara eksplisit dan memilih `-f docker-compose.yml` saja saat Cloudflare Tunnel aktif, atau `-f docker-compose.yml -f docker-compose.host-port.yml` saat Cloudflare Tunnel nonaktif/sementara dimatikan. `.env` juga menulis `COMPOSE_PROJECT_NAME` dan `COMPOSE_FILE` agar perintah `docker compose` langsung di direktori proyek tetap konsisten.
+     - *Kompatibilitas upgrade*: bila `.env` instalasi lama sudah ada tanpa `COMPOSE_PROJECT_NAME`, `cbt_compose()` dan re-install mempertahankan nama project lama `cbt-mf` agar volume produksi lama tidak terputus; instalasi baru selalu membangkitkan `COMPOSE_PROJECT_NAME` acak unik.
+  2. **Zero Default Environment & Zero Default Credentials (`scripts/cbt.sh`, `.env.example`, `docker/backup-service/server.py`)**:
+     - Kosongkan seluruh nilai default kredensial/nama/port di `.env.example` dan hapus fallback `load_env "$PROJECT_DIR/.env.example"` di `scripts/cbt.sh` agar tidak ada default environment yang pernah termuat diam-diam.
+     - Pada instalasi baru (`./install.sh` / `cbt.sh install`), seluruh identitas & rahasia dibangkitkan secara acak kriptografis:
+       - `COMPOSE_PROJECT_NAME`: acak lowercase valid Compose (`cbt-<10 hex>`, mematuhi `^[a-z0-9][a-z0-9_-]*$`) → mengisolasi 8 *named volume*, network, dan image build per instance.
+       - Prefix container (`CONTAINER_*`): acak unik per instance (mis. `cbt_<10 hex>`) → mencegah bentrok nama container lintas instance.
+       - `DB_DATABASE`: string acak 20–24 karakter diawali huruf (`[A-Za-z]`) yang dijamin memuat **huruf besar, huruf kecil, angka, dan simbol** dari himpunan simbol aman lintas-layer (`-`, `_`, `+`, `@`, `^`), panjang ≤ 54 karakter (memenuhi batas 64 karakter MariaDB untuk `<DB>__staging` di sidecar backup). Simbol yang dikecualikan secara sengaja: `$` (interpolasi `.env` Compose), `'`, `"`, `\`, `` ` ``, `#`, `/`, `.`, `%` (wildcard `GRANT`), spasi, dan metakarakter glob shell.
+       - `DB_USERNAME`: acak unik (`u_<14 alnum>`, ≤ 32 karakter MariaDB).
+       - `DB_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `REDIS_PASSWORD`, `INTRUDER_TOKEN`, `BACKUP_SERVICE_SECRET`: acak kriptografis berentropi tinggi.
+       - Akun Admin awal: tanpa default `admin`; bila tidak diisi eksplisit (`--admin-user` / prompt), baik **username Admin** (mis. `adm_<8 alnum acak>`) maupun **password Admin** (16 karakter acak: huruf besar, kecil, angka, simbol aman) dibangkitkan otomatis dan ditampilkan sekali di ringkasan akhir.
+     - Perbarui validasi nama DB di `scripts/cbt.sh` (`run_install`, `run_reset`), gunakan escape `\_` pada `GRANT` & `sql_quote` pada query `mysql.db`, serta perbarui `SAFE_DB_NAME_RE` di `docker/backup-service/server.py` (`^[A-Za-z0-9_+@^-]{1,54}$`) agar fitur backup/restore terenkripsi tetap kompatibel penuh dengan simbol di `DB_DATABASE`.
+     - Re-install pada folder yang sama tetap idempoten: mempertahankan `COMPOSE_PROJECT_NAME`, prefix container, `DB_DATABASE`, `DB_USERNAME`, kredensial DB/Redis, token, dan `APP_PORT` dari `.env` yang ada.
+  3. **Auto Port Allocation (`allocate_free_port` di `scripts/cbt.sh`)**:
+     - Saat instalasi baru (tanpa `--port`) atau saat membuka kembali port host sesudah Cloudflare dimatikan, pemindai mulai dari `8080` dan naik (`8081`, `8082`, ..., maks `8999`) hingga menemukan port TCP bebas.
+     - Deteksi port terpakai menggabungkan pembacaan soket listen lokal (`ss -H -ltn` / `/proc/net/tcp{,6}` / uji bind `python3`) dan port publikasi container aktif (`$CONTAINER_CLI ps --format '{{.Ports}}'`).
+     - Mendukung override `--port <PORT>` dengan validasi rentang dan pemeriksaan bentrok; `detect_default_base_url` otomatis memakai port hasil alokasi (`http://<IP_LAN>:<APP_PORT>/`).
+     - Pada re-install di folder yang sama, `APP_PORT` lama tetap dipakai (tidak melompat port karena container Nginx miliknya sendiri sedang listen).
+  4. **Isolasi Port Host Berbasis Status Cloudflare Tunnel (`scripts/cbt.sh`)**:
+     - **Cloudflare aktif** (`CF_TUNNEL_TOKEN` terisi dan tidak di-pause): `nginx` dijalankan hanya dari `docker-compose.yml` (**0 port dibuka ke host**); `cloudflared` meneruskan trafik internal ke `http://nginx:80`.
+     - **Cloudflare tidak dipakai atau dimatikan sementara** (`CF_TUNNEL_TOKEN` kosong, atau perintah `cbt.sh config cloudflare off` / `pause`): `APP_PORT` dipastikan bebas (auto-allocate bila kosong atau bentrok), `cloudflared` dihentikan/dihapus, dan `nginx` di-recreate bersama `docker-compose.host-port.yml` sehingga port host langsung terbuka. Saat diaktifkan kembali (`cbt.sh config cloudflare` / `resume`), `nginx` ikut di-recreate tanpa override host-port sehingga port host segera tertutup kembali.
+     - `cbt.sh config show` menampilkan ID project/instance dan status port host (`Tertutup (via Cloudflare Tunnel)` vs `<APP_PORT> (terbuka ke host)`).
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `docker-compose.yml`, `docker-compose.host-port.yml` (baru), `.env.example`, `install.sh`, `scripts/cbt.sh` (`cbt_compose`, `load_env`, `do_docker_*`, `do_config_show`, `do_config_cloudflare`, `run_install`, `run_reset`, `run_backup`, `detect_default_base_url`), `docker/backup-service/server.py` (`SAFE_DB_NAME_RE`), serta suite test `scripts/tests/test_cbt_install.py` & `scripts/tests/test_rootless_podman_volumes.py`.
+  - *Shared state*: `.env` akar (`0600`, memuat `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `APP_PORT`, `CF_TUNNEL_PAUSED`, kredensial acak), `src/.env` (`0600`), 8 *named volume* & bridge network per project Compose, serta port TCP host saat Cloudflare nonaktif.
+  - *Kompatibilitas*: jalur backup/restore sidecar Python, PHP-FPM, Nginx, WebSocket, Cron, dan Podman rootless tetap bekerja identik; instalasi lama tetap terbaca karena fallback migrasi `cbt-mf` hanya aktif untuk `.env` pra-fitur.
+- **Trade-off & Batasan Validasi**:
+  - Membatasi simbol `DB_DATABASE` pada himpunan `-_+@^` (bukan seluruh ASCII seperti `$`, `'`, `/`, `%`, `` ` ``) sedikit mengurangi ruang simbol demi mencegah kerusakan interpolasi `.env` Docker Compose, wildcard `GRANT`, path berkas backup, dan injeksi sintaks tanpa menambah kerumitan escaping rapuh.
+  - Auto port allocation hanya mendeteksi port yang sedang listen/aktif saat instalasi; jika instance lain di mesin yang sama sedang dalam keadaan *stopped* (mati), portnya terbaca bebas dan berpotensi bentrok saat instance tersebut dinyalakan kembali (dapat dicegah dengan menyalakan instance eksisting sebelum instalasi baru atau memakai `--port`).
+  - Menutup port host saat Cloudflare aktif memperkecil permukaan serangan lokal/publik, tetapi membuat akses langsung via `http://<IP_LAN>:<APP_PORT>` tidak tersedia selama tunnel aktif (hingga tunnel di-pause/dimatikan sementara); serta tidak menggantikan firewall host/pengamanan akun Cloudflare.
+  - Menjalankan beberapa instance di satu host menggandakan kebutuhan RAM/CPU (perlu penyesuaian `cbt.sh tune set` sesuai kapasitas mesin).
+  - Validasi akan dilakukan melalui `bash -n`, suite Python `unittest` (stub + verifikasi `docker/backup-service/server.py` regex & uji multi-instance / port allocation / toggle Cloudflare), dan bila daemon container aktif, verifikasi langsung `compose config` serta operasi MariaDB dengan `DB_DATABASE` bersimbol.
+
+---
+
 # Sinkronisasi Dashboard & Layout Admin dengan Pengaturan Tampilan (`/admin/settings/appearance`) — disetujui 2026-12-03
 
 - **Tujuan**: menghilangkan *hardcode* warna/font/radius pada `views/layouts/admin.php` (`#0e8a6b`, `#f4f5f6`, `#131517`, `Outfit`, `20px/14px/10px`) agar seluruh panel & dashboard Admin mengikuti Pengaturan Tampilan (`primary_color`, `secondary_color`, `text_color`, `font_family`, `border_radius`) secara konsisten dengan `layouts/proctor.php` & `layouts/student.php` pada branch `v2.0.0` (commit lokal saja).
