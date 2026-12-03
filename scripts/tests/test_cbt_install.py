@@ -320,9 +320,20 @@ esac
             self.assertIn("CF_TUNNEL_PAUSED='false'", env_cf)
             self.assertIn("APP_PORT=''", env_cf)
             self.assertIn('Tertutup (0 port host; Cloudflare Tunnel aktif)', res.stdout)
+            nginx_c = re.search(r"^CONTAINER_NGINX='([^']+)'$", env_cf, re.M).group(1)
+            proj_c = re.search(r"^COMPOSE_PROJECT_NAME='([^']+)'$", env_cf, re.M).group(1)
+            self.assertIn(f'http://{nginx_c}:80', res.stdout)
+            self.assertIn(f'{proj_c}_ujian_network', res.stdout)
+            self.assertIn('JANGAN arahkan ke localhost:8080', res.stdout)
             compose_lines = [l for l in log_file.read_text().splitlines() if l.startswith('compose ')]
             self.assertTrue(any('up -d --build --remove-orphans' in l for l in compose_lines))
             self.assertFalse(any('docker-compose.host-port.yml' in l for l in compose_lines))
+
+            # 1b. config show menampilkan CF Origin URL siap-copy
+            res_show = self._run(root / 'scripts' / 'cbt.sh', bindir, log_file, ['config', 'show'])
+            self.assertEqual(0, res_show.returncode, res_show.stderr)
+            self.assertIn(f'http://{nginx_c}:80', res_show.stdout)
+            self.assertIn(f'{proj_c}_ujian_network', res_show.stdout)
 
             # 2. Pause sementara -> token tetap tersimpan, port host dibuka (auto-allocate melewati 8080 yg sibuk -> 8081)
             log_file.write_text('')
@@ -357,6 +368,7 @@ esac
             resume_log = log_file.read_text()
             self.assertIn('up -d --no-deps --force-recreate nginx cloudflared', resume_log)
             self.assertNotIn('docker-compose.host-port.yml', resume_log)
+            self.assertIn(f'http://{nginx_c}:80', res_resume.stdout)
 
             # 4. Off -> token dihapus & port host terbuka
             log_file.write_text('')
@@ -444,6 +456,79 @@ esac
             self.assertIn("app.baseURL = 'https://ujian.smp1.sch.id/'", app_env)
             # Password manual tidak dicetak plaintext di ringkasan
             self.assertNotIn('AdminKuat#2026', res.stdout)
+        finally:
+            tmp.cleanup()
+
+    def test_db_rename_admin_targets_only_default_superadmin_and_invalidates_redis(self):
+        tmp, root, bindir, log_file = self._make_workspace()
+        sql_log = root / 'sql.log'
+        try:
+            # Siapkan .env terpasang
+            (root / '.env').write_text(
+                "COMPOSE_PROJECT_NAME='cbt-1122334455'\n"
+                "DB_DATABASE='Db_9+Test@2026^x'\n"
+                "DB_USERNAME='u_TestUser123456'\n"
+                "DB_PASSWORD='secret_password_123456'\n"
+                "MYSQL_ROOT_PASSWORD='root_password_123456'\n"
+                "REDIS_PASSWORD='redis_password_123456'\n"
+                "CONTAINER_PHP='cbt_1122334455_php'\n"
+                "CONTAINER_DB='cbt_1122334455_mariadb'\n"
+                "CONTAINER_REDIS='cbt_1122334455_redis'\n"
+                "CONTAINER_NGINX='cbt_1122334455_nginx'\n"
+            )
+            (root / '.env').chmod(0o600)
+
+            # Ganti stub docker agar merespons query SELECT/UPDATE mariadb & mencatat SQL
+            (bindir / 'docker').write_text(f'''#!/bin/bash
+printf '%s\\n' "$*" >> "$FAKE_DOCKER_LOG"
+case "${{1:-}}" in
+    ps)
+        printf 'cbt_1122334455_php\\ncbt_1122334455_mariadb\\ncbt_1122334455_redis\\ncbt_1122334455_nginx\\n'
+        exit 0
+        ;;
+    exec)
+        if [[ "$*" == *"mariadb "* ]]; then
+            sql=$(cat)
+            printf '%s\\n---\\n' "$sql" >> "{sql_log}"
+            if [[ "$sql" == *"SELECT id, username FROM users"* ]]; then
+                printf '1\\tadm_k7x9p2m4\\n'
+            elif [[ "$sql" == *"SELECT id FROM users WHERE username"* ]]; then
+                if [[ "$sql" == *"'taken_user'"* ]]; then
+                    printf '9\\n'
+                fi
+            elif [[ "$sql" == *"UPDATE users SET username"* ]]; then
+                printf '1\\n'
+            fi
+            exit 0
+        fi
+        exit 0
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+''')
+            (bindir / 'docker').chmod(0o755)
+
+            # 1. Tolak username yang sudah dipakai user lain
+            res_dup = self._run(root / 'scripts' / 'cbt.sh', bindir, log_file, ['db', 'rename-admin', 'taken_user'])
+            self.assertNotEqual(0, res_dup.returncode)
+            self.assertIn('sudah digunakan', res_dup.stderr)
+
+            # 2. Tolak username tidak valid (< 3 karakter)
+            res_bad = self._run(root / 'scripts' / 'cbt.sh', bindir, log_file, ['db', 'rename-admin', 'ab'])
+            self.assertNotEqual(0, res_bad.returncode)
+            self.assertIn('minimal 3 karakter', res_bad.stderr)
+
+            # 3. Berhasil rename HANYA superadmin default (ID #1) + invalidate Redis
+            res_ok = self._run(root / 'scripts' / 'cbt.sh', bindir, log_file, ['db', 'rename-admin', 'kepsek_utama'])
+            self.assertEqual(0, res_ok.returncode, f"STDOUT:\n{res_ok.stdout}\nSTDERR:\n{res_ok.stderr}")
+            self.assertIn('adm_k7x9p2m4', res_ok.stdout)
+            self.assertIn('kepsek_utama', res_ok.stdout)
+            sql_recorded = sql_log.read_text()
+            self.assertIn("WHERE role = 'admin' AND deleted_at IS NULL ORDER BY id ASC LIMIT 1", sql_recorded)
+            self.assertIn("UPDATE users SET username = @new_u, auth_version = COALESCE(auth_version, 1) + 1 WHERE id = 1 AND role = 'admin' LIMIT 1", sql_recorded)
+            self.assertIn('redis-cli DEL user_auth_state:1 user_login_token:1', log_file.read_text())
         finally:
             tmp.cleanup()
 

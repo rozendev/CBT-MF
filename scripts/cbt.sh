@@ -548,6 +548,7 @@ reg db      export      do_db_export        0 "Ekspor database ke berkas .sql"
 reg db      import      do_db_import        1 "Impor berkas .sql (menimpa data)"
 reg db      reset-password do_db_reset_pw   0 "Setel ulang password admin"
 reg db      unban-admin do_db_unban_admin   0 "Buka ban atau kunci akun admin"
+reg db      rename-admin do_db_rename_admin 0 "Ubah username superadmin default (hanya admin utama)"
 
 reg redis   shell       do_redis_shell      0 "Buka redis-cli"
 reg redis   flush       do_redis_flush      1 "Hapus seluruh isi Redis"
@@ -967,14 +968,27 @@ config_row() {
     printf '  %b%-20s%b %b%s%b\n' "$DIM" "$label" "$NC" "$color" "$value" "$NC"
 }
 
+print_cloudflare_origin_guide() {
+    local nginx_c="${1:-${CONTAINER_NGINX:-}}" proj="${2:-$(compose_project_name)}"
+    [ -n "$nginx_c" ] || return 0
+    local net_name="${proj:+${proj}_}ujian_network"
+    printf '\n%b\n' "${BOLD}=== ☁️ PANDUAN ENDPOINT CLOUDFLARE TUNNEL ===${NC}"
+    printf 'Atur di Cloudflare Zero Trust → Tunnels → Public Hostname → Service:\n'
+    printf '  Type : %bHTTP%b\n' "$BOLD" "$NC"
+    printf '  URL  : %bhttp://%s:80%b  %b(siap copy — unik untuk instance ini)%b\n' "$CYAN$BOLD" "$nginx_c" "$NC" "$DIM" "$NC"
+    printf '  %bDocker Network : %s  (alias internal: http://nginx:80)%b\n' "$DIM" "$net_name" "$NC"
+    printf '  %bPENTING: JANGAN arahkan ke localhost:8080 / IP host karena port host ditutup saat Cloudflare aktif.%b\n' "$YELLOW" "$NC"
+}
+
 do_config_show() {
     config_require_installed
-    local base token paused cors secret tunnel_state tunnel_color host_port_state host_port_color container proj app_port
+    local base token paused cors secret tunnel_state tunnel_color host_port_state host_port_color container proj app_port nginx_c
     base=$(app_base_url || true)
     token=$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_TOKEN)
     paused=$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_PAUSED)
     proj=$(compose_project_name)
     app_port=$(env_get "$PROJECT_DIR/.env" APP_PORT)
+    nginx_c="${CONTAINER_NGINX:-$(env_get "$PROJECT_DIR/.env" CONTAINER_NGINX)}"
     cors=$(env_get "$PROJECT_DIR/src/.env" CORS_ALLOWED_ORIGINS)
     secret=$(env_get "$PROJECT_DIR/src/.env" KIOSK_APP_SECRET)
     container="${CONTAINER_CLOUDFLARED:-}"
@@ -1007,6 +1021,9 @@ do_config_show() {
     config_row "Base URL" "${base:-(belum diatur)}" "$CYAN"
     config_row "Port Host" "$host_port_state" "$host_port_color"
     config_row "Cloudflare Tunnel" "$tunnel_state" "$tunnel_color"
+    if [ -n "$token" ] && [ -n "$nginx_c" ]; then
+        config_row "CF Origin URL" "http://${nginx_c}:80 (net: ${proj:-cbt-mf}_ujian_network)" "$CYAN"
+    fi
     config_row "CORS tambahan" "${cors:-(tidak ada)}"
     config_row "Secret kiosk" "$([ -n "$secret" ] && printf 'terpasang' || printf 'tidak terpasang')" "$([ -n "$secret" ] && printf '%s' "$GREEN" || printf '%s' "$DIM")"
     config_row "PHP-FPM worker" "${PHP_FPM_MAX_CHILDREN:-(otomatis, 4x core)}"
@@ -1160,6 +1177,7 @@ Pilihan yang didukung: --apply, --no-apply" ;;
     if cf_tunnel_is_active; then
         cbt_compose up -d --no-deps --force-recreate nginx cloudflared
         ok "Cloudflare Tunnel aktif dan Nginx di-recreate tanpa port host (0 port terbuka ke host)."
+        print_cloudflare_origin_guide "${CONTAINER_NGINX:-$(env_get "$PROJECT_DIR/.env" CONTAINER_NGINX)}" "$(compose_project_name)"
     else
         if ! cbt_compose stop cloudflared >/dev/null 2>&1; then
             warn "Container tunnel tidak berjalan atau gagal dihentikan."
@@ -1332,15 +1350,22 @@ do_config_sync() {
 }
 
 do_db_reset_pw() {
-    local user pass hash c
+    local user pass hash c default_admin
     # db_exec mengirim nama database dari .env; tanpa validasi ini, .env
     # setengah terisi membuat mariadb menerima nama database kosong lalu
     # mati dengan pesan SQL yang membingungkan.
     [ -n "${DB_DATABASE:-}" ] || die "DB_DATABASE belum ada di .env — jalankan installer dulu."
+    default_admin=$(printf "SELECT username FROM users WHERE role = 'admin' AND deleted_at IS NULL ORDER BY id ASC LIMIT 1;\n" \
+        | db_exec -N -B 2>/dev/null | head -n 1 || true)
     # read dilindungi: bila stdin EOF/pipetan (cron, echo | cbt.sh), set -e
     # tak boleh mematikan skrip sebelum pesan ramah di bawah sempat tampil.
-    read -r -p "Username admin [admin]: " user || true
-    user=${user:-admin}
+    if [ -n "$default_admin" ]; then
+        read -r -p "Username admin [$default_admin]: " user || true
+        user=${user:-$default_admin}
+    else
+        read -r -p "Username admin: " user || true
+    fi
+    [ -n "$user" ] || die "Username admin tidak boleh kosong."
     read -r -s -p "Password baru: " pass || true
     echo ""
     [ -n "$pass" ] || die "Password tidak boleh kosong."
@@ -1355,6 +1380,72 @@ do_db_reset_pw() {
     # merusak kuerinya.
     printf "SET @u := %s; SET @h := %s;\nUPDATE users SET password = @h WHERE username = @u AND role = 'admin';\nSELECT ROW_COUNT() AS diubah;\n" \
         "$(sql_quote "$user")" "$(sql_quote "$hash")" | db_exec
+}
+
+do_db_rename_admin() {
+    case "${1:-}" in
+        -h|--help)
+            cat <<'EOF'
+Pemakaian: ./scripts/cbt.sh db rename-admin [username_baru]
+
+Mengubah username HANYA untuk akun superadmin default (admin utama dengan ID terkecil),
+BUKAN untuk semua akun admin lainnya.
+EOF
+            return 0
+            ;;
+    esac
+    [ $# -le 1 ] || die "Pemakaian: ./scripts/cbt.sh db rename-admin [username_baru]"
+    [ -n "${DB_DATABASE:-}" ] || die "DB_DATABASE belum ada di .env — jalankan installer dulu."
+
+    local row admin_id old_user new_user="${1:-}" conflict changed r
+    row=$(printf "SELECT id, username FROM users WHERE role = 'admin' AND deleted_at IS NULL ORDER BY id ASC LIMIT 1;\n" \
+        | db_exec -N -B 2>/dev/null | head -n 1 || true)
+    [ -n "$row" ] || die "Akun superadmin default tidak ditemukan di database."
+    admin_id=$(printf '%s' "$row" | awk -F'\t' '{print $1}')
+    old_user=$(printf '%s' "$row" | awk -F'\t' '{print $2}')
+    case "$admin_id" in
+        ''|*[!0-9]*) die "Gagal membaca ID superadmin default dari database." ;;
+    esac
+
+    info "Superadmin default saat ini: ${BOLD}${old_user}${NC} (ID #${admin_id})"
+    printf '%b\n' "${DIM}Catatan: perintah ini HANYA mengubah username superadmin default (#${admin_id}), bukan admin lain.${NC}"
+
+    if [ -z "$new_user" ]; then
+        read -r -p "Username superadmin baru: " new_user || true
+    fi
+    new_user=$(printf '%s' "$new_user" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    [ -n "$new_user" ] || die "Username baru tidak boleh kosong."
+    [ "${#new_user}" -ge 3 ] || die "Username minimal 3 karakter."
+    [ "${#new_user}" -le 100 ] || die "Username maksimal 100 karakter."
+    case "$new_user" in
+        [!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*)
+            die "Username harus diawali huruf/angka dan hanya memuat huruf, angka, _, . atau -." ;;
+    esac
+    if [ "$new_user" = "$old_user" ]; then
+        info "Username baru sama dengan username saat ini ($old_user). Tidak ada perubahan."
+        return 0
+    fi
+
+    conflict=$(printf "SET @new_u := %s;\nSELECT id FROM users WHERE username = @new_u AND id <> %s LIMIT 1;\n" \
+        "$(sql_quote "$new_user")" "$admin_id" | db_exec -N -B 2>/dev/null | head -n 1 || true)
+    [ -z "$conflict" ] || die "Username '$new_user' sudah digunakan oleh pengguna lain (ID #$conflict)."
+
+    changed=$(printf "SET @new_u := %s;\nUPDATE users SET username = @new_u, auth_version = COALESCE(auth_version, 1) + 1 WHERE id = %s AND role = 'admin' LIMIT 1;\nSELECT ROW_COUNT();\n" \
+        "$(sql_quote "$new_user")" "$admin_id" | db_exec -N -B 2>/dev/null | tail -n 1 || true)
+    [ "$changed" = "1" ] || die "Gagal mengubah username superadmin default (ID #$admin_id)."
+
+    # Bersihkan cache auth Redis milik superadmin default agar sesi lama segera diperbarui
+    r="${CONTAINER_REDIS:-}"
+    if [ -n "$r" ] && container_is_running "$r"; then
+        local -a rcli_del=("$CONTAINER_CLI" exec)
+        if [ -n "${REDIS_PASSWORD:-}" ]; then
+            rcli_del+=(-e "REDISCLI_AUTH=$REDIS_PASSWORD")
+        fi
+        "${rcli_del[@]}" "$r" redis-cli DEL "user_auth_state:${admin_id}" "user_login_token:${admin_id}" >/dev/null 2>&1 || true
+    fi
+
+    ok "Username superadmin default (ID #${admin_id}) berhasil diubah: ${old_user} → ${new_user}"
+    info "Silakan login ulang menggunakan username baru: ${new_user}"
 }
 
 do_db_unban_admin() {
@@ -2348,6 +2439,7 @@ run_install() {
         fi
 
         if [ "$opt_cf_set" -eq 0 ]; then
+            echo -e "${DIM}Info CF Tunnel: bila diisi, arahkan Public Hostname Service URL di Cloudflare ke: http://${input_prefix}_nginx:80${NC}"
             read -r -sp "Cloudflare Tunnel Token (Opsional; jika diisi port host ditutup total): " input_cf_token \
                 || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
             echo ""
@@ -2937,6 +3029,7 @@ EOF
                         echo -e "\n=== 🛠️ DAFTAR CONTAINER (Project: $input_project) ===\nPHP: $PHP_CONTAINER\nMariaDB: $DB_CONTAINER\nNginx: $NGINX_CONTAINER\nRedis: $REDIS_CONTAINER\nWebSocket: $WEBSOCKET_CONTAINER\nImport Worker: $IMPORT_WORKER_CONTAINER"
                         if [ "$cf_active_install" -eq 1 ]; then
                             echo -e "Port Host: ${GREEN}Tertutup (0 port host; Cloudflare Tunnel aktif)${NC}"
+                            print_cloudflare_origin_guide "$NGINX_CONTAINER" "$input_project"
                         else
                             echo -e "Port Host: ${CYAN}${input_port}${NC} (terbuka ke host)"
                         fi
@@ -2944,6 +3037,7 @@ EOF
                         echo -e "URL      : ${CYAN}$input_baseurl${NC}"
                         if [ "$admin_user_generated" -eq 1 ]; then
                             echo -e "Username : ${YELLOW}${BOLD}$input_admin_user${NC}  ${DIM}(dibuat otomatis — simpan sekarang)${NC}"
+                            echo -e "           ${DIM}Ingin ubah username superadmin default ini? Jalankan: ./scripts/cbt.sh db rename-admin <username_baru>${NC}"
                         else
                             echo -e "Username : ${BOLD}$input_admin_user${NC}"
                         fi
