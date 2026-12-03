@@ -55,24 +55,82 @@ $installerLocked = ($envGate['state'] === \App\Libraries\EnvironmentGate::STATE_
     </div>
     <div class="s-row">
         <div class="s-main">
-            <label class="s-label" for="allowProctorForceFinishToggle">Izinkan Proktor Paksa Kumpul Ujian</label>
-            <p class="s-desc">Default nonaktif (proktor hanya mengajukan lewat Lapor Admin). Jika aktif, proktor dapat memaksa kumpul ujian <strong>per peserta</strong> (wajib konfirmasi &amp; alasan, tanpa tombol massal). Admin tetap dapat membatalkan (Undo) bila terjadi salah klik.</p>
+            <label class="s-label" for="forceLogoutToggle">Paksa Logout &amp; Kunci Akun</label>
+            <p class="s-desc">Pelanggaran langsung menyebabkan logout paksa dan akun dikunci. Memerlukan reset manual oleh admin atau pengawas berwenang.</p>
         </div>
         <div class="s-ctrl">
             <label class="toggle">
-                <input type="checkbox" id="allowProctorForceFinishToggle" name="settings[allow_proctor_force_finish]" value="1" <?= settingVal($groupedSettings, 'security', 'allow_proctor_force_finish', '0') == '1' ? 'checked' : '' ?>>
+                <input type="checkbox" id="forceLogoutToggle" name="settings[anti_cheat_force_logout]" value="1" <?= settingChecked($groupedSettings, 'security', 'anti_cheat_force_logout') ?>>
+                <span class="track"></span>
+            </label>
+        </div>
+    </div>
+</div>
+
+<div class="s-panel">
+    <div class="s-panel-head">
+        <div class="ph-icon"><i class="bi bi-person-badge"></i></div>
+        <div>
+            <h6>Kewenangan Pengawas (Proctor) &amp; Guru</h6>
+            <p>Atur pendelegasian kontrol keamanan ujian ke Pengawas ruang dan Guru sesuai kebijakan sekolah. Pengawas yang ditugaskan ke grup/ruang tertentu otomatis hanya dapat menindak siswa di ruangnya.</p>
+        </div>
+    </div>
+    <div class="s-row">
+        <div class="s-main">
+            <label class="s-label" for="allowProctorForceFinishToggle">Izinkan Pengawas Paksa Kumpul Ujian</label>
+            <p class="s-desc">Default aktif. Pengawas dapat memaksa kumpul ujian <strong>per peserta</strong> (wajib konfirmasi &amp; alasan, tanpa tombol massal). Admin tetap dapat membatalkan (Undo) bila terjadi salah klik.</p>
+        </div>
+        <div class="s-ctrl">
+            <label class="toggle">
+                <input type="checkbox" id="allowProctorForceFinishToggle" name="settings[allow_proctor_force_finish]" value="1" <?= settingVal($groupedSettings, 'security', 'allow_proctor_force_finish', '1') == '1' ? 'checked' : '' ?>>
                 <span class="track"></span>
             </label>
         </div>
     </div>
     <div class="s-row">
         <div class="s-main">
-            <label class="s-label" for="forceLogoutToggle">Paksa Logout &amp; Kunci Akun</label>
-            <p class="s-desc">Pelanggaran langsung menyebabkan logout paksa dan akun dikunci. Memerlukan reset manual oleh admin.</p>
+            <label class="s-label" for="allowProctorEjectToggle">Izinkan Pengawas Keluarkan (Eject) Peserta</label>
+            <p class="s-desc">Default aktif. Pengawas dapat menghentikan sesi sementara (Pause / Eject) siswa di ruang yang diawasinya langsung dari Live Proctor.</p>
         </div>
         <div class="s-ctrl">
             <label class="toggle">
-                <input type="checkbox" id="forceLogoutToggle" name="settings[anti_cheat_force_logout]" value="1" <?= settingChecked($groupedSettings, 'security', 'anti_cheat_force_logout') ?>>
+                <input type="checkbox" id="allowProctorEjectToggle" name="settings[allow_proctor_eject]" value="1" <?= settingVal($groupedSettings, 'security', 'allow_proctor_eject', '1') == '1' ? 'checked' : '' ?>>
+                <span class="track"></span>
+            </label>
+        </div>
+    </div>
+    <div class="s-row">
+        <div class="s-main">
+            <label class="s-label" for="allowProctorSuspendToggle">Izinkan Pengawas Akses Menu Suspend &amp; Lock</label>
+            <p class="s-desc">Default aktif. Pengawas dapat mengelola Ban/Unban akun, Reset Sesi Login, Reset Strike, dan kelola attempt siswa khusus di grup/ruang yang diawasinya.</p>
+        </div>
+        <div class="s-ctrl">
+            <label class="toggle">
+                <input type="checkbox" id="allowProctorSuspendToggle" name="settings[allow_proctor_suspend]" value="1" <?= settingVal($groupedSettings, 'security', 'allow_proctor_suspend', '1') == '1' ? 'checked' : '' ?>>
+                <span class="track"></span>
+            </label>
+        </div>
+    </div>
+    <div class="s-row">
+        <div class="s-main">
+            <label class="s-label" for="allowProctorKioskUnlockToggle">Izinkan Pengawas Buka Kunci Perangkat Kiosk</label>
+            <p class="s-desc">Default aktif. Pengawas dapat membuka blokir perangkat EXAMBRO/Kiosk yang terkunci pada ruang yang diawasinya.</p>
+        </div>
+        <div class="s-ctrl">
+            <label class="toggle">
+                <input type="checkbox" id="allowProctorKioskUnlockToggle" name="settings[allow_proctor_kiosk_unlock]" value="1" <?= settingVal($groupedSettings, 'security', 'allow_proctor_kiosk_unlock', '1') == '1' ? 'checked' : '' ?>>
+                <span class="track"></span>
+            </label>
+        </div>
+    </div>
+    <div class="s-row">
+        <div class="s-main">
+            <label class="s-label" for="allowGuruForceFinishToggle">Izinkan Guru Paksa Kumpul Ujian</label>
+            <p class="s-desc">Default nonaktif agar kewenangan Paksa Kumpul terpusat pada Pengawas &amp; Admin. Aktifkan bila sekolah ingin Guru pemilik ujian juga memiliki tombol Paksa Kumpul di Live Proctor.</p>
+        </div>
+        <div class="s-ctrl">
+            <label class="toggle">
+                <input type="checkbox" id="allowGuruForceFinishToggle" name="settings[allow_guru_force_finish]" value="1" <?= settingVal($groupedSettings, 'security', 'allow_guru_force_finish', '0') == '1' ? 'checked' : '' ?>>
                 <span class="track"></span>
             </label>
         </div>

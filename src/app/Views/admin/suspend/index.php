@@ -1,4 +1,8 @@
-<?= $this->extend('layouts/admin') ?>
+<?= $this->extend($layout ?? 'layouts/admin') ?>
+<?php
+$suspendBase = rtrim((string) ($suspendBasePath ?? '/admin/suspend'), '/');
+$showIpBlockSection = ($canUnblockIp ?? true);
+?>
 
 <?= $this->section('page_title') ?>Suspend & Blokir<?= $this->endSection() ?>
 
@@ -267,8 +271,22 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
     <div>
         <div class="eyebrow">Keamanan · Kontrol Akses</div>
         <h1>Manajemen Akses Siswa</h1>
-        <p class="sub">Daftar seluruh siswa terdaftar. Admin dapat mem-ban, me-release, atau mereset seluruh sesi ujian siswa.</p>
+        <p class="sub">
+            <?php if (!empty($scopeGroupNames)): ?>
+                Daftar siswa khusus ruang/grup <strong><?= esc(implode(', ', $scopeGroupNames)) ?></strong>. Anda dapat mem-ban, me-release, reset sesi login, atau reset strike pelanggaran siswa di ruang Anda.
+            <?php else: ?>
+                Daftar seluruh siswa terdaftar. Anda dapat mem-ban, me-release, atau mereset seluruh sesi ujian siswa.
+            <?php endif; ?>
+        </p>
     </div>
+    <?php if (!empty($scopeGroupNames)): ?>
+        <div class="actions">
+            <span class="chip">
+                <i class="bi bi-door-open text-primary" aria-hidden="true"></i>
+                <span>Ruang: <?= esc(implode(', ', $scopeGroupNames)) ?></span>
+            </span>
+        </div>
+    <?php endif; ?>
 </div>
 
 <!-- Toolbar: bulk action + search -->
@@ -287,7 +305,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
     </div>
 
     <!-- Search Form -->
-    <form action="<?= base_url('/admin/suspend') ?>" method="GET" class="sp-search m-0" role="search">
+    <form action="<?= base_url($suspendBase) ?>" method="GET" class="sp-search m-0" role="search">
         <label class="sp-search-field mb-0">
             <span class="visually-hidden">Cari siswa</span>
             <i class="bi bi-search" aria-hidden="true"></i>
@@ -295,13 +313,13 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
         </label>
         <button class="btn btn-ghost" type="submit">Cari</button>
         <?php if (!empty($search)): ?>
-            <a href="<?= base_url('/admin/suspend') ?>" class="btn btn-link text-decoration-none" style="color: var(--text-secondary);" title="Reset Pencarian">Reset</a>
+            <a href="<?= base_url($suspendBase) ?>" class="btn btn-link text-decoration-none" style="color: var(--text-secondary);" title="Reset Pencarian">Reset</a>
         <?php endif; ?>
     </form>
 </div>
 
 <!-- Main Table Surface -->
-<form id="bulkForm" action="<?= base_url('/admin/suspend/bulk-action') ?>" method="POST">
+<form id="bulkForm" action="<?= base_url($suspendBase . '/bulk-action') ?>" method="POST">
     <?= csrf_field() ?>
     <input type="hidden" name="action" id="bulkActionHidden">
 
@@ -380,21 +398,21 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                             <td class="text-end">
                                 <div class="sp-actions">
                                     <?php if ($u->is_active): ?>
-                                        <button type="button" onclick="singleAction('<?= base_url('/admin/suspend/ban/' . $u->id) ?>', 'Konfirmasi', 'BAN user <?= esc(addslashes($u->username)) ?>? User tidak akan bisa login.', 'Ya, Ban', '--danger')" class="sp-act-btn is-danger" title="Ban Akun">
+                                        <button type="button" onclick="singleAction('<?= base_url($suspendBase . '/ban/' . $u->id) ?>', 'Konfirmasi', 'BAN user <?= esc(addslashes($u->username)) ?>? User tidak akan bisa login.', 'Ya, Ban', '--danger')" class="sp-act-btn is-danger" title="Ban Akun">
                                             <i class="bi bi-ban" aria-hidden="true"></i> Ban
                                         </button>
 
-                                        <button type="button" onclick="singleAction('<?= base_url('/admin/suspend/reset-login/' . $u->id) ?>', 'Konfirmasi Reset Sesi', 'Hapus sesi login <?= esc(addslashes($u->username)) ?>?', 'Ya, Reset', '--brand-color')" class="sp-act-btn" title="Reset Sesi Login (Multi-Login)">
+                                        <button type="button" onclick="singleAction('<?= base_url($suspendBase . '/reset-login/' . $u->id) ?>', 'Konfirmasi Reset Sesi', 'Hapus sesi login <?= esc(addslashes($u->username)) ?>?', 'Ya, Reset', '--brand-color')" class="sp-act-btn" title="Reset Sesi Login (Multi-Login)">
                                             <i class="bi bi-box-arrow-right" aria-hidden="true"></i> Reset Sesi
                                         </button>
                                     <?php else: ?>
-                                        <button type="button" onclick="singleAction('<?= base_url('/admin/suspend/release/' . $u->id) ?>', 'Konfirmasi', 'RELEASE user <?= esc(addslashes($u->username)) ?>?', 'Ya, Release', '--ok')" class="sp-act-btn is-ok" title="Lepas Ban">
+                                        <button type="button" onclick="singleAction('<?= base_url($suspendBase . '/release/' . $u->id) ?>', 'Konfirmasi', 'RELEASE user <?= esc(addslashes($u->username)) ?>?', 'Ya, Release', '--ok')" class="sp-act-btn is-ok" title="Lepas Ban">
                                             <i class="bi bi-unlock-fill" aria-hidden="true"></i> Release
                                         </button>
                                     <?php endif; ?>
 
                                     <?php if ($u->total_strikes > 0): ?>
-                                        <button type="button" onclick="singleAction('<?= base_url('/admin/suspend/reset-strikes/' . $u->id) ?>', 'Konfirmasi Reset Strike', 'Reset seluruh strike pelanggaran <?= esc(addslashes($u->username)) ?> tanpa menghapus jawaban?', 'Ya, Reset Strike', '--warn')" class="sp-act-btn is-warn" title="Reset Strike Pelanggaran">
+                                        <button type="button" onclick="singleAction('<?= base_url($suspendBase . '/reset-strikes/' . $u->id) ?>', 'Konfirmasi Reset Strike', 'Reset seluruh strike pelanggaran <?= esc(addslashes($u->username)) ?> tanpa menghapus jawaban?', 'Ya, Reset Strike', '--warn')" class="sp-act-btn is-warn" title="Reset Strike Pelanggaran">
                                             <i class="bi bi-flag" aria-hidden="true"></i> Reset Strike
                                         </button>
                                     <?php endif; ?>
@@ -420,6 +438,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
 </form>
 
 <!-- IP Rate Limit Blocks -->
+<?php if ($showIpBlockSection): ?>
 <section class="sp-surface sp-ip-section rise" style="--d:160ms" aria-labelledby="ipBlocksTitle">
     <header class="sp-head">
         <h2 class="sp-title" id="ipBlocksTitle">
@@ -427,7 +446,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
             <span class="sp-count"><?= count($ipBlocks ?? []) ?></span>
         </h2>
         <?php if (!empty($ipBlocks)): ?>
-            <form action="<?= base_url('/admin/suspend/unblock-ip') ?>" method="POST" class="m-0"
+            <form action="<?= base_url($suspendBase . '/unblock-ip') ?>" method="POST" class="m-0"
                   onsubmit="event.preventDefault(); const f = this; Swal.fire({title: 'Buka Semua Blokir IP?', text: 'Seluruh pembatasan percobaan login per-IP yang aktif saat ini akan direset.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Ya, Buka Semua', cancelButtonText: 'Batal', confirmButtonColor: getTokenColor('--danger', '#d64550')}).then((r) => { if (r.isConfirmed) f.submit(); });">
                 <?= csrf_field() ?>
                 <input type="hidden" name="all" value="1">
@@ -464,7 +483,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                             <?php endif; ?>
                         </td>
                         <td class="text-end">
-                            <form action="<?= base_url('/admin/suspend/unblock-ip') ?>" method="POST" class="m-0 d-inline">
+                            <form action="<?= base_url($suspendBase . '/unblock-ip') ?>" method="POST" class="m-0 d-inline">
                                 <?= csrf_field() ?>
                                 <input type="hidden" name="ip" value="<?= esc($bip) ?>">
                                 <button type="submit" class="sp-act-btn">Unblock</button>
@@ -477,6 +496,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
         </div>
     <?php endif; ?>
 </section>
+<?php endif; ?>
 
 <!-- Modal Reset Ujian -->
 <div class="modal fade" id="resetModal" tabindex="-1" aria-labelledby="resetModalLabel" aria-hidden="true">
@@ -621,7 +641,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
         currentUserId = userId;
         currentUsername = username;
         document.getElementById('resetUserName').textContent = '@' + username;
-        document.getElementById('formResetAll').setAttribute('action', '<?= base_url('/admin/suspend/reset/') ?>' + userId);
+        document.getElementById('formResetAll').setAttribute('action', '<?= base_url($suspendBase . '/reset/') ?>' + userId);
 
         const tbody = document.getElementById('attemptsTableBody');
         tbody.innerHTML = '<tr><td colspan="6" class="py-3"><div class="cbt-skel-stack" role="status" aria-label="Memuat data"><span class="cbt-skel cbt-skel-line"></span><span class="cbt-skel cbt-skel-line" style="width:86%;"></span><span class="visually-hidden">Memuat data...</span></div></td></tr>';
@@ -633,7 +653,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
     }
 
     function fetchAttempts() {
-        fetch('<?= base_url('/admin/suspend/user-attempts/') ?>' + currentUserId)
+        fetch('<?= base_url($suspendBase . '/user-attempts/') ?>' + currentUserId)
             .then(response => {
                 if (!response.ok) throw new Error('Network response was not ok');
                 return response.json();
@@ -692,7 +712,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                 const formData = new FormData();
                 formData.append('<?= csrf_token() ?>', '<?= csrf_hash() ?>');
 
-                fetch('<?= base_url('/admin/suspend/reset-attempt-strikes/') ?>' + attemptId, {
+                fetch('<?= base_url($suspendBase . '/reset-attempt-strikes/') ?>' + attemptId, {
                     method: 'POST',
                     body: formData
                 })
@@ -734,7 +754,7 @@ $fmtNum = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                 const formData = new FormData();
                 formData.append('<?= csrf_token() ?>', '<?= csrf_hash() ?>');
 
-                fetch('<?= base_url('/admin/suspend/reset-attempt/') ?>' + attemptId, {
+                fetch('<?= base_url($suspendBase . '/reset-attempt/') ?>' + attemptId, {
                     method: 'POST',
                     body: formData
                 })

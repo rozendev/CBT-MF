@@ -282,6 +282,22 @@ $routes->group('proctor', ['filter' => 'role:guru,admin,proctor'], static functi
     $routes->post('live/force-finish', 'Proctor\LiveController::forceFinishStudent');
     $routes->post('live/undo-force-finish', 'Proctor\LiveController::undoForceFinishStudent');
     $routes->post('live/report-student', 'Proctor\LiveController::reportStudent');
+
+    // Delegasi Keamanan Pengawas (toggleable di /admin/settings/security & ter-scope ruang/grup)
+    $routes->get('suspend', 'Admin\SuspendController::index');
+    $routes->post('suspend/bulk-action', 'Admin\SuspendController::bulkAction');
+    $routes->post('suspend/release/(:num)', 'Admin\SuspendController::release/$1');
+    $routes->post('suspend/ban/(:num)', 'Admin\SuspendController::ban/$1');
+    $routes->post('suspend/reset/(:num)', 'Admin\SuspendController::reset/$1');
+    $routes->post('suspend/reset-strikes/(:num)', 'Admin\SuspendController::resetStrikes/$1');
+    $routes->post('suspend/reset-login/(:num)', 'Admin\SuspendController::resetLogin/$1');
+    $routes->post('suspend/unblock-ip', 'Admin\SuspendController::unblockIp');
+    $routes->get('suspend/user-attempts/(:num)', 'Admin\SuspendController::getUserAttempts/$1');
+    $routes->post('suspend/reset-attempt/(:num)', 'Admin\SuspendController::resetAttempt/$1');
+    $routes->post('suspend/reset-attempt-strikes/(:num)', 'Admin\SuspendController::resetAttemptStrikes/$1');
+
+    $routes->get('kiosk/devices', 'Admin\KioskDeviceController::index');
+    $routes->post('kiosk/devices/unlock', 'Admin\KioskDeviceController::unlock');
 });
 
 // ── Default Route ───────────────────────────────────

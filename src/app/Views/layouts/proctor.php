@@ -28,8 +28,18 @@ $displayUsername = (string) (session('username') ?? '');
 $displayRole     = (string) ($userRole ?? session('role') ?? '');
 $avatarInitial   = strtoupper(substr($displayName !== '' ? $displayName : 'P', 0, 1));
 $currentUrl      = current_url();
-$isProctorHome   = preg_match('#/proctor/?$#', (string) parse_url($currentUrl, PHP_URL_PATH)) === 1;
+$currentPath     = (string) parse_url($currentUrl, PHP_URL_PATH);
+$isProctorHome   = preg_match('#/proctor/?$#', $currentPath) === 1;
+$isProctorSusp   = preg_match('#/(proctor|admin)/suspend#', $currentPath) === 1;
+$isProctorKiosk  = preg_match('#/(proctor|admin)/kiosk/devices#', $currentPath) === 1;
 $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
+$allowProctorSusp  = (bool) $settingModel->getValue('allow_proctor_suspend', true);
+$allowProctorKiosk = (bool) $settingModel->getValue('allow_proctor_kiosk_unlock', true);
+$canOpenSuspNav    = \App\Libraries\RolePolicy::canAccessProctorSuspend($displayRole, $allowProctorSusp);
+$canOpenKioskNav   = \App\Libraries\RolePolicy::canAccessProctorKioskDevices($displayRole, $allowProctorKiosk);
+$isProctorRoleNav  = \App\Libraries\RolePolicy::normalize($displayRole) === \App\Libraries\RolePolicy::ROLE_PROCTOR;
+$proctorSuspUrl    = $isProctorRoleNav ? base_url('proctor/suspend') : base_url('admin/suspend');
+$proctorKioskUrl   = $isProctorRoleNav ? base_url('proctor/kiosk/devices') : base_url('admin/kiosk/devices');
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -830,6 +840,18 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
                     <i class="bi bi-grid-1x2"></i>
                     <span>Daftar Ujian</span>
                 </a>
+                <?php if ($canOpenSuspNav): ?>
+                    <a href="<?= $proctorSuspUrl ?>" class="topbar-nav-link <?= $isProctorSusp ? 'active' : '' ?>">
+                        <i class="bi bi-shield-exclamation"></i>
+                        <span>Suspend &amp; Lock</span>
+                    </a>
+                <?php endif; ?>
+                <?php if ($canOpenKioskNav): ?>
+                    <a href="<?= $proctorKioskUrl ?>" class="topbar-nav-link <?= $isProctorKiosk ? 'active' : '' ?>">
+                        <i class="bi bi-phone-flip"></i>
+                        <span>Perangkat Kiosk</span>
+                    </a>
+                <?php endif; ?>
             </div>
 
             <div class="d-flex align-items-center gap-2">
@@ -873,6 +895,20 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
                                 <i class="bi bi-broadcast me-2 text-primary"></i> Dashboard Pengawas
                             </a>
                         </li>
+                        <?php if ($canOpenSuspNav): ?>
+                            <li>
+                                <a class="dropdown-item py-2" href="<?= $proctorSuspUrl ?>">
+                                    <i class="bi bi-shield-exclamation me-2 text-warning"></i> Suspend &amp; Lock
+                                </a>
+                            </li>
+                        <?php endif; ?>
+                        <?php if ($canOpenKioskNav): ?>
+                            <li>
+                                <a class="dropdown-item py-2" href="<?= $proctorKioskUrl ?>">
+                                    <i class="bi bi-phone-flip me-2 text-info"></i> Perangkat Kiosk
+                                </a>
+                            </li>
+                        <?php endif; ?>
                         <?php if ($canAdminPanel): ?>
                             <li>
                                 <a class="dropdown-item py-2" href="<?= base_url('admin/dashboard') ?>">

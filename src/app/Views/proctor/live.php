@@ -436,6 +436,12 @@ $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['ru
                     <span class="pl-dot" aria-hidden="true"></span>
                     <span><?= esc($schedMeta['label']) ?></span>
                 </span>
+                <?php if (!empty($scopeGroupNames)): ?>
+                    <span class="pl-pill is-info" title="Pengawasan dibatasi khusus siswa dalam ruang/grup ini">
+                        <i class="bi bi-door-open" aria-hidden="true"></i>
+                        <span>Ruang: <?= esc(implode(', ', $scopeGroupNames)) ?></span>
+                    </span>
+                <?php endif; ?>
             </div>
             <p class="sub">Pantau kehadiran multi-sinyal, flag perangkat, pelanggaran, dan status attempt secara eksplisit.</p>
         </div>
@@ -652,7 +658,7 @@ $schedMeta = $scheduleBadges[$scheduleState ?? 'running'] ?? $scheduleBadges['ru
                                     </button>
                                     <?php endif; ?>
                                     <?php if (!empty($canOpenSuspend)): ?>
-                                    <a :href="'<?= base_url('admin/suspend') ?>?search=' + encodeURIComponent(student.username)" class="pl-act-btn is-danger" title="Tindak Lanjut / Blokir via Suspend">
+                                    <a :href="'<?= esc($suspendUrl ?? base_url('admin/suspend'), 'js') ?>?search=' + encodeURIComponent(student.username)" class="pl-act-btn is-danger" title="Tindak Lanjut / Blokir via Suspend">
                                         <i class="bi bi-shield-lock" aria-hidden="true"></i>
                                         <span>Suspend Menu</span>
                                     </a>
@@ -768,6 +774,7 @@ function proctorLiveDashboard() {
         actingUserId: null,
         initializedAtMs: 0,
         lastSnapshotAtMs: 0,
+        lastUnknownSyncAtMs: 0,
         maxStrikes: initialMaxStrikes,
         students: [],
         deviceFilter: 'all',
@@ -1392,7 +1399,8 @@ function proctorLiveDashboard() {
                     s.ws_connected = true;
                     s.presence_state = 'live_ws';
                     s.is_online = this.isWorkableStatus(s.status);
-                } else if (uid > 0) {
+                } else if (uid > 0 && (Date.now() - (this.lastUnknownSyncAtMs || 0)) >= 3000) {
+                    this.lastUnknownSyncAtMs = Date.now();
                     this.syncSnapshot();
                 }
             } else if (event === 'student_disconnected') {
@@ -1565,7 +1573,10 @@ function proctorLiveDashboard() {
             const targetId = Number(userId);
             const student = this.students.find(s => s.user_id === targetId);
             if (!student) {
-                if (targetId > 0) this.syncSnapshot();
+                if (targetId > 0 && (Date.now() - (this.lastUnknownSyncAtMs || 0)) >= 3000) {
+                    this.lastUnknownSyncAtMs = Date.now();
+                    this.syncSnapshot();
+                }
                 return;
             }
             student.status = Number(payload.status ?? STATUS_ACTIVE);

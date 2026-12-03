@@ -3,8 +3,11 @@
 namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
+use App\Libraries\ProctorScope;
+use App\Libraries\RolePolicy;
 use App\Libraries\SessionTakeover;
 use App\Libraries\StudentAccessRequestService;
+use App\Models\SettingModel;
 use App\Models\TestAttemptModel;
 use App\Models\UserModel;
 
@@ -13,28 +16,104 @@ class SuspendController extends BaseController
     protected UserModel $userModel;
     protected TestAttemptModel $attemptModel;
     protected StudentAccessRequestService $accessRequestService;
+    protected SettingModel $settingModel;
 
     public function __construct()
     {
         $this->userModel = new UserModel();
         $this->attemptModel = new TestAttemptModel();
         $this->accessRequestService = new StudentAccessRequestService();
+        $this->settingModel = new SettingModel();
+    }
+
+    private function currentActorRole(): string
+    {
+        return RolePolicy::normalize((string) (session('role') ?? ''));
+    }
+
+    private function currentActorId(): int
+    {
+        return (int) (session('user_id') ?? 0);
     }
 
     private function currentActorName(): string
     {
-        return trim((string) (session('fullname') ?: session('username') ?: 'Admin/Guru'));
+        return trim((string) (session('fullname') ?: session('username') ?: 'Admin/Pengawas'));
+    }
+
+    private function isProctorContext(): bool
+    {
+        return $this->currentActorRole() === RolePolicy::ROLE_PROCTOR;
+    }
+
+    private function suspendBasePath(): string
+    {
+        return $this->isProctorContext() ? '/proctor/suspend' : '/admin/suspend';
+    }
+
+    /**
+     * Guard akses Suspend & Lock: Admin selalu diizinkan; Proktor hanya bila
+     * toggle `allow_proctor_suspend` aktif; Guru/lainnya ditolak.
+     */
+    private function guardSuspendAccess(bool $json = false)
+    {
+        $role  = $this->currentActorRole();
+        $allow = (bool) $this->settingModel->getValue('allow_proctor_suspend', true);
+        if (RolePolicy::canAccessProctorSuspend($role, $allow)) {
+            return null;
+        }
+
+        $msg = 'Akses Suspend & Lock tidak aktif untuk peran Anda. Aktifkan di Pengaturan Keamanan Admin.';
+        if ($json || $this->request->isAJAX()) {
+            return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'message' => $msg]);
+        }
+
+        return redirect()->to(RolePolicy::homePath($role))->with('error', $msg);
+    }
+
+    private function guardStudentInScope(int $studentUserId, bool $json = false)
+    {
+        $role    = $this->currentActorRole();
+        $actorId = $this->currentActorId();
+        if (ProctorScope::canAccessStudent($role, $actorId, $studentUserId)) {
+            return null;
+        }
+
+        $msg = 'Siswa tidak berada dalam ruang/grup yang Anda awasi.';
+        if ($json || $this->request->isAJAX()) {
+            return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'message' => $msg]);
+        }
+
+        return redirect()->to($this->suspendBasePath())->with('error', $msg);
     }
 
     public function index()
     {
-        $search = $this->request->getGet('search');
+        if ($deny = $this->guardSuspendAccess()) {
+            return $deny;
+        }
+
+        $role            = $this->currentActorRole();
+        $actorId         = $this->currentActorId();
+        $allowedGroupIds = ProctorScope::assignedGroupIds($role, $actorId);
+        $scopeGroupNames = ProctorScope::assignedGroupNames($role, $actorId);
+        $canUnblockIp    = ($role === RolePolicy::ROLE_ADMIN) || ($allowedGroupIds === null);
+        $search          = $this->request->getGet('search');
 
         $this->userModel->select('users.id, users.username, users.firstname, users.lastname, users.is_active, users.created_at')
             ->select('(SELECT COUNT(*) FROM test_attempts ta WHERE ta.user_id = users.id) as total_attempts')
             ->select('(SELECT COUNT(*) FROM test_attempts ta2 WHERE ta2.user_id = users.id AND ta2.status = 1) as active_attempts')
             ->select('(SELECT SUM(ta3.cheat_strikes) FROM test_attempts ta3 WHERE ta3.user_id = users.id) as total_strikes')
             ->where('users.role', 'siswa');
+
+        if ($allowedGroupIds !== null) {
+            $scopedStudentIds = ProctorScope::studentIdsInGroups($allowedGroupIds);
+            if ($scopedStudentIds === []) {
+                $this->userModel->where('users.id', 0);
+            } else {
+                $this->userModel->whereIn('users.id', $scopedStudentIds);
+            }
+        }
 
         if (!empty($search)) {
             $this->userModel->groupStart()
@@ -51,36 +130,53 @@ class SuspendController extends BaseController
         $pager = $this->userModel->pager;
 
         return view('admin/suspend/index', [
-            'users' => $users,
-            'pager' => $pager,
-            'search' => $search,
-            'ipBlocks' => \App\Libraries\LoginThrottle::activeBlocks(),
-            'ipBlockMax' => \App\Libraries\LoginThrottle::maxAttempts(),
+            'users'           => $users,
+            'pager'           => $pager,
+            'search'          => $search,
+            'ipBlocks'        => $canUnblockIp ? \App\Libraries\LoginThrottle::activeBlocks() : [],
+            'ipBlockMax'      => \App\Libraries\LoginThrottle::maxAttempts(),
+            'canUnblockIp'    => $canUnblockIp,
+            'layout'          => $this->isProctorContext() ? 'layouts/proctor' : 'layouts/admin',
+            'suspendBasePath' => $this->suspendBasePath(),
+            'scopeGroupNames' => $scopeGroupNames,
         ]);
     }
 
     public function bulkAction()
     {
-        $action = $this->request->getPost('action');
-        $userIds = $this->request->getPost('user_ids');
-
-        if (empty($userIds) || !is_array($userIds)) {
-            return redirect()->to('/admin/suspend')->with('error', 'Pilih minimal satu user.');
+        if ($deny = $this->guardSuspendAccess()) {
+            return $deny;
         }
 
-        $count = 0;
+        $action  = $this->request->getPost('action');
+        $userIds = $this->request->getPost('user_ids');
+        $base    = $this->suspendBasePath();
+
+        if (empty($userIds) || !is_array($userIds)) {
+            return redirect()->to($base)->with('error', 'Pilih minimal satu user.');
+        }
+
+        $role    = $this->currentActorRole();
+        $actorId = $this->currentActorId();
+        $count   = 0;
+        $skipped = 0;
         foreach ($userIds as $id) {
-            $user = $this->userModel->find($id);
-            if ($user) {
+            $uid = (int) $id;
+            if (!ProctorScope::canAccessStudent($role, $actorId, $uid)) {
+                $skipped++;
+                continue;
+            }
+            $user = $this->userModel->find($uid);
+            if ($user && RolePolicy::normalize((string) ($user->role ?? '')) === RolePolicy::ROLE_SISWA) {
                 $ok = true;
                 if ($action === 'ban') {
-                    $this->_doBan($id);
+                    $this->_doBan($uid);
                 } elseif ($action === 'unban') {
-                    $ok = $this->_doRelease($id);
+                    $ok = $this->_doRelease($uid);
                 } elseif ($action === 'reset_login') {
-                    $ok = $this->_doResetLogin($id);
+                    $ok = $this->_doResetLogin($uid);
                 } elseif ($action === 'reset_strikes') {
-                    $ok = $this->_doResetStrikes($id);
+                    $ok = $this->_doResetStrikes($uid);
                 }
                 if ($ok) {
                     $count++;
@@ -89,10 +185,13 @@ class SuspendController extends BaseController
         }
 
         if ($count === 0) {
-            return redirect()->to('/admin/suspend')->with('error', 'Aksi massal gagal dijalankan pada user terpilih.');
+            $err = $skipped > 0
+                ? 'Semua user terpilih berada di luar ruang/grup yang Anda awasi.'
+                : 'Aksi massal gagal dijalankan pada user terpilih.';
+            return redirect()->to($base)->with('error', $err);
         }
 
-        return redirect()->to('/admin/suspend')->with('success', "Aksi massal berhasil diterapkan pada {$count} user.");
+        return redirect()->to($base)->with('success', "Aksi massal berhasil diterapkan pada {$count} user.");
     }
 
     /**
@@ -109,14 +208,22 @@ class SuspendController extends BaseController
 
     public function ban($userId)
     {
+        if ($deny = $this->guardSuspendAccess()) {
+            return $deny;
+        }
+        if ($deny = $this->guardStudentInScope((int) $userId)) {
+            return $deny;
+        }
+
+        $base = $this->suspendBasePath();
         $user = $this->userModel->find($userId);
-        if (!$user) {
-            return redirect()->to('/admin/suspend')->with('error', 'User tidak ditemukan.');
+        if (!$user || RolePolicy::normalize((string) ($user->role ?? '')) !== RolePolicy::ROLE_SISWA) {
+            return redirect()->to($base)->with('error', 'User siswa tidak ditemukan.');
         }
 
         $this->_doBan($userId);
 
-        return redirect()->to('/admin/suspend')->with('success', "User {$user->username} telah di-BAN.");
+        return redirect()->to($base)->with('success', "User {$user->username} telah di-BAN.");
     }
 
     public function executeReleaseForUser(int $userId, bool $supersedeRequests = false): bool
@@ -155,16 +262,24 @@ class SuspendController extends BaseController
 
     public function release($userId)
     {
+        if ($deny = $this->guardSuspendAccess()) {
+            return $deny;
+        }
+        if ($deny = $this->guardStudentInScope((int) $userId)) {
+            return $deny;
+        }
+
+        $base = $this->suspendBasePath();
         $user = $this->userModel->find($userId);
         if (!$user) {
-            return redirect()->to('/admin/suspend')->with('error', 'User tidak ditemukan.');
+            return redirect()->to($base)->with('error', 'User tidak ditemukan.');
         }
 
         if (!$this->_doRelease($userId)) {
-            return redirect()->to('/admin/suspend')->with('error', "Gagal me-release user {$user->username}.");
+            return redirect()->to($base)->with('error', "Gagal me-release user {$user->username}.");
         }
 
-        return redirect()->to('/admin/suspend')->with('success', "User {$user->username} telah di-RELEASE.");
+        return redirect()->to($base)->with('success', "User {$user->username} telah di-RELEASE.");
     }
 
     private function _doResetStrikes($userId, bool $supersedeRequests = true): bool
@@ -190,14 +305,22 @@ class SuspendController extends BaseController
 
     public function resetStrikes($userId)
     {
+        if ($deny = $this->guardSuspendAccess()) {
+            return $deny;
+        }
+        if ($deny = $this->guardStudentInScope((int) $userId)) {
+            return $deny;
+        }
+
+        $base = $this->suspendBasePath();
         $user = $this->userModel->find($userId);
         if (!$user) {
-            return redirect()->to('/admin/suspend')->with('error', 'User tidak ditemukan.');
+            return redirect()->to($base)->with('error', 'User tidak ditemukan.');
         }
 
         $this->_doResetStrikes($userId);
 
-        return redirect()->to('/admin/suspend')->with('success', "Strike pelanggaran {$user->username} berhasil di-reset.");
+        return redirect()->to($base)->with('success', "Strike pelanggaran {$user->username} berhasil di-reset.");
     }
 
     private function _doResetLogin($userId, bool $supersedeRequests = true): bool
@@ -263,36 +386,54 @@ class SuspendController extends BaseController
 
     public function resetLogin($userId)
     {
+        if ($deny = $this->guardSuspendAccess()) {
+            return $deny;
+        }
+        if ($deny = $this->guardStudentInScope((int) $userId)) {
+            return $deny;
+        }
+
+        $base = $this->suspendBasePath();
         $user = $this->userModel->find($userId);
         if (!$user) {
-            return redirect()->to('/admin/suspend')->with('error', 'User tidak ditemukan.');
+            return redirect()->to($base)->with('error', 'User tidak ditemukan.');
         }
 
         if (!$this->_doResetLogin($userId)) {
-            return redirect()->to('/admin/suspend')->with('error', "Gagal mereset sesi login {$user->username}: layanan sesi (Redis) tidak tersedia.");
+            return redirect()->to($base)->with('error', "Gagal mereset sesi login {$user->username}: layanan sesi (Redis) tidak tersedia.");
         }
 
-        return redirect()->to('/admin/suspend')->with('success', "Sesi login {$user->username} berhasil di-reset. Siswa kini bisa login kembali.");
+        return redirect()->to($base)->with('success', "Sesi login {$user->username} berhasil di-reset. Siswa kini bisa login kembali.");
     }
 
     /**
      * Break-glass web: buka blokir rate-limit login per-IP atau semua.
-     * Melengkapi resetLogin() (per-user). Dijaga role:admin oleh grup route.
+     * Hanya untuk Admin atau Pengawas Umum (tanpa batasan grup).
      */
     public function unblockIp()
     {
+        if ($deny = $this->guardSuspendAccess()) {
+            return $deny;
+        }
+
+        $base            = $this->suspendBasePath();
+        $allowedGroupIds = ProctorScope::assignedGroupIds($this->currentActorRole(), $this->currentActorId());
+        if ($this->currentActorRole() !== RolePolicy::ROLE_ADMIN && $allowedGroupIds !== null) {
+            return redirect()->to($base)->with('error', 'Buka blokir IP global hanya tersedia untuk Admin atau Pengawas Umum.');
+        }
+
         if ($this->request->getPost('all') === '1') {
             $n = \App\Libraries\LoginThrottle::clearAll();
-            return redirect()->to('/admin/suspend')->with('success', "Semua blokir IP login dibersihkan ({$n} IP).");
+            return redirect()->to($base)->with('success', "Semua blokir IP login dibersihkan ({$n} IP).");
         }
 
         $ip = trim((string) $this->request->getPost('ip'));
         if ($ip === '' || filter_var($ip, FILTER_VALIDATE_IP) === false) {
-            return redirect()->to('/admin/suspend')->with('error', 'IP tidak valid.');
+            return redirect()->to($base)->with('error', 'IP tidak valid.');
         }
 
         \App\Libraries\LoginThrottle::clearForIp($ip);
-        return redirect()->to('/admin/suspend')->with('success', "Blokir login untuk IP {$ip} telah dibuka.");
+        return redirect()->to($base)->with('success', "Blokir login untuk IP {$ip} telah dibuka.");
     }
 
     /**
@@ -300,9 +441,17 @@ class SuspendController extends BaseController
      */
     public function reset($userId)
     {
+        if ($deny = $this->guardSuspendAccess()) {
+            return $deny;
+        }
+        if ($deny = $this->guardStudentInScope((int) $userId)) {
+            return $deny;
+        }
+
+        $base = $this->suspendBasePath();
         $user = $this->userModel->find($userId);
         if (!$user) {
-            return redirect()->to('/admin/suspend')->with('error', 'User tidak ditemukan.');
+            return redirect()->to($base)->with('error', 'User tidak ditemukan.');
         }
 
         $db = \Config\Database::connect();
@@ -356,7 +505,7 @@ class SuspendController extends BaseController
         $db->transComplete();
 
         if ($db->transStatus() === false) {
-            return redirect()->to('/admin/suspend')->with('error', 'Gagal mereset sesi ujian siswa.');
+            return redirect()->to($base)->with('error', 'Gagal mereset sesi ujian siswa.');
         }
 
         // Invalidasi kedua menutup race ketika request paralel sempat mengisi
@@ -392,7 +541,7 @@ class SuspendController extends BaseController
             'manual_reset_attempts'
         );
 
-        return redirect()->to('/admin/suspend')->with('success', "Seluruh sesi ujian {$user->username} telah direset.");
+        return redirect()->to($base)->with('success', "Seluruh sesi ujian {$user->username} telah direset.");
     }
 
     /**
@@ -400,6 +549,13 @@ class SuspendController extends BaseController
      */
     public function getUserAttempts($userId)
     {
+        if ($deny = $this->guardSuspendAccess(true)) {
+            return $deny;
+        }
+        if ($deny = $this->guardStudentInScope((int) $userId, true)) {
+            return $deny;
+        }
+
         $db = \Config\Database::connect();
         $attempts = $db->table('test_attempts')
             ->select('test_attempts.*, tests.name as title')
@@ -416,10 +572,17 @@ class SuspendController extends BaseController
      */
     public function resetAttempt($attemptId)
     {
+        if ($deny = $this->guardSuspendAccess(true)) {
+            return $deny;
+        }
+
         $db = \Config\Database::connect();
         $attempt = $db->table('test_attempts')->where('id', $attemptId)->get()->getRow();
         if (!$attempt) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Sesi ujian tidak ditemukan.']);
+        }
+        if ($deny = $this->guardStudentInScope((int) ($attempt->user_id ?? 0), true)) {
+            return $deny;
         }
 
         $db->transStart();
@@ -499,8 +662,20 @@ class SuspendController extends BaseController
      */
     public function resetAttemptStrikes($attemptId)
     {
+        if ($deny = $this->guardSuspendAccess(true)) {
+            return $deny;
+        }
+
+        $db      = \Config\Database::connect();
+        $attempt = $db->table('test_attempts')->select('user_id')->where('id', (int) $attemptId)->get()->getRow();
+        if ($attempt !== null) {
+            if ($deny = $this->guardStudentInScope((int) ($attempt->user_id ?? 0), true)) {
+                return $deny;
+            }
+        }
+
         $result = \App\Libraries\AttemptTransition::resetStrikesForAttempt(
-            \Config\Database::connect(),
+            $db,
             $this->attemptModel,
             (int) $attemptId,
             (int) session('user_id')

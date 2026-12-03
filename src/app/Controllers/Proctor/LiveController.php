@@ -8,6 +8,7 @@ use App\Libraries\AttemptStatus;
 use App\Libraries\DeviceFlagService;
 use App\Libraries\PresencePolicy;
 use App\Libraries\ProctorAction;
+use App\Libraries\ProctorScope;
 use App\Libraries\RedisClient;
 use App\Libraries\RolePolicy;
 use App\Libraries\SessionInvalidation;
@@ -65,7 +66,18 @@ class LiveController extends BaseController
         if (RolePolicy::isTestOwnerScoped($role)) {
             return (int) ($test->user_id ?? 0) === $this->actorUserId();
         }
+        if (RolePolicy::normalize($role) === RolePolicy::ROLE_PROCTOR) {
+            return ProctorScope::canAccessTest($role, $this->actorUserId(), (int) ($test->id ?? 0));
+        }
         return true;
+    }
+
+    private function canAccessStudentForRole(int $studentUserId, string $role): bool
+    {
+        if (RolePolicy::normalize($role) !== RolePolicy::ROLE_PROCTOR) {
+            return true;
+        }
+        return ProctorScope::canAccessStudent($role, $this->actorUserId(), $studentUserId);
     }
 
     private function resolveMaxStrikes(): int
@@ -84,8 +96,13 @@ class LiveController extends BaseController
         int $testId,
         ?object $redis = null,
         ?object $db = null,
-        ?int $now = null
+        ?int $now = null,
+        ?array $allowedGroupIds = null
     ): array {
+        if ($allowedGroupIds !== null && $allowedGroupIds === []) {
+            return [];
+        }
+
         $db  = $db ?? \Config\Database::connect();
         $now = $now ?? time();
 
@@ -98,13 +115,22 @@ class LiveController extends BaseController
             $selectCols .= ', test_attempts.pause_reason, test_attempts.completion_reason';
         }
 
-        $queryRes = $db->table('test_attempts')
+        $builder = $db->table('test_attempts')
             ->select($selectCols)
             ->join('users', 'users.id = test_attempts.user_id')
             ->where('test_attempts.test_id', $testId)
-            ->where('users.deleted_at', null)
-            ->orderBy('test_attempts.id', 'DESC')
-            ->get();
+            ->where('users.deleted_at', null);
+
+        if ($allowedGroupIds !== null) {
+            $cleanGroupIds = array_values(array_unique(array_filter(array_map('intval', $allowedGroupIds), static fn (int $id): bool => $id > 0)));
+            if ($cleanGroupIds === []) {
+                return [];
+            }
+            $builder->join('user_groups', 'user_groups.user_id = test_attempts.user_id')
+                ->whereIn('user_groups.group_id', $cleanGroupIds);
+        }
+
+        $queryRes = $builder->orderBy('test_attempts.id', 'DESC')->get();
 
         $rawRows = $queryRes ? $queryRes->getResultArray() : [];
 
@@ -267,8 +293,11 @@ class LiveController extends BaseController
             return $this->denyOwnershipRedirect('/proctor', 'Anda tidak memiliki akses untuk memantau ujian ini.');
         }
 
-        $redis    = RedisClient::getInstance();
-        $attempts = $this->buildParticipantsSnapshot($testId, $redis);
+        $actorId         = $this->actorUserId();
+        $allowedGroupIds = ProctorScope::assignedGroupIds($role, $actorId);
+        $scopeGroupNames = ProctorScope::assignedGroupNames($role, $actorId);
+        $redis           = RedisClient::getInstance();
+        $attempts        = $this->buildParticipantsSnapshot($testId, $redis, null, null, $allowedGroupIds);
 
         // Terbitkan WebSocket token pengawas (nullable bila Redis down/gagal tulis)
         $proctorToken = WebSocketToken::issueProctorToken(
@@ -286,7 +315,14 @@ class LiveController extends BaseController
             $userName = (string) ($session->get('username') ?? 'Pengawas');
         }
 
-        $allowProctorForceFinish = (bool) $this->settingModel->getValue('allow_proctor_force_finish', false);
+        $allowProctorForceFinish = (bool) $this->settingModel->getValue('allow_proctor_force_finish', true);
+        $allowGuruForceFinish    = (bool) $this->settingModel->getValue('allow_guru_force_finish', false);
+        $allowProctorEject       = (bool) $this->settingModel->getValue('allow_proctor_eject', true);
+        $allowProctorSuspend     = (bool) $this->settingModel->getValue('allow_proctor_suspend', true);
+        $canOpenSuspend          = RolePolicy::canAccessProctorSuspend($role, $allowProctorSuspend);
+        $suspendUrl              = RolePolicy::normalize($role) === RolePolicy::ROLE_PROCTOR
+            ? base_url('proctor/suspend')
+            : base_url('admin/suspend');
 
         $data = [
             'title'                   => 'Live Proctoring: ' . $test->name,
@@ -297,16 +333,18 @@ class LiveController extends BaseController
             'redisAvailable'          => $redis !== null,
             'userRole'                => $role,
             'userName'                => $userName,
+            'scopeGroupNames'         => $scopeGroupNames,
             'maxStrikes'              => $this->resolveMaxStrikes(),
             'scheduleState'           => self::resolveScheduleState($test),
-            'canEject'                => RolePolicy::canEjectInLiveProctor($role),
+            'canEject'                => RolePolicy::canEjectInLiveProctor($role, $allowProctorEject),
             'canUnbanExam'            => RolePolicy::canUnbanExamInLiveProctor($role),
-            'canForceFinish'          => RolePolicy::canForceFinishInLiveProctor($role, $allowProctorForceFinish),
+            'canForceFinish'          => RolePolicy::canForceFinishInLiveProctor($role, $allowProctorForceFinish, $allowGuruForceFinish),
             'canUndoForceFinish'      => RolePolicy::canUndoForceFinish($role),
             'allowProctorForceFinish' => $allowProctorForceFinish,
             'canReport'               => RolePolicy::canReportToAdmin($role),
             'canReceiveProctorReport' => RolePolicy::canReceiveProctorReports($role),
-            'canOpenSuspend'          => RolePolicy::canAccessAdminPanel($role) && $role === 'admin',
+            'canOpenSuspend'          => $canOpenSuspend,
+            'suspendUrl'              => $suspendUrl,
         ];
 
         return view('proctor/live', $data);
@@ -337,8 +375,9 @@ class LiveController extends BaseController
             return $this->denyOwnershipJson('Anda tidak memiliki akses untuk memantau ujian ini.');
         }
 
-        $redis        = RedisClient::getInstance();
-        $students     = $this->buildParticipantsSnapshot($testId, $redis);
+        $allowedGroupIds = ProctorScope::assignedGroupIds($role, $userId);
+        $redis           = RedisClient::getInstance();
+        $students        = $this->buildParticipantsSnapshot($testId, $redis, null, null, $allowedGroupIds);
         $refreshToken = in_array(strtolower((string) $this->request->getGet('refresh_token')), ['1', 'true'], true);
 
         $proctorToken = null;
@@ -365,14 +404,15 @@ class LiveController extends BaseController
 
     public function ejectStudent()
     {
-        $session = session();
-        $actorId = (int) ($session->get('user_id') ?? 0);
-        $role    = (string) ($session->get('role') ?? '');
+        $session           = session();
+        $actorId           = (int) ($session->get('user_id') ?? 0);
+        $role              = (string) ($session->get('role') ?? '');
+        $allowProctorEject = (bool) $this->settingModel->getValue('allow_proctor_eject', true);
 
-        if (!RolePolicy::canEjectInLiveProctor($role)) {
+        if (!RolePolicy::canEjectInLiveProctor($role, $allowProctorEject)) {
             return $this->response->setStatusCode(403)->setJSON([
                 'status'  => 'error',
-                'message' => 'Hanya Admin yang dapat mengeluarkan peserta langsung dari Live Proctor.',
+                'message' => 'Kewenangan mengeluarkan (Eject) peserta tidak aktif untuk peran Anda.',
             ]);
         }
 
@@ -380,7 +420,9 @@ class LiveController extends BaseController
         $userId = (int) $this->request->getPost('user_id');
         $reason = trim((string) $this->request->getPost('reason'));
         if ($reason === '') {
-            $reason = 'Dikeluarkan oleh Admin dari sesi Live Proctor.';
+            $reason = RolePolicy::normalize($role) === RolePolicy::ROLE_PROCTOR
+                ? 'Dikeluarkan oleh Pengawas dari sesi Live Proctor.'
+                : 'Dikeluarkan oleh Admin dari sesi Live Proctor.';
         }
         $reason = mb_substr($reason, 0, 255);
 
@@ -400,6 +442,12 @@ class LiveController extends BaseController
         }
         if (!$this->canAccessTestForRole($test, $role)) {
             return $this->denyOwnershipJson('Anda tidak memiliki akses terhadap ujian ini.');
+        }
+        if (!$this->canAccessStudentForRole($userId, $role)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Peserta tidak berada dalam ruang/grup yang Anda awasi.',
+            ]);
         }
 
         $attempt = $this->attemptModel
@@ -487,6 +535,12 @@ class LiveController extends BaseController
         if (!$this->canAccessTestForRole($test, $role)) {
             return $this->denyOwnershipJson('Anda tidak memiliki akses terhadap ujian ini.');
         }
+        if (!$this->canAccessStudentForRole($userId, $role)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Peserta tidak berada dalam ruang/grup yang Anda awasi.',
+            ]);
+        }
 
         $res = (new ProctorAction())->unbanExamStudent(
             $testId,
@@ -526,12 +580,13 @@ class LiveController extends BaseController
         $session                 = session();
         $actorId                 = (int) ($session->get('user_id') ?? 0);
         $role                    = (string) ($session->get('role') ?? '');
-        $allowProctorForceFinish = (bool) $this->settingModel->getValue('allow_proctor_force_finish', false);
+        $allowProctorForceFinish = (bool) $this->settingModel->getValue('allow_proctor_force_finish', true);
+        $allowGuruForceFinish    = (bool) $this->settingModel->getValue('allow_guru_force_finish', false);
 
-        if (!RolePolicy::canForceFinishInLiveProctor($role, $allowProctorForceFinish)) {
+        if (!RolePolicy::canForceFinishInLiveProctor($role, $allowProctorForceFinish, $allowGuruForceFinish)) {
             return $this->response->setStatusCode(403)->setJSON([
                 'status'  => 'error',
-                'message' => 'Paksa kumpul langsung belum diizinkan untuk peran Anda. Gunakan Lapor Admin atau aktifkan opsi di Pengaturan Keamanan.',
+                'message' => 'Paksa kumpul langsung tidak diizinkan untuk peran Anda. Aktifkan toggle terkait di Pengaturan Keamanan Admin bila diperlukan.',
             ]);
         }
 
@@ -555,6 +610,12 @@ class LiveController extends BaseController
         }
         if (!$this->canAccessTestForRole($test, $role)) {
             return $this->denyOwnershipJson('Anda tidak memiliki akses terhadap ujian ini.');
+        }
+        if (!$this->canAccessStudentForRole($userId, $role)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Peserta tidak berada dalam ruang/grup yang Anda awasi.',
+            ]);
         }
 
         $res = (new ProctorAction())->forceFinish($testId, $userId, $actorId, $role, $reason);
@@ -669,6 +730,12 @@ class LiveController extends BaseController
         }
         if (!$this->canAccessTestForRole($test, $role)) {
             return $this->denyOwnershipJson('Anda tidak memiliki akses untuk melaporkan peserta pada ujian ini.');
+        }
+        if (!$this->canAccessStudentForRole($userId, $role)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Peserta tidak berada dalam ruang/grup yang Anda awasi.',
+            ]);
         }
 
         if (!in_array($action, ['ban', 'reset', 'force_finish'], true)) {

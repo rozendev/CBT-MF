@@ -195,6 +195,12 @@ $examCount = is_array($activeExams ?? null) ? count($activeExams) : 0;
             <p class="sub">Pilih ujian yang diaktifkan (enabled) di bawah ini untuk memantau peserta secara live, status kehadiran multi-sinyal, dan status jadwal eksplisit.</p>
         </div>
         <div class="actions">
+            <?php if (!empty($scopeGroupNames)): ?>
+                <span class="chip" title="Akun Anda ditugaskan khusus ke ruang/grup ini">
+                    <i class="bi bi-door-open text-primary" aria-hidden="true"></i>
+                    <span>Ruang: <?= esc(implode(', ', $scopeGroupNames)) ?></span>
+                </span>
+            <?php endif; ?>
             <span class="chip">
                 <i class="bi bi-broadcast text-primary" aria-hidden="true"></i>
                 <span class="pd-mono"><?= $examCount ?></span> ujian aktif

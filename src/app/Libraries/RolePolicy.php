@@ -77,16 +77,22 @@ final class RolePolicy
         return self::normalize($role) === self::ROLE_GURU;
     }
 
-    public static function canEjectInLiveProctor(?string $role): bool
+    /**
+     * Admin selalu boleh Eject di Live Proctor.
+     * Proktor boleh bila sakelar `allow_proctor_eject` aktif (default ON, ter-scope ruang/grup).
+     */
+    public static function canEjectInLiveProctor(?string $role, bool $allowProctorEject = true): bool
     {
-        return self::normalize($role) === self::ROLE_ADMIN;
+        $norm = self::normalize($role);
+        if ($norm === self::ROLE_ADMIN) {
+            return true;
+        }
+        return $norm === self::ROLE_PROCTOR && $allowProctorEject;
     }
 
     /**
      * Proktor, Guru (pemilik ujian), dan Admin boleh melepas ban otomatis ujian
      * (`cheat_ban`, `proctor_eject`, reset sesi) di ruang Live Proctor.
-     * Ban manual akun (`account_ban`) dan ban perangkat EXAMBRO (`device_ban_eject`)
-     * tetap khusus Admin.
      */
     public static function canUnbanExamInLiveProctor(?string $role): bool
     {
@@ -94,16 +100,52 @@ final class RolePolicy
     }
 
     /**
-     * Admin & Guru (pemilik ujian) boleh Paksa Kumpul langsung.
-     * Proktor hanya bila sakelar opt-in `allow_proctor_force_finish` aktif di Pengaturan Admin.
+     * Admin selalu boleh Paksa Kumpul langsung.
+     * Proktor boleh bila `allow_proctor_force_finish` aktif (default ON).
+     * Guru (pemilik ujian) hanya bila `allow_guru_force_finish` aktif (default OFF).
      */
-    public static function canForceFinishInLiveProctor(?string $role, bool $allowProctorForceFinish = false): bool
-    {
+    public static function canForceFinishInLiveProctor(
+        ?string $role,
+        bool $allowProctorForceFinish = true,
+        bool $allowGuruForceFinish = false
+    ): bool {
         $norm = self::normalize($role);
-        if ($norm === self::ROLE_ADMIN || $norm === self::ROLE_GURU) {
+        if ($norm === self::ROLE_ADMIN) {
             return true;
         }
-        return $norm === self::ROLE_PROCTOR && $allowProctorForceFinish;
+        if ($norm === self::ROLE_PROCTOR) {
+            return $allowProctorForceFinish;
+        }
+        if ($norm === self::ROLE_GURU) {
+            return $allowGuruForceFinish;
+        }
+        return false;
+    }
+
+    /**
+     * Akses menu Suspend & Lock (/proctor/suspend untuk Proktor, /admin/suspend untuk Admin).
+     * Proktor mengikuti toggle `allow_proctor_suspend` (default ON, ter-scope ruang/grup).
+     */
+    public static function canAccessProctorSuspend(?string $role, bool $allowProctorSuspend = true): bool
+    {
+        $norm = self::normalize($role);
+        if ($norm === self::ROLE_ADMIN) {
+            return true;
+        }
+        return $norm === self::ROLE_PROCTOR && $allowProctorSuspend;
+    }
+
+    /**
+     * Akses menu Perangkat Kiosk Terkunci (/proctor/kiosk/devices untuk Proktor, /admin/kiosk/devices untuk Admin).
+     * Proktor mengikuti toggle `allow_proctor_kiosk_unlock` (default ON, ter-scope ruang/grup).
+     */
+    public static function canAccessProctorKioskDevices(?string $role, bool $allowProctorKioskUnlock = true): bool
+    {
+        $norm = self::normalize($role);
+        if ($norm === self::ROLE_ADMIN) {
+            return true;
+        }
+        return $norm === self::ROLE_PROCTOR && $allowProctorKioskUnlock;
     }
 
     /** Hanya Admin yang boleh membuka kembali (Undo) attempt hasil Paksa Kumpul. */
@@ -142,20 +184,22 @@ final class RolePolicy
         $defs = [];
         foreach (self::ALL_ROLES as $role) {
             $defs[$role] = [
-                'home_path'                    => self::homePath($role),
-                'exempt_student_session_rules' => self::isExemptFromStudentSessionRules($role),
-                'can_access_admin_panel'       => self::canAccessAdminPanel($role),
-                'can_access_proctor'           => self::canAccessProctor($role),
-                'can_access_student_area'      => self::canAccessStudentArea($role),
-                'test_owner_scoped'            => self::isTestOwnerScoped($role),
-                'can_eject_in_live_proctor'    => self::canEjectInLiveProctor($role),
-                'can_unban_exam_in_live_proctor' => self::canUnbanExamInLiveProctor($role),
-                'can_force_finish_default'     => self::canForceFinishInLiveProctor($role, false),
-                'can_undo_force_finish'        => self::canUndoForceFinish($role),
-                'can_report_to_admin'          => self::canReportToAdmin($role),
-                'can_receive_proctor_reports'  => self::canReceiveProctorReports($role),
-                'can_receive_access_requests'  => self::canReceiveAccessRequests($role),
-                'bypasses_anti_cheat'          => self::bypassesAntiCheat($role),
+                'home_path'                       => self::homePath($role),
+                'exempt_student_session_rules'    => self::isExemptFromStudentSessionRules($role),
+                'can_access_admin_panel'          => self::canAccessAdminPanel($role),
+                'can_access_proctor'              => self::canAccessProctor($role),
+                'can_access_student_area'         => self::canAccessStudentArea($role),
+                'test_owner_scoped'               => self::isTestOwnerScoped($role),
+                'can_eject_in_live_proctor'       => self::canEjectInLiveProctor($role),
+                'can_unban_exam_in_live_proctor'  => self::canUnbanExamInLiveProctor($role),
+                'can_force_finish_default'        => self::canForceFinishInLiveProctor($role),
+                'can_access_proctor_suspend'      => self::canAccessProctorSuspend($role),
+                'can_access_proctor_kiosk_unlock' => self::canAccessProctorKioskDevices($role),
+                'can_undo_force_finish'           => self::canUndoForceFinish($role),
+                'can_report_to_admin'             => self::canReportToAdmin($role),
+                'can_receive_proctor_reports'     => self::canReceiveProctorReports($role),
+                'can_receive_access_requests'     => self::canReceiveAccessRequests($role),
+                'bypasses_anti_cheat'             => self::bypassesAntiCheat($role),
             ];
         }
         return $defs;

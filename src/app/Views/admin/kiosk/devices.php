@@ -1,4 +1,4 @@
-<?= $this->extend('layouts/admin') ?>
+<?= $this->extend($layout ?? 'layouts/admin') ?>
 <?= $this->section('page_title') ?>Perangkat Terkunci<?= $this->endSection() ?>
 
 <?= $this->section('styles') ?>
@@ -165,12 +165,18 @@
             </p>
         </div>
         <div class="actions">
+            <?php if (!empty($scopeGroupNames)): ?>
+                <span class="chip" title="Daftar perangkat dibatasi ke ruang/grup Anda">
+                    <i class="bi bi-door-open text-primary" aria-hidden="true"></i>
+                    <span>Ruang: <?= esc(implode(', ', $scopeGroupNames)) ?></span>
+                </span>
+            <?php endif; ?>
             <span class="chip">
                 <i class="bi bi-shield-slash" aria-hidden="true"></i>
                 <span class="kd-mono" x-text="devices.length"><?= $deviceTotal ?></span> terkunci
             </span>
-            <a href="<?= base_url('/admin/kiosk/live') ?>" class="btn btn-sm btn-ghost">
-                <i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Monitoring
+            <a href="<?= esc($backUrl ?? base_url('/admin/kiosk/live')) ?>" class="btn btn-sm btn-ghost">
+                <i class="bi bi-arrow-left me-1" aria-hidden="true"></i><?= esc($backLabel ?? 'Monitoring') ?>
             </a>
         </div>
     </div>
@@ -236,7 +242,9 @@
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
+<?php if (($layout ?? 'layouts/admin') !== 'layouts/proctor'): ?>
 <script defer src="<?= base_url('vendor/alpinejs/alpine.min.js') ?>"></script>
+<?php endif; ?>
 <script>
 function kioskDevices() {
     return {
@@ -265,7 +273,7 @@ function kioskDevices() {
             if (!res.isConfirmed) return;
 
             this.busyDevice = deviceId;
-            fetch('<?= base_url('/admin/kiosk/devices/unlock') ?>', {
+            fetch('<?= esc($unlockUrl ?? base_url('/admin/kiosk/devices/unlock'), 'js') ?>', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

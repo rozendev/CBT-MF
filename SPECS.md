@@ -1,3 +1,38 @@
+# Isolasi Ruang/Grup Pengawas (`ProctorScope`) & Delegasi Keamanan Pengawas Berbasis Toggle — disetujui 2026-12-03
+
+- **Tujuan**: memperbaiki kebocoran peserta lintas ruang pada akun `proctor` yang telah ditugaskan ke grup/ruang tertentu (mis. Pengawas `6A` masih melihat siswa `6B`), serta mendelegasikan kewenangan operasional keamanan ujian (Paksa Kumpul, Eject, Suspend & Lock, dan Buka Kunci Perangkat Kiosk) ke role `proctor` secara *toggleable* di `/admin/settings/security` — sekaligus mencabut tombol Paksa Kumpul default dari role `guru` (dengan toggle opsional) pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-03)**:
+  1. **Single Source of Truth Cakupan Ruang/Grup Pengawas (`App\Libraries\ProctorScope`)**:
+     - Untuk role `proctor`: membaca penugasan grup di tabel `user_groups`. Jika memiliki ≥ 1 grup (mis. `6A`), cakupan dibatasi ketat hanya ke grup tersebut; jika kosong (0 grup), berlaku sebagai **Pengawas Umum (Semua Ruang/Grup)** demi kompatibilitas mundur. Untuk `admin`/`guru`, tidak menerapkan filter grup proktor.
+     - Diterapkan konsisten di:
+       - `Proctor\DashboardController::index()` (hanya ujian aktif yang terhubung ke grup proktor via `test_groups` atau memiliki attempt peserta grup proktor),
+       - `Proctor\LiveController::monitor()`, `snapshot()`, `buildParticipantsSnapshot()`, serta guard HTTP 403 pada `ejectStudent()`, `unbanStudent()`, `forceFinishStudent()`, dan `reportStudent()`,
+       - `Admin\SuspendController` (`/proctor/suspend*` — daftar siswa, bulk action, ban/release/reset-login/reset-strikes/reset-attempt ter-scope ketat ke siswa dalam grup proktor; blokir IP global tetap dibatasi ke Admin/Pengawas Umum),
+       - `Admin\KioskDeviceController` (`/proctor/kiosk/devices*` — daftar & unlock perangkat terkunci ter-scope ke `last_user_id` dalam grup proktor atau perangkat tanpa pemilik).
+     - `proctor/live.php` menambahkan throttle `syncSnapshot()` untuk event WS `student_connected`/`student_started` dari `user_id` di luar daftar peserta saat ini agar aktivitas ruang lain (`6B`) tidak memicu lonjakan polling maupun membocorkan baris siswa ke layar Pengawas `6A`.
+  2. **Sakelar Kewenangan Pengawas & Guru di `/admin/settings/security` (`RolePolicy` & `SettingController`)**:
+     - Seluruh kewenangan dapat dinyalakan/dimatikan per sekolah di panel **Kewenangan Pengawas (Proctor) & Guru**:
+       - `allow_proctor_force_finish` (default **`1` / ON**): Pengawas boleh Paksa Kumpul per peserta di Live Proctor (wajib alasan).
+       - `allow_guru_force_finish` (default **`0` / OFF**): mencabut tombol Paksa Kumpul dari role `guru` secara default, tetap bisa dinyalakan Admin lewat toggle.
+       - `allow_proctor_eject` (default **`1` / ON**): Pengawas boleh Eject/mengeluarkan peserta di Live Proctor (ter-scope grup).
+       - `allow_proctor_suspend` (default **`1` / ON**): Pengawas boleh mengakses menu **Suspend & Lock** (`/proctor/suspend`, ter-scope grup).
+       - `allow_proctor_kiosk_unlock` (default **`1` / ON**): Pengawas boleh mengakses **Perangkat Kiosk Terkunci** (`/proctor/kiosk/devices`, ter-scope grup).
+     - Pengaturan Keamanan Global (`/admin/settings/security`) tetap eksklusif **Admin**.
+  3. **Navigasi & Indikator Ruang di Layout Pengawas (`layouts/proctor.php`, `proctor/dashboard.php`, `proctor/live.php`, `suspend/index.php`, `kiosk/devices.php`)**:
+     - Tambahkan tautan navigasi **Suspend & Lock** dan **Perangkat Kiosk** pada topbar & dropdown `layouts/proctor.php` (muncul hanya bila toggle aktif).
+     - Tampilkan badge cakupan ruang/grup aktif (mis. `Ruang/Grup: 6A`) pada Dashboard Pengawas, Live Proctor, Suspend & Lock, dan Perangkat Kiosk.
+     - View `admin/suspend/index.php` dan `admin/kiosk/devices.php` dibuat adaptif (`$layout`, `$basePath`) sehingga dipakai bersama antara `/admin/*` dan `/proctor/*` tanpa duplikasi UI.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `ProctorScope` (baru), `RolePolicy`, `SettingController`, `Config\Routes`, `Proctor\DashboardController`, `Proctor\LiveController`, `Admin\SuspendController`, `Admin\KioskDeviceController`, `views/layouts/proctor.php`, `views/proctor/{dashboard,live}.php`, `views/admin/suspend/index.php`, `views/admin/kiosk/devices.php`, `views/admin/settings/sections/security.php`.
+  - *Shared state*: tabel `settings` (5 kunci boolean kewenangan), `user_groups`, `test_groups`, `test_attempts`, cache `setting_*` di `SettingModel`, dan Redis presence/ban/session keys.
+  - *Kompatibilitas*: Admin mempertahankan seluruh kontrol penuh; sekolah dengan Pengawas tanpa grup tetap melihat semua ruang; instalasi yang belum menyimpan 4 kunci setting baru di DB otomatis mengikuti nilai default (`allow_proctor_* = 1`, `allow_guru_force_finish = 0`).
+- **Trade-off & Batasan Validasi**:
+  - Menjadikan kewenangan keamanan Proktor default ON mempercepat adopsi di sekolah yang memisahkan tugas Admin & Pengawas, dengan kompensasi setiap aksi tetap dilindungi *group scoping* + audit log dan dapat dimatikan satu per satu lewat `/admin/settings/security`.
+  - Pengawas ruang yang ter-scope ke grup tetap dapat membuka kunci perangkat Kiosk ber-`last_user_id = NULL` (perangkat bergilir tanpa catatan siswa terakhir) agar perangkat tidak terkunci buntu di ruang ujian.
+  - Validasi dilakukan lewat `php -l` (cek sintaks saja) dan PHPUnit (`RolePolicyTest`, `StateRegistryTest`, serta pengujian baru untuk `ProctorScope`, `LiveController` group isolation, dan toggle kewenangan); uji browser end-to-end dengan WebSocket aktif di 2 ruang (`6A` & `6B`) tetap perlu diverifikasi di lingkungan nyata.
+
+---
+
 # Multi-Instance Out-of-the-Box, Zero-Default Credentials, Auto Port Allocation & Cloudflare Host-Port Isolation — disetujui 2026-12-03
 
 - **Tujuan**: memungkinkan pemasangan beberapa instance CBT-MF secara paralel di satu mesin Linux secara *out-of-the-box* tanpa konflik volume/container/port, menghilangkan seluruh *default environment* dan *default credentials* dengan pembangkitan acak penuh (termasuk nama database huruf+angka+simbol), menambahkan *auto port allocation* mulai `8080`, serta menutup total port host saat Cloudflare Tunnel aktif untuk memperkecil permukaan serangan (*attack surface*) pada branch `v2.0.0` (commit lokal saja).
