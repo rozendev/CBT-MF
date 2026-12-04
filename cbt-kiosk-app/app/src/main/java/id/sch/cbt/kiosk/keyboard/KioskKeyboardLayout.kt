@@ -174,7 +174,7 @@ object KioskKeyboardLayout {
         val shiftLabel = when (shift) {
             ShiftState.OFF -> "َُِ"
             ShiftState.ONE_SHOT -> "َُِ•"
-            ShiftState.CAPS_LOCK -> "َُِ🔒"
+            ShiftState.CAPS_LOCK -> "َُِ⇪"
         }
         val row0 = (if (shifted) DIGITS_ARABIC_INDIC else DIGITS_WESTERN).map { KeySpec(it) }
         val row1 = if (shifted) {

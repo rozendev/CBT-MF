@@ -98,6 +98,7 @@
                                 android:text="@string/setup_headline"
                                 android:textColor="@color/surface_dark"
                                 android:textSize="36sp"
+                                android:letterSpacing="-0.025"
                                 android:lineSpacingExtra="0dp"
                                 android:accessibilityHeading="true" />
                             <ImageView
@@ -132,7 +133,7 @@
                             style="@style/Kiosk.Body"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
+                            android:layout_marginTop="8dp"
                             android:textSize="14sp"
                             android:id="@+id/setupInfoBody"
                             android:text="@string/info_body" />
@@ -152,6 +153,7 @@
                             android:layout_height="wrap_content"
                             android:text="@string/setup_form_title"
                             android:textSize="22sp"
+                            android:letterSpacing="-0.015"
                             android:fontFamily="sans-serif-medium"
                             android:textColor="@color/text_primary"
                             android:accessibilityHeading="true" />
@@ -212,7 +214,7 @@
                             android:id="@+id/setupFormDivider"
                             android:layout_width="match_parent"
                             android:layout_height="1dp"
-                            android:layout_marginVertical="20dp"
+                            android:layout_marginVertical="24dp"
                             android:background="@color/border_light" />
                         <TextView
                             android:id="@+id/setupToolsTitle"
@@ -248,7 +250,7 @@
                     style="@style/Kiosk.Body"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="20dp"
+                    android:layout_marginTop="24dp"
                     android:paddingHorizontal="4dp"
                     android:textSize="14sp"
                     android:text="@string/info_body" />
@@ -256,7 +258,7 @@
                     android:id="@+id/setupFooter"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="20dp"
+                    android:layout_marginTop="24dp"
                     android:gravity="center"
                     android:text="@string/setup_footer"
                     android:textColor="@color/text_secondary"
@@ -292,16 +294,17 @@
                 android:id="@+id/tvBatteryStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="3dp"
+                android:layout_marginStart="4dp"
                 android:text="@string/battery_placeholder"
                 android:textColor="@color/text_on_dark"
                 android:textSize="11sp"
                 android:maxLines="1"
+                android:fontFeatureSettings="tnum"
                 android:fontFamily="sans-serif-medium" />
             <ImageView
                 android:layout_width="15dp"
                 android:layout_height="15dp"
-                android:layout_marginStart="10dp"
+                android:layout_marginStart="12dp"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_wifi" />
             <TextView
@@ -309,11 +312,12 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginStart="3dp"
+                android:layout_marginStart="4dp"
                 android:layout_marginEnd="4dp"
                 android:text="@string/network_checking"
                 android:textColor="@color/text_on_dark"
                 android:textSize="11sp"
+                android:fontFeatureSettings="tnum"
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
                 android:ellipsize="end" />
@@ -415,12 +419,13 @@
             android:gravity="center"
             android:text="@string/floating_shield_title"
             android:textColor="@color/text_on_dark"
-            android:textSize="26sp" />
+            android:textSize="26sp"
+            android:letterSpacing="-0.02" />
         <TextView
             android:id="@+id/tvFloatingShieldBody"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="12dp"
             android:gravity="center"
             android:lineSpacingExtra="4dp"
             android:text="@string/floating_shield_body"
@@ -431,7 +436,7 @@
             style="@style/Kiosk.SecondaryButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
+            android:layout_marginTop="24dp"
             android:text="@string/floating_shield_return" />
     </LinearLayout>
 </FrameLayout>

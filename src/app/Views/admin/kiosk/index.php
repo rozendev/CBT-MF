@@ -62,6 +62,8 @@ if (!function_exists('kioskSettingChecked')) {
         position: sticky;
         top: 84px;
         min-width: 0;
+        display: grid;
+        gap: var(--s-4);
     }
     @media (max-width: 991.98px) {
         .kiosk-cfg { padding-bottom: 84px; }
@@ -398,6 +400,46 @@ if (!function_exists('kioskSettingChecked')) {
         background: var(--bg-soft);
         color: var(--text-primary);
     }
+    .kiosk-cfg .kc-dl-item {
+        padding: var(--s-3);
+        border-radius: var(--kc-ctl-r);
+        border: 1px solid var(--border-color);
+        background: var(--bg-raised);
+        display: grid;
+        gap: var(--s-2);
+    }
+    [data-theme="dark"] .kiosk-cfg .kc-dl-item { background: var(--bg-soft); }
+    .kiosk-cfg .kc-dl-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-2);
+    }
+    .kiosk-cfg .kc-dl-name {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--s-2);
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--text-primary);
+    }
+    .kiosk-cfg .kc-dl-meta {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.72rem;
+        color: var(--text-tertiary);
+        overflow-wrap: anywhere;
+    }
+    .kiosk-cfg .kc-dl-btn {
+        min-height: 36px;
+        border-radius: max(0px, calc(var(--kc-ctl-r) - 2px));
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--s-2);
+        font-size: 0.8125rem;
+        font-weight: 600;
+    }
 
     /* Offline codes table */
     .kiosk-cfg .kc-offline-wrap { margin-top: var(--s-5); }
@@ -453,12 +495,20 @@ $offlineExitEnabled  = kioskSettingChecked($kioskSettings, 'kiosk_offline_exit_e
             <h1>Integrasi EXAMBRO</h1>
             <p class="sub">Manajemen konfigurasi pengunci layar perangkat siswa (BYOD), sirine alarm, dan kata sandi keluar pengawas.</p>
         </div>
-        <?php if (!empty($apkInfo)): ?>
-            <div class="actions">
-                <a href="<?= base_url('/admin/kiosk/download-apk') ?>" class="btn btn-ghost btn-sm d-inline-flex align-items-center gap-2">
-                    <i class="bi bi-download" aria-hidden="true"></i>
-                    <span class="kc-mono-num">Unduh APK (<?= esc($apkInfo['filename']) ?>, <?= number_format(($apkInfo['size'] ?? 0) / 1048576, 2) ?> MB)</span>
-                </a>
+        <?php if (!empty($apkInfo) || !empty($bundleInfo)): ?>
+            <div class="actions d-flex flex-wrap gap-2">
+                <?php if (!empty($apkInfo)): ?>
+                    <a href="<?= base_url('/admin/kiosk/download-apk') ?>" class="btn btn-ghost btn-sm d-inline-flex align-items-center gap-2">
+                        <i class="bi bi-android2" aria-hidden="true"></i>
+                        <span class="kc-mono-num">Unduh APK (<?= number_format(($apkInfo['size'] ?? 0) / 1048576, 2) ?> MB)</span>
+                    </a>
+                <?php endif; ?>
+                <?php if (!empty($bundleInfo)): ?>
+                    <a href="<?= base_url('/admin/kiosk/download-bundle') ?>" class="btn btn-ghost btn-sm d-inline-flex align-items-center gap-2">
+                        <i class="bi bi-file-earmark-zip" aria-hidden="true"></i>
+                        <span class="kc-mono-num">Unduh UI Bundle (<?= number_format(($bundleInfo['size'] ?? 0) / 1024, 0) ?> KB)</span>
+                    </a>
+                <?php endif; ?>
             </div>
         <?php endif; ?>
     </div>
@@ -785,6 +835,61 @@ $offlineExitEnabled  = kioskSettingChecked($kioskSettings, 'kiosk_offline_exit_e
                                 <span><i class="bi bi-shield-slash me-2" aria-hidden="true"></i>Perangkat Terkunci</span>
                                 <i class="bi bi-arrow-right" aria-hidden="true"></i>
                             </a>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- DISTRIBUSI APK & UI BUNDLE -->
+                <div class="kc-surface rise">
+                    <div class="kc-rail">
+                        <div class="kc-rail-head">
+                            <div class="kc-eyebrow">Distribusi Kiosk</div>
+                        </div>
+
+                        <div class="kc-dl-item">
+                            <div class="kc-dl-top">
+                                <span class="kc-dl-name">
+                                    <i class="bi bi-android2" aria-hidden="true"></i>
+                                    <span>Aplikasi Android (APK)</span>
+                                </span>
+                                <span class="kc-pill <?= !empty($apkInfo) ? 'is-ok' : 'is-muted' ?>">
+                                    <?= !empty($apkInfo) ? 'Siap' : 'Belum Dibuild' ?>
+                                </span>
+                            </div>
+                            <?php if (!empty($apkInfo)): ?>
+                                <div class="kc-dl-meta">
+                                    <?= esc($apkInfo['filename']) ?> &middot; <?= number_format(($apkInfo['size'] ?? 0) / 1048576, 2) ?> MB
+                                </div>
+                                <a href="<?= base_url('/admin/kiosk/download-apk') ?>" class="btn btn-ghost kc-dl-btn w-100">
+                                    <i class="bi bi-download" aria-hidden="true"></i>
+                                    <span>Unduh APK Android</span>
+                                </a>
+                            <?php else: ?>
+                                <div class="kc-dl-meta">Jalankan <code>cbt android build</code> untuk membangun APK.</div>
+                            <?php endif; ?>
+                        </div>
+
+                        <div class="kc-dl-item">
+                            <div class="kc-dl-top">
+                                <span class="kc-dl-name">
+                                    <i class="bi bi-file-earmark-zip" aria-hidden="true"></i>
+                                    <span>UI Bundle Offline (.zip)</span>
+                                </span>
+                                <span class="kc-pill <?= !empty($bundleInfo) ? 'is-ok' : 'is-muted' ?>">
+                                    <?= !empty($bundleInfo) ? 'Siap' : 'Belum Dibuild' ?>
+                                </span>
+                            </div>
+                            <?php if (!empty($bundleInfo)): ?>
+                                <div class="kc-dl-meta">
+                                    v<?= esc(substr((string) ($bundleInfo['version'] ?? ''), 0, 12) ?: '-') ?> &middot; <?= number_format(($bundleInfo['size'] ?? 0) / 1024, 0) ?> KB
+                                </div>
+                                <a href="<?= base_url('/admin/kiosk/download-bundle') ?>" class="btn btn-ghost kc-dl-btn w-100">
+                                    <i class="bi bi-download" aria-hidden="true"></i>
+                                    <span>Unduh UI Bundle</span>
+                                </a>
+                            <?php else: ?>
+                                <div class="kc-dl-meta">Jalankan <code>cbt bundle build</code> untuk membangun bundle.</div>
+                            <?php endif; ?>
                         </div>
                     </div>
                 </div>

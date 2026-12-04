@@ -77,6 +77,18 @@ class KioskSettingsController extends BaseController
             ];
         }
 
+        $bundleData = $this->resolveBundleInfo();
+        $bundleInfo = null;
+        if ($bundleData !== null) {
+            $bundleInfo = [
+                'filename' => $bundleData['filename'],
+                'version'  => $bundleData['version'],
+                'size'     => $bundleData['size'],
+                'mtime'    => $bundleData['mtime'],
+                'sha256'   => $bundleData['sha256'],
+            ];
+        }
+
         return view('admin/kiosk/index', [
             'kioskSettings'        => $kioskSettings,
             'offlineCodes'         => $offlineCodes,
@@ -89,6 +101,7 @@ class KioskSettingsController extends BaseController
             'sebConfigKey'         => SebService::getActiveConfigKey($this->settingModel),
             'sebConfigFingerprint' => SebService::getConfigKeyFingerprint($this->settingModel),
             'apkInfo'              => $apkInfo,
+            'bundleInfo'           => $bundleInfo,
         ]);
     }
 
@@ -180,6 +193,85 @@ class KioskSettingsController extends BaseController
             ->setHeader('Pragma', 'no-cache')
             ->setHeader('X-Content-Type-Options', 'nosniff')
             ->setBody($bytes);
+    }
+
+    /**
+     * Unduh arsip UI Bundle Kiosk (.zip) khusus role admin untuk sideload offline.
+     */
+    public function downloadBundle()
+    {
+        if (session('role') !== 'admin') {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Hanya admin yang dapat mengunduh UI Bundle Kiosk.',
+            ]);
+        }
+
+        $bundle = $this->resolveBundleInfo();
+        if ($bundle === null) {
+            return redirect()->to('/admin/kiosk')->with('error', 'Berkas UI Bundle Kiosk belum tersedia di server.');
+        }
+
+        $filename = preg_replace('/[^A-Za-z0-9._-]/', '_', (string) $bundle['filename']) ?: 'cbt-kiosk-ui-bundle.zip';
+        $bytes    = @file_get_contents($bundle['path']);
+        if ($bytes === false) {
+            return redirect()->to('/admin/kiosk')->with('error', 'Gagal membaca berkas UI Bundle Kiosk.');
+        }
+
+        try {
+            $this->activityLog->log('download_kiosk_bundle', session('user_id'), 'setting', 0, "Admin mengunduh UI Bundle Kiosk ({$filename})");
+        } catch (\Throwable $e) {
+            log_message('warning', 'Gagal mencatat audit unduh UI Bundle: ' . $e->getMessage());
+        }
+
+        return $this->response
+            ->setStatusCode(200)
+            ->setHeader('Content-Type', 'application/zip')
+            ->setHeader('Content-Disposition', 'attachment; filename="' . $filename . '"')
+            ->setHeader('Content-Length', (string) strlen($bytes))
+            ->setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate')
+            ->setHeader('Pragma', 'no-cache')
+            ->setHeader('X-Content-Type-Options', 'nosniff')
+            ->setBody($bytes);
+    }
+
+    private function resolveBundleInfo(): ?array
+    {
+        $baseDir = realpath(rtrim(FCPATH, '/\\') . DIRECTORY_SEPARATOR . 'ui-bundle');
+        if ($baseDir === false || !is_dir($baseDir)) {
+            return null;
+        }
+
+        $zipPath = realpath($baseDir . DIRECTORY_SEPARATOR . 'ui-bundle.zip');
+        if ($zipPath === false || !is_file($zipPath) || !is_readable($zipPath)) {
+            return null;
+        }
+        if (!str_starts_with($zipPath, $baseDir . DIRECTORY_SEPARATOR)) {
+            return null;
+        }
+
+        $version = '';
+        $sha256  = '';
+        $manifestPath = $baseDir . DIRECTORY_SEPARATOR . 'manifest.json';
+        if (is_file($manifestPath) && is_readable($manifestPath)) {
+            $manifest = json_decode((string) @file_get_contents($manifestPath), true);
+            if (is_array($manifest)) {
+                $version = trim((string) ($manifest['version'] ?? ''));
+                $sha256  = trim((string) ($manifest['zip_sha256'] ?? ''));
+            }
+        }
+
+        $shortVer = $version !== '' ? substr(preg_replace('/[^a-zA-Z0-9_-]/', '', $version), 0, 12) : '';
+        $filename = $shortVer !== '' ? "cbt-kiosk-ui-bundle-{$shortVer}.zip" : 'cbt-kiosk-ui-bundle.zip';
+
+        return [
+            'path'     => $zipPath,
+            'filename' => $filename,
+            'version'  => $version,
+            'size'     => (int) @filesize($zipPath),
+            'mtime'    => (int) @filemtime($zipPath),
+            'sha256'   => $sha256,
+        ];
     }
 
     private function resolveApkPath(): ?string

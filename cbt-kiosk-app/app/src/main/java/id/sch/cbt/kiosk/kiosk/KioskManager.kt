@@ -124,8 +124,9 @@ class KioskManager(private val activity: Activity) {
             heartbeatManager?.stop()
             return
         }
-        if (isSessionActive && currentExamId.isNotBlank() && currentToken.isNotBlank()) {
-            heartbeatManager?.start(currentExamId, currentToken)
+        val token = currentToken
+        if (isSessionActive && currentExamId.isNotBlank() && !token.isNullOrBlank()) {
+            heartbeatManager?.start(currentExamId, token)
         }
     }
 

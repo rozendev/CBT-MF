@@ -131,6 +131,7 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         $routes->get('kiosk', 'Admin\KioskSettingsController::index');
         $routes->post('kiosk/update', 'Admin\KioskSettingsController::update');
         $routes->get('kiosk/download-apk', 'Admin\KioskSettingsController::downloadApk');
+        $routes->get('kiosk/download-bundle', 'Admin\KioskSettingsController::downloadBundle');
 
         // Kiosk Live Monitoring
         $routes->get('kiosk/live', 'Admin\KioskLiveController::index');

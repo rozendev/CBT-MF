@@ -18,6 +18,7 @@
     <color name="status_danger">#B83232</color>
     <color name="status_info">#16675C</color>
     <color name="border_light">#D3E1E3</color>
+    <color name="hero_border_light">#B6D7D1</color>
     <color name="divider">#C3D4D7</color>
     <color name="focus_ring">#007E76</color>
     <color name="accent_disabled">#DBE5E5</color>
