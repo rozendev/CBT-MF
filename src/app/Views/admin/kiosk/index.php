@@ -66,7 +66,7 @@ if (!function_exists('kioskSettingChecked')) {
         gap: var(--s-4);
     }
     @media (max-width: 991.98px) {
-        .kiosk-cfg { padding-bottom: 84px; }
+        .kiosk-cfg { padding-bottom: 112px; }
         .kiosk-cfg .kc-inspector { position: static; }
         .kiosk-cfg .kc-inspector .kc-surface { overflow: visible; }
         .kiosk-cfg .kc-submit-wrap {
@@ -1105,12 +1105,17 @@ $offlineExitEnabled  = kioskSettingChecked($kioskSettings, 'kiosk_offline_exit_e
                 const resp = await fetch(urls.rebuildBundle, {
                     method: 'POST',
                     body: fd,
-                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-CSRF-TOKEN': getCsrfToken()
+                    }
                 });
-                const data = await resp.json();
-                setCsrfToken(data.csrf_hash);
-                if (!resp.ok || data.status !== 'ok') {
-                    setStatus(bundleStatusEl, data.message || 'Gagal membangun UI Bundle.', 'is-error');
+                const raw = await resp.text();
+                let data = null;
+                try { data = JSON.parse(raw); } catch (_) { data = null; }
+                if (data && data.csrf_hash) setCsrfToken(data.csrf_hash);
+                if (!resp.ok || !data || data.status !== 'ok') {
+                    setStatus(bundleStatusEl, (data && data.message) || ('Gagal membangun UI Bundle (HTTP ' + resp.status + ').'), 'is-error');
                 } else {
                     const info = data.bundleInfo;
                     if (info) {
@@ -1232,19 +1237,24 @@ $offlineExitEnabled  = kioskSettingChecked($kioskSettings, 'kiosk_offline_exit_e
                 const resp = await fetch(urls.apkBuild, {
                     method: 'POST',
                     body: fd,
-                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-CSRF-TOKEN': getCsrfToken()
+                    }
                 });
-                const data = await resp.json();
-                setCsrfToken(data.csrf_hash);
-                if (resp.status === 202 && data.job_id) {
+                const raw = await resp.text();
+                let data = null;
+                try { data = JSON.parse(raw); } catch (_) { data = null; }
+                if (data && data.csrf_hash) setCsrfToken(data.csrf_hash);
+                if (resp.status === 202 && data && data.job_id) {
                     renderJob(data.job);
                     pollJob(data.job_id);
-                } else if (resp.status === 409 && data.active_job_id) {
+                } else if (resp.status === 409 && data && data.active_job_id) {
                     setStatus(apkStatusEl, data.message || 'Build lain sedang berjalan.', '');
                     pollJob(data.active_job_id);
                 } else {
                     btnBuildApk.disabled = false;
-                    setStatus(apkStatusEl, data.message || 'Gagal memulai build APK.', 'is-error');
+                    setStatus(apkStatusEl, (data && data.message) || ('Gagal memulai build APK (HTTP ' + resp.status + ').'), 'is-error');
                 }
             } catch (err) {
                 btnBuildApk.disabled = false;

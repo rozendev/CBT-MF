@@ -9,9 +9,15 @@ if [ "$(id -u)" -eq 0 ]; then
         "${APK_ROOT}" \
         "${APK_ROOT}/icons" \
         "${APK_ROOT}/jobs" \
-        "${STATE_DIR}"
+        "${STATE_DIR}" \
+        "${STATE_DIR}/.android/cache" \
+        "${STATE_DIR}/.gradle"
 
-    chown -R 33:33 "${APK_ROOT}" "${STATE_DIR}"
+    chown -R 33:33 "${APK_ROOT}"
+    if [ "$(stat -c '%u:%g' "${STATE_DIR}" 2>/dev/null || echo '')" != "33:33" ]; then
+        chown -R 33:33 "${STATE_DIR}"
+    fi
+    chown 33:33 "${STATE_DIR}" "${STATE_DIR}/.android" "${STATE_DIR}/.android/cache" "${STATE_DIR}/.gradle"
     chmod 700 "${APK_ROOT}" "${APK_ROOT}/icons" "${APK_ROOT}/jobs" "${STATE_DIR}"
 
     IPC_KEY_FILE="${APK_ROOT}/.ipc_secret"

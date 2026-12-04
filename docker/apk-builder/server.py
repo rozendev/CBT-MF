@@ -198,9 +198,26 @@ def _run_build_worker(job_id: str, app_name: str, icon_arg: str) -> None:
         if not BUILD_SCRIPT.is_file():
             raise RuntimeError("android_build.py tidak ditemukan pada mount read-only.")
 
+        (STATE_DIR / ".android" / "cache").mkdir(parents=True, exist_ok=True)
+        gradle_home = STATE_DIR / ".gradle"
+        gradle_home.mkdir(parents=True, exist_ok=True)
+        # Keep Gradle + Kotlin inside a single bounded JVM so container builds
+        # do not OOM-kill on 4 GB VPS hosts (project gradle.properties defaults to -Xmx2g).
+        (gradle_home / "gradle.properties").write_text(
+            "org.gradle.jvmargs=-Xmx1152m -XX:MaxMetaspaceSize=384m -Dfile.encoding=UTF-8\n"
+            "org.gradle.parallel=false\n"
+            "org.gradle.workers.max=1\n"
+            "kotlin.compiler.execution.strategy=in-process\n",
+            encoding="utf-8",
+        )
+
         env = {
             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "HOME": str(STATE_DIR),
+            "ANDROID_USER_HOME": str(STATE_DIR / ".android"),
+            "ANDROID_SDK_HOME": str(STATE_DIR),
+            "GRADLE_USER_HOME": str(gradle_home),
+            "JAVA_TOOL_OPTIONS": f"-Duser.home={STATE_DIR}",
             "CBT_ANDROID_STATE_DIR": str(STATE_DIR),
             "KIOSK_APP_SECRET": os.environ.get("KIOSK_APP_SECRET", ""),
             "PYTHONUNBUFFERED": "1",

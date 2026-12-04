@@ -276,9 +276,9 @@ services:
     container_name: ${CONTAINER_PHP}_apk_builder
     restart: unless-stopped
     cpus: "${APK_BUILDER_CPUS:-1.5}"
-    mem_limit: ${APK_BUILDER_MEMORY:-1536m}
-    memswap_limit: ${APK_BUILDER_MEMORY:-1536m}
-    pids_limit: 256
+    mem_limit: ${APK_BUILDER_MEMORY:-2048m}
+    memswap_limit: ${APK_BUILDER_MEMSWAP:-3072m}
+    pids_limit: 512
     cap_drop:
       - ALL
     cap_add:

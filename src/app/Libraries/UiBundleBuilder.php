@@ -111,13 +111,17 @@ class UiBundleBuilder
         $size = (int) filesize($zipPath);
         $version = $manifest['version'];
 
-        CLI::write("Bundle version: {$version}");
-        CLI::write(sprintf('Bundle zip size: %d bytes (%d KB)', $size, (int) round($size / 1024)));
+        if (is_cli()) {
+            CLI::write("Bundle version: {$version}");
+            CLI::write(sprintf('Bundle zip size: %d bytes (%d KB)', $size, (int) round($size / 1024)));
+        }
 
         if ($size > self::SIZE_BUDGET_BYTES) {
             throw new \RuntimeException(sprintf('SIZE BUDGET FAILED: %d bytes > %d bytes. Kurangi aset bundle.', $size, self::SIZE_BUDGET_BYTES));
         }
-        CLI::write('SIZE BUDGET OK (< 300KB).', 'green');
+        if (is_cli()) {
+            CLI::write('SIZE BUDGET OK (< 300KB).', 'green');
+        }
 
         return ['version' => $version, 'size' => $size, 'path' => $outDir];
     }

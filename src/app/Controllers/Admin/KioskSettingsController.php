@@ -251,7 +251,14 @@ class KioskSettingsController extends BaseController
         }
 
         try {
-            (new UiBundleBuilder())->build();
+            ob_start();
+            try {
+                (new UiBundleBuilder())->build();
+            } finally {
+                if (ob_get_level() > 0) {
+                    ob_end_clean();
+                }
+            }
             $bundleData = $this->resolveBundleInfo();
             try {
                 $ver = $bundleData['version'] ?? '-';
