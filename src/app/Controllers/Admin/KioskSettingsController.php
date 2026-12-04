@@ -3,8 +3,10 @@
 namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
+use App\Libraries\ApkBuilderClient;
 use App\Libraries\KioskOfflineCode;
 use App\Libraries\SebService;
+use App\Libraries\UiBundleBuilder;
 use App\Models\SettingModel;
 use App\Models\ActivityLogModel;
 
@@ -102,6 +104,7 @@ class KioskSettingsController extends BaseController
             'sebConfigFingerprint' => SebService::getConfigKeyFingerprint($this->settingModel),
             'apkInfo'              => $apkInfo,
             'bundleInfo'           => $bundleInfo,
+            'defaultApkName'       => trim((string) $this->settingModel->getValue('site_name', 'CBT-MF Kiosk')) ?: 'CBT-MF Kiosk',
         ]);
     }
 
@@ -233,6 +236,204 @@ class KioskSettingsController extends BaseController
             ->setHeader('Pragma', 'no-cache')
             ->setHeader('X-Content-Type-Options', 'nosniff')
             ->setBody($bytes);
+    }
+
+    /**
+     * Bangun ulang UI Bundle Kiosk langsung dari panel admin (tanpa SSH).
+     */
+    public function rebuildBundle()
+    {
+        if (session('role') !== 'admin') {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Hanya admin yang dapat membangun ulang UI Bundle.',
+            ]);
+        }
+
+        try {
+            (new UiBundleBuilder())->build();
+            $bundleData = $this->resolveBundleInfo();
+            try {
+                $ver = $bundleData['version'] ?? '-';
+                $this->activityLog->log('rebuild_kiosk_bundle', session('user_id'), 'setting', 0, "Admin membangun ulang UI Bundle Kiosk (v" . substr((string) $ver, 0, 12) . ")");
+            } catch (\Throwable $e) {
+                log_message('warning', 'Gagal mencatat audit rebuild UI Bundle: ' . $e->getMessage());
+            }
+
+            return $this->response->setStatusCode(200)->setJSON([
+                'status'     => 'ok',
+                'message'    => 'UI Bundle berhasil dibangun ulang.',
+                'csrf_hash'  => csrf_hash(),
+                'bundleInfo' => $bundleData !== null ? [
+                    'filename' => $bundleData['filename'],
+                    'version'  => $bundleData['version'],
+                    'size'     => $bundleData['size'],
+                    'mtime'    => $bundleData['mtime'],
+                ] : null,
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', 'Rebuild UI Bundle gagal: ' . $e->getMessage());
+
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Gagal membangun UI Bundle: ' . $e->getMessage(),
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+    }
+
+    /**
+     * Status layanan sidecar APK Builder + job aktif (HMAC internal IPC).
+     */
+    public function apkBuilderStatus()
+    {
+        if (session('role') !== 'admin') {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Hanya admin yang dapat melihat status APK Builder.',
+            ]);
+        }
+
+        try {
+            $res = (new ApkBuilderClient())->status();
+            return $this->response->setStatusCode($res['http_code'])->setJSON($res['body']);
+        } catch (\Throwable $e) {
+            return $this->response->setStatusCode(503)->setJSON([
+                'status'    => 'unavailable',
+                'message'   => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Mulai build APK Android via Python sidecar (app_name + optional icon upload).
+     */
+    public function startApkBuild()
+    {
+        if (session('role') !== 'admin') {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Hanya admin yang dapat membangun APK Kiosk.',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        $appName = trim((string) ($this->request->getPost('app_name') ?? ''));
+        if ($appName === '') {
+            $appName = 'CBT-MF Kiosk';
+        }
+        if (! preg_match('/^[A-Za-z0-9 _.\-()]{1,48}$/', $appName)) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'status'    => 'error',
+                'message'   => 'Nama aplikasi hanya boleh huruf, angka, spasi, titik, strip, garis bawah, atau tanda kurung (1-48 karakter).',
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+
+        $iconFilename = null;
+        $iconFile     = $this->request->getFile('app_icon');
+        if ($iconFile !== null && $iconFile->getError() !== UPLOAD_ERR_NO_FILE) {
+            if (! $iconFile->isValid()) {
+                return $this->response->setStatusCode(422)->setJSON([
+                    'status'    => 'error',
+                    'message'   => 'Berkas ikon tidak valid: ' . $iconFile->getErrorString(),
+                    'csrf_hash' => csrf_hash(),
+                ]);
+            }
+            if ($iconFile->getSize() > 2 * 1024 * 1024) {
+                return $this->response->setStatusCode(422)->setJSON([
+                    'status'    => 'error',
+                    'message'   => 'Ukuran ikon maksimal 2 MB.',
+                    'csrf_hash' => csrf_hash(),
+                ]);
+            }
+
+            $tmpPath = $iconFile->getTempName();
+            $imgInfo = @getimagesize($tmpPath);
+            $mime    = is_array($imgInfo) ? ($imgInfo['mime'] ?? '') : '';
+            $extMap  = [
+                'image/png'  => 'png',
+                'image/jpeg' => 'jpg',
+                'image/webp' => 'webp',
+            ];
+            if (! isset($extMap[$mime])) {
+                return $this->response->setStatusCode(422)->setJSON([
+                    'status'    => 'error',
+                    'message'   => 'Ikon harus berupa gambar PNG, JPEG, atau WebP yang valid.',
+                    'csrf_hash' => csrf_hash(),
+                ]);
+            }
+
+            $iconsDir = rtrim(WRITEPATH, '/\\') . DIRECTORY_SEPARATOR . 'apk' . DIRECTORY_SEPARATOR . 'icons';
+            if (! is_dir($iconsDir)) {
+                @mkdir($iconsDir, 0700, true);
+            }
+            $iconFilename = bin2hex(random_bytes(16)) . '.' . $extMap[$mime];
+            if (! $iconFile->move($iconsDir, $iconFilename, true)) {
+                return $this->response->setStatusCode(500)->setJSON([
+                    'status'    => 'error',
+                    'message'   => 'Gagal menyimpan berkas ikon sementara.',
+                    'csrf_hash' => csrf_hash(),
+                ]);
+            }
+        }
+
+        try {
+            $res  = (new ApkBuilderClient())->startBuild($appName, $iconFilename);
+            $body = $res['body'];
+            $body['csrf_hash'] = csrf_hash();
+
+            if ($res['http_code'] >= 200 && $res['http_code'] < 300) {
+                try {
+                    $this->activityLog->log('build_kiosk_apk', session('user_id'), 'setting', 0, "Admin memulai build APK Kiosk ({$appName})");
+                } catch (\Throwable $e) {
+                    log_message('warning', 'Gagal mencatat audit build APK: ' . $e->getMessage());
+                }
+            } elseif ($iconFilename !== null) {
+                @unlink(rtrim(WRITEPATH, '/\\') . '/apk/icons/' . $iconFilename);
+            }
+
+            return $this->response->setStatusCode($res['http_code'])->setJSON($body);
+        } catch (\Throwable $e) {
+            if ($iconFilename !== null) {
+                @unlink(rtrim(WRITEPATH, '/\\') . '/apk/icons/' . $iconFilename);
+            }
+
+            return $this->response->setStatusCode(503)->setJSON([
+                'status'    => 'unavailable',
+                'message'   => $e->getMessage(),
+                'csrf_hash' => csrf_hash(),
+            ]);
+        }
+    }
+
+    /**
+     * Poll status job build APK dari sidecar.
+     */
+    public function apkBuildJob(string $jobId)
+    {
+        if (session('role') !== 'admin') {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Hanya admin yang dapat melihat progres build APK.',
+            ]);
+        }
+        if (! preg_match('/^[a-f0-9]{32}$/', $jobId)) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'  => 'error',
+                'message' => 'Format job_id tidak valid.',
+            ]);
+        }
+
+        try {
+            $res = (new ApkBuilderClient())->getJob($jobId);
+            return $this->response->setStatusCode($res['http_code'])->setJSON($res['body']);
+        } catch (\Throwable $e) {
+            return $this->response->setStatusCode(503)->setJSON([
+                'status'  => 'unavailable',
+                'message' => $e->getMessage(),
+            ]);
+        }
     }
 
     private function resolveBundleInfo(): ?array

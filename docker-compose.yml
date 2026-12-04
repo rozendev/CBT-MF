@@ -81,6 +81,8 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD}
       - BACKUP_SERVICE_URL=http://backup:8090
       - BACKUP_SERVICE_SECRET=${BACKUP_SERVICE_SECRET:-}
+      - APK_BUILDER_URL=http://apk_builder:8091
+      - APK_BUILDER_SECRET=${APK_BUILDER_SECRET:-}
 
   # Admin import work is isolated from PHP-FPM/exam requests. No schema changes.
   import-worker:
@@ -127,6 +129,8 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD}
       - BACKUP_SERVICE_URL=http://backup:8090
       - BACKUP_SERVICE_SECRET=${BACKUP_SERVICE_SECRET:-}
+      - APK_BUILDER_URL=http://apk_builder:8091
+      - APK_BUILDER_SECRET=${APK_BUILDER_SECRET:-}
 
   # ─── WebSocket Daemon ───────────────────────────────────────
   websocket:
@@ -175,6 +179,8 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD}
       - BACKUP_SERVICE_URL=http://backup:8090
       - BACKUP_SERVICE_SECRET=${BACKUP_SERVICE_SECRET:-}
+      - APK_BUILDER_URL=http://apk_builder:8091
+      - APK_BUILDER_SECRET=${APK_BUILDER_SECRET:-}
 
   # ─── Exam Auto-Finalizer (Cron) ──────────────────────────────
   cron:
@@ -221,6 +227,8 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD}
       - BACKUP_SERVICE_URL=http://backup:8090
       - BACKUP_SERVICE_SECRET=${BACKUP_SERVICE_SECRET:-}
+      - APK_BUILDER_URL=http://apk_builder:8091
+      - APK_BUILDER_SECRET=${APK_BUILDER_SECRET:-}
 
   # ─── Isolated Backup & Restore Sidecar (Python, non-PHP) ────
   backup:
@@ -258,6 +266,48 @@ services:
       - REDIS_PORT=${REDIS_PORT}
       - REDIS_PASSWORD=${REDIS_PASSWORD}
       - BACKUP_SERVICE_SECRET=${BACKUP_SERVICE_SECRET:-}
+
+  # ─── Isolated Android APK Builder Sidecar (Python, non-PHP) ─
+  # Holds zero DB/Redis credentials and zero Docker socket access.
+  apk_builder:
+    build:
+      context: .
+      dockerfile: docker/apk-builder/Dockerfile
+    container_name: ${CONTAINER_PHP}_apk_builder
+    restart: unless-stopped
+    cpus: "${APK_BUILDER_CPUS:-1.5}"
+    mem_limit: ${APK_BUILDER_MEMORY:-1536m}
+    memswap_limit: ${APK_BUILDER_MEMORY:-1536m}
+    pids_limit: 256
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
+      - CHOWN
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./cbt-kiosk-app:/work/cbt-kiosk-app:ro,z
+      - ./scripts/android_build.py:/work/scripts/android_build.py:ro,z
+      - android_build_data:/work/.android-build
+      - writable_data:/var/www/html/writable
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/internal-docker-health', timeout=3).read()"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+      start_period: 5s
+    networks:
+      - ujian_network
+    environment:
+      - CBT_WORK_ROOT=/work
+      - CBT_ANDROID_STATE_DIR=/work/.android-build
+      - CBT_APK_ROOT=/var/www/html/writable/apk
+      - KIOSK_APP_SECRET=${KIOSK_APP_SECRET:-}
+      - APK_BUILDER_SECRET=${APK_BUILDER_SECRET:-}
 
   # ─── Cloudflare Tunnel ──────────────────────────────────────
   cloudflared:
@@ -333,6 +383,7 @@ volumes:
   static_data:
   ui_bundle_data:
   app_config_data:
+  android_build_data:
 
 networks:
   ujian_network:

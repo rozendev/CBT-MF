@@ -440,6 +440,71 @@ if (!function_exists('kioskSettingChecked')) {
         font-size: 0.8125rem;
         font-weight: 600;
     }
+    .kiosk-cfg .kc-dl-actions {
+        display: grid;
+        gap: var(--s-2);
+    }
+    .kiosk-cfg .kc-build-details {
+        border-top: 1px solid var(--border-color);
+        padding-top: var(--s-2);
+        margin-top: var(--s-1);
+    }
+    .kiosk-cfg .kc-build-summary {
+        list-style: none;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-2);
+        font-size: 0.78125rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        padding: var(--s-1) 0;
+        user-select: none;
+    }
+    .kiosk-cfg .kc-build-summary::-webkit-details-marker { display: none; }
+    .kiosk-cfg .kc-build-summary:hover { color: var(--text-primary); }
+    .kiosk-cfg .kc-build-form {
+        display: grid;
+        gap: var(--s-2);
+        padding-top: var(--s-2);
+    }
+    .kiosk-cfg .kc-build-label {
+        display: block;
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        margin-bottom: var(--s-1);
+    }
+    .kiosk-cfg .kc-build-input {
+        min-height: 34px;
+        font-size: 0.8125rem;
+        padding: 4px 10px;
+    }
+    .kiosk-cfg .kc-build-status {
+        font-size: 0.75rem;
+        line-height: 1.45;
+        color: var(--text-secondary);
+    }
+    .kiosk-cfg .kc-build-status.is-error { color: var(--danger); font-weight: 600; }
+    .kiosk-cfg .kc-build-status.is-ok { color: var(--ok); font-weight: 600; }
+    .kiosk-cfg .kc-build-log {
+        margin: 0;
+        padding: var(--s-2);
+        max-height: 150px;
+        overflow: auto;
+        border-radius: max(0px, calc(var(--kc-ctl-r) - 2px));
+        border: 1px solid var(--border-color);
+        background: var(--bg-surface);
+        color: var(--text-secondary);
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 0.6875rem;
+        line-height: 1.45;
+        white-space: pre-wrap;
+        word-break: break-word;
+    }
+    [data-theme="dark"] .kiosk-cfg .kc-build-log { background: var(--bg-body); }
 
     /* Offline codes table */
     .kiosk-cfg .kc-offline-wrap { margin-top: var(--s-5); }
@@ -846,50 +911,94 @@ $offlineExitEnabled  = kioskSettingChecked($kioskSettings, 'kiosk_offline_exit_e
                             <div class="kc-eyebrow">Distribusi Kiosk</div>
                         </div>
 
-                        <div class="kc-dl-item">
+                        <div class="kc-dl-item" id="apkDistCard">
                             <div class="kc-dl-top">
                                 <span class="kc-dl-name">
                                     <i class="bi bi-android2" aria-hidden="true"></i>
                                     <span>Aplikasi Android (APK)</span>
                                 </span>
-                                <span class="kc-pill <?= !empty($apkInfo) ? 'is-ok' : 'is-muted' ?>">
+                                <span id="apkStatusPill" class="kc-pill <?= !empty($apkInfo) ? 'is-ok' : 'is-muted' ?>">
                                     <?= !empty($apkInfo) ? 'Siap' : 'Belum Dibuild' ?>
                                 </span>
                             </div>
-                            <?php if (!empty($apkInfo)): ?>
-                                <div class="kc-dl-meta">
+                            <div id="apkMetaText" class="kc-dl-meta">
+                                <?php if (!empty($apkInfo)): ?>
                                     <?= esc($apkInfo['filename']) ?> &middot; <?= number_format(($apkInfo['size'] ?? 0) / 1048576, 2) ?> MB
-                                </div>
-                                <a href="<?= base_url('/admin/kiosk/download-apk') ?>" class="btn btn-ghost kc-dl-btn w-100">
+                                <?php else: ?>
+                                    APK belum tersedia. Bangun langsung di bawah.
+                                <?php endif; ?>
+                            </div>
+                            <div class="kc-dl-actions">
+                                <a id="apkDownloadBtn"
+                                   href="<?= base_url('/admin/kiosk/download-apk') ?>"
+                                   class="btn btn-ghost kc-dl-btn w-100<?= empty($apkInfo) ? ' d-none' : '' ?>">
                                     <i class="bi bi-download" aria-hidden="true"></i>
                                     <span>Unduh APK Android</span>
                                 </a>
-                            <?php else: ?>
-                                <div class="kc-dl-meta">Jalankan <code>cbt android build</code> untuk membangun APK.</div>
-                            <?php endif; ?>
+                            </div>
+
+                            <details class="kc-build-details" id="apkBuildDetails"<?= empty($apkInfo) ? ' open' : '' ?>>
+                                <summary class="kc-build-summary">
+                                    <span><i class="bi bi-hammer me-1" aria-hidden="true"></i>Build APK via Sidecar</span>
+                                    <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                                </summary>
+                                <div class="kc-build-form">
+                                    <div>
+                                        <label class="kc-build-label" for="apkBuildName">Nama Aplikasi</label>
+                                        <input type="text"
+                                               id="apkBuildName"
+                                               class="form-control kc-build-input"
+                                               maxlength="48"
+                                               value="<?= esc(substr(preg_replace('/[^A-Za-z0-9 _.\-()]/', '', (string) ($defaultApkName ?? 'CBT-MF Kiosk')) ?: 'CBT-MF Kiosk', 0, 48)) ?>"
+                                               placeholder="CBT-MF Kiosk">
+                                    </div>
+                                    <div>
+                                        <label class="kc-build-label" for="apkBuildIcon">Ikon Aplikasi (opsional, PNG/JPG/WebP &le; 2 MB)</label>
+                                        <input type="file"
+                                               id="apkBuildIcon"
+                                               class="form-control kc-build-input"
+                                               accept="image/png,image/jpeg,image/webp">
+                                    </div>
+                                    <button type="button" id="btnBuildApk" class="btn btn-ghost kc-dl-btn w-100">
+                                        <i class="bi bi-cpu" aria-hidden="true"></i>
+                                        <span>Build APK Sekarang</span>
+                                    </button>
+                                    <div id="apkBuildStatus" class="kc-build-status d-none" aria-live="polite"></div>
+                                    <pre id="apkBuildLog" class="kc-build-log d-none"></pre>
+                                </div>
+                            </details>
                         </div>
 
-                        <div class="kc-dl-item">
+                        <div class="kc-dl-item" id="bundleDistCard">
                             <div class="kc-dl-top">
                                 <span class="kc-dl-name">
                                     <i class="bi bi-file-earmark-zip" aria-hidden="true"></i>
                                     <span>UI Bundle Offline (.zip)</span>
                                 </span>
-                                <span class="kc-pill <?= !empty($bundleInfo) ? 'is-ok' : 'is-muted' ?>">
+                                <span id="bundleStatusPill" class="kc-pill <?= !empty($bundleInfo) ? 'is-ok' : 'is-muted' ?>">
                                     <?= !empty($bundleInfo) ? 'Siap' : 'Belum Dibuild' ?>
                                 </span>
                             </div>
-                            <?php if (!empty($bundleInfo)): ?>
-                                <div class="kc-dl-meta">
+                            <div id="bundleMetaText" class="kc-dl-meta">
+                                <?php if (!empty($bundleInfo)): ?>
                                     v<?= esc(substr((string) ($bundleInfo['version'] ?? ''), 0, 12) ?: '-') ?> &middot; <?= number_format(($bundleInfo['size'] ?? 0) / 1024, 0) ?> KB
-                                </div>
-                                <a href="<?= base_url('/admin/kiosk/download-bundle') ?>" class="btn btn-ghost kc-dl-btn w-100">
+                                <?php else: ?>
+                                    Bundle belum dibangun. Klik Rebuild di bawah.
+                                <?php endif; ?>
+                            </div>
+                            <div class="kc-dl-actions">
+                                <a id="bundleDownloadBtn"
+                                   href="<?= base_url('/admin/kiosk/download-bundle') ?>"
+                                   class="btn btn-ghost kc-dl-btn w-100<?= empty($bundleInfo) ? ' d-none' : '' ?>">
                                     <i class="bi bi-download" aria-hidden="true"></i>
                                     <span>Unduh UI Bundle</span>
                                 </a>
-                            <?php else: ?>
-                                <div class="kc-dl-meta">Jalankan <code>cbt bundle build</code> untuk membangun bundle.</div>
-                            <?php endif; ?>
+                                <button type="button" id="btnRebuildBundle" class="btn btn-ghost kc-dl-btn w-100">
+                                    <i class="bi bi-arrow-repeat" aria-hidden="true"></i>
+                                    <span>Rebuild UI Bundle</span>
+                                </button>
+                                <div id="bundleBuildStatus" class="kc-build-status d-none" aria-live="polite"></div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -950,4 +1059,211 @@ $offlineExitEnabled  = kioskSettingChecked($kioskSettings, 'kiosk_offline_exit_e
     <?php endif; ?>
 </div>
 
+<?= $this->endSection() ?>
+
+<?= $this->section('scripts') ?>
+<script>
+(function () {
+    const csrfName = <?= json_encode(csrf_token()) ?>;
+    const urls = {
+        rebuildBundle: <?= json_encode(base_url('/admin/kiosk/rebuild-bundle')) ?>,
+        apkStatus: <?= json_encode(base_url('/admin/kiosk/apk-builder/status')) ?>,
+        apkBuild: <?= json_encode(base_url('/admin/kiosk/apk-builder/build')) ?>,
+        apkJobBase: <?= json_encode(base_url('/admin/kiosk/apk-builder/jobs/')) ?>
+    };
+
+    function getCsrfToken() {
+        const input = document.querySelector('#kioskSettingsForm input[name="' + csrfName + '"]');
+        return input ? input.value : '';
+    }
+    function setCsrfToken(hash) {
+        if (!hash) return;
+        document.querySelectorAll('input[name="' + csrfName + '"]').forEach(function (el) {
+            el.value = hash;
+        });
+    }
+    function setStatus(el, text, cls) {
+        if (!el) return;
+        el.textContent = text;
+        el.className = 'kc-build-status' + (cls ? ' ' + cls : '');
+    }
+
+    // ── Rebuild UI Bundle (in-app PHP) ───────────────────────────────────
+    const btnRebuild = document.getElementById('btnRebuildBundle');
+    const bundleStatusEl = document.getElementById('bundleBuildStatus');
+    const bundlePill = document.getElementById('bundleStatusPill');
+    const bundleMeta = document.getElementById('bundleMetaText');
+    const bundleDlBtn = document.getElementById('bundleDownloadBtn');
+
+    if (btnRebuild) {
+        btnRebuild.addEventListener('click', async function () {
+            btnRebuild.disabled = true;
+            setStatus(bundleStatusEl, 'Membangun ulang UI Bundle...', '');
+            try {
+                const fd = new FormData();
+                fd.append(csrfName, getCsrfToken());
+                const resp = await fetch(urls.rebuildBundle, {
+                    method: 'POST',
+                    body: fd,
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                const data = await resp.json();
+                setCsrfToken(data.csrf_hash);
+                if (!resp.ok || data.status !== 'ok') {
+                    setStatus(bundleStatusEl, data.message || 'Gagal membangun UI Bundle.', 'is-error');
+                } else {
+                    const info = data.bundleInfo;
+                    if (info) {
+                        const shortVer = (info.version || '').slice(0, 12) || '-';
+                        const kb = Math.round((info.size || 0) / 1024);
+                        if (bundleMeta) bundleMeta.textContent = 'v' + shortVer + ' · ' + kb + ' KB';
+                        if (bundlePill) {
+                            bundlePill.textContent = 'Siap';
+                            bundlePill.className = 'kc-pill is-ok';
+                        }
+                        if (bundleDlBtn) bundleDlBtn.classList.remove('d-none');
+                    }
+                    setStatus(bundleStatusEl, 'UI Bundle diperbarui dan siap diunduh.', 'is-ok');
+                }
+            } catch (err) {
+                setStatus(bundleStatusEl, 'Koneksi gagal saat membangun UI Bundle.', 'is-error');
+            } finally {
+                btnRebuild.disabled = false;
+            }
+        });
+    }
+
+    // ── Android APK Builder (isolated Python sidecar) ────────────────────
+    const btnBuildApk = document.getElementById('btnBuildApk');
+    const apkNameInput = document.getElementById('apkBuildName');
+    const apkIconInput = document.getElementById('apkBuildIcon');
+    const apkStatusEl = document.getElementById('apkBuildStatus');
+    const apkLogEl = document.getElementById('apkBuildLog');
+    const apkPill = document.getElementById('apkStatusPill');
+    const apkMeta = document.getElementById('apkMetaText');
+    const apkDlBtn = document.getElementById('apkDownloadBtn');
+    const apkDetails = document.getElementById('apkBuildDetails');
+
+    const stageLabels = {
+        queued: 'Menunggu antrean build...',
+        starting: 'Menyiapkan proses build APK...',
+        installing_toolchain: 'Memasang JDK 21 / Android SDK / Gradle (pertama kali)...',
+        compiling_apk: 'Mengompilasi aplikasi Kotlin & resource Android...',
+        packaging_apk: 'Mengemas & menandatangani APK rilis...',
+        verifying_apk: 'Memverifikasi tanda tangan & metadata APK...',
+        done: 'Build APK selesai dan siap diunduh.',
+        failed: 'Build APK gagal.'
+    };
+
+    let pollTimer = null;
+
+    function renderApkInfo(apk) {
+        if (!apk) return;
+        const mb = ((apk.size || 0) / 1048576).toFixed(2);
+        if (apkMeta) apkMeta.textContent = (apk.filename || 'cbt-kiosk.apk') + ' · ' + mb + ' MB';
+        if (apkPill) {
+            apkPill.textContent = 'Siap';
+            apkPill.className = 'kc-pill is-ok';
+        }
+        if (apkDlBtn) apkDlBtn.classList.remove('d-none');
+    }
+
+    function renderJob(job) {
+        if (!job) return;
+        const label = stageLabels[job.stage] || ('Status: ' + (job.stage || job.status));
+        if (job.status === 'running') {
+            if (btnBuildApk) btnBuildApk.disabled = true;
+            if (apkPill) {
+                apkPill.textContent = 'Building';
+                apkPill.className = 'kc-pill is-warn';
+            }
+            setStatus(apkStatusEl, label, '');
+        } else if (job.status === 'succeeded') {
+            if (btnBuildApk) btnBuildApk.disabled = false;
+            setStatus(apkStatusEl, label, 'is-ok');
+            renderApkInfo(job.apk);
+        } else {
+            if (btnBuildApk) btnBuildApk.disabled = false;
+            setStatus(apkStatusEl, job.error || label, 'is-error');
+        }
+        if (Array.isArray(job.log_tail) && job.log_tail.length > 0 && apkLogEl) {
+            apkLogEl.textContent = job.log_tail.join('\n');
+            apkLogEl.classList.remove('d-none');
+            apkLogEl.scrollTop = apkLogEl.scrollHeight;
+        }
+    }
+
+    async function pollJob(jobId) {
+        if (pollTimer) {
+            clearTimeout(pollTimer);
+            pollTimer = null;
+        }
+        try {
+            const resp = await fetch(urls.apkJobBase + encodeURIComponent(jobId), {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            const data = await resp.json();
+            if (resp.ok && data.job) {
+                renderJob(data.job);
+                if (data.job.status === 'running') {
+                    pollTimer = setTimeout(function () { pollJob(jobId); }, 3000);
+                }
+            } else {
+                if (btnBuildApk) btnBuildApk.disabled = false;
+                setStatus(apkStatusEl, data.message || 'Gagal membaca progres build.', 'is-error');
+            }
+        } catch (err) {
+            pollTimer = setTimeout(function () { pollJob(jobId); }, 4000);
+        }
+    }
+
+    if (btnBuildApk) {
+        btnBuildApk.addEventListener('click', async function () {
+            btnBuildApk.disabled = true;
+            setStatus(apkStatusEl, 'Mengirim permintaan build ke sidecar...', '');
+            if (apkLogEl) apkLogEl.classList.add('d-none');
+            try {
+                const fd = new FormData();
+                fd.append(csrfName, getCsrfToken());
+                fd.append('app_name', (apkNameInput ? apkNameInput.value : '').trim() || 'CBT-MF Kiosk');
+                if (apkIconInput && apkIconInput.files && apkIconInput.files[0]) {
+                    fd.append('app_icon', apkIconInput.files[0]);
+                }
+                const resp = await fetch(urls.apkBuild, {
+                    method: 'POST',
+                    body: fd,
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                const data = await resp.json();
+                setCsrfToken(data.csrf_hash);
+                if (resp.status === 202 && data.job_id) {
+                    renderJob(data.job);
+                    pollJob(data.job_id);
+                } else if (resp.status === 409 && data.active_job_id) {
+                    setStatus(apkStatusEl, data.message || 'Build lain sedang berjalan.', '');
+                    pollJob(data.active_job_id);
+                } else {
+                    btnBuildApk.disabled = false;
+                    setStatus(apkStatusEl, data.message || 'Gagal memulai build APK.', 'is-error');
+                }
+            } catch (err) {
+                btnBuildApk.disabled = false;
+                setStatus(apkStatusEl, 'Sidecar APK Builder tidak terjangkau.', 'is-error');
+            }
+        });
+
+        // Resume active build automatically if admin reloads the page mid-build
+        fetch(urls.apkStatus, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+                if (data && data.busy && data.active_job && data.active_job.job_id) {
+                    if (apkDetails) apkDetails.open = true;
+                    renderJob(data.active_job);
+                    pollJob(data.active_job.job_id);
+                }
+            })
+            .catch(function () {});
+    }
+})();
+</script>
 <?= $this->endSection() ?>

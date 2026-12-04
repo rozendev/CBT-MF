@@ -132,6 +132,10 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         $routes->post('kiosk/update', 'Admin\KioskSettingsController::update');
         $routes->get('kiosk/download-apk', 'Admin\KioskSettingsController::downloadApk');
         $routes->get('kiosk/download-bundle', 'Admin\KioskSettingsController::downloadBundle');
+        $routes->post('kiosk/rebuild-bundle', 'Admin\KioskSettingsController::rebuildBundle');
+        $routes->get('kiosk/apk-builder/status', 'Admin\KioskSettingsController::apkBuilderStatus');
+        $routes->post('kiosk/apk-builder/build', 'Admin\KioskSettingsController::startApkBuild');
+        $routes->get('kiosk/apk-builder/jobs/(:segment)', 'Admin\KioskSettingsController::apkBuildJob/$1');
 
         // Kiosk Live Monitoring
         $routes->get('kiosk/live', 'Admin\KioskLiveController::index');
