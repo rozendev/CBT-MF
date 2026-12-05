@@ -69,8 +69,8 @@ return [
     // Admin Banner — What's New
     'wn_eyebrow' => 'What\'s New',
     'wn_title' => 'What\'s New',
-    'wn_subtitle_admin' => 'Major v2.0.0 update: resilient exam & scoring states, unified kiosk/session security, DB backup vault, TMF migration, A4 cards, and mobile exams.',
-    'wn_subtitle_guru' => 'Major v2.0.0 update: reliable autosave & scoring, Proctor Live auto-resync, 24h scheduling, faster essay grading, and mobile-friendly exams.',
+    'wn_subtitle_admin' => 'Major v2.0.0 update: Protobuf v3 binary transport & faster real-time monitoring, unified Dark Mode, async lists, DB backup vault, and long-term scaling.',
+    'wn_subtitle_guru' => 'Major v2.0.0 update: faster Live Proctoring (Protobuf v3 & binary WebSocket), async filters, unified Dark Mode, quick essay grading, and 24h scheduling.',
     'wn_dismiss' => 'Got it, Dismiss',
     'wn_reopen' => 'What\'s New',
     'wn_close_aria' => 'Close What\'s New banner',

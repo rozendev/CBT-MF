@@ -69,8 +69,8 @@ return [
     // Banner Admin — What's New / Apa yang Baru
     'wn_eyebrow' => 'What\'s New',
     'wn_title' => 'What\'s New — Apa yang Baru',
-    'wn_subtitle_admin' => 'Pembaruan besar v2.0.0: ketahanan state ujian & skor, keamanan sesi/kiosk, brankas backup, migrasi TMF, kartu A4, dan kenyamanan ujian mobile.',
-    'wn_subtitle_guru' => 'Pembaruan besar v2.0.0: ketahanan simpan jawaban & skor, Proctor Live auto-resync, jadwal 24 jam, koreksi esai cepat, dan ujian mobile.',
+    'wn_subtitle_admin' => 'Pembaruan besar v2.0.0: protokol biner Protobuf v3 & monitoring real-time lebih responsif, Dark Mode terpadu, filter asinkron, brankas backup, dan ketahanan skala jangka panjang.',
+    'wn_subtitle_guru' => 'Pembaruan besar v2.0.0: Proctor Live lebih real-time (Protobuf v3 & WebSocket biner), filter asinkron, Dark Mode seragam, koreksi esai cepat, dan jadwal 24 jam.',
     'wn_dismiss' => 'Mengerti, Tutup',
     'wn_reopen' => 'Apa yang Baru',
     'wn_close_aria' => 'Tutup banner Apa yang Baru',

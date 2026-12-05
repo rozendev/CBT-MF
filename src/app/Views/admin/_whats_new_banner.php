@@ -10,10 +10,17 @@ $wnRole      = (string) (session('role') ?? 'guru');
 $wnIsAdmin   = $wnRole === 'admin';
 $wnLang      = (string) (session('lang') ?: (config('App')->defaultLocale ?? 'id'));
 $wnIsEn      = $wnLang === 'en';
-$wnStorageKey = 'cbt_whats_new_dismissed_v' . preg_replace('/[^a-zA-Z0-9._-]/', '_', $wnVersion) . '_r3_u' . $wnUserId;
+$wnStorageKey = 'cbt_whats_new_dismissed_v' . preg_replace('/[^a-zA-Z0-9._-]/', '_', $wnVersion) . '_r4_u' . $wnUserId;
 
 if ($wnIsAdmin) {
     $wnItems = $wnIsEn ? [
+        [
+            'icon'  => 'bi-cpu-fill',
+            'title' => 'Protobuf v3 Binary Transport & Faster Real-Time Monitoring',
+            'desc'  => 'All student exam APIs, binary WebSocket frames, Kiosk APK, and live dashboards now use Protobuf v3 without gzip overhead for multi-year scaling—with 5s Kiosk heartbeats and 4s live/fallback polling. Regenerate static HTML, UI Bundle & APK.',
+            'href'  => base_url('/admin/kiosk/live'),
+            'cta'   => 'Kiosk Monitor',
+        ],
         [
             'icon'  => 'bi-lightning-charge-fill',
             'title' => 'Snappy UX: Async Lists, Fast Skeletons & Zero Sudden Reloads',
@@ -43,13 +50,6 @@ if ($wnIsAdmin) {
             'cta'   => 'Question Bank',
         ],
         [
-            'icon'  => 'bi-speedometer2',
-            'title' => '1,500+ Concurrent Student Scaling & Slim /api/* Headers',
-            'desc'  => 'Unified PresencePolicy & polling config, removed per-request Redis double-writes, centralized session cleanup, and stripped redundant HTML CSP headers on /api/*.',
-            'href'  => base_url('/admin/kiosk/live'),
-            'cta'   => 'Kiosk Monitor',
-        ],
-        [
             'icon'  => 'bi-database-fill-lock',
             'title' => 'Hardened Backup Vault, Safe TMF Import & 0% CDN',
             'desc'  => 'Encrypted .cbtbak DB vault with manual re-unlock banner on expiry, zero-SQL TMF parser, A4 Exam Card Studio, and 100% local LAN assets.',
@@ -57,6 +57,13 @@ if ($wnIsAdmin) {
             'cta'   => 'Backup Vault',
         ],
     ] : [
+        [
+            'icon'  => 'bi-cpu-fill',
+            'title' => 'Protokol Biner Protobuf v3 & Real-Time Lebih Responsif',
+            'desc'  => 'Seluruh komunikasi ujian siswa, WebSocket biner, Kiosk APK, dan monitoring live kini memakai Protobuf v3 tanpa beban gzip untuk ketahanan skala bertahun-tahun—heartbeat Kiosk 5 dtk & polling live/fallback 4 dtk. Perbarui HTML statis, UI Bundle & APK.',
+            'href'  => base_url('/admin/kiosk/live'),
+            'cta'   => 'Monitoring Kiosk',
+        ],
         [
             'icon'  => 'bi-lightning-charge-fill',
             'title' => 'UX Lebih Snappy: Filter Asinkron, Fast Skeleton & Anti-Reload Mendadak',
@@ -86,13 +93,6 @@ if ($wnIsAdmin) {
             'cta'   => 'Bank Soal',
         ],
         [
-            'icon'  => 'bi-speedometer2',
-            'title' => 'Skalabilitas 1.500+ Siswa & Header API Ringan',
-            'desc'  => 'Standarisasi PresencePolicy & interval polling terpusat, hapus double-write Redis per-request, dan perampingan header JSON /api/* di Nginx & CI4 untuk LAN sekolah.',
-            'href'  => base_url('/admin/kiosk/live'),
-            'cta'   => 'Monitoring Kiosk',
-        ],
-        [
             'icon'  => 'bi-database-fill-lock',
             'title' => 'Brankas Backup DB, Impor TMF/Word Aman & 0% CDN',
             'desc'  => 'Arsip .cbtbak terenkripsi tanpa auto-reload mendadak saat timer vault habis, parser TMF tanpa SQL, Studio Kartu Ujian A4, dan 100% aset lokal.',
@@ -102,6 +102,13 @@ if ($wnIsAdmin) {
     ];
 } else {
     $wnItems = $wnIsEn ? [
+        [
+            'icon'  => 'bi-broadcast-pin',
+            'title' => 'Faster Live Proctoring (Protobuf v3 & Binary WebSocket)',
+            'desc'  => 'Student exam and live monitoring traffic now run on compact binary Protobuf v3 for long-term scaling—4s live/fallback polling, faster Kiosk offline detection (15s/45s), plus auto-resync on WS recovery.',
+            'href'  => base_url('/proctor'),
+            'cta'   => 'Live Proctoring',
+        ],
         [
             'icon'  => 'bi-lightning-charge-fill',
             'title' => 'Snappy Navigation: Async Filters & Fast Skeletons',
@@ -131,13 +138,6 @@ if ($wnIsAdmin) {
             'cta'   => 'Exam Results',
         ],
         [
-            'icon'  => 'bi-broadcast-pin',
-            'title' => 'Live Proctoring Auto-Resync & Clear Kiosk Status',
-            'desc'  => 'Automatic snapshot resync on WS recovery, 10s client kiosk staleness indicator, unban/force-finish actions, and 2-hour expiry for stale access requests.',
-            'href'  => base_url('/proctor'),
-            'cta'   => 'Live Proctoring',
-        ],
-        [
             'icon'  => 'bi-clock-history',
             'title' => '24-Hour Server-TZ Picker, Form Guard & 0% CDN',
             'desc'  => 'Explicit 00-23 schedule picker with server timezone hint, unsaved-changes confirmation, and 100% local LAN assets.',
@@ -145,6 +145,13 @@ if ($wnIsAdmin) {
             'cta'   => 'Manage Exams',
         ],
     ] : [
+        [
+            'icon'  => 'bi-broadcast-pin',
+            'title' => 'Proctor Live Lebih Real-Time (Protobuf v3 & WebSocket Biner)',
+            'desc'  => 'Komunikasi ujian siswa & pengawasan live kini memakai Protobuf v3 biner yang ringan untuk skala jangka panjang—polling live/fallback 4 dtk, deteksi offline Kiosk lebih cepat (15/45 dtk), plus auto-resync WS.',
+            'href'  => base_url('/proctor'),
+            'cta'   => 'Live Proctoring',
+        ],
         [
             'icon'  => 'bi-lightning-charge-fill',
             'title' => 'Navigasi Lebih Snappy: Filter Asinkron & Fast Skeleton',
@@ -172,13 +179,6 @@ if ($wnIsAdmin) {
             'desc'  => 'Validasi tabel merge Word lebih ketat, arsip modul/ujian lama agar daftar tetap bersih, serta koreksi esai cepat dengan Simpan & Lanjut.',
             'href'  => base_url('/admin/results'),
             'cta'   => 'Hasil Ujian',
-        ],
-        [
-            'icon'  => 'bi-broadcast-pin',
-            'title' => 'Proctor Live Auto-Resync & Status Kiosk Jelas',
-            'desc'  => 'Sinkron ulang otomatis saat koneksi WS pulih, indikator staleness kiosk, aksi unban/paksa kumpul, serta kedaluwarsa otomatis permintaan akses >2 jam.',
-            'href'  => base_url('/proctor'),
-            'cta'   => 'Live Proctoring',
         ],
         [
             'icon'  => 'bi-clock-history',
