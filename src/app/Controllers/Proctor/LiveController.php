@@ -358,18 +358,18 @@ class LiveController extends BaseController
         $testId  = (int) $testId;
 
         if ($userId <= 0 || !RolePolicy::canAccessProctor($role)) {
-            return $this->response->setStatusCode(401)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Sesi berakhir atau tidak memiliki izin pengawasan.',
-            ]);
+            ], 401);
         }
 
         $test = $this->testModel->find($testId);
         if (!$test) {
-            return $this->response->setStatusCode(404)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Ujian tidak ditemukan.',
-            ]);
+            ], 404);
         }
         if (!$this->canAccessTestForRole($test, $role)) {
             return $this->denyOwnershipJson('Anda tidak memiliki akses untuk memantau ujian ini.');
@@ -391,13 +391,15 @@ class LiveController extends BaseController
             );
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('ProctorSnapshotResponse', [
             'status'          => 'success',
+            'test_id'         => $testId,
             'server_time_ms'  => (int) floor(microtime(true) * 1000),
             'schedule_state'  => self::resolveScheduleState($test),
             'max_strikes'     => $this->resolveMaxStrikes(),
             'redis_available' => $redis !== null,
             'proctor_token'   => $proctorToken,
+            'ws_token'        => $proctorToken,
             'students'        => $students,
         ]);
     }
@@ -410,15 +412,21 @@ class LiveController extends BaseController
         $allowProctorEject = (bool) $this->settingModel->getValue('allow_proctor_eject', true);
 
         if (!RolePolicy::canEjectInLiveProctor($role, $allowProctorEject)) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Kewenangan mengeluarkan (Eject) peserta tidak aktif untuk peran Anda.',
-            ]);
+            ], 403);
         }
 
-        $testId = (int) $this->request->getPost('test_id');
-        $userId = (int) $this->request->getPost('user_id');
-        $reason = trim((string) $this->request->getPost('reason'));
+        try {
+            $input = $this->protoInput('ProctorActionRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
+        }
+
+        $testId = (int) ($input['test_id'] ?? 0);
+        $userId = (int) ($input['user_id'] ?? 0);
+        $reason = trim((string) ($input['reason'] ?? ''));
         if ($reason === '') {
             $reason = RolePolicy::normalize($role) === RolePolicy::ROLE_PROCTOR
                 ? 'Dikeluarkan oleh Pengawas dari sesi Live Proctor.'
@@ -427,27 +435,27 @@ class LiveController extends BaseController
         $reason = mb_substr($reason, 0, 255);
 
         if ($testId <= 0 || $userId <= 0) {
-            return $this->response->setStatusCode(422)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Parameter test_id dan user_id wajib diisi.',
-            ]);
+            ], 422);
         }
 
         $test = $this->testModel->find($testId);
         if (!$test) {
-            return $this->response->setStatusCode(404)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Ujian tidak ditemukan.',
-            ]);
+            ], 404);
         }
         if (!$this->canAccessTestForRole($test, $role)) {
             return $this->denyOwnershipJson('Anda tidak memiliki akses terhadap ujian ini.');
         }
         if (!$this->canAccessStudentForRole($userId, $role)) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Peserta tidak berada dalam ruang/grup yang Anda awasi.',
-            ]);
+            ], 403);
         }
 
         $attempt = $this->attemptModel
@@ -457,30 +465,31 @@ class LiveController extends BaseController
             ->first();
 
         if (!$attempt) {
-            return $this->response->setStatusCode(404)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Peserta tidak memiliki attempt pada ujian ini.',
-            ]);
+            ], 404);
         }
 
         $attemptEnum = AttemptStatus::fromRaw($attempt->status ?? null);
         if ($attemptEnum === null || !$attemptEnum->canAcceptWork()) {
-            return $this->response->setStatusCode(409)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Sesi peserta sudah berstatus selesai atau terkunci permanen.',
-            ]);
+            ], 409);
         }
 
         $ejectRes = (new ProctorAction())->eject($testId, $userId, $actorId, $reason, 'proctor_eject');
         if (empty($ejectRes['ok'])) {
-            return $this->response->setStatusCode(409)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => (string) ($ejectRes['message'] ?? 'Gagal mengeluarkan peserta dari sesi ujian.'),
-            ]);
+            ], 409);
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('ProctorActionResponse', [
             'status'         => 'success',
+            'ok'             => true,
             'message'        => (string) ($ejectRes['message'] ?? 'Peserta berhasil dikeluarkan (Eject) dari sesi ujian.'),
             'attempt_id'     => (int) ($ejectRes['attempt_id'] ?? $attempt->id),
             'user_id'        => $userId,
@@ -491,11 +500,6 @@ class LiveController extends BaseController
         ]);
     }
 
-    /**
-     * Unban ban ujian (cheat_ban / proctor_eject) atau reset sesi login ganda peserta
-     * langsung dari Live Proctor. Ban manual Admin (`account_ban`) & ban perangkat EXAMBRO
-     * (`device_ban_eject`) ditolak keras untuk non-Admin.
-     */
     public function unbanStudent()
     {
         $session = session();
@@ -503,43 +507,50 @@ class LiveController extends BaseController
         $role    = (string) ($session->get('role') ?? '');
 
         if (!RolePolicy::canUnbanExamInLiveProctor($role)) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Anda tidak memiliki izin melepas kunci ujian.',
-            ]);
+            ], 403);
         }
 
-        $testId           = (int) $this->request->getPost('test_id');
-        $userId           = (int) $this->request->getPost('user_id');
-        $reason           = trim((string) $this->request->getPost('reason'));
-        $resetSessionOnly = in_array(
-            strtolower(trim((string) $this->request->getPost('reset_session_only'))),
+        try {
+            $input = $this->protoInput('ProctorActionRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
+        }
+
+        $testId           = (int) ($input['test_id'] ?? 0);
+        $userId           = (int) ($input['user_id'] ?? 0);
+        $reason           = trim((string) ($input['reason'] ?? ''));
+        $rawResetOnly     = $input['reset_session_only'] ?? false;
+        $resetSessionOnly = $rawResetOnly === true || in_array(
+            strtolower(trim((string) $rawResetOnly)),
             ['1', 'true', 'yes', 'on'],
             true
         );
 
         if ($testId <= 0 || $userId <= 0) {
-            return $this->response->setStatusCode(422)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Parameter test_id dan user_id wajib diisi.',
-            ]);
+            ], 422);
         }
 
         $test = $this->testModel->find($testId);
         if (!$test) {
-            return $this->response->setStatusCode(404)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Ujian tidak ditemukan.',
-            ]);
+            ], 404);
         }
         if (!$this->canAccessTestForRole($test, $role)) {
             return $this->denyOwnershipJson('Anda tidak memiliki akses terhadap ujian ini.');
         }
         if (!$this->canAccessStudentForRole($userId, $role)) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Peserta tidak berada dalam ruang/grup yang Anda awasi.',
-            ]);
+            ], 403);
         }
 
         $res = (new ProctorAction())->unbanExamStudent(
@@ -552,14 +563,15 @@ class LiveController extends BaseController
         );
 
         if (empty($res['ok'])) {
-            return $this->response->setStatusCode((int) ($res['http_status'] ?? 409))->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => (string) ($res['message'] ?? 'Gagal membuka kunci peserta.'),
-            ]);
+            ], (int) ($res['http_status'] ?? 409));
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('ProctorActionResponse', [
             'status'         => 'success',
+            'ok'             => true,
             'mode'           => (string) ($res['mode'] ?? 'unban'),
             'message'        => (string) ($res['message'] ?? 'Berhasil.'),
             'attempt_id'     => (int) ($res['attempt_id'] ?? 0),
@@ -571,10 +583,6 @@ class LiveController extends BaseController
         ]);
     }
 
-    /**
-     * Paksa kumpul per peserta (Admin & Guru pemilik ujian; Proktor hanya bila opt-in
-     * `allow_proctor_force_finish` aktif). Wajib alasan >= 5 karakter.
-     */
     public function forceFinishStudent()
     {
         $session                 = session();
@@ -584,50 +592,57 @@ class LiveController extends BaseController
         $allowGuruForceFinish    = (bool) $this->settingModel->getValue('allow_guru_force_finish', false);
 
         if (!RolePolicy::canForceFinishInLiveProctor($role, $allowProctorForceFinish, $allowGuruForceFinish)) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Paksa kumpul langsung tidak diizinkan untuk peran Anda. Aktifkan toggle terkait di Pengaturan Keamanan Admin bila diperlukan.',
-            ]);
+            ], 403);
         }
 
-        $testId = (int) $this->request->getPost('test_id');
-        $userId = (int) $this->request->getPost('user_id');
-        $reason = trim((string) $this->request->getPost('reason'));
+        try {
+            $input = $this->protoInput('ProctorActionRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
+        }
+
+        $testId = (int) ($input['test_id'] ?? 0);
+        $userId = (int) ($input['user_id'] ?? 0);
+        $reason = trim((string) ($input['reason'] ?? ''));
 
         if ($testId <= 0 || $userId <= 0) {
-            return $this->response->setStatusCode(422)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Parameter test_id dan user_id wajib diisi.',
-            ]);
+            ], 422);
         }
 
         $test = $this->testModel->find($testId);
         if (!$test) {
-            return $this->response->setStatusCode(404)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Ujian tidak ditemukan.',
-            ]);
+            ], 404);
         }
         if (!$this->canAccessTestForRole($test, $role)) {
             return $this->denyOwnershipJson('Anda tidak memiliki akses terhadap ujian ini.');
         }
         if (!$this->canAccessStudentForRole($userId, $role)) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Peserta tidak berada dalam ruang/grup yang Anda awasi.',
-            ]);
+            ], 403);
         }
 
         $res = (new ProctorAction())->forceFinish($testId, $userId, $actorId, $role, $reason);
         if (empty($res['ok'])) {
-            return $this->response->setStatusCode((int) ($res['http_status'] ?? 409))->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => (string) ($res['message'] ?? 'Gagal memaksa kumpul ujian peserta.'),
-            ]);
+            ], (int) ($res['http_status'] ?? 409));
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('ProctorActionResponse', [
             'status'            => 'success',
+            'ok'                => true,
             'message'           => (string) ($res['message'] ?? 'Ujian peserta berhasil dikumpulkan paksa.'),
             'attempt_id'        => (int) ($res['attempt_id'] ?? 0),
             'user_id'           => $userId,
@@ -638,10 +653,6 @@ class LiveController extends BaseController
         ]);
     }
 
-    /**
-     * Undo Paksa Kumpul (eksklusif Admin): kembalikan attempt `COMPLETED` ber-reason
-     * `force_finish` menjadi `ACTIVE`.
-     */
     public function undoForceFinishStudent()
     {
         $session = session();
@@ -649,41 +660,48 @@ class LiveController extends BaseController
         $role    = (string) ($session->get('role') ?? '');
 
         if (!RolePolicy::canUndoForceFinish($role)) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Hanya Admin yang dapat membatalkan (Undo) paksa kumpul.',
-            ]);
+            ], 403);
         }
 
-        $testId = (int) $this->request->getPost('test_id');
-        $userId = (int) $this->request->getPost('user_id');
-        $reason = trim((string) $this->request->getPost('reason'));
+        try {
+            $input = $this->protoInput('ProctorActionRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
+        }
+
+        $testId = (int) ($input['test_id'] ?? 0);
+        $userId = (int) ($input['user_id'] ?? 0);
+        $reason = trim((string) ($input['reason'] ?? ''));
 
         if ($testId <= 0 || $userId <= 0) {
-            return $this->response->setStatusCode(422)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Parameter test_id dan user_id wajib diisi.',
-            ]);
+            ], 422);
         }
 
         $test = $this->testModel->find($testId);
         if (!$test) {
-            return $this->response->setStatusCode(404)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Ujian tidak ditemukan.',
-            ]);
+            ], 404);
         }
 
         $res = (new ProctorAction())->undoForceFinish($testId, $userId, $actorId, $reason);
         if (empty($res['ok'])) {
-            return $this->response->setStatusCode((int) ($res['http_status'] ?? 409))->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => (string) ($res['message'] ?? 'Gagal membatalkan paksa kumpul.'),
-            ]);
+            ], (int) ($res['http_status'] ?? 409));
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('ProctorActionResponse', [
             'status'            => 'success',
+            'ok'                => true,
             'message'           => (string) ($res['message'] ?? 'Paksa kumpul berhasil dibatalkan.'),
             'attempt_id'        => (int) ($res['attempt_id'] ?? 0),
             'user_id'           => $userId,
@@ -701,51 +719,56 @@ class LiveController extends BaseController
         $role    = (string) ($session->get('role') ?? '');
 
         if (!RolePolicy::canAccessProctor($role)) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Tidak memiliki izin pelaporan pengawasan.',
-            ]);
+            ], 403);
         }
 
-        $userId = (int) $this->request->getPost('user_id');
-        $testId = (int) $this->request->getPost('test_id');
-        $action = trim((string) $this->request->getPost('action'));
-        $reason = trim((string) $this->request->getPost('reason'));
+        try {
+            $input = $this->protoInput('ProctorActionRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
+        }
+
+        $userId = (int) ($input['user_id'] ?? 0);
+        $testId = (int) ($input['test_id'] ?? 0);
+        $action = trim((string) ($input['action'] ?? ''));
+        $reason = trim((string) ($input['reason'] ?? ''));
 
         if ($userId <= 0 || $testId <= 0 || $reason === '' || $action === '') {
-            return $this->response->setStatusCode(422)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Data pelaporan tidak lengkap.',
-            ]);
+            ], 422);
         }
 
         $reason = mb_substr($reason, 0, 500);
 
         $test = $this->testModel->find($testId);
         if (!$test) {
-            return $this->response->setStatusCode(404)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Ujian tidak ditemukan.',
-            ]);
+            ], 404);
         }
         if (!$this->canAccessTestForRole($test, $role)) {
             return $this->denyOwnershipJson('Anda tidak memiliki akses untuk melaporkan peserta pada ujian ini.');
         }
         if (!$this->canAccessStudentForRole($userId, $role)) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Peserta tidak berada dalam ruang/grup yang Anda awasi.',
-            ]);
+            ], 403);
         }
 
         if (!in_array($action, ['ban', 'reset', 'force_finish'], true)) {
-            return $this->response->setStatusCode(422)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Aksi pelaporan tidak valid.',
-            ]);
+            ], 422);
         }
 
-        // Validasi peserta dari database — jangan pernah memercayai username/nama dari POST body.
         $db          = \Config\Database::connect();
         $participant = $db->table('test_attempts')
             ->select('test_attempts.id as attempt_id, users.username')
@@ -758,10 +781,10 @@ class LiveController extends BaseController
             ->getRowArray();
 
         if (!$participant) {
-            return $this->response->setStatusCode(404)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Peserta tidak ditemukan pada ujian ini.',
-            ]);
+            ], 404);
         }
 
         $studentUsername = (string) ($participant['username'] ?? '');
@@ -785,10 +808,10 @@ class LiveController extends BaseController
         );
 
         if ($reportId === false || $reportId <= 0) {
-            return $this->response->setStatusCode(500)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Gagal menyimpan laporan pengawas ke database.',
-            ]);
+            ], 500);
         }
 
         try {
@@ -814,8 +837,9 @@ class LiveController extends BaseController
             log_message('error', 'Redis error on reportStudent: ' . $e->getMessage());
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('ProctorActionResponse', [
             'status'    => 'success',
+            'ok'        => true,
             'report_id' => (int) $reportId,
             'message'   => 'Laporan berhasil dikirim ke Admin',
         ]);

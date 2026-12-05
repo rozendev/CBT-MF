@@ -1,0 +1,188 @@
+syntax = "proto3";
+
+package cbt.exam;
+
+import "cbt/common.proto";
+
+message ExamInitRequest {
+  optional int64 test_id = 1;
+  optional string token = 2;
+  optional string device_id = 3;
+  optional string kiosk_mode = 4;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamInitResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional int64 attempt_id = 3;
+  optional int64 test_id = 4;
+  optional string test_title = 5;
+  optional int32 duration_minutes = 6;
+  optional int64 remaining_seconds = 7;
+  optional int64 end_time_ms = 8;
+  optional int64 server_time_ms = 9;
+  optional string ws_token = 10;
+  optional string ws_url = 11;
+  optional string exam_mode = 12;
+  optional bool require_token = 13;
+  optional string access_request_token = 14;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamStartRequest {
+  optional int64 test_id = 1;
+  optional string token = 2;
+  optional string device_id = 3;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamStartResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional int64 attempt_id = 3;
+  optional int64 test_id = 4;
+  optional string redirect = 5;
+  optional string ws_token = 6;
+  optional int64 end_time_ms = 7;
+  optional int64 server_time_ms = 8;
+  optional string access_request_token = 9;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamAutosaveRequest {
+  optional int64 attempt_id = 1;
+  optional int64 log_id = 2;
+  optional int64 question_id = 3;
+  optional int64 answer_id = 4;
+  optional string answer_text = 5;
+  optional bool is_flagged = 6;
+  optional string answer_ids_json = 7;
+  optional int64 client_seq = 8;
+  optional int64 client_ts = 9;
+  optional string device_id = 10;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamAutosaveResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional bool saved = 3;
+  optional int64 log_id = 4;
+  optional int64 question_id = 5;
+  optional int32 answered_count = 6;
+  optional int64 server_time_ms = 7;
+  optional string csrf_hash = 8;
+  optional string code = 9;
+  optional string access_request_token = 10;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamAutoSyncRequest {
+  optional int64 attempt_id = 1;
+  optional int64 client_ts = 2;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamAutoSyncResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional bool synced = 3;
+  optional int64 remaining_seconds = 4;
+  optional int64 end_time_ms = 5;
+  optional int64 server_time_ms = 6;
+  optional string csrf_hash = 7;
+  optional string access_request_token = 8;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamStatusResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional int64 attempt_id = 3;
+  optional int64 test_id = 4;
+  optional int32 duration_minutes = 5;
+  optional int64 end_time_ms = 6;
+  optional int64 server_time_ms = 7;
+  optional string exam_mode = 8;
+  optional string static_page_path = 9;
+  optional int64 cred_grace_until_ms = 10;
+  optional string access_request_token = 11;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamFinishRequest {
+  optional int64 attempt_id = 1;
+  optional bool force = 2;
+  optional string reason = 3;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamFinishResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional double score = 3;
+  optional string redirect = 4;
+  optional bool show_score = 5;
+  optional int64 attempt_id = 6;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamCheckScoreRequest {
+  optional int64 attempt_id = 1;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamCheckScoreResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional double score = 3;
+  optional double current_score = 4;
+  optional double max_score = 5;
+  optional int32 answered = 6;
+  optional int32 total = 7;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamReportCheatRequest {
+  optional int64 attempt_id = 1;
+  optional string event_type = 2;
+  optional string type = 3;
+  optional string details = 4;
+  optional string detail = 5;
+  optional int64 client_ts = 6;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamReportCheatResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional int32 strike_count = 3;
+  optional int32 max_strikes = 4;
+  optional bool suspended = 5;
+  optional bool ejected = 6;
+  optional bool auto_finished = 7;
+  optional string action = 8;
+  optional string access_request_token = 9;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamDeviceStatusRequest {
+  optional int64 attempt_id = 1;
+  optional string device_id = 2;
+  optional bool is_kiosk = 3;
+  optional bool is_lock_task = 4;
+  optional int32 battery_level = 5;
+  optional bool is_charging = 6;
+  optional string network_type = 7;
+  optional string kiosk_mode = 8;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ExamDeviceStatusResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional bool ok = 3;
+  optional int64 server_time_ms = 4;
+  optional cbt.common.Struct extra = 15;
+}

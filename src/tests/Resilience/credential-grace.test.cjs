@@ -3,6 +3,7 @@ const { resolve } = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { CbtProto, protoResponse, wsFrameEvent } = require('./_proto_helper.cjs');
 
 const files = ['public/assets/exam-app.js', 'app/Views/student/exam/take.php'];
 
@@ -54,7 +55,7 @@ function fixture(file, options = {}) {
         open() {
             this.readyState = 1;
             this.onopen();
-            this.onmessage({ data: JSON.stringify({ event: 'connected', data: { attempt_id: 21 } }) });
+            this.onmessage(wsFrameEvent({ event: 'connected', data: { attempt_id: 21 } }));
         }
         close() {
             this.readyState = 3;
@@ -65,6 +66,7 @@ function fixture(file, options = {}) {
 
     const context = {
         window: {
+            CbtProto,
             APP_CONFIG: {},
             __KIOSK_BUNDLE__: !!options.kioskBundle,
             __examData: { wsToken: 'test-token' },
@@ -104,21 +106,18 @@ function fixture(file, options = {}) {
         },
         updateCsrf() {},
         buildFormData: x => x,
+        CbtProto,
         fetch: async (url, opts) => {
             calls.push({ at: now, url, opts });
             const status = options.httpStatus || 200;
-            return {
-                ok: status < 400,
-                status,
-                headers: new Headers(),
-                json: async () => options.body || {
-                    status: 'success',
-                    duration_minutes: 60,
-                    end_time_ms: 3600000,
-                    server_time_ms: now,
-                    exam_mode: 'normal',
-                },
+            const body = options.body || {
+                status: 'success',
+                duration_minutes: 60,
+                end_time_ms: 3600000,
+                server_time_ms: now,
+                exam_mode: 'normal',
             };
+            return protoResponse('ExamStatusResponse', body, { status });
         },
     };
 
@@ -179,16 +178,14 @@ for (const file of files) {
         f.app.connectWebSocket('ws://localhost');
         f.sockets[0].open();
 
-        f.sockets[0].onmessage({
-            data: JSON.stringify({
-                event: 'cred_updated',
-                data: {
-                    grace_until_ms: 600000,
-                    server_time_ms: 0,
-                    message: 'Informasi akun Anda telah diperbarui.',
-                },
-            }),
-        });
+        f.sockets[0].onmessage(wsFrameEvent({
+            event: 'cred_updated',
+            data: {
+                grace_until_ms: 600000,
+                server_time_ms: 0,
+                message: 'Informasi akun Anda telah diperbarui.',
+            },
+        }));
 
         assert.equal(f.messages.length, 1, 'Warning toast must be shown immediately');
         assert.equal(f.messages[0][0].toast, true, 'Warning must be non-blocking toast');
@@ -246,12 +243,10 @@ for (const file of files) {
         const f = fixture(file);
         f.app.connectWebSocket('ws://localhost');
         f.sockets[0].open();
-        f.sockets[0].onmessage({
-            data: JSON.stringify({
-                event: 'cred_updated',
-                data: { grace_until_ms: 600000, server_time_ms: 0, message: 'Informasi akun diperbarui' },
-            }),
-        });
+        f.sockets[0].onmessage(wsFrameEvent({
+            event: 'cred_updated',
+            data: { grace_until_ms: 600000, server_time_ms: 0, message: 'Informasi akun diperbarui' },
+        }));
 
         assert.equal(f.messages.length, 1);
         f.app.stopRealtime();
@@ -264,12 +259,10 @@ test('public/assets/exam-app.js: kiosk bundle redirects to local login.html inst
     const f = fixture('public/assets/exam-app.js', { kioskBundle: true, apiBase: 'https://cbt.example.sch.id' });
     f.app.connectWebSocket('ws://localhost');
     f.sockets[0].open();
-    f.sockets[0].onmessage({
-        data: JSON.stringify({
-            event: 'cred_updated',
-            data: { grace_until_ms: 600000, server_time_ms: 0, message: 'Informasi akun diperbarui' },
-        }),
-    });
+    f.sockets[0].onmessage(wsFrameEvent({
+        event: 'cred_updated',
+        data: { grace_until_ms: 600000, server_time_ms: 0, message: 'Informasi akun diperbarui' },
+    }));
 
     await f.advance(600000);
     assert.deepEqual(f.redirects, ['login.html']);

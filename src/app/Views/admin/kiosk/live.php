@@ -628,9 +628,9 @@ function kioskLive() {
                 this.timer?.trigger();
             }
             const pollCfg = (window.APP_CONFIG && window.APP_CONFIG.polling) || {};
-            this.timer = CbtPolling.create({ key: 'kiosk-live', task: 'live', interval: Number(pollCfg.kiosk_live_poll_ms) || 10000, immediate: true,
+            this.timer = CbtPolling.create({ key: 'kiosk-live', task: 'live', interval: Number(pollCfg.kiosk_live_poll_ms) || 4000, immediate: true,
                 when: () => !!this.selectedTest, run: signal => this.loadData(signal) }).start();
-            this.outagePoll = CbtPolling.create({ key: 'dependency-status', task: 'presence', interval: Number(pollCfg.kiosk_outage_poll_ms) || 60000,
+            this.outagePoll = CbtPolling.create({ key: 'dependency-status', task: 'presence', interval: Number(pollCfg.kiosk_outage_poll_ms) || 30000,
                 immediate: true, run: signal => this.checkOutage(signal) }).start();
         },
         destroy() { this.timer?.stop(); this.outagePoll?.stop(); },
@@ -733,13 +733,14 @@ function kioskLive() {
             this.loading = true;
             try {
                 const headers = {
+                    'Accept': window.CbtProto.CONTENT_TYPE,
                     'X-Requested-With': 'XMLHttpRequest',
                     'X-CSRF-TOKEN': this.csrfToken
                 };
                 return await CbtPolling.request('<?= base_url('/admin/kiosk/live-data') ?>?test_id=' + encodeURIComponent(selectedTest), { signal, headers })
                     .then(r => {
                         this.captureCsrf(r);
-                        return r.ok ? r.json() : Promise.reject(r.status);
+                        return r.ok ? window.CbtProto.decodeResponse(r, 'KioskLiveDataResponse') : Promise.reject(r.status);
                     })
                     .then(d => {
                         if (this.selectedTest === selectedTest) {
@@ -812,13 +813,14 @@ function kioskLive() {
             fetch('<?= base_url('/admin/kiosk/live/action') ?>', {
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/json',
+                    'Accept': window.CbtProto.CONTENT_TYPE,
+                    'Content-Type': window.CbtProto.CONTENT_TYPE,
                     'X-Requested-With': 'XMLHttpRequest',
                     'X-CSRF-TOKEN': this.csrfToken
                 },
-                body: JSON.stringify({
-                    test_id: this.selectedTest,
-                    user_id: student.user_id,
+                body: window.CbtProto.encode('KioskLiveActionRequest', {
+                    test_id: Number(this.selectedTest),
+                    user_id: Number(student.user_id),
                     action: action,
                     device_id: student.device_id || '',
                     reason: reason
@@ -826,7 +828,7 @@ function kioskLive() {
             })
                 .then(r => {
                     this.captureCsrf(r);
-                    return r.json();
+                    return window.CbtProto.decodeResponse(r, 'KioskLiveActionResponse');
                 })
                 .then(d => {
                     this.actionOk = d.status === 'success';
@@ -841,8 +843,12 @@ function kioskLive() {
                 .finally(() => { this.busyUser = null; });
         },
         checkOutage(signal) {
-            return CbtPolling.request('<?= base_url('/maintenance-check.php') ?>', { signal, cache: 'no-store' })
-                .then(r => r.json())
+            return CbtPolling.request('<?= base_url('/maintenance-check.php') ?>', {
+                signal,
+                cache: 'no-store',
+                headers: { 'Accept': window.CbtProto.CONTENT_TYPE }
+            })
+                .then(r => window.CbtProto.decodeResponse(r, 'MaintenanceCheckResponse'))
                 .then(d => {
                     if (d.mode === 'deps') {
                         this.outageMessage = (d.message || 'Layanan inti tidak tersedia')

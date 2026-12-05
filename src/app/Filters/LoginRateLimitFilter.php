@@ -18,7 +18,11 @@ class LoginRateLimitFilter implements FilterInterface
 
         $ip          = $request->getIPAddress();
         $rawUsername = method_exists($request, 'getPost') ? $request->getPost('username') : null;
+        if (!is_string($rawUsername) || trim($rawUsername) === '') {
+            $rawUsername = \App\Libraries\Protobuf\ProtoHttp::peekField($request, 'LoginRequest', 'username');
+        }
         $username    = is_string($rawUsername) ? trim($rawUsername) : '';
+        $wantsProto  = \App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request);
         $wantsJson   = str_contains($request->getHeaderLine('Accept'), 'application/json')
             || $request->getHeaderLine('X-Requested-With') === 'kiosk-bundle';
 
@@ -38,6 +42,13 @@ class LoginRateLimitFilter implements FilterInterface
             // Redis tak tersedia (getInstance null) → hit() null → lolos (fail-open).
             if (($count !== null && $count > $max) || $pairBlocked) {
                 $msg = 'Terlalu banyak percobaan login. Silakan coba lagi dalam 15 menit.';
+                if ($wantsProto) {
+                    return \App\Libraries\Protobuf\ProtoHttp::error(
+                        service('response'),
+                        ['status' => 'error', 'message' => $msg],
+                        429
+                    );
+                }
                 if ($wantsJson) {
                     return service('response')->setStatusCode(429)->setJSON([
                         'status'  => 'error',

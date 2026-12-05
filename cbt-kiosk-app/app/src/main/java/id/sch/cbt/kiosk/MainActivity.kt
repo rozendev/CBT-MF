@@ -63,6 +63,7 @@ import id.sch.cbt.kiosk.security.OfflineExitCode
 import id.sch.cbt.kiosk.kiosk.KioskGuardService
 import id.sch.cbt.kiosk.kiosk.KioskManager
 import id.sch.cbt.kiosk.kiosk.KioskOverlay
+import id.sch.cbt.kiosk.net.KioskProto
 import id.sch.cbt.kiosk.security.DndGuard
 import id.sch.cbt.kiosk.security.FloatingWindowGuard
 import id.sch.cbt.kiosk.security.RootDetector
@@ -71,7 +72,6 @@ import id.sch.cbt.kiosk.security.SirenAlarmManager
 import id.sch.cbt.kiosk.security.SirenAudioPolicy
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -1014,8 +1014,13 @@ class MainActivity : AppCompatActivity() {
         kotlin.concurrent.thread(start = true, isDaemon = true, name = "KioskVerifyPassword") {
             try {
                 val deviceId = getOrCreateDeviceId()
-                val payload = ExitVerifyRequest.buildPayload(password, deviceId, BuildConfig.KIOSK_APP_SECRET)
-                val response = postJson("$baseUrl/api/kiosk/verify-exit", payload)
+                val payloadObj = ExitVerifyRequest.buildObject(password, deviceId, BuildConfig.KIOSK_APP_SECRET)
+                val response = postProto(
+                    "$baseUrl/api/kiosk/verify-exit",
+                    "KioskVerifyExitRequest",
+                    "KioskVerifyExitResponse",
+                    payloadObj
+                )
                 val allowed = try { response.first.optBoolean("allowed", false) } catch (e: Throwable) { false }
                 val message = try {
                     response.first.opt("message")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
@@ -1067,8 +1072,13 @@ class MainActivity : AppCompatActivity() {
         val verifyToken = if (token.isNotBlank()) token else kioskManager.currentToken
         kotlin.concurrent.thread(start = true, isDaemon = true, name = "KioskCanExit") {
             try {
-                val payload = "{\"token\": \"$verifyToken\"}"
-                val (json, code) = postJson("$baseUrl/api/kiosk/can-exit", payload)
+                val payloadObj = org.json.JSONObject().put("exit_token", verifyToken)
+                val (json, code) = postProto(
+                    "$baseUrl/api/kiosk/can-exit",
+                    "KioskCanExitRequest",
+                    "KioskCanExitResponse",
+                    payloadObj
+                )
                 val allowed = code >= 200 && code < 300 && json.optBoolean("allowed", false)
 
                 runOnUiThread {
@@ -1103,9 +1113,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Minimal JSON POST helper returning (JSONObject, httpCode).
+     * Minimal Protobuf v3 POST helper returning (decoded JSONObject, httpCode).
      */
-    private fun postJson(urlString: String, body: String): Pair<org.json.JSONObject, Int> {
+    private fun postProto(
+        urlString: String,
+        requestSchema: String,
+        responseSchema: String,
+        body: org.json.JSONObject
+    ): Pair<org.json.JSONObject, Int> {
         val url = URL(urlString)
         val connection = url.openConnection() as HttpURLConnection
         try {
@@ -1113,15 +1128,22 @@ class MainActivity : AppCompatActivity() {
             connection.connectTimeout = 8000
             connection.readTimeout = 8000
             connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.setRequestProperty("Accept", "application/json")
-            OutputStreamWriter(connection.outputStream).use { it.write(body) }
+            connection.setRequestProperty("Content-Type", KioskProto.CONTENT_TYPE)
+            connection.setRequestProperty("Accept", KioskProto.CONTENT_TYPE)
+            val bytes = KioskProto.encode(requestSchema, body)
+            connection.outputStream.use { it.write(bytes) }
 
             val code = connection.responseCode
             val stream = if (code >= 400) connection.errorStream else connection.inputStream
-            val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
-            val json = try { org.json.JSONObject(text) } catch (e: Throwable) { org.json.JSONObject("{}") }
-            return Pair(json, code)
+            val respBytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            val actualSchema = connection.getHeaderField("X-Proto-Schema")?.takeIf { it.isNotBlank() }
+                ?: responseSchema
+            val decoded = try {
+                KioskProto.decode(actualSchema, respBytes)
+            } catch (e: Throwable) {
+                org.json.JSONObject()
+            }
+            return Pair(decoded, code)
         } finally {
             connection.disconnect()
         }
@@ -1534,7 +1556,7 @@ class MainActivity : AppCompatActivity() {
                     requestMethod = "GET"
                     connectTimeout = 8000
                     readTimeout = 8000
-                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Accept", KioskProto.CONTENT_TYPE)
                     // Config TIDAK boleh dijawab dari cache: nomor versinya
                     // justru yang sedang kita tanyakan.
                     setRequestProperty("Cache-Control", "no-cache")
@@ -1547,7 +1569,8 @@ class MainActivity : AppCompatActivity() {
                     return@thread
                 }
 
-                val json = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val respBytes = conn.inputStream.use { it.readBytes() }
+                val json = KioskProto.decode("KioskConfigResponse", respBytes)
                 val info = json.optJSONObject("ui_bundle")
                 val serverVersion = info?.optString("version") ?: ""
                 if (serverVersion.isBlank()) {
@@ -1644,7 +1667,7 @@ class MainActivity : AppCompatActivity() {
                 connection.requestMethod = "GET"
                 connection.connectTimeout = 5000
                 connection.readTimeout = 5000
-                connection.setRequestProperty("Accept", "application/json")
+                connection.setRequestProperty("Accept", KioskProto.CONTENT_TYPE)
 
                 val responseCode = connection.responseCode
                 // Header Date adalah satu-satunya sumber waktu tepercaya yang
@@ -1652,10 +1675,11 @@ class MainActivity : AppCompatActivity() {
                 // tanggal yang kodenya terlanjur bocor.
                 OfflineExitCode.rememberServerDay(this, serverDayFromHeader(connection.getHeaderField("Date")))
                 if (responseCode == 200) {
-                    val jsonString = connection.inputStream.bufferedReader().use { it.readText() }
+                    val respBytes = connection.inputStream.use { it.readBytes() }
+                    val configObj = KioskProto.decode("KioskConfigResponse", respBytes)
                     runOnUiThread {
                         if (generation == kioskConfigGeneration.get()) {
-                            applyKioskConfig(jsonString, baseUrl)
+                            applyKioskConfig(configObj.toString(), baseUrl)
                         }
                     }
                     OfflineExitAudit.flush(this, baseUrl, getOrCreateDeviceId())

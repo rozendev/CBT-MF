@@ -13,7 +13,14 @@ class AuthFilter implements FilterInterface
         $session = session();
 
         if (!$session->get('logged_in')) {
-            if ($request->isAJAX() || strpos($request->getPath(), 'api/') === 0) {
+            if (\App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request) || strpos($request->getPath(), 'api/') === 0) {
+                return \App\Libraries\Protobuf\ProtoHttp::error(
+                    service('response'),
+                    ['status' => 'error', 'message' => 'Silakan login terlebih dahulu.'],
+                    401
+                );
+            }
+            if ($request->isAJAX()) {
                 return service('response')->setStatusCode(401)->setJSON(['status' => 'error', 'message' => 'Silakan login terlebih dahulu.']);
             }
             
@@ -27,7 +34,14 @@ class AuthFilter implements FilterInterface
         // Check if user account is still active
         if (!$session->get('is_active')) {
             $session->destroy();
-            if ($request->isAJAX() || strpos($request->getPath(), 'api/') === 0) {
+            if (\App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request) || strpos($request->getPath(), 'api/') === 0) {
+                return \App\Libraries\Protobuf\ProtoHttp::error(
+                    service('response'),
+                    ['status' => 'error', 'message' => 'Akun Anda telah dinonaktifkan.'],
+                    403
+                );
+            }
+            if ($request->isAJAX()) {
                 return service('response')->setStatusCode(403)->setJSON(['status' => 'error', 'message' => 'Akun Anda telah dinonaktifkan.']);
             }
             return redirect()->to('/login')

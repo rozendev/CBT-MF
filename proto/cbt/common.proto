@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package cbt.common;
+
+// Standard google.protobuf.Struct / Value / ListValue wire-compatible definitions
+// so dynamic/heterogeneous subtrees stay 100% standard Protobuf v3 binary.
+message Struct {
+  map<string, Value> fields = 1;
+}
+
+message Value {
+  oneof kind {
+    NullValue null_value = 1;
+    double number_value = 2;
+    string string_value = 3;
+    bool bool_value = 4;
+    Struct struct_value = 5;
+    ListValue list_value = 6;
+  }
+}
+
+enum NullValue {
+  NULL_VALUE = 0;
+}
+
+message ListValue {
+  repeated Value values = 1;
+}
+
+message ErrorResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional string code = 3;
+  optional string error = 4;
+  optional bool ok = 5;
+  optional int64 retry_after = 6;
+  optional string redirect = 7;
+  optional string csrf_hash = 8;
+  optional string access_request_token = 9;
+  optional Struct extra = 15;
+}
+
+message GenericEnvelope {
+  optional string status = 1;
+  optional bool ok = 2;
+  optional string message = 3;
+  optional string code = 4;
+  optional string error = 5;
+  optional string csrf_hash = 6;
+  optional string redirect = 7;
+  optional Struct extra = 15;
+}
+
+message KeepAliveRequest {
+  optional int64 client_time_ms = 1;
+  optional Struct extra = 15;
+}
+
+message KeepAliveResponse {
+  optional string status = 1;
+  optional int64 server_time = 2;
+  optional int64 server_time_ms = 3;
+  optional int64 idle_remaining = 4;
+  optional string message = 5;
+  optional Struct extra = 15;
+}
+
+message MaintenanceCheckResponse {
+  optional bool maintenance = 1;
+  optional string message = 2;
+  optional bool db_ok = 3;
+  optional bool redis_ok = 4;
+  optional int64 server_time = 5;
+  optional string status = 6;
+  optional Struct extra = 15;
+}

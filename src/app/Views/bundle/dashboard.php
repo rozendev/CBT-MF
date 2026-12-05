@@ -176,9 +176,9 @@
             }
         }
 
-        fetch(base + '/api/student/exams', { credentials: 'include', headers: { 'Accept': 'application/json' } })
-            .then(function (r) { return r.json(); })
-            .then(function (j) {
+        var examsPollTimer = null;
+        var exitListenerBound = false;
+        function renderDashboard(j) {
                 if (j.status !== 'success') { location.href = 'login.html'; return; }
 
                 var u = j.user || {};
@@ -187,11 +187,6 @@
                 document.getElementById('whoSub').textContent = u.username
                     ? u.username + '. Bukan Anda? Pilih Keluar akun.'
                     : 'Bukan Anda? Pilih Keluar akun.';
-
-                // Attempt aktif TIDAK me-redirect otomatis: siswa harus sempat
-                // memastikan dia login sebagai dirinya sendiri sebelum masuk
-                // ujian. Status "lanjutkan" kini datang dari availability
-                // bikinan server, bukan ditebak ulang di sini.
 
                 list.innerHTML = '';
                 if (!j.exams || !j.exams.length) {
@@ -202,10 +197,6 @@
                     });
                 }
 
-                // Tombol keluar APK Android hanya tampil di dalam CommsBridge ketika:
-                // 1) Ujian baru saja diselesaikan (CBTKioskHasFinishedExam), atau
-                // 2) Belum ada attempt aktif/terjeda/terkunci sama sekali (has_pending_attempts === false),
-                //    supaya pengguna di perangkat pinjaman tetap punya jalan keluar tanpa password pengawas.
                 var hasBridgeExit = !!(window.CommsBridge && typeof window.CommsBridge.requestExit === 'function');
                 var hasFinishedExam = !!(window.CBTKioskHasFinishedExam && window.CBTKioskHasFinishedExam());
                 var canPreExamExit = (j.has_pending_attempts === false);
@@ -251,17 +242,13 @@
                         exitBtn.disabled = true;
                         exitBtn.textContent = 'Memeriksa status perangkat…';
                         if (exitErrEl) exitErrEl.style.display = 'none';
-                        fetch(base + '/api/kiosk/login-exit-token', {
-                            method: 'POST',
+                        CbtProto.post(base + '/api/kiosk/login-exit-token', 'KioskLoginExitTokenRequest', 'KioskLoginExitTokenResponse', {
+                            device_id: getDeviceId()
+                        }, {
                             credentials: 'include',
-                            headers: {
-                                'Accept': 'application/json',
-                                'Content-Type': 'application/x-www-form-urlencoded',
-                                'X-Requested-With': 'kiosk-bundle'
-                            },
-                            body: 'device_id=' + encodeURIComponent(getDeviceId())
+                            headers: { 'X-Requested-With': 'kiosk-bundle' }
                         }).then(function (r) {
-                            return r.json().catch(function () { return null; }).then(function (d) { return { ok: r.ok, d: d }; });
+                            return { ok: r.ok, d: r.data };
                         }).then(function (res) {
                             if (res && res.ok && res.d && res.d.status === 'ok' && res.d.token) {
                                 exitBtn.textContent = 'Melepas kunci kiosk…';
@@ -277,17 +264,35 @@
                             showExitErr('Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.');
                         });
                     }
-                    window.addEventListener('exit_denied', function () {
-                        if (hasFinishedExam && canPreExamExit && !fallbackTried) {
-                            fallbackTried = true;
-                            clearStaleFinishedState();
-                            requestLoginExitToken();
+                    if (!exitListenerBound) {
+                        exitListenerBound = true;
+                        window.addEventListener('exit_denied', function () {
+                            if (hasFinishedExam && canPreExamExit && !fallbackTried) {
+                                fallbackTried = true;
+                                clearStaleFinishedState();
+                                requestLoginExitToken();
+                                return;
+                            }
+                            exitBtn.disabled = false;
+                            exitBtn.textContent = hasFinishedExam ? 'Keluar dari Ujian' : 'Keluar dari Aplikasi Kiosk';
+                            showExitErr('Kunci ujian belum bisa dilepas. Minta bantuan pengawas.');
+                        });
+                    }
+                    exitBtn.onclick = function () {
+                        if (hasFinishedExam && window.CBTKioskRequestExit) {
+                            if (!window.CBTKioskRequestExit()) return;
+                            exitBtn.disabled = true;
+                            exitBtn.textContent = 'Melepas kunci ujian…';
+                            if (exitErrEl) exitErrEl.style.display = 'none';
                             return;
                         }
-                        exitBtn.disabled = false;
-                        exitBtn.textContent = hasFinishedExam ? 'Keluar dari Ujian' : 'Keluar dari Aplikasi Kiosk';
-                        showExitErr('Kunci ujian belum bisa dilepas. Minta bantuan pengawas.');
-                    });
+                        askDashConfirm('Keluar dari Aplikasi Kiosk?', 'Kunci perangkat akan dilepas jika tidak ada sesi ujian aktif.', requestLoginExitToken);
+                    };
+                    exitCard.appendChild(exitBtn);
+                    list.appendChild(exitCard);
+                }
+        }
+
         function askDashConfirm(title, sub, onYes) {
             var old = document.getElementById('cbtDashConfirm');
             if (old) old.remove();
@@ -342,23 +347,32 @@
             btnNo.focus();
         }
 
-                    exitBtn.onclick = function () {
-                        if (hasFinishedExam && window.CBTKioskRequestExit) {
-                            if (!window.CBTKioskRequestExit()) return;
-                            exitBtn.disabled = true;
-                            exitBtn.textContent = 'Melepas kunci ujian…';
-                            if (exitErrEl) exitErrEl.style.display = 'none';
-                            return;
-                        }
-                        askDashConfirm('Keluar dari Aplikasi Kiosk?', 'Kunci perangkat akan dilepas jika tidak ada sesi ujian aktif.', requestLoginExitToken);
-                    };
-                    exitCard.appendChild(exitBtn);
-                    list.appendChild(exitCard);
+        var lastExamsDigest = '';
+        function fetchExams(isRefresh) {
+            return CbtProto.get(base + '/api/student/exams', 'StudentExamsResponse', {
+                credentials: 'include',
+                headers: { 'X-Requested-With': 'kiosk-bundle' }
+            }).then(function (r) {
+                var j = r.data || {};
+                var digest = JSON.stringify([j.status, j.has_pending_attempts, (j.exams || []).map(function (e) {
+                    return [e.id, e.attempt_status, e.availability && e.availability.status];
+                })]);
+                if (!isRefresh || digest !== lastExamsDigest) {
+                    lastExamsDigest = digest;
+                    renderDashboard(j);
                 }
-            })
-            .catch(function () {
-                showError('Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.', true);
+            }).catch(function () {
+                if (!isRefresh) {
+                    showError('Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.', true);
+                }
             });
+        }
+
+        fetchExams(false);
+        examsPollTimer = setInterval(function () {
+            if (document.hidden) return;
+            fetchExams(true);
+        }, 8000);
 
         document.getElementById('btnLogout').addEventListener('click', function () {
             var btn = this;
@@ -375,12 +389,10 @@
                     } catch (e) {}
                     location.href = 'login.html';
                 }
-                fetch(base + '/logout', {
-                    method: 'POST',
+                CbtProto.post(base + '/logout', 'LogoutRequest', 'LogoutResponse', {}, {
                     credentials: 'include',
-                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'kiosk-bundle' }
+                    headers: { 'X-Requested-With': 'kiosk-bundle' }
                 }).then(clearAndGoLogin).catch(function () {
-                    // Sesi server mungkin sudah hilang; tetap kembalikan ke login.
                     clearAndGoLogin();
                 });
             });

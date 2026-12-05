@@ -23,9 +23,9 @@ RUN docker-php-ext-configure gd --with-freetype --with-jpeg \
     && docker-php-ext-install gd
 RUN docker-php-ext-install exif pcntl bcmath zip intl
 
-# Redis and libev-backed event loop (avoids stream_select descriptor ceiling).
-RUN pecl install redis ev \
-    && docker-php-ext-enable redis ev
+# Redis, libev-backed event loop, and C Protobuf extension.
+RUN pecl install redis ev protobuf \
+    && docker-php-ext-enable redis ev protobuf
 
 # Install Composer
 COPY --from=docker.io/library/composer:latest /usr/bin/composer /usr/bin/composer

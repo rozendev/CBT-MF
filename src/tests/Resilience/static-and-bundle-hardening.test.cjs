@@ -3,6 +3,7 @@ const { resolve } = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { CbtProto, protoResponse, decodeReq } = require('./_proto_helper.cjs');
 
 const staticTemplatePath = resolve(__dirname, '../../app/Views/admin/static/static_exam_template.php');
 const examAppPath = resolve(__dirname, '../../public/assets/exam-app.js');
@@ -40,16 +41,16 @@ test('bundle/exam.php sends kiosk-bundle header and device_id to /api/exam/start
         base: 'https://exam.example.test',
         testId: '42',
         encodeURIComponent,
+        CbtProto,
         window: {
+            CbtProto,
             CommsBridge: {
                 getDeviceId: () => 'kiosk-dev-xyz-123',
             },
         },
         fetch: async (url, opts) => {
             captured.push({ url, opts });
-            return {
-                json: async () => ({ status: 'success', attempt_id: 101 }),
-            };
+            return protoResponse('ExamStartResponse', { status: 'success', attempt_id: 101 });
         },
     };
 
@@ -58,7 +59,9 @@ test('bundle/exam.php sends kiosk-bundle header and device_id to /api/exam/start
     assert.equal(captured[0].url, 'https://exam.example.test/api/exam/start');
     assert.equal(captured[0].opts.method, 'POST');
     assert.equal(captured[0].opts.headers['X-Requested-With'], 'kiosk-bundle');
-    assert.match(captured[0].opts.body, /test_id=42/);
-    assert.match(captured[0].opts.body, /password=tok-99/);
-    assert.match(captured[0].opts.body, /device_id=kiosk-dev-xyz-123/);
+    assert.equal(captured[0].opts.headers['Content-Type'], CbtProto.CONTENT_TYPE);
+    const decoded = decodeReq('ExamStartRequest', captured[0].opts.body);
+    assert.equal(Number(decoded.test_id), 42);
+    assert.equal(decoded.password, 'tok-99');
+    assert.equal(decoded.device_id, 'kiosk-dev-xyz-123');
 });

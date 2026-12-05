@@ -273,26 +273,24 @@ if (!in_array($currentRole, $notifierRoles, true) || !\App\Libraries\RolePolicy:
 
         const token = readLatestCsrf();
 
-        const body = new URLSearchParams();
-        body.append('request_id', String(reqId));
-        body.append('decision', decision);
-        body.append(csrfTokenName, token);
-
         fetch(RESOLVE_URL, {
             method: 'POST',
             credentials: 'include',
             headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
+                'Content-Type': window.CbtProto.CONTENT_TYPE,
                 'X-Requested-With': 'XMLHttpRequest',
-                'Accept': 'application/json',
+                'Accept': window.CbtProto.CONTENT_TYPE,
                 'X-CSRF-TOKEN': token
             },
-            body: body.toString()
+            body: window.CbtProto.encode('ResolveAccessRequestRequest', {
+                request_id: Number(reqId),
+                decision: decision
+            })
         })
         .then(r => {
             const hdrCsrf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
             if (hdrCsrf) writeLatestCsrf(hdrCsrf);
-            return r.json().catch(() => null).then(j => ({ statusHttp: r.status, body: j }));
+            return window.CbtProto.decodeResponse(r, 'ResolveAccessRequestResponse').catch(() => null).then(j => ({ statusHttp: r.status, body: j }));
         })
         .then(({ statusHttp, body: res }) => {
             if (res && res.csrf_hash) {
@@ -547,12 +545,12 @@ if (!in_array($currentRole, $notifierRoles, true) || !\App\Libraries\RolePolicy:
             ? (u, opts) => window.CbtPolling.request(u, opts)
             : (u, opts) => fetch(u, opts);
 
-        return reqFn(url, { signal, credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
+        return reqFn(url, { signal, credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': window.CbtProto.CONTENT_TYPE } })
             .then(r => {
                 const hdrCsrf = r && r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
                 if (hdrCsrf) writeLatestCsrf(hdrCsrf);
                 if (!r || !r.ok) return null;
-                return r.json().catch(() => null);
+                return window.CbtProto.decodeResponse(r, 'ProctorReportsResponse').catch(() => null);
             })
             .then(res => {
                 if (!res || res.status !== 'success') return;
@@ -608,8 +606,8 @@ if (!in_array($currentRole, $notifierRoles, true) || !\App\Libraries\RolePolicy:
     const POLL_CFG = (window.APP_CONFIG && window.APP_CONFIG.polling) || {};
     const dashboardPath = /(?:^|\/)(?:admin|proctor)(?:\/dashboard)?\/?$/.test(window.location.pathname);
     const accessReqInterval = dashboardPath
-        ? (Number(POLL_CFG.access_request_dashboard_ms) || 10000)
-        : (Number(POLL_CFG.access_request_default_ms) || 20000);
+        ? (Number(POLL_CFG.access_request_dashboard_ms) || 4000)
+        : (Number(POLL_CFG.access_request_default_ms) || 8000);
     if (window.CbtPolling && typeof window.CbtPolling.create === 'function') {
         window.CbtPolling.create({
             key: 'reports',

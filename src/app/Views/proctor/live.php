@@ -1087,7 +1087,7 @@ function proctorLiveDashboard() {
         startFallbackPolling() {
             if (this.wsStopped && this.connectionState === 'auth_required') return;
             const pollCfg = (APP_CFG && APP_CFG.polling) || {};
-            const fallbackMs = Number(pollCfg.proctor_live_fallback_ms) || Number(APP_CFG.proctor_poll_ms) || 10000;
+            const fallbackMs = Number(pollCfg.proctor_live_fallback_ms) || Number(APP_CFG.proctor_poll_ms) || 4000;
             if (typeof window !== 'undefined' && window.CbtPolling && typeof window.CbtPolling.create === 'function') {
                 if (!this.fallbackPollJob) {
                     this.fallbackPollJob = window.CbtPolling.create({
@@ -1146,7 +1146,7 @@ function proctorLiveDashboard() {
                 credentials: 'include',
                 headers: {
                     'X-Requested-With': 'XMLHttpRequest',
-                    'Accept': 'application/json'
+                    'Accept': window.CbtProto.CONTENT_TYPE
                 }
             }).then(async (r) => {
                 const hdrCsrf = r && r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
@@ -1164,7 +1164,7 @@ function proctorLiveDashboard() {
                     return null;
                 }
                 if (!r.ok) return null;
-                const data = await r.json().catch(() => null);
+                const data = await window.CbtProto.decodeResponse(r, 'ProctorSnapshotResponse').catch(() => null);
                 if (!data || data.status !== 'success') return null;
 
                 this.lastSnapshotAtMs = Date.now();
@@ -1238,11 +1238,11 @@ function proctorLiveDashboard() {
             this.connectWebSocket();
 
             const pollCfg = (APP_CFG && APP_CFG.polling) || {};
-            const periodicResyncMs = Number(pollCfg.proctor_periodic_resync_ms) || 45000;
+            const periodicResyncMs = Number(pollCfg.proctor_periodic_resync_ms) || 20000;
             const resyncMinAgeMs = Math.max(1000, periodicResyncMs - 5000);
             const kioskOnlineFreshMs = Number(pollCfg.kiosk_online_fresh_ms) || 30000;
             const kioskStaleFreshMs = Number(pollCfg.kiosk_stale_fresh_ms) || 75000;
-            const kioskStalenessCheckMs = Number(pollCfg.proctor_live_fallback_ms) || Number(APP_CFG.proctor_poll_ms) || 10000;
+            const kioskStalenessCheckMs = Number(pollCfg.proctor_live_fallback_ms) || Number(APP_CFG.proctor_poll_ms) || 4000;
 
             if (!this.periodicResyncInterval && typeof setInterval === 'function') {
                 this.periodicResyncInterval = setInterval(() => {
@@ -1299,6 +1299,7 @@ function proctorLiveDashboard() {
             }
             try {
                 this.ws = new WebSocket(this.wsUrl);
+                this.ws.binaryType = 'arraybuffer';
                 this.wsAuthenticated = false;
 
                 this.ws.onopen = () => {
@@ -1309,13 +1310,15 @@ function proctorLiveDashboard() {
                 };
 
                 this.ws.onmessage = (e) => {
-                    const res = JSON.parse(e.data);
-                    if (res.event === 'connected') {
+                    window.CbtProto.wsDispatch(e.data, (res) => {
+                    const ev = res.event || res.type;
+                    res.event = ev;
+                    if (ev === 'connected') {
                         this.wsAuthenticated = true;
                         this.consecutiveUnauthCloses = 0;
                         const pubSubOk = (res.data && res.data.pubsub_healthy !== undefined)
                             ? Boolean(res.data.pubsub_healthy)
-                            : true;
+                            : (res.pubsub_healthy !== undefined ? Boolean(res.pubsub_healthy) : true);
                         this.pubSubHealthy = pubSubOk;
                         this.setConnectionState(pubSubOk ? 'live_ws' : 'pubsub_degraded');
                         if (this.reconnectTimer) {
@@ -1327,23 +1330,25 @@ function proctorLiveDashboard() {
                         }
                         return;
                     }
-                    if (res.event === 'heartbeat') {
-                        if (res.data && res.data.pubsub_healthy !== undefined) {
-                            this.pubSubHealthy = Boolean(res.data.pubsub_healthy);
+                    if (ev === 'heartbeat') {
+                        const ps = (res.data && res.data.pubsub_healthy !== undefined) ? res.data.pubsub_healthy : res.pubsub_healthy;
+                        if (ps !== undefined) {
+                            this.pubSubHealthy = Boolean(ps);
                             this.setConnectionState(this.pubSubHealthy ? 'live_ws' : 'pubsub_degraded');
                         }
                         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-                            this.ws.send(JSON.stringify({event: 'pong'}));
+                            this.ws.send(window.CbtProto.wsEncode({ type: 'pong', event: 'pong' }));
                         }
                         return;
                     }
-                    if (res.event === 'pubsub_status') {
+                    if (ev === 'pubsub_status') {
                         const healthy = Boolean((res.data && res.data.pubsub_healthy !== undefined) ? res.data.pubsub_healthy : res.pubsub_healthy);
                         this.pubSubHealthy = healthy;
                         this.setConnectionState(healthy ? 'live_ws' : 'pubsub_degraded');
                         return;
                     }
                     this.handleWebSocketEvent(res);
+                    });
                 };
 
                 this.ws.onclose = () => {
@@ -1740,26 +1745,25 @@ function proctorLiveDashboard() {
                 if (!res || !res.isConfirmed) return;
                 this.ejectingUserId = student.user_id;
                 const { headerName, tokenValue } = this.readCsrf();
-                const params = new URLSearchParams();
-                params.append('test_id', String(currentTestId));
-                params.append('user_id', String(student.user_id));
-                params.append('reason', String(res.value || '').trim());
-                params.append(csrfFieldName, tokenValue);
 
                 fetch(ejectUrl, {
                     method: 'POST',
                     credentials: 'include',
                     headers: {
                         'X-Requested-With': 'XMLHttpRequest',
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'Accept': window.CbtProto.CONTENT_TYPE,
+                        'Content-Type': window.CbtProto.CONTENT_TYPE,
                         [headerName]: tokenValue
                     },
-                    body: params.toString()
+                    body: window.CbtProto.encode('ProctorActionRequest', {
+                        test_id: currentTestId,
+                        user_id: student.user_id,
+                        reason: String(res.value || '').trim()
+                    })
                 }).then(async (r) => {
                     const hdrCsrf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
                     if (hdrCsrf) this.writeCsrf(hdrCsrf);
-                    const body = await r.json().catch(() => null);
+                    const body = await window.CbtProto.decodeResponse(r, 'ProctorActionResponse').catch(() => null);
                     if (!r.ok || !body || body.status !== 'success') {
                         throw new Error((body && body.message) || ('HTTP ' + r.status));
                     }
@@ -1845,27 +1849,26 @@ function proctorLiveDashboard() {
 
                 this.actingUserId = student.user_id;
                 const { headerName, tokenValue } = this.readCsrf();
-                const params = new URLSearchParams();
-                params.append('test_id', String(currentTestId));
-                params.append('user_id', String(student.user_id));
-                params.append('reason', reason);
-                params.append('reset_session_only', resetSessionOnly ? '1' : '0');
-                params.append(csrfFieldName, tokenValue);
 
                 fetch(unbanUrl, {
                     method: 'POST',
                     credentials: 'include',
                     headers: {
                         'X-Requested-With': 'XMLHttpRequest',
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'Accept': window.CbtProto.CONTENT_TYPE,
+                        'Content-Type': window.CbtProto.CONTENT_TYPE,
                         [headerName]: tokenValue
                     },
-                    body: params.toString()
+                    body: window.CbtProto.encode('ProctorActionRequest', {
+                        test_id: currentTestId,
+                        user_id: student.user_id,
+                        reason: reason,
+                        reset_session_only: Boolean(resetSessionOnly)
+                    })
                 }).then(async (r) => {
                     const hdrCsrf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
                     if (hdrCsrf) this.writeCsrf(hdrCsrf);
-                    const body = await r.json().catch(() => null);
+                    const body = await window.CbtProto.decodeResponse(r, 'ProctorActionResponse').catch(() => null);
                     if (body && body.csrf_hash) this.writeCsrf(body.csrf_hash);
                     if (!r.ok || !body || body.status !== 'success') {
                         throw new Error((body && body.message) || ('HTTP ' + r.status));
@@ -1931,26 +1934,25 @@ function proctorLiveDashboard() {
 
                 this.actingUserId = student.user_id;
                 const { headerName, tokenValue } = this.readCsrf();
-                const params = new URLSearchParams();
-                params.append('test_id', String(currentTestId));
-                params.append('user_id', String(student.user_id));
-                params.append('reason', reason);
-                params.append(csrfFieldName, tokenValue);
 
                 fetch(forceFinishUrl, {
                     method: 'POST',
                     credentials: 'include',
                     headers: {
                         'X-Requested-With': 'XMLHttpRequest',
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'Accept': window.CbtProto.CONTENT_TYPE,
+                        'Content-Type': window.CbtProto.CONTENT_TYPE,
                         [headerName]: tokenValue
                     },
-                    body: params.toString()
+                    body: window.CbtProto.encode('ProctorActionRequest', {
+                        test_id: currentTestId,
+                        user_id: student.user_id,
+                        reason: reason
+                    })
                 }).then(async (r) => {
                     const hdrCsrf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
                     if (hdrCsrf) this.writeCsrf(hdrCsrf);
-                    const body = await r.json().catch(() => null);
+                    const body = await window.CbtProto.decodeResponse(r, 'ProctorActionResponse').catch(() => null);
                     if (body && body.csrf_hash) this.writeCsrf(body.csrf_hash);
                     if (!r.ok || !body || body.status !== 'success') {
                         throw new Error((body && body.message) || ('HTTP ' + r.status));
@@ -2017,26 +2019,25 @@ function proctorLiveDashboard() {
 
                 this.actingUserId = student.user_id;
                 const { headerName, tokenValue } = this.readCsrf();
-                const params = new URLSearchParams();
-                params.append('test_id', String(currentTestId));
-                params.append('user_id', String(student.user_id));
-                params.append('reason', reason);
-                params.append(csrfFieldName, tokenValue);
 
                 fetch(undoForceFinishUrl, {
                     method: 'POST',
                     credentials: 'include',
                     headers: {
                         'X-Requested-With': 'XMLHttpRequest',
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'Accept': window.CbtProto.CONTENT_TYPE,
+                        'Content-Type': window.CbtProto.CONTENT_TYPE,
                         [headerName]: tokenValue
                     },
-                    body: params.toString()
+                    body: window.CbtProto.encode('ProctorActionRequest', {
+                        test_id: currentTestId,
+                        user_id: student.user_id,
+                        reason: reason
+                    })
                 }).then(async (r) => {
                     const hdrCsrf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
                     if (hdrCsrf) this.writeCsrf(hdrCsrf);
-                    const body = await r.json().catch(() => null);
+                    const body = await window.CbtProto.decodeResponse(r, 'ProctorActionResponse').catch(() => null);
                     if (body && body.csrf_hash) this.writeCsrf(body.csrf_hash);
                     if (!r.ok || !body || body.status !== 'success') {
                         throw new Error((body && body.message) || ('HTTP ' + r.status));
@@ -2089,28 +2090,26 @@ function proctorLiveDashboard() {
             this.isSubmittingReport = true;
             const { headerName, tokenValue } = this.readCsrf();
 
-            const params = new URLSearchParams();
-            params.append('user_id', String(this.reportData.userId));
-            params.append('test_id', String(currentTestId));
-            params.append('student_username', this.reportData.studentUsername);
-            params.append('action', this.reportData.action);
-            params.append('reason', this.reportData.reason);
-            params.append(csrfFieldName, tokenValue);
-
             fetch(reportUrl, {
                 method: 'POST',
                 credentials: 'include',
                 headers: {
                     'X-Requested-With': 'XMLHttpRequest',
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'Accept': window.CbtProto.CONTENT_TYPE,
+                    'Content-Type': window.CbtProto.CONTENT_TYPE,
                     [headerName]: tokenValue
                 },
-                body: params.toString()
+                body: window.CbtProto.encode('ProctorActionRequest', {
+                    user_id: this.reportData.userId,
+                    test_id: currentTestId,
+                    student_username: this.reportData.studentUsername,
+                    action: this.reportData.action,
+                    reason: this.reportData.reason
+                })
             }).then(async (r) => {
                 const hdrCsrf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
                 if (hdrCsrf) this.writeCsrf(hdrCsrf);
-                const res = await r.json().catch(() => null);
+                const res = await window.CbtProto.decodeResponse(r, 'ProctorActionResponse').catch(() => null);
                 if (res && res.csrf_hash) this.writeCsrf(res.csrf_hash);
                 if (!r.ok || !res || res.status !== 'success') {
                     throw new Error((res && res.message) || ('Gagal mengirim laporan (HTTP ' + r.status + ')'));

@@ -21,6 +21,7 @@ $school = ($school ?? []) + ['name' => 'CBT', 'tagline' => '', 'logo' => ''];
         window.KIOSK_BASE_URL = <?= json_encode($baseUrl) ?>;
         window.KIOSK_WS_URL = <?= json_encode($wsUrl ?? '') ?>;
     </script>
+    <script src="assets/cbt-proto.js?v=<?= esc($assetVersion) ?>"></script>
     <script src="assets/activity-polling.js?v=<?= esc($assetVersion) ?>"></script>
     <link rel="stylesheet" href="assets/kiosk-bundle.css?v=<?= esc($assetVersion) ?>">
 </head>

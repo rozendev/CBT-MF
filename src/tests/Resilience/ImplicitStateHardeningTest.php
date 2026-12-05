@@ -21,8 +21,8 @@ final class ImplicitStateHardeningTest extends CIUnitTestCase
 {
     public function testKioskThresholdsAreUnified(): void
     {
-        $this->assertSame(30, KioskPresence::ONLINE_SECONDS);
-        $this->assertSame(75, KioskPresence::STALE_SECONDS);
+        $this->assertSame(15, KioskPresence::ONLINE_SECONDS);
+        $this->assertSame(45, KioskPresence::STALE_SECONDS);
         $this->assertSame(120, KioskPresence::PRUNE_SECONDS);
         $this->assertSame(240, KioskPresence::LIVE_TTL_SECONDS);
 

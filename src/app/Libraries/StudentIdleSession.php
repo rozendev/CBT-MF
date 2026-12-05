@@ -424,9 +424,24 @@ LUA;
         string $message,
         string $reason = 'idle_timeout'
     ): ResponseInterface {
-        $path      = ltrim($request->getPath(), '/');
+        $path       = ltrim($request->getPath(), '/');
+        $wantsProto = \App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request)
+            || str_starts_with($path, 'api/');
+
+        if ($wantsProto) {
+            return \App\Libraries\Protobuf\ProtoHttp::error(
+                service('response'),
+                [
+                    'status'  => 'error',
+                    'action'  => 'logout',
+                    'reason'  => $reason,
+                    'message' => $message,
+                ],
+                401
+            );
+        }
+
         $wantsJson = $request->isAJAX()
-            || str_starts_with($path, 'api/')
             || str_contains($request->getHeaderLine('Accept'), 'application/json')
             || $request->getHeaderLine('X-Requested-With') === 'kiosk-bundle';
 

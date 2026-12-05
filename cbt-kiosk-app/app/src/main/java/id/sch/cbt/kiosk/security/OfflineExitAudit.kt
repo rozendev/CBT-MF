@@ -2,9 +2,9 @@ package id.sch.cbt.kiosk.security
 
 import android.content.Context
 import android.util.Log
+import id.sch.cbt.kiosk.net.KioskProto
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -116,20 +116,21 @@ object OfflineExitAudit {
         kotlin.concurrent.thread(start = true, isDaemon = true, name = "OfflineExitAuditFlush") {
             var connection: HttpURLConnection? = null
             try {
-                val payload = JSONObject()
+                val payloadObj = JSONObject()
                     .put("device_id", deviceId)
                     .put("events", JSONArray(raw))
-                    .toString()
+                val payloadBytes = KioskProto.encode("KioskOfflineExitLogRequest", payloadObj)
 
                 connection = (URL("$baseUrl/api/kiosk/offline-exit-log").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = TIMEOUT_MS
                     readTimeout = TIMEOUT_MS
                     doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Content-Type", KioskProto.CONTENT_TYPE)
+                    setRequestProperty("Accept", KioskProto.CONTENT_TYPE)
                 }
 
-                OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { it.write(payload) }
+                connection.outputStream.use { it.write(payloadBytes) }
 
                 val code = connection.responseCode
                 if (code in 200..299) {

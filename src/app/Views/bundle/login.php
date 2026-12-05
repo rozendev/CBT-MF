@@ -163,19 +163,18 @@
             var token = pollToken || '';
             if (!reqId || !token) return;
             pollTimer = setInterval(function () {
-                fetch(base + '/auth/access-request-status?request_id=' + encodeURIComponent(reqId) + '&poll_token=' + encodeURIComponent(token), {
-                    credentials: 'include',
-                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'kiosk-bundle' }
-                })
+                CbtProto.get(
+                    base + '/auth/access-request-status?request_id=' + encodeURIComponent(reqId) + '&poll_token=' + encodeURIComponent(token),
+                    'AccessRequestStatusResponse',
+                    { credentials: 'include', headers: { 'X-Requested-With': 'kiosk-bundle' } }
+                )
                 .then(function (r) {
                     if (r.status === 403 || r.status === 404) {
                         clearInterval(pollTimer);
                         pollTimer = null;
-                        return null;
+                        return;
                     }
-                    return r.json().catch(function () { return null; });
-                })
-                .then(function (d) {
+                    var d = r.data;
                     if (!d || d.status !== 'success') return;
                     if (d.request_status === 'approved' || d.request_status === 'superseded') {
                         clearInterval(pollTimer);
@@ -192,7 +191,7 @@
                     }
                 })
                 .catch(function () {});
-            }, 4000);
+            }, 2500);
         }
 
         function submitAccessRequest(reqType, triggerBtn, fromInlineError) {
@@ -214,22 +213,16 @@
             triggerBtn.disabled = true;
             triggerBtn.textContent = 'Mengirim permintaan…';
 
-            fetch(base + '/auth/access-request', {
-                method: 'POST',
+            CbtProto.post(base + '/auth/access-request', 'AccessRequestSubmitRequest', 'AccessRequestSubmitResponse', {
+                username: u,
+                password: p,
+                request_type: reqType
+            }, {
                 credentials: 'include',
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'X-Requested-With': 'kiosk-bundle'
-                },
-                body: 'username=' + encodeURIComponent(u)
-                    + '&password=' + encodeURIComponent(p)
-                    + '&request_type=' + encodeURIComponent(reqType)
+                headers: { 'X-Requested-With': 'kiosk-bundle' }
             })
             .then(function (r) {
-                return r.json().catch(function () { return null; }).then(function (j) {
-                    return { status: r.status, body: j };
-                });
+                return { status: r.status, body: r.data };
             })
             .then(function (resp) {
                 var res = resp && resp.body;
@@ -307,19 +300,15 @@
             btn.textContent = 'Memeriksa…';
             err.style.display = 'none';
 
-            fetch(base + '/login', {
-                method: 'POST',
+            CbtProto.post(base + '/login', 'LoginRequest', 'LoginResponse', {
+                username: u,
+                password: p,
+                device_id: deviceId()
+            }, {
                 credentials: 'include',
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'X-Requested-With': 'kiosk-bundle'
-                },
-                body: 'username=' + encodeURIComponent(u)
-                    + '&password=' + encodeURIComponent(p)
-                    + '&device_id=' + encodeURIComponent(deviceId())
+                headers: { 'X-Requested-With': 'kiosk-bundle' }
             }).then(function (r) {
-                return r.json().then(function (j) { return { ok: r.ok, j: j }; });
+                return { ok: r.ok, j: r.data };
             }).then(function (res) {
                 if (res.j && res.j.status === 'success') {
                     location.href = 'dashboard.html';
@@ -403,17 +392,13 @@
                 kioskExitBtn.textContent = 'Memeriksa status perangkat…';
                 if (kioskExitErr) kioskExitErr.style.display = 'none';
 
-                fetch(base + '/api/kiosk/login-exit-token', {
-                    method: 'POST',
+                CbtProto.post(base + '/api/kiosk/login-exit-token', 'KioskLoginExitTokenRequest', 'KioskLoginExitTokenResponse', {
+                    device_id: deviceId()
+                }, {
                     credentials: 'include',
-                    headers: {
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                        'X-Requested-With': 'kiosk-bundle'
-                    },
-                    body: 'device_id=' + encodeURIComponent(deviceId())
+                    headers: { 'X-Requested-With': 'kiosk-bundle' }
                 }).then(function (r) {
-                    return r.json().catch(function () { return null; }).then(function (j) { return { ok: r.ok, j: j }; });
+                    return { ok: r.ok, j: r.data };
                 }).then(function (res) {
                     if (res && res.ok && res.j && res.j.status === 'ok' && res.j.token) {
                         kioskExitBtn.textContent = 'Melepas kunci kiosk…';

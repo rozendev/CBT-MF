@@ -1151,3 +1151,35 @@ Keputusan user (2026-11-19):
   - 1 query `GROUP BY subject_id` menampilkan jumlah soal aktif per subjek di dropdown + indikator/peringatan stok live bila `quantity` melebihi stok subjek terpilih.
   - 1 query `GROUP BY group_id` menampilkan jumlah siswa aktif per grup, total estimasi peserta terpilih, serta tombol **Pilih tampil / Bersihkan** yang mengikuti filter pencarian grup.
 - **Trade-off**: estimasi total peserta terpilih adalah penjumlahan jumlah siswa per grup (siswa yang tergabung di lebih dari 1 grup terpilih bisa terhitung ganda pada angka pratinjau UI; otorisasi akses di backend tetap unik per `user_id`). Stok soal di UI menghitung total aktif per subjek sebelum potongan filter topik/tipe/level (tidak memblokir simpan jika admin ingin menambah soal belakangan).
+
+
+---
+
+# Migrasi Protobuf over HTTP & Binary WebSocket Real-Time — 2026-12-05
+
+- **Branch & Tujuan**: branch `feat/protobuf-http` dari HEAD `v2.0.0` (karena `main` belum mencakup Kiosk APK, `KioskLiveController`, `ProctorScope`, dan `FrontendConfig`). Mengganti serialisasi JSON + Gzip pada **seluruh endpoint sisi siswa**, **WebSocket frames**, serta **Admin/Proctor Tier 1 (traffic tinggi / polling)** menjadi **Protobuf v3 binary penuh (`application/x-protobuf`)** tanpa merombak infrastruktur dasar (Nginx + PHP-FPM + MariaDB + Redis), sekaligus mempercepat responsivitas endpoint yang sebelumnya lambat/non-real-time.
+- **Arsitektur & Skema (Opsi 1)**:
+  - Sumber kebenaran skema di `proto/cbt/*.proto` (`common.proto`, `exam.proto`, `student.proto`, `kiosk.proto`, `realtime.proto`, `proctor.proto`).
+  - **Typed `.proto`** untuk seluruh jalur siswa (ujian, portal/auth/queue/SEB, Kiosk APK, standalone), WebSocket frames, serta Proctor/Kiosk Live; dukungan **`google.protobuf.Struct`/`Value`** standar (wire-compatible resmi) untuk field/payload dinamis (mis. opsi soal heterogen, metadata, dan bagian dinamis Tier 1).
+  - **PHP Backend**: `App\Libraries\Protobuf\{ProtoWire, ProtoSchema, ProtoHttp}` yang 100% compliant Protobuf v3 binary wire format, standalone-safe (bisa dipakai langsung oleh `kiosk-heartbeat.php` & `maintenance-check.php` tanpa boot CI4), ditambah `pecl install protobuf` di `docker/php-fpm/Dockerfile`.
+  - **Frontend JS**: `src/public/assets/cbt-proto.js` (zero-dependency Protobuf v3 wire encoder/decoder + `CbtProto.fetch/post/get/wsEncode/wsDecode`), ikut dibundel ke `UiBundleBuilder` dan di-hash oleh `StaticExamController`.
+  - **Android Kiosk APK**: `cbt-kiosk-app/.../net/ProtobufWire.kt` & `KioskProto.kt` (zero-dependency Protobuf v3 wire format agar build offline Gradle/sidecar tetap jalan tanpa tambahan dependensi Maven eksternal).
+  - **Nginx**: `application/x-protobuf` tidak masuk `gzip_types` di `docker/nginx/default.conf` (menghindari kompresi CPU ulang pada payload biner).
+- **Cakupan Endpoint (Protobuf Penuh — Tanpa Fallback JSON)**:
+  1. **Siswa (100% seluruh endpoint)**:
+     - Ujian aktif: `api/exam/{init,start,autosave,auto-sync,finish,check-score,report-cheat,device-status}`, `api/exam/status/{id}`, `student/exam/{autosave,auto-sync,finish/{id},check-score,report-cheat}`.
+     - Portal/Auth/Antrean/SEB: `login` & `logout` (mode AJAX/Kiosk), `auth/access-request`, `auth/access-request-status`, `queue/ping`, `api/keep-alive`, `api/student/{exams,results,review}`, `api/seb/verify`.
+     - Kiosk APK & Standalone: `kiosk-heartbeat.php`, `maintenance-check.php`, `api/kiosk/{config,verify-exit,login-exit-token,can-exit,offline-exit-log}`, `api/intruder/report`.
+  2. **WebSocket (`WebSocketServerHandler.php`)**: seluruh frame masuk/keluar memakai binary frame Protobuf (`WsFrame` di `realtime.proto`).
+  3. **Admin & Proctor Tier 1 saja**:
+     - `proctor/live/{id}/snapshot` + 5 aksi (`eject-student`, `unban-student`, `force-finish`, `undo-force-finish`, `report-student`).
+     - `admin/kiosk/live-data` & `admin/kiosk/live/action`.
+     - `admin/notifications/proctor-reports` & `admin/notifications/resolve-request`.
+  4. **Tetap JSON**: `GET /health` (Docker healthcheck) dan endpoint Admin Tier 2/3 (CRUD traffic rendah).
+- **Peningkatan Real-Time (`FrontendConfig` & Kiosk)**:
+  - `exam_fallback_status_ms`: 15s → **4s**; `auto_sync_debounce_ms` / `exam_fallback_sync_ms`: 60s → **12s**; `queue_poll_ms`: 5s → **2s**; `access_request_poll_ms`: **2.5s** (+ push WS); `student_exams_poll_ms`: **8s** (sebelumnya manual refresh); `kiosk-heartbeat.php`: 15s → **5s** (`KIOSK_ONLINE_FRESH_SECONDS`: 30s → **15s**); `proctor_live_fallback_ms` & `kiosk_live_poll_ms`: 10s → **4s**; `access_request_dashboard_ms` / `default_ms`: 10s/20s → **4s/8s**.
+- **Trade-off & Batas Validasi**:
+  - **Breaking change sengaja (Protobuf penuh)**: APK Kiosk lama, UI Bundle lama, dan berkas HTML ujian statis lama wajib di-build/regenerasi ulang agar selaras dengan protokol biner.
+  - Mempercepat interval polling menurunkan latency, namun meningkatkan RPS PHP-FPM/Redis saat WS mati; jalur real-time utama tetap WS push (0 polling ketika WS sehat).
+  - Payload biner tidak human-readable di DevTools Network tanpa decoder `.proto`.
+  - Validasi otomatis mencakup PHPUnit + Node cross-language wire-format roundtrip tests + `php -l`; uji perangkat Android APK & beban nyata di Docker tetap memerlukan verifikasi runtime oleh user.

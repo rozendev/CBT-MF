@@ -149,21 +149,16 @@
                 : (window.__lastEjectedAttemptId || 0);
             var token = window.__lastAccessRequestToken || '';
 
-            fetch(base + '/auth/access-request', {
-                method: 'POST',
+            CbtProto.post(base + '/auth/access-request', 'AccessRequestSubmitRequest', 'AccessRequestSubmitResponse', {
+                request_type: 'unban',
+                attempt_id: attId,
+                access_request_token: token
+            }, {
                 credentials: 'include',
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'X-Requested-With': 'kiosk-bundle'
-                },
-                body: 'request_type=unban&attempt_id=' + encodeURIComponent(attId)
-                    + '&access_request_token=' + encodeURIComponent(token)
+                headers: { 'X-Requested-With': 'kiosk-bundle' }
             })
             .then(function (r) {
-                return r.json().catch(function () { return null; }).then(function (j) {
-                    return { status: r.status, body: j };
-                });
+                return { status: r.status, body: r.data };
             })
             .then(function (resp) {
                 var res = resp && resp.body;
@@ -193,18 +188,17 @@
                         if (ejectedPollTimer) clearInterval(ejectedPollTimer);
                         var reqPollToken = res.request.poll_token;
                         ejectedPollTimer = setInterval(function () {
-                            fetch(base + '/auth/access-request-status?request_id=' + encodeURIComponent(res.request.id) + '&poll_token=' + encodeURIComponent(reqPollToken), {
-                                credentials: 'include',
-                                headers: { 'Accept': 'application/json', 'X-Requested-With': 'kiosk-bundle' }
-                            })
+                            CbtProto.get(
+                                base + '/auth/access-request-status?request_id=' + encodeURIComponent(res.request.id) + '&poll_token=' + encodeURIComponent(reqPollToken),
+                                'AccessRequestStatusResponse',
+                                { credentials: 'include', headers: { 'X-Requested-With': 'kiosk-bundle' } }
+                            )
                             .then(function (r2) {
                                 if (r2.status === 403 || r2.status === 404) {
                                     clearInterval(ejectedPollTimer);
-                                    return null;
+                                    return;
                                 }
-                                return r2.json().catch(function () { return null; });
-                            })
-                            .then(function (d) {
+                                var d = r2.data;
                                 if (!d || d.status !== 'success') return;
                                 if (d.request_status === 'approved' || d.request_status === 'superseded') {
                                     clearInterval(ejectedPollTimer);
@@ -221,7 +215,7 @@
                                 }
                             })
                             .catch(function () {});
-                        }, 4000);
+                        }, 2500);
                     }
                 } else {
                     st.style.background = '#fee2e2';
@@ -346,12 +340,12 @@
             return '';
         };
 
-        var fetchJsonWithSimpleFallback = function (url, primaryOpts, fallbackOpts) {
+        var fetchProtoWithSimpleFallback = function (url, resSchema, primaryOpts, fallbackOpts) {
             return fetch(url, primaryOpts).catch(function (err) {
                 if (!fallbackOpts) throw err;
                 return fetch(url, fallbackOpts);
             }).then(function (r) {
-                return r.json().then(function (j) {
+                return CbtProto.decodeResponse(r, resSchema).then(function (j) {
                     if (r && r.status === 401 && j && typeof j === 'object' && !j.action) {
                         j.action = 'logout';
                     }
@@ -361,18 +355,20 @@
         };
 
         var startAttempt = function (password) {
-            var body = 'test_id=' + encodeURIComponent(testId);
-            if (password) body += '&password=' + encodeURIComponent(password);
             var devId = readKioskDeviceId();
-            if (devId) body += '&device_id=' + encodeURIComponent(devId);
+            var reqObj = { test_id: Number(testId) };
+            if (password) reqObj.password = password;
+            if (devId) reqObj.device_id = devId;
+            var body = CbtProto.encode('ExamStartRequest', reqObj);
             var startHeaders = {
-                'Accept': 'application/json',
-                'Content-Type': 'application/x-www-form-urlencoded',
+                'Accept': CbtProto.CONTENT_TYPE,
+                'Content-Type': CbtProto.CONTENT_TYPE,
                 'X-Requested-With': 'kiosk-bundle'
             };
             if (devId) startHeaders['X-Kiosk-Device-Id'] = devId;
-            return fetchJsonWithSimpleFallback(
+            return fetchProtoWithSimpleFallback(
                 base + '/api/exam/start',
+                'ExamStartResponse',
                 {
                     method: 'POST',
                     credentials: 'include',
@@ -383,8 +379,8 @@
                     method: 'POST',
                     credentials: 'include',
                     headers: {
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/x-www-form-urlencoded'
+                        'Accept': CbtProto.CONTENT_TYPE,
+                        'Content-Type': CbtProto.CONTENT_TYPE
                     },
                     body: body
                 }
@@ -488,17 +484,18 @@
             var devId = readKioskDeviceId();
             var initUrl = base + '/api/exam/init?test_id=' + encodeURIComponent(testId);
             var initHeaders = {
-                'Accept': 'application/json',
+                'Accept': CbtProto.CONTENT_TYPE,
                 'X-Requested-With': 'kiosk-bundle'
             };
             if (devId) {
                 initUrl += '&device_id=' + encodeURIComponent(devId);
                 initHeaders['X-Kiosk-Device-Id'] = devId;
             }
-            return fetchJsonWithSimpleFallback(
+            return fetchProtoWithSimpleFallback(
                 initUrl,
+                'ExamInitResponse',
                 { credentials: 'include', headers: initHeaders },
-                { credentials: 'include', headers: { 'Accept': 'application/json' } }
+                { credentials: 'include', headers: { 'Accept': CbtProto.CONTENT_TYPE } }
             )
                 .then(function (j) {
                     if (j && j.status === 'need_prepare') {

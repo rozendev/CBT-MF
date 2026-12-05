@@ -3,13 +3,20 @@ const { resolve } = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { CbtProto, protoResponse, decodeReq } = require('./_proto_helper.cjs');
 
 const files = ['app/Views/student/exam/take.php', 'public/assets/exam-app.js'];
 function fixture(file) {
     const isStatic = file.endsWith('.js');
     let source = readFileSync(resolve(__dirname, '../..', file), 'utf8');
     source = source.replace(/<\?php if \(!\$isAntiCheatEnabled[\s\S]*?<\?php endif; \?>/g, '')
-        .replace(/<\?=[\s\S]*?\?>/g, () => JSON.stringify({ enabled: true, max_strikes: 3, auto_submit_on_cheat: false }))
+        .replace(/<\?=([\s\S]*?)\?>/g, (_, expr) => {
+            if (/base_url\(['"]\/?login['"]/.test(expr)) return '/login';
+            if (/base_url\(['"]\/?student\/dashboard['"]/.test(expr)) return '/dashboard';
+            if (expr.includes('csrf_token()')) return 'csrf_test_name';
+            if (expr.includes('csrf_hash()')) return 'csrf-init';
+            return JSON.stringify({ enabled: true, max_strikes: 3, auto_submit_on_cheat: false });
+        })
         .replace(/<\?php[\s\S]*?\?>/g, '');
     const marker = isStatic ? '// ═══ ANTI-CHEAT ENGINE' : '//  3. ANTI-CHEAT ENGINE';
     const begin = source.indexOf('(function() {', source.indexOf(marker));
@@ -18,6 +25,8 @@ function fixture(file) {
     const timers = new Map(); let serial = 0, now = 100000;
     const elements = Object.fromEntries(['examContent', 'suspendOverlay', 'strikeCount', 'maxStrikes', 'suspendTimerDisplay'].map(key => [key, { style: { display: key === 'suspendOverlay' ? 'none' : 'block' } }]));
     const c = {
+        CbtProto,
+        Headers,
         examStarted: true, isSuspended: false, isLocked: false, isSubmitting: false,
         ATTEMPT_ID: 21, API: '', REPORT_CHEAT_URL: '/report', LOGIN_URL: '/login', DASHBOARD_URL: '/dashboard', FETCH_TIMEOUT_MS: 15000,
         EXAM_CONFIG: { antiCheat: { enabled: true, max_strikes: 3 } }, APP_CONFIG: {},
@@ -49,7 +58,7 @@ function fixture(file) {
     };
     c.window = c;
     vm.createContext(c);
-    if (isStatic) {
+    {
         const helpers = source.slice(source.indexOf('    const APP_CFG ='), source.indexOf('    async function logoutAndRedirect'));
         vm.runInContext(helpers, c);
     }
@@ -65,9 +74,7 @@ function fixture(file) {
     async function respond(data, status = 200) {
         await flush();
         const call = calls.at(-1);
-        if (isStatic) call.resolve({ ok: status < 400, status, headers: new Headers(), json: async () => data });
-        else if (status < 400) call.opts.success(data);
-        else call.opts.error({ status, responseJSON: data });
+        call.resolve(protoResponse('ExamReportCheatResponse', data, { status }));
         await flush();
     }
     async function advance(ms) {
@@ -239,6 +246,7 @@ function consentFixture(file, opts = {}) {
         API: '', REPORT_CHEAT_URL: '/report', LOGIN_URL: '/login', DASHBOARD_URL: '/dashboard', FETCH_TIMEOUT_MS: 15000,
         EXAM_CONFIG: { testId: 5, antiCheat: { enabled: opts.acEnabled ?? true, max_strikes: 3, auto_submit_on_cheat: !!opts.autoSubmitOnly } },
         APP_CONFIG: {},
+        CbtProto,
         screen: { width: 1280, height: 720 }, innerWidth: 1280, innerHeight: 720,
         document: doc,
         addEventListener: (name, callback) => (handlers.window[name] ??= []).push(callback),
@@ -260,7 +268,7 @@ function consentFixture(file, opts = {}) {
         fetch(url, fetchOpts) {
             if (String(url).includes('device-status')) {
                 calls.push({ url, opts: fetchOpts });
-                return Promise.resolve({ ok: true, status: 200, headers: new Headers(), json: async () => ({ status: 'success', csrf_token: 'next-csrf' }) });
+                return Promise.resolve(protoResponse('ExamDeviceStatusResponse', { status: 'success', csrf_token: 'next-csrf' }));
             }
             return new Promise(resolve => calls.push({ url, opts: fetchOpts, resolve }));
         },
@@ -272,7 +280,7 @@ function consentFixture(file, opts = {}) {
     };
     c.window = c;
     vm.createContext(c);
-    if (isStatic) {
+    {
         const helpers = source.slice(source.indexOf('    const APP_CFG ='), source.indexOf('    async function logoutAndRedirect'));
         vm.runInContext(helpers, c);
     }
@@ -287,9 +295,7 @@ function consentFixture(file, opts = {}) {
     async function respondReport(data, status = 200) {
         await flush();
         const call = calls.filter(item => !String(item.url || '').includes('device-status')).at(-1);
-        if (isStatic) call.resolve({ ok: status < 400, status, headers: new Headers(), json: async () => data });
-        else if (status < 400) call.opts.success(data);
-        else call.opts.error({ status, responseJSON: data });
+        call.resolve(protoResponse('ExamReportCheatResponse', data, { status }));
         await flush();
     }
     async function advance(ms) {
@@ -329,7 +335,7 @@ for (const file of files) {
 
         assert.equal(f.elements.fullscreenConsentOverlay.style.display, 'none');
         assert.equal(f.c.__fullscreenConsent.isActive(), false);
-        assert.ok(f.calls.some(c => String(c.url).includes('device-status') && JSON.stringify(c.opts.body || c.opts.data).includes('active')));
+        assert.ok(f.calls.some(c => String(c.url).includes('device-status') && decodeReq('ExamDeviceStatusRequest', c.opts.body)?.fullscreen_status === 'active'));
     });
 
     test(file + ': unsupported fullscreen shows proctor-flagged option, waives fullscreen strikes, keeps tab_switch active', async () => {
@@ -341,7 +347,7 @@ for (const file of files) {
         await f.c.__fullscreenConsent.waiveClick();
         assert.equal(f.elements.fullscreenConsentOverlay.style.display, 'none');
         assert.equal(f.c.__fullscreenConsent.isWaived(), true);
-        assert.ok(f.calls.some(c => String(c.url).includes('device-status') && JSON.stringify(c.opts.body || c.opts.data).includes('unsupported')));
+        assert.ok(f.calls.some(c => String(c.url).includes('device-status') && decodeReq('ExamDeviceStatusRequest', c.opts.body)?.fullscreen_status === 'unsupported'));
 
         const beforeViolations = f.calls.length;
         // Fullscreen events & dimension mismatch must NOT fire after waiving
@@ -366,7 +372,7 @@ for (const file of files) {
         assert.equal(fDeny.elements.fullscreenConsentOverlay.style.display, 'flex');
 
         await fDeny.c.__fullscreenConsent.waiveClick();
-        assert.ok(fDeny.calls.some(c => String(c.url).includes('device-status') && JSON.stringify(c.opts.body || c.opts.data).includes('denied')));
+        assert.ok(fDeny.calls.some(c => String(c.url).includes('device-status') && decodeReq('ExamDeviceStatusRequest', c.opts.body)?.fullscreen_status === 'denied'));
 
         // Standard fullscreen -> manual exit -> suspend -> ends -> consent re-opens without immediate second strike
         const fStd = consentFixture(file, { fullscreenApi: 'standard' });

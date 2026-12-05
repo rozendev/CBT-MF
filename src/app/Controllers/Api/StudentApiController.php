@@ -31,7 +31,7 @@ class StudentApiController extends BaseController
     {
         $userId = $this->requireUser();
         if (!$userId) {
-            return $this->response->setStatusCode(401)->setJSON(['status' => 'error', 'message' => 'Sesi berakhir. Silakan login kembali.']);
+            return $this->protoError(['status' => 'error', 'message' => 'Sesi berakhir. Silakan login kembali.'], 401);
         }
 
         $db = \Config\Database::connect();
@@ -103,8 +103,11 @@ class StudentApiController extends BaseController
             }
         }
 
-        return $this->response->setJSON([
+        $nowMs = (int) round(microtime(true) * 1000);
+
+        return $this->protoResponse('StudentExamsResponse', [
             'status' => 'success',
+            'server_time_ms' => $nowMs,
             // Identitas dikirim agar dashboard bisa menampilkan "login sebagai siapa":
             // siswa yang salah akun harus tahu SEBELUM ujian dimulai, karena
             // attempt yang terlanjur dibuat tidak bisa dibatalkan sendiri.
@@ -119,7 +122,7 @@ class StudentApiController extends BaseController
             'has_pending_attempts' => \App\Libraries\SebService::hasPendingAttempts($userId),
             // Jam server dikirim supaya hitung mundur di kiosk tidak memakai
             // jam perangkat, yang bisa meleset jauh atau sengaja diubah.
-            'server_now_ms' => (int) round(microtime(true) * 1000),
+            'server_now_ms' => $nowMs,
         ]);
     }
 
@@ -127,7 +130,7 @@ class StudentApiController extends BaseController
     {
         $userId = $this->requireUser();
         if (!$userId) {
-            return $this->response->setStatusCode(401)->setJSON(['status' => 'error']);
+            return $this->protoError(['status' => 'error'], 401);
         }
 
         $db = \Config\Database::connect();
@@ -158,7 +161,7 @@ class StudentApiController extends BaseController
             ];
         }
 
-        return $this->response->setJSON(['status' => 'success', 'results' => $results]);
+        return $this->protoResponse('StudentResultsResponse', ['status' => 'success', 'results' => $results]);
     }
 
     /**
@@ -175,25 +178,25 @@ class StudentApiController extends BaseController
     {
         $userId = $this->requireUser();
         if (!$userId) {
-            return $this->response->setStatusCode(401)->setJSON(['status' => 'error']);
+            return $this->protoError(['status' => 'error'], 401);
         }
 
         $testId = (int) $this->request->getGet('test_id');
         if ($testId <= 0) {
-            return $this->response->setStatusCode(400)->setJSON(['status' => 'error', 'message' => 'test_id diperlukan.']);
+            return $this->protoError(['status' => 'error', 'message' => 'test_id diperlukan.'], 400);
         }
 
         $test = $this->testModel->find($testId);
         if (!$test) {
-            return $this->response->setStatusCode(404)->setJSON(['status' => 'error', 'message' => 'Ujian tidak ditemukan.']);
+            return $this->protoError(['status' => 'error', 'message' => 'Ujian tidak ditemukan.'], 404);
         }
 
         $attempt = $this->attemptModel->where('test_id', $testId)->where('user_id', $userId)->orderBy('id', 'DESC')->first();
         if (!$attempt) {
-            return $this->response->setStatusCode(404)->setJSON(['status' => 'error', 'message' => 'Anda belum mengerjakan ujian ini.']);
+            return $this->protoError(['status' => 'error', 'message' => 'Anda belum mengerjakan ujian ini.'], 404);
         }
         if (\App\Libraries\AttemptStatus::fromRaw($attempt->status) !== \App\Libraries\AttemptStatus::COMPLETED) {
-            return $this->response->setStatusCode(409)->setJSON(['status' => 'error', 'message' => 'Ujian ini belum selesai.']);
+            return $this->protoError(['status' => 'error', 'message' => 'Ujian ini belum selesai.'], 409);
         }
 
         $globals     = ExamVisibility::globals();
@@ -207,10 +210,10 @@ class StudentApiController extends BaseController
         // artinya seluruh isi jawaban sudah telanjur sampai ke pemanggil. Cocokkan
         // dengan ResultController::review() yang memang memblokir lebih dulu.
         if (!$allowReview) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Review tidak diizinkan untuk ujian ini.',
-            ]);
+            ], 403);
         }
 
         $db = \Config\Database::connect();
@@ -310,7 +313,7 @@ class StudentApiController extends BaseController
             $questions[] = $q;
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('StudentReviewResponse', [
             'status' => 'success',
             'test' => ['id' => (int) $test->id, 'name' => $test->name, 'max_score' => (float) ($test->max_score ?? 0)],
             'show_score' => (bool) $showScore,

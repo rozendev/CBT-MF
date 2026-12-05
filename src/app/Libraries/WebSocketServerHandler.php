@@ -2,8 +2,10 @@
 
 namespace App\Libraries;
 
+use App\Libraries\Protobuf\ProtoSchema;
 use Ratchet\ConnectionInterface;
 use Ratchet\MessageComponentInterface;
+use Ratchet\RFC6455\Messaging\Frame;
 
 use function React\Promise\resolve;
 
@@ -45,6 +47,15 @@ class WebSocketServerHandler implements MessageComponentInterface
         $this->testConnections        = [];
         $this->proctorRooms           = [];
         $this->proctorUserConnections = [];
+    }
+
+    private function encodeWsFrame(array $payload): Frame
+    {
+        if (!isset($payload['type']) && isset($payload['event']) && is_string($payload['event'])) {
+            $payload['type'] = $payload['event'];
+        }
+        $bytes = ProtoSchema::encode('WsFrame', $payload);
+        return new Frame($bytes, true, Frame::OP_BINARY);
     }
 
     public function setPubSubHealthy(bool $healthy): void
@@ -115,9 +126,13 @@ class WebSocketServerHandler implements MessageComponentInterface
                     $this->proctorUserConnections[$userId] ??= [];
                     $this->proctorUserConnections[$userId][] = $conn;
 
-                    $conn->send(json_encode([
-                        'event' => 'connected',
-                        'data'  => [
+                    $conn->send($this->encodeWsFrame([
+                        'event'          => 'connected',
+                        'type'           => 'connected',
+                        'test_id'        => $testId,
+                        'pubsub_healthy' => $this->pubSubHealthy,
+                        'message'        => 'Proctor WebSocket connected to test ' . $testId,
+                        'data'           => [
                             'message'        => 'Proctor WebSocket connected to test ' . $testId,
                             'pubsub_healthy' => $this->pubSubHealthy,
                         ],
@@ -223,9 +238,12 @@ class WebSocketServerHandler implements MessageComponentInterface
                                         $this->testConnections[$testId] ??= [];
                                         $this->testConnections[$testId][] = $conn;
 
-                                        $conn->send(json_encode([
-                                            'event' => 'connected',
-                                            'data'  => [
+                                        $conn->send($this->encodeWsFrame([
+                                            'event'      => 'connected',
+                                            'type'       => 'connected',
+                                            'attempt_id' => $attemptId,
+                                            'message'    => 'WebSocket connected',
+                                            'data'       => [
                                                 'message'    => 'WebSocket connected',
                                                 'attempt_id' => $attemptId,
                                             ],
@@ -263,14 +281,18 @@ class WebSocketServerHandler implements MessageComponentInterface
             return;
         }
 
-        $data = json_decode($raw, true);
-        if (!is_array($data)) {
+        try {
+            $data = ProtoSchema::decode('WsFrame', $raw);
+        } catch (\Throwable $e) {
+            return;
+        }
+        if ($data === []) {
             return;
         }
 
         $now = $this->now();
 
-        if (($data['event'] ?? '') === 'pong') {
+        if (($data['event'] ?? $data['type'] ?? '') === 'pong') {
             $from->lastPong = $now;
             if (($from->role ?? '') === 'student') {
                 $this->touchWsPresence((int) ($from->testId ?? 0), (int) ($from->userId ?? 0), $now);
@@ -400,9 +422,13 @@ class WebSocketServerHandler implements MessageComponentInterface
         $attemptId = isset($eventData['attempt_id']) ? (int) $eventData['attempt_id'] : 0;
         $testId    = isset($eventData['test_id']) ? (int) $eventData['test_id'] : 0;
 
-        $message = json_encode([
-            'event' => $event,
-            'data'  => $eventData,
+        $message = $this->encodeWsFrame([
+            'event'      => $event,
+            'type'       => $event,
+            'user_id'    => $userId > 0 ? $userId : null,
+            'attempt_id' => $attemptId > 0 ? $attemptId : null,
+            'test_id'    => $testId > 0 ? $testId : null,
+            'data'       => $eventData,
         ]);
 
         $isTerminal = in_array($event, ['kick', 'ban', 'ejected'], true);
@@ -474,8 +500,9 @@ class WebSocketServerHandler implements MessageComponentInterface
 
     public function broadcastToProctors(array $eventData, $testId = null)
     {
-        $message = json_encode([
+        $message = $this->encodeWsFrame([
             'event' => 'proctor_alert',
+            'type'  => 'proctor_alert',
             'data'  => $eventData,
         ]);
 
@@ -500,9 +527,12 @@ class WebSocketServerHandler implements MessageComponentInterface
 
     public function broadcastHeartbeat()
     {
-        $message = json_encode([
-            'event' => 'heartbeat',
-            'data'  => [
+        $message = $this->encodeWsFrame([
+            'event'          => 'heartbeat',
+            'type'           => 'heartbeat',
+            'pubsub_healthy' => $this->pubSubHealthy,
+            'timestamp'      => $this->now(),
+            'data'           => [
                 'time'           => date('H:i:s', $this->now()),
                 'pubsub_healthy' => $this->pubSubHealthy,
             ],

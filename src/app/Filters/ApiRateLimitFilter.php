@@ -35,7 +35,7 @@ class ApiRateLimitFilter implements FilterInterface
 
                 if ($currentCount > $limit) {
                     $ttl = (int) $redis->ttl($key);
-                    return $this->rateLimited($ttl > 0 ? $ttl : $window);
+                    return $this->rateLimited($request, $ttl > 0 ? $ttl : $window);
                 }
                 return null;
             }
@@ -54,22 +54,25 @@ class ApiRateLimitFilter implements FilterInterface
         }
         $remaining = max(1, $bucket['reset_at'] - $now);
         if ($bucket['count'] >= $limit) {
-            return $this->rateLimited($remaining);
+            return $this->rateLimited($request, $remaining);
         }
         $bucket['count']++;
         $cache->save($cacheKey, $bucket, $remaining);
         return null;
     }
 
-    private function rateLimited(int $seconds): ResponseInterface
+    private function rateLimited(RequestInterface $request, int $seconds): ResponseInterface
     {
-        return service('response')->setStatusCode(429)
-            ->setHeader('Retry-After', (string) $seconds)
-            ->setJSON([
-                'status' => 'error',
-                'message' => 'Terlalu banyak permintaan. Silakan tunggu beberapa detik.',
-                'retry_after' => $seconds,
-            ]);
+        $response = service('response')->setHeader('Retry-After', (string) $seconds);
+        $payload  = [
+            'status'      => 'error',
+            'message'     => 'Terlalu banyak permintaan. Silakan tunggu beberapa detik.',
+            'retry_after' => $seconds,
+        ];
+        if (\App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request) || str_starts_with(ltrim($request->getPath(), '/'), 'api/')) {
+            return \App\Libraries\Protobuf\ProtoHttp::error($response, $payload, 429);
+        }
+        return $response->setStatusCode(429)->setJSON($payload);
     }
 
     public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)

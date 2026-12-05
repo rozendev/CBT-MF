@@ -26,6 +26,7 @@ class UiBundleBuilder
         // CSS is versioned with the runtime so a style-only bundle update gets
         // fresh asset URLs in WebView as well as a new manifest hash.
         $assetVersion = substr(hash('sha256',
+            hash_file('sha256', $assetsSrc . '/cbt-proto.js') .
             hash_file('sha256', $assetsSrc . '/exam-app.js') .
             hash_file('sha256', $assetsSrc . '/kiosk-bundle.css') .
             (is_file($assetsSrc . '/cbt-custom-select.js') ? hash_file('sha256', $assetsSrc . '/cbt-custom-select.js') : '')
@@ -48,6 +49,7 @@ class UiBundleBuilder
         ];
         // 2) copy assets: exam-app.js, exam-app.css, alpine.min.js, sweetalert2.min.js,
         //    kiosk-integration.js + jquery shim (di-render dari view)
+        copy($assetsSrc . '/cbt-proto.js', "$assetsDir/cbt-proto.js");
         copy($assetsSrc . '/activity-polling.js', "$assetsDir/activity-polling.js");
         copy($assetsSrc . '/exam-app.js', "$assetsDir/exam-app.js");
         copy($assetsSrc . '/exam-app.css', "$assetsDir/exam-app.css");
@@ -75,6 +77,7 @@ class UiBundleBuilder
         // 3) manifest per-file sha256 + version (hash canonical manifest)
         $fileHashes = [];
         $files = array_merge(array_keys($pages), [
+            'assets/cbt-proto.js',
             'assets/exam-app.js',
             'assets/activity-polling.js',
             'assets/exam-app.css',

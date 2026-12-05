@@ -158,6 +158,7 @@
       <p class="foot">&copy; Panitia Pelaksana Ujian.<br>Modul Monitoring &amp; Logging sistem ujian aktif.</p>
     </div>
   </div>
+  <script src="/assets/cbt-proto.js"></script>
   <script>
     (function () {
       var TOKEN = '__INTRUDER_TOKEN__'; // disulih oleh cbt.sh hanya pada salinan runtime
@@ -268,8 +269,11 @@
         try {
           return fetch(REPORT_URL, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data)
+            headers: {
+              'Accept': window.CbtProto.CONTENT_TYPE,
+              'Content-Type': window.CbtProto.CONTENT_TYPE
+            },
+            body: window.CbtProto.encode('IntruderReportRequest', data)
           }).catch(function () { return null; });
         } catch (e) {
           return Promise.resolve(null);

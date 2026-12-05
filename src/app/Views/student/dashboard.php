@@ -515,22 +515,16 @@
                 var hash = (seb.security && seb.security.configKey) ? String(seb.security.configKey).trim() : '';
                 if (!hash) return;
                 submitted = true;
-                var body = new URLSearchParams();
-                body.set('url', window.location.href.split('#')[0]);
-                body.set('config_key_hash', hash);
-                if (csrfName && csrfToken) body.set(csrfName, csrfToken);
-                fetch(verifyUrl, {
-                    method: 'POST',
-                    credentials: 'same-origin',
+                CbtProto.post(verifyUrl, 'SebVerifyRequest', 'SebVerifyResponse', {
+                    url: window.location.href.split('#')[0],
+                    config_key_hash: hash
+                }, {
                     headers: {
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                        'X-Requested-With': 'XMLHttpRequest',
                         'X-SafeExamBrowser-ConfigKeyHash': hash,
                         'X-CSRF-TOKEN': csrfToken
-                    },
-                    body: body.toString()
+                    }
                 }).then(function (r) {
-                    return r.json().catch(function () { return null; }).then(function (j) { return { ok: r.ok, j: j }; });
+                    return { ok: r.ok, j: r.data };
                 }).then(function (res) {
                     if (res && res.j && res.j.csrf_token) updateCsrfInputs(res.j.csrf_token);
                     if (res && !res.ok && res.j && res.j.message && banner && msgEl) {
@@ -602,17 +596,13 @@
             btn.disabled = true;
             btn.textContent = 'Memeriksa…';
             if (err) err.classList.add('d-none');
-            fetch('<?= base_url('api/kiosk/login-exit-token') ?>', {
-                method: 'POST',
+            CbtProto.post('<?= base_url('api/kiosk/login-exit-token') ?>', 'KioskLoginExitTokenRequest', 'KioskLoginExitTokenResponse', {
+                device_id: devId
+            }, {
                 credentials: 'include',
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'X-Requested-With': 'kiosk-bundle'
-                },
-                body: 'device_id=' + encodeURIComponent(devId)
+                headers: { 'X-Requested-With': 'kiosk-bundle' }
             }).then(function (r) {
-                return r.json().catch(function () { return null; }).then(function (j) { return { ok: r.ok, j: j }; });
+                return { ok: r.ok, j: r.data };
             }).then(function (res) {
                 if (res && res.ok && res.j && res.j.status === 'ok' && res.j.token) {
                     btn.textContent = 'Melepas kunci…';

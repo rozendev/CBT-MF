@@ -15,7 +15,7 @@ class SyncController extends BaseController
 
         $session = session();
         if (!$session->get('logged_in')) {
-            return $this->response->setJSON(['status' => 'error', 'message' => 'Not logged in']);
+            return $this->protoError(['status' => 'error', 'message' => 'Not logged in'], 401);
         }
 
         try {
@@ -74,6 +74,10 @@ LUA;
             log_message('error', 'Redis error in SyncController: ' . $e->getMessage());
         }
 
-        return $this->response->setJSON(['status' => 'ok']);
+        return $this->protoResponse('KeepAliveResponse', [
+            'status'         => 'ok',
+            'server_time'    => time(),
+            'server_time_ms' => (int) round(microtime(true) * 1000),
+        ]);
     }
 }

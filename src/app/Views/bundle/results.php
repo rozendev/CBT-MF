@@ -205,11 +205,10 @@
             actions.appendChild(backButton(null, !hasOpenedPrimary));
         }
 
-        fetch(base + '/api/student/review?test_id=' + encodeURIComponent(testId), {
-            credentials: 'include', headers: { 'Accept': 'application/json' }
+        CbtProto.get(base + '/api/student/review?test_id=' + encodeURIComponent(testId), 'StudentReviewResponse', {
+            credentials: 'include', headers: { 'X-Requested-With': 'kiosk-bundle' }
         })
-            .then(function (r) { return r.json(); })
-            .then(render)
+            .then(function (r) { render(r.data || {}); })
             .catch(function () {
                 box.className = 'k-card k-result-card';
                 box.innerHTML = '';

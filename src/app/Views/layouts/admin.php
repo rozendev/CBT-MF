@@ -29,6 +29,7 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
+    <script src="<?= base_url('assets/cbt-proto.js?v=' . (@filemtime(FCPATH . 'assets/cbt-proto.js') ?: '1')) ?>"></script>
     <title><?= $this->renderSection('page_title') ?> — <?= esc($appName) ?></title>
     <link rel="icon" href="<?= $faviconUrl ?>">
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
@@ -1167,7 +1168,14 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
         CbtPolling.create({
             key: 'presence', task: 'presence', interval: keepAliveMs,
             run: signal => CbtPolling.request('<?= base_url('/api/keep-alive') ?>', {
-                method: 'POST', signal, headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '<?= csrf_hash() ?>' }
+                method: 'POST', signal,
+                headers: {
+                    'Accept': CbtProto.CONTENT_TYPE,
+                    'Content-Type': CbtProto.CONTENT_TYPE,
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': CbtProto.getCsrfToken() || '<?= csrf_hash() ?>'
+                },
+                body: CbtProto.encode('KeepAliveRequest', { client_time_ms: Date.now() })
             })
         }).start();
 

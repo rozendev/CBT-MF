@@ -16,7 +16,13 @@
  *             "ts": int, "now": int }
  */
 
-header('Content-Type: application/json');
+require_once dirname(__DIR__) . '/app/Libraries/Protobuf/ProtoWire.php';
+require_once dirname(__DIR__) . '/app/Libraries/Protobuf/ProtoSchema.php';
+
+use App\Libraries\Protobuf\ProtoSchema;
+
+header('Content-Type: application/x-protobuf');
+header('X-Proto-Schema: MaintenanceCheckResponse');
 header('Cache-Control: no-store, max-age=0');
 http_response_code(200); // always 200: the BODY carries the state
 
@@ -168,15 +174,17 @@ if ($fh !== false) {
 if ($rateExceeded) {
     http_response_code(429);
     header('Retry-After: ' . PROBE_RATE_WINDOW);
-    echo json_encode([
-        'status'   => 'rate_limited',
-        'mode'     => $mode,
-        'down'     => $down,
-        'redis_ok' => false,
-        'db_ok'    => false,
-        'message'  => $message,
-        'ts'       => $ts,
-        'now'      => $now,
+    echo ProtoSchema::encode('MaintenanceCheckResponse', [
+        'status'      => 'rate_limited',
+        'maintenance' => $mode !== 'none',
+        'mode'        => $mode,
+        'down'        => $down,
+        'redis_ok'    => false,
+        'db_ok'       => false,
+        'message'     => $message,
+        'server_time' => $now,
+        'ts'          => $ts,
+        'now'         => $now,
     ]);
     exit;
 }
@@ -263,12 +271,15 @@ if ($cachedProbe !== null) {
     }
 }
 
-echo json_encode([
-    'mode'     => $mode,
-    'down'     => $down,
-    'redis_ok' => (bool) $redisOk,
-    'db_ok'    => (bool) $dbOk,
-    'message'  => $message,
-    'ts'       => $ts,
-    'now'      => $now,
+echo ProtoSchema::encode('MaintenanceCheckResponse', [
+    'status'      => $mode === 'none' ? 'ok' : 'maintenance',
+    'maintenance' => $mode !== 'none',
+    'mode'        => $mode,
+    'down'        => $down,
+    'redis_ok'    => (bool) $redisOk,
+    'db_ok'       => (bool) $dbOk,
+    'message'     => $message,
+    'server_time' => $now,
+    'ts'          => $ts,
+    'now'         => $now,
 ]);

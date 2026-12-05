@@ -34,15 +34,15 @@ class QueueController extends BaseController
         $session = session();
         
         if ($session->get('logged_in') && !$session->get('is_queued')) {
-            return $this->response->setJSON(['status' => 'ready']);
+            return $this->protoResponse('QueuePingResponse', ['status' => 'ready']);
         }
 
         if (!$session->get('is_queued')) {
-            return $this->response->setJSON(['status' => 'error', 'message' => 'Sesi tidak valid']);
+            return $this->protoError(['status' => 'error', 'message' => 'Sesi tidak valid'], 400);
         }
 
         $userId = $session->get('user_id');
-        if (!$userId) return $this->response->setJSON(['status' => 'error']);
+        if (!$userId) return $this->protoError(['status' => 'error'], 401);
 
         $settingModel = new SettingModel();
         $maxConnections = (int) $settingModel->getValue('max_concurrent_connections', 90);
@@ -126,13 +126,13 @@ LUA;
                     $activityLog = new ActivityLogModel();
                     $activityLog->log('login_dequeue', $userId, 'user', $userId, 'Masuk dari antrean');
 
-                    return $this->response->setJSON(['status' => 'ready']);
+                    return $this->protoResponse('QueuePingResponse', ['status' => 'ready']);
                 }
             }
         } catch (\Exception $e) {
             log_message('error', 'Redis error in QueueController: ' . $e->getMessage());
         }
 
-        return $this->response->setJSON(['status' => 'wait']);
+        return $this->protoResponse('QueuePingResponse', ['status' => 'wait']);
     }
 }

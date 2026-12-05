@@ -71,10 +71,10 @@
             return box;
         }
 
-        fetch(base + '/api/student/review?test_id=' + encodeURIComponent(params.get('test_id') || ''), {
-            credentials: 'include', headers: { 'Accept': 'application/json' }
+        CbtProto.get(base + '/api/student/review?test_id=' + encodeURIComponent(params.get('test_id') || ''), 'StudentReviewResponse', {
+            credentials: 'include', headers: { 'X-Requested-With': 'kiosk-bundle' }
         })
-            .then(function (r) { return r.json(); })
+            .then(function (r) { return r.data || {}; })
             .then(function (j) {
                 if (j.status !== 'success') { note('k-error', j.message || 'Gagal memuat review.'); return; }
                 if (!j.allow_review) { note('k-error', 'Review jawaban tidak tersedia untuk ujian ini.'); return; }

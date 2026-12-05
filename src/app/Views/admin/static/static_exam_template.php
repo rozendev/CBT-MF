@@ -35,6 +35,7 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
     <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/cbt-theme.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-theme.css') ?: '1')) ?>" rel="stylesheet">
     <script src="<?= base_url('assets/cbt-theme.js?v=' . (@filemtime(FCPATH . 'assets/cbt-theme.js') ?: '1')) ?>"></script>
+    <script src="<?= base_url('assets/cbt-proto.js?v=' . ($assetVersion['proto'] ?? 'dev')) ?>"></script>
     <link rel="preload" as="script" fetchpriority="high" href="<?= base_url('assets/exam-app.js?v=' . $assetVersion['app']) ?>">
     <link rel="preload" as="script" fetchpriority="high" href="<?= base_url('vendor/alpinejs/alpine.min.js?v=3.14.8') ?>">
     <link rel="preload" as="script" fetchpriority="high" href="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>">
@@ -57,23 +58,23 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                     });
                     csrfToken = csrfRes.headers.get('X-CSRF-TOKEN') || '';
 
-                    var body = new URLSearchParams();
-                    body.set('test_id', <?= (int) $test->id ?>);
-                    if (csrfToken) body.set(csrfName, csrfToken);
+                    var initBytes = CbtProto.encode('ExamInitRequest', { test_id: <?= (int) $test->id ?> });
 
                     var res = await fetch(API + '/api/exam/init', {
                         method: 'POST',
                         credentials: 'same-origin',
                         cache: 'no-store',
                         headers: {
-                            'Content-Type': 'application/x-www-form-urlencoded',
+                            'Accept': CbtProto.CONTENT_TYPE,
+                            'Content-Type': CbtProto.CONTENT_TYPE,
+                            'X-Requested-With': 'XMLHttpRequest',
                             'X-CSRF-TOKEN': csrfToken
                         },
-                        body: body.toString(),
+                        body: initBytes,
                         signal: AbortSignal.timeout(20000)
                     });
                     var data = null;
-                    try { data = await res.json(); } catch (parseErr) {}
+                    try { data = await CbtProto.decodeResponse(res, 'ExamInitResponse'); } catch (parseErr) {}
                     if (data && data.csrf_token) csrfToken = data.csrf_token;
                     if (res.status === 403 && data && (data.reason === 'kiosk_required' || data.reason === 'seb_required' || data.reason === 'seb_unverified')
                         && window.SafeExamBrowser && window.SafeExamBrowser.security) {
@@ -85,25 +86,16 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                                 clearTimeout(timer);
                                 var hash = (window.SafeExamBrowser.security && window.SafeExamBrowser.security.configKey) || '';
                                 if (!hash) { resolve(false); return; }
-                                var sebBody = new URLSearchParams();
-                                sebBody.set('url', window.location.href.split('#')[0]);
-                                sebBody.set('config_key_hash', hash);
-                                if (csrfToken) sebBody.set(csrfName, csrfToken);
-                                fetch(API + '/api/seb/verify', {
-                                    method: 'POST',
-                                    credentials: 'same-origin',
+                                CbtProto.post(API + '/api/seb/verify', 'SebVerifyRequest', 'SebVerifyResponse', {
+                                    url: window.location.href.split('#')[0],
+                                    config_key_hash: hash
+                                }, {
                                     headers: {
-                                        'Content-Type': 'application/x-www-form-urlencoded',
-                                        'X-Requested-With': 'XMLHttpRequest',
                                         'X-SafeExamBrowser-ConfigKeyHash': hash,
                                         'X-CSRF-TOKEN': csrfToken
-                                    },
-                                    body: sebBody.toString()
-                                }).then(async function (r) {
-                                    try {
-                                        var sebJson = await r.json();
-                                        if (sebJson && sebJson.csrf_token) csrfToken = sebJson.csrf_token;
-                                    } catch (e) {}
+                                    }
+                                }).then(function (r) {
+                                    if (r.data && r.data.csrf_token) csrfToken = r.data.csrf_token;
                                     resolve(r.ok);
                                 }).catch(function () { resolve(false); });
                             }
@@ -123,14 +115,16 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                                 credentials: 'same-origin',
                                 cache: 'no-store',
                                 headers: {
-                                    'Content-Type': 'application/x-www-form-urlencoded',
+                                    'Accept': CbtProto.CONTENT_TYPE,
+                                    'Content-Type': CbtProto.CONTENT_TYPE,
+                                    'X-Requested-With': 'XMLHttpRequest',
                                     'X-CSRF-TOKEN': csrfToken
                                 },
-                                body: body.toString(),
+                                body: initBytes,
                                 signal: AbortSignal.timeout(20000)
                             });
                             data = null;
-                            try { data = await res.json(); } catch (parseErr2) {}
+                            try { data = await CbtProto.decodeResponse(res, 'ExamInitResponse'); } catch (parseErr2) {}
                         }
                     }
                     if (!res.ok && !(data && data.status)) {
@@ -1137,21 +1131,34 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
             if (res.csrf_hash) state.csrfHash = res.csrf_hash;
         }
 
-        async function postJson(url, fields) {
+        async function postJson(url, fields, reqSchema, resSchema) {
             while (saveNotBefore > Date.now()) {
                 await new Promise(function (resolve) { setTimeout(resolve, saveNotBefore - Date.now()); });
             }
             if (window.CbtPolling) await window.CbtPolling.pace();
+            var schemaMap = {
+                '/api/exam/autosave': ['ExamAutosaveRequest', 'ExamAutosaveResponse'],
+                '/api/exam/auto-sync': ['ExamAutoSyncRequest', 'ExamAutoSyncResponse'],
+                '/api/exam/check-score': ['ExamCheckScoreRequest', 'ExamCheckScoreResponse'],
+                '/api/exam/finish': ['ExamFinishRequest', 'ExamFinishResponse']
+            };
+            var pair = schemaMap[url] || ['GenericEnvelope', 'GenericEnvelope'];
+            var headers = {
+                'Accept': CbtProto.CONTENT_TYPE,
+                'Content-Type': CbtProto.CONTENT_TYPE,
+                'X-Requested-With': 'XMLHttpRequest'
+            };
+            if (state && state.csrfHash) headers['X-CSRF-TOKEN'] = state.csrfHash;
             var res = await fetch(API_BASE + url, {
                 method: 'POST',
                 credentials: 'same-origin',
                 cache: 'no-store',
-                headers: (state && state.csrfHash) ? { 'X-CSRF-TOKEN': state.csrfHash } : {},
-                body: buildFd(fields),
+                headers: headers,
+                body: CbtProto.encode(reqSchema || pair[0], fields || {}),
                 signal: AbortSignal.timeout(20000)
             });
             var data = {};
-            try { data = await res.json(); } catch (e) {}
+            try { data = await CbtProto.decodeResponse(res, resSchema || pair[1]); } catch (e) {}
             updateCsrf(data);
             if (res.status === 401 || res.status === 403 || data.action === 'logout') {
                 finishing = true;
@@ -1715,7 +1722,12 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                 fallbackSyncedRevision = revision;
             }
             async function status(signal) {
-                var options = { signal: signal, credentials: 'same-origin', cache: 'no-store' };
+                var options = {
+                    signal: signal,
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                    headers: { 'Accept': CbtProto.CONTENT_TYPE }
+                };
                 var response = await (window.CbtPolling ? window.CbtPolling.request : fetch)(API_BASE + '/api/exam/status/' + state.attemptId, options);
                 if (!response.ok) {
                     if (response.status === 401 || response.status === 403) {
@@ -1725,7 +1737,7 @@ $appName = $settingModel->getValue('app_name', 'CBT-MF');
                     }
                     throw Object.assign(new Error('Status unavailable'), { status: response.status, headers: response.headers });
                 }
-                var res = await response.json();
+                var res = await CbtProto.decodeResponse(response, 'ExamStatusResponse');
                 if (['ban', 'ejected', 'finished'].indexOf(res.status) !== -1) {
                     finishing = true;
                     await fbDialog({

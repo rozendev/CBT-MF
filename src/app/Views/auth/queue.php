@@ -27,6 +27,7 @@ $primaryRgbStr = $primaryRgb[0] . ',' . $primaryRgb[1] . ',' . $primaryRgb[2];
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('assets/css/' . ($fontFamily === 'Inter' ? 'inter' : 'outfit') . '.css?v=1.1') ?>" rel="stylesheet">
     <script src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>"></script>
+    <script src="<?= base_url('assets/cbt-proto.js?v=' . (@filemtime(FCPATH . 'assets/cbt-proto.js') ?: '1')) ?>"></script>
     <style>
         :root {
             --primary: <?= esc($primaryColor) ?>;
@@ -356,12 +357,13 @@ $primaryRgbStr = $primaryRgb[0] . ',' . $primaryRgb[1] . ',' . $primaryRgb[2];
                 }
             });
 
-            // Polling interval (5 seconds)
+            // Polling interval (real-time Protobuf: 2 seconds default)
             const APP_CFG = window.APP_CONFIG || {};
             const POLL_CFG = APP_CFG.polling || {};
-            const pollMs = Number(POLL_CFG.queue_poll_ms) || Number(APP_CFG.queue_poll_ms) || 5000;
+            const pollMs = Number(POLL_CFG.queue_poll_ms) || Number(APP_CFG.queue_poll_ms) || 2000;
             const pollSec = Math.max(1, Math.round(pollMs / 1000));
             let remainingSec = pollSec;
+            let csrfTok = '<?= csrf_hash() ?>';
             const countdownEl = document.getElementById('queuePollCountdown');
             if (countdownEl) {
                 countdownEl.textContent = String(remainingSec);
@@ -374,16 +376,18 @@ $primaryRgbStr = $primaryRgb[0] . ',' . $primaryRgb[1] . ',' . $primaryRgb[2];
             setInterval(function() {
                 remainingSec = pollSec;
                 if (countdownEl) countdownEl.textContent = String(remainingSec);
-                $.post('<?= base_url('/queue/ping') ?>')
-                .done(function(res) {
+                CbtProto.post('<?= base_url('/queue/ping') ?>', 'QueuePingRequest', 'QueuePingResponse', {
+                    client_time_ms: Date.now()
+                }, {
+                    headers: { 'X-CSRF-TOKEN': CbtProto.getCsrfToken() || csrfTok }
+                }).then(function(r) {
+                    var res = r.data || {};
                     if (res.status === 'ready') {
-                        // Slot acquired, redirect to dashboard or login check
-                        window.location.href = '<?= base_url('/login') ?>'; // Which will now redirect to dashboard
+                        window.location.href = '<?= base_url('/login') ?>';
                     } else if (res.status === 'error') {
                         window.location.href = '<?= base_url('/login') ?>';
                     }
-                })
-                .fail(function() {
+                }).catch(function() {
                     console.log("Connection error, waiting for next ping...");
                 });
             }, pollMs);

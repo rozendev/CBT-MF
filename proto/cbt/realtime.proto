@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package cbt.realtime;
+
+import "cbt/common.proto";
+
+// Binary WebSocket frame for WebSocketServerHandler <-> Student/Proctor/Admin clients.
+message WsFrame {
+  optional string type = 1;
+  optional int64 attempt_id = 2;
+  optional int64 test_id = 3;
+  optional int64 user_id = 4;
+  optional int64 timestamp = 5;
+  optional string message = 6;
+  optional string status = 7;
+  optional int64 remaining_seconds = 8;
+  optional int64 end_time_ms = 9;
+  optional string event_type = 10;
+  optional string reason = 11;
+  optional int32 strike_count = 12;
+  optional int32 max_strikes = 13;
+  optional string username = 14;
+  optional string full_name = 15;
+  optional int64 report_id = 16;
+  optional int64 request_id = 17;
+  optional bool ok = 18;
+  optional string access_request_token = 19;
+  optional int64 server_time_ms = 20;
+  optional bool pubsub_healthy = 21;
+  optional int32 answered_count = 22;
+  optional int32 total_questions = 23;
+  optional cbt.common.Struct extra = 30;
+}

@@ -84,6 +84,13 @@ abstract class BaseController extends Controller
      */
     protected function denyOwnershipJson(string $message = 'Anda tidak memiliki akses ke resource ini.')
     {
+        if (\App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($this->request)) {
+            return $this->protoError([
+                'status'  => 'error',
+                'message' => $message,
+            ], 403);
+        }
+
         return $this->response->setStatusCode(403)->setJSON([
             'status'  => 'error',
             'message' => $message,
@@ -163,5 +170,31 @@ abstract class BaseController extends Controller
         }
 
         return redirect()->to($redirectTo)->with('error', $message);
+    }
+
+    /**
+     * Decode incoming Protobuf (`application/x-protobuf`) request body into an array.
+     *
+     * @return array<string, mixed>
+     */
+    protected function protoInput(string $schema = 'GenericEnvelope'): array
+    {
+        return \App\Libraries\Protobuf\ProtoHttp::decodeRequest($this->request, $schema);
+    }
+
+    /**
+     * Encode and return a binary Protobuf (`application/x-protobuf`) HTTP response.
+     */
+    protected function protoResponse(string $schema, array $payload, int $statusCode = 200): \CodeIgniter\HTTP\ResponseInterface
+    {
+        return \App\Libraries\Protobuf\ProtoHttp::response($this->response, $schema, $payload, $statusCode);
+    }
+
+    /**
+     * Encode and return a binary Protobuf `ErrorResponse`.
+     */
+    protected function protoError(array $payload, int $statusCode = 400): \CodeIgniter\HTTP\ResponseInterface
+    {
+        return \App\Libraries\Protobuf\ProtoHttp::error($this->response, $payload, $statusCode);
     }
 }

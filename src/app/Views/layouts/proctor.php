@@ -46,6 +46,7 @@ $proctorKioskUrl   = $isProctorRoleNav ? base_url('proctor/kiosk/devices') : bas
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="<?= base_url('assets/cbt-proto.js?v=' . (@filemtime(FCPATH . 'assets/cbt-proto.js') ?: '1')) ?>"></script>
     <meta name="robots" content="noindex, nofollow">
     <title><?= $this->renderSection('page_title') ?: $this->renderSection('title') ?> — <?= esc($appName) ?></title>
     <meta name="csrf-header" content="<?= csrf_header() ?>">
@@ -1001,9 +1002,12 @@ $proctorKioskUrl   = $isProctorRoleNav ? base_url('proctor/kiosk/devices') : bas
                         method: 'POST',
                         signal,
                         headers: {
+                            'Accept': window.CbtProto.CONTENT_TYPE,
+                            'Content-Type': window.CbtProto.CONTENT_TYPE,
                             'X-Requested-With': 'XMLHttpRequest',
-                            'X-CSRF-TOKEN': '<?= csrf_hash() ?>'
-                        }
+                            'X-CSRF-TOKEN': window.CbtProto.getCsrfToken() || '<?= csrf_hash() ?>'
+                        },
+                        body: window.CbtProto.encode('KeepAliveRequest', { client_time_ms: Date.now() })
                     })
                 }).start();
             }

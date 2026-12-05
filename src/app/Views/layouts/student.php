@@ -30,6 +30,7 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
     <noscript><link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.2') ?>" rel="stylesheet"></noscript>
     <link href="<?= base_url('assets/css/cbt-theme.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-theme.css') ?: '1')) ?>" rel="stylesheet">
     <script>(function(){try{var k=document.documentElement.getAttribute('data-kiosk-theme');var t=(k==='dark'||k==='light')?k:(localStorage.getItem('theme')||'light');document.documentElement.setAttribute('data-theme',t==='dark'?'dark':'light');}catch(_){}})();</script>
+    <script src="<?= base_url('assets/cbt-proto.js?v=' . (@filemtime(FCPATH . 'assets/cbt-proto.js') ?: '1')) ?>"></script>
     <script defer src="<?= base_url('assets/cbt-theme.js?v=' . (@filemtime(FCPATH . 'assets/cbt-theme.js') ?: '1')) ?>"></script>
     <script defer src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
     <!-- Custom CSS -->
@@ -286,11 +287,18 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
         document.addEventListener('DOMContentLoaded', function() {
             const APP_CFG = window.APP_CONFIG || {};
             const POLL_CFG = APP_CFG.polling || {};
-            const keepAliveMs = Number(POLL_CFG.keep_alive_student_ms) || 60000;
+            const keepAliveMs = Number(POLL_CFG.keep_alive_student_ms) || 30000;
             CbtPolling.create({
                 key: 'presence', task: 'presence', interval: keepAliveMs,
                 run: signal => CbtPolling.request('<?= base_url('/api/keep-alive') ?>', {
-                    method: 'POST', signal, headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '<?= csrf_hash() ?>' }
+                    method: 'POST', signal,
+                    headers: {
+                        'Accept': CbtProto.CONTENT_TYPE,
+                        'Content-Type': CbtProto.CONTENT_TYPE,
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-CSRF-TOKEN': CbtProto.getCsrfToken() || '<?= csrf_hash() ?>'
+                    },
+                    body: CbtProto.encode('KeepAliveRequest', { client_time_ms: Date.now() })
                 })
             }).start();
 
@@ -303,18 +311,11 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
                             if (settled) return;
                             var hash = window.SafeExamBrowser.security.configKey || '';
                             if (!hash) { settled = true; clearTimeout(timer); resolve(false); return; }
-                            var body = new URLSearchParams();
-                            body.set('url', window.location.href.split('#')[0]);
-                            body.set('config_key_hash', hash);
-                            fetch('<?= base_url('api/seb/verify') ?>', {
-                                method: 'POST',
-                                credentials: 'same-origin',
-                                headers: {
-                                    'Content-Type': 'application/x-www-form-urlencoded',
-                                    'X-Requested-With': 'XMLHttpRequest',
-                                    'X-CSRF-TOKEN': '<?= csrf_hash() ?>'
-                                },
-                                body: body.toString()
+                            CbtProto.post('<?= base_url('api/seb/verify') ?>', 'SebVerifyRequest', 'SebVerifyResponse', {
+                                url: window.location.href.split('#')[0],
+                                config_key_hash: hash
+                            }, {
+                                headers: { 'X-CSRF-TOKEN': CbtProto.getCsrfToken() || '<?= csrf_hash() ?>' }
                             }).then(function(r) {
                                 settled = true;
                                 clearTimeout(timer);

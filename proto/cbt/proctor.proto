@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package cbt.proctor;
+
+import "cbt/common.proto";
+
+message ProctorSnapshotResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional int64 test_id = 3;
+  optional int64 server_time_ms = 4;
+  optional string ws_token = 5;
+  optional bool pubsub_healthy = 6;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ProctorActionRequest {
+  optional int64 attempt_id = 1;
+  optional int64 test_id = 2;
+  optional int64 user_id = 3;
+  optional string reason = 4;
+  optional string note = 5;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ProctorActionResponse {
+  optional string status = 1;
+  optional bool ok = 2;
+  optional string message = 3;
+  optional int64 attempt_id = 4;
+  optional string csrf_hash = 5;
+  optional cbt.common.Struct extra = 15;
+}
+
+message KioskLiveDataResponse {
+  optional string status = 1;
+  optional bool ok = 2;
+  optional string message = 3;
+  optional int64 server_time = 4;
+  optional int64 server_time_ms = 5;
+  optional cbt.common.Struct extra = 15;
+}
+
+message KioskLiveActionRequest {
+  optional string device_id = 1;
+  optional string action = 2;
+  optional string command = 3;
+  optional string reason = 4;
+  optional int64 user_id = 5;
+  optional int64 attempt_id = 6;
+  optional cbt.common.Struct extra = 15;
+}
+
+message KioskLiveActionResponse {
+  optional string status = 1;
+  optional bool ok = 2;
+  optional string message = 3;
+  optional string csrf_hash = 4;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ProctorReportsResponse {
+  optional string status = 1;
+  optional bool ok = 2;
+  optional string message = 3;
+  optional int64 last_id = 4;
+  optional int64 server_time = 5;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ResolveAccessRequestRequest {
+  optional int64 request_id = 1;
+  optional string action = 2;
+  optional string decision = 3;
+  optional string note = 4;
+  optional cbt.common.Struct extra = 15;
+}
+
+message ResolveAccessRequestResponse {
+  optional string status = 1;
+  optional bool ok = 2;
+  optional string message = 3;
+  optional string csrf_hash = 4;
+  optional cbt.common.Struct extra = 15;
+}

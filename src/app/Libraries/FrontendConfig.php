@@ -41,7 +41,7 @@ class FrontendConfig
             'proctor_reconnect_ms'  => 3000,
             'warning_threshold_ms'  => 300000, // 5 menit sisa waktu
             'auto_sync_max_wait_ms' => 180000, // 3 menit tanpa server → auto sync
-            'auto_sync_debounce_ms' => 60000,  // 60 detik debounce auto sync
+            'auto_sync_debounce_ms' => 12000,  // 12 detik debounce auto sync (Protobuf)
             'fetch_timeout_ms'      => 15000,
             'ws_reconnect_base_ms'  => 1000,
             'ws_reconnect_cap_ms'   => 30000,
@@ -64,20 +64,22 @@ class FrontendConfig
     public static function pollingDefaults(): array
     {
         return [
-            // High fan-out (siswa)
+            // High fan-out (siswa — dipercepat berkat payload biner Protobuf tanpa gzip)
             'keep_alive_student_ms'       => PresencePolicy::SESSION_TOUCH_INTERVAL_SECONDS * 1000,
-            'exam_fallback_status_ms'     => 15000,
-            'exam_fallback_sync_ms'       => 60000,
-            'queue_poll_ms'               => 5000,
+            'exam_fallback_status_ms'     => 4000,
+            'exam_fallback_sync_ms'       => 12000,
+            'queue_poll_ms'               => 2000,
+            'access_request_poll_ms'      => 2500,
+            'student_exams_poll_ms'       => 8000,
 
-            // Low fan-out (admin/pengawas)
+            // Low fan-out (admin/pengawas — Tier 1 live Protobuf)
             'keep_alive_staff_ms'         => PresencePolicy::SESSION_TOUCH_INTERVAL_SECONDS * 1000,
-            'access_request_dashboard_ms' => 10000,
-            'access_request_default_ms'   => 20000,
-            'proctor_live_fallback_ms'    => 10000,
-            'proctor_periodic_resync_ms'  => 45000,
-            'kiosk_live_poll_ms'          => 10000,
-            'kiosk_outage_poll_ms'        => 60000,
+            'access_request_dashboard_ms' => 4000,
+            'access_request_default_ms'   => 8000,
+            'proctor_live_fallback_ms'    => 4000,
+            'proctor_periodic_resync_ms'  => 20000,
+            'kiosk_live_poll_ms'          => 4000,
+            'kiosk_outage_poll_ms'        => 30000,
 
             // Ambang staleness & scheduler defaults
             'kiosk_online_fresh_ms'       => PresencePolicy::KIOSK_ONLINE_FRESH_SECONDS * 1000,

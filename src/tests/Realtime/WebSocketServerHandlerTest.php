@@ -3,12 +3,14 @@
 namespace Tests\Realtime;
 
 use App\Libraries\KioskEventQueue;
+use App\Libraries\Protobuf\ProtoSchema;
 use App\Libraries\SessionInvalidation;
 use App\Libraries\StudentIdleSession;
 use App\Libraries\WebSocketServerHandler;
 use App\Libraries\WebSocketToken;
 use PHPUnit\Framework\TestCase;
 use Ratchet\ConnectionInterface;
+use Ratchet\RFC6455\Messaging\Frame;
 use React\Promise\Deferred;
 use React\Promise\PromiseInterface;
 
@@ -58,6 +60,14 @@ final class FakeWsConnection implements ConnectionInterface
 
     public function send($data)
     {
+        if ($data instanceof Frame && $data->getOpcode() === Frame::OP_BINARY) {
+            try {
+                $this->sent[] = ProtoSchema::decode('WsFrame', $data->getPayload());
+            } catch (\Throwable $e) {
+                $this->sent[] = ['_raw' => $data->getPayload(), '_err' => $e->getMessage()];
+            }
+            return $this;
+        }
         $decoded = json_decode((string) $data, true);
         $this->sent[] = is_array($decoded) ? $decoded : ['_raw' => (string) $data];
         return $this;
@@ -293,7 +303,7 @@ class WebSocketServerHandlerTest extends TestCase
         $unauth = new FakeWsConnection('ws_token=pending');
         $redis->deferredGets[WebSocketToken::studentTokenKey('pending')] = new Deferred();
         $handler->onOpen($unauth);
-        $handler->onMessage($unauth, (string) json_encode([
+        $handler->onMessage($unauth, ProtoSchema::encode('WsFrame', [
             'action' => 'kiosk_event',
             'type'   => 'spoof',
             'data'   => [],
@@ -301,7 +311,7 @@ class WebSocketServerHandlerTest extends TestCase
         $this->assertEmpty($redis->lists[KioskEventQueue::QUEUE_KEY] ?? []);
 
         // Proctor socket sending kiosk_event must be ignored
-        $handler->onMessage($proctor, (string) json_encode([
+        $handler->onMessage($proctor, ProtoSchema::encode('WsFrame', [
             'action' => 'kiosk_event',
             'type'   => 'proctor_spoof',
             'data'   => [],
@@ -309,7 +319,7 @@ class WebSocketServerHandlerTest extends TestCase
         $this->assertEmpty($redis->lists[KioskEventQueue::QUEUE_KEY] ?? []);
 
         // Oversized message (> 4096 bytes) must be dropped before decode/queue
-        $handler->onMessage($student, json_encode([
+        $handler->onMessage($student, ProtoSchema::encode('WsFrame', [
             'action' => 'kiosk_event',
             'type'   => 'huge',
             'data'   => ['pad' => str_repeat('A', KioskEventQueue::MAX_INCOMING_BYTES + 100)],
@@ -319,7 +329,7 @@ class WebSocketServerHandlerTest extends TestCase
         // Rate limit: 12 events in same 10s window -> exactly 10 queued and 10 broadcast to proctor
         $proctor->sent = [];
         for ($i = 1; $i <= 12; $i++) {
-            $handler->onMessage($student, (string) json_encode([
+            $handler->onMessage($student, ProtoSchema::encode('WsFrame', [
                 'action' => 'kiosk_event',
                 'type'   => 'exit_attempt',
                 'data'   => ['seq' => $i],
@@ -331,7 +341,7 @@ class WebSocketServerHandlerTest extends TestCase
 
         // Advance clock by 10s -> window resets and accepts new event
         $now += KioskEventQueue::RATE_WINDOW_SECONDS;
-        $handler->onMessage($student, (string) json_encode([
+        $handler->onMessage($student, ProtoSchema::encode('WsFrame', [
             'action' => 'kiosk_status',
             'status' => 'started',
             'data'   => ['seq' => 13],
@@ -537,13 +547,13 @@ class WebSocketServerHandlerTest extends TestCase
 
         // Advance 25 minutes and send pong -> still within 30m TTL, must stay open
         $now += 1500;
-        $handler->onMessage($liveConn, (string) json_encode(['event' => 'pong']));
+        $handler->onMessage($liveConn, ProtoSchema::encode('WsFrame', ['event' => 'pong']));
         $handler->pruneStaleConnections();
         $this->assertSame(0, $liveConn->closeCalls, 'Student < 30m idle with pong must remain connected');
 
         // Advance past 30m (even though student kept sending pong!) -> server closes socket
         $now += 300; // total +1800s without active update
-        $handler->onMessage($liveConn, (string) json_encode(['event' => 'pong']));
+        $handler->onMessage($liveConn, ProtoSchema::encode('WsFrame', ['event' => 'pong']));
         $handler->pruneStaleConnections();
         $this->assertSame(1, $liveConn->closeCalls, 'WS server must close idle >= 30m student socket even if pong was received');
 
@@ -613,7 +623,7 @@ class WebSocketServerHandlerTest extends TestCase
 
         // 2) Active proctor is closed on pruneStaleConnections when auth_version increases or user is deactivated
         $proctor = $this->openAuthenticatedProctor($handler, $redis, 'proc-live', 603, 11, 1);
-        $handler->onMessage($proctor, (string) json_encode(['event' => 'pong']));
+        $handler->onMessage($proctor, ProtoSchema::encode('WsFrame', ['event' => 'pong']));
         $handler->pruneStaleConnections();
         $this->assertSame(0, $proctor->closeCalls);
 
@@ -623,14 +633,14 @@ class WebSocketServerHandlerTest extends TestCase
             'is_active'    => 1,
             'role'         => 'guru',
         ]);
-        $handler->onMessage($proctor, (string) json_encode(['event' => 'pong']));
+        $handler->onMessage($proctor, ProtoSchema::encode('WsFrame', ['event' => 'pong']));
         $handler->pruneStaleConnections();
         $this->assertSame(1, $proctor->closeCalls, 'Proctor with incremented auth_version must be disconnected periodically');
 
         // 3) Active proctor is also closed when ws_proctor_token disappears from Redis
         $proctor2 = $this->openAuthenticatedProctor($handler, $redis, 'proc-revoked', 604, 11, 1);
         unset($redis->kv[WebSocketToken::proctorTokenKey('proc-revoked')]);
-        $handler->onMessage($proctor2, (string) json_encode(['event' => 'pong']));
+        $handler->onMessage($proctor2, ProtoSchema::encode('WsFrame', ['event' => 'pong']));
         $handler->pruneStaleConnections();
         $this->assertSame(1, $proctor2->closeCalls, 'Proctor whose ws_proctor_token disappeared must be disconnected periodically');
     }
@@ -687,7 +697,7 @@ class WebSocketServerHandlerTest extends TestCase
         $this->assertSame((string) $now, $redis->hashes[$presenceKey]['801'] ?? null);
 
         $now += 15;
-        $handler->onMessage($stuTab2, (string) json_encode(['event' => 'pong']));
+        $handler->onMessage($stuTab2, ProtoSchema::encode('WsFrame', ['event' => 'pong']));
         $this->assertSame((string) $now, $redis->hashes[$presenceKey]['801'] ?? null);
 
         $procConn->sent = [];

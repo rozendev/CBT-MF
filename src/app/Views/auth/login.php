@@ -915,6 +915,7 @@ if (!$activeTest) {
     <?php endif; ?>
 
     <?php include __DIR__ . '/../layouts/_password_toggle.php'; ?>
+    <script src="<?= base_url('assets/cbt-proto.js?v=' . (@filemtime(FCPATH . 'assets/cbt-proto.js') ?: '1')) ?>"></script>
     <script>
     document.getElementById('helpLink').addEventListener('click', function(e) {
         e.preventDefault();
@@ -1034,20 +1035,19 @@ if (!$activeTest) {
             currentRequestId = reqId;
             currentPollToken = pollToken || '';
             if (pollTimer) clearInterval(pollTimer);
+            var pollMs = (window.APP_CONFIG && window.APP_CONFIG.polling && Number(window.APP_CONFIG.polling.access_request_poll_ms)) || 2500;
             pollTimer = setInterval(function() {
                 if (!currentRequestId || !currentPollToken) return;
-                fetch('<?= base_url('auth/access-request-status') ?>?request_id=' + encodeURIComponent(currentRequestId) + '&poll_token=' + encodeURIComponent(currentPollToken), {
-                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
-                })
-                .then(function(r) {
+                CbtProto.get(
+                    '<?= base_url('auth/access-request-status') ?>?request_id=' + encodeURIComponent(currentRequestId) + '&poll_token=' + encodeURIComponent(currentPollToken),
+                    'AccessRequestStatusResponse'
+                ).then(function(r) {
                     if (r.status === 403 || r.status === 404) {
                         clearInterval(pollTimer);
                         pollTimer = null;
-                        return null;
+                        return;
                     }
-                    return r.json().catch(function() { return null; });
-                })
-                .then(function(data) {
+                    var data = r.data;
                     if (!data || data.status !== 'success') return;
                     if (data.request_status === 'approved' || data.request_status === 'superseded') {
                         clearInterval(pollTimer);
@@ -1060,9 +1060,8 @@ if (!$activeTest) {
                         pollTimer = null;
                         showStatusBox('error', data.message || 'Permintaan ditolak oleh Pengawas/Admin.');
                     }
-                })
-                .catch(function() {});
-            }, 4000);
+                }).catch(function() {});
+            }, pollMs);
         }
 
         document.querySelectorAll('.btn-access-request').forEach(function(btn) {
@@ -1089,27 +1088,15 @@ if (!$activeTest) {
                 var origText = btn.innerHTML;
                 btn.textContent = 'Mengirim...';
 
-                var formData = new URLSearchParams();
-                formData.append('username', username);
-                formData.append('password', password);
-                formData.append('request_type', reqType);
-                if (csrfInput) {
-                    formData.append(csrfInput.name, csrfInput.value);
-                }
-
-                fetch('<?= base_url('auth/access-request') ?>', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                        'X-Requested-With': 'XMLHttpRequest',
-                        'Accept': 'application/json'
-                    },
-                    body: formData.toString()
+                CbtProto.post('<?= base_url('auth/access-request') ?>', 'AccessRequestSubmitRequest', 'AccessRequestSubmitResponse', {
+                    username: username,
+                    password: password,
+                    request_type: reqType
+                }, {
+                    headers: csrfInput && csrfInput.value ? { 'X-CSRF-TOKEN': csrfInput.value } : {}
                 })
                 .then(function(r) {
-                    return r.json().catch(function() { return null; }).then(function(data) {
-                        return { status: r.status, body: data };
-                    });
+                    return { status: r.status, body: r.data };
                 })
                 .then(function(resp) {
                     var res = resp && resp.body;
@@ -1207,18 +1194,14 @@ if (!$activeTest) {
                 kioskBtn.disabled = true;
                 kioskBtn.textContent = 'Memeriksa status perangkat…';
                 if (kioskErr) kioskErr.style.display = 'none';
-                fetch('<?= base_url('api/kiosk/login-exit-token') ?>', {
-                    method: 'POST',
+                CbtProto.post('<?= base_url('api/kiosk/login-exit-token') ?>', 'KioskLoginExitTokenRequest', 'KioskLoginExitTokenResponse', {
+                    device_id: devId
+                }, {
                     credentials: 'include',
-                    headers: {
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                        'X-Requested-With': 'kiosk-bundle'
-                    },
-                    body: 'device_id=' + encodeURIComponent(devId)
+                    headers: { 'X-Requested-With': 'kiosk-bundle' }
                 })
                 .then(function(r) {
-                    return r.json().catch(function() { return null; }).then(function(j) { return { ok: r.ok, j: j }; });
+                    return { ok: r.ok, j: r.data };
                 })
                 .then(function(resp) {
                     if (resp && resp.ok && resp.j && resp.j.status === 'ok' && resp.j.token) {

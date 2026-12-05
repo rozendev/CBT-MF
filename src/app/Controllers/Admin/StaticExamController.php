@@ -30,10 +30,12 @@ class StaticExamController extends BaseController
             return self::$assetSignatureCache;
         }
 
-        $appPath = FCPATH . 'assets/exam-app.js';
-        $cssPath = FCPATH . 'assets/exam-app.css';
-        $watched = [
+        $protoPath = FCPATH . 'assets/cbt-proto.js';
+        $appPath   = FCPATH . 'assets/exam-app.js';
+        $cssPath   = FCPATH . 'assets/exam-app.css';
+        $watched   = [
             APPPATH . 'Views/admin/static/static_exam_template.php',
+            $protoPath,
             $appPath,
             $cssPath,
             FCPATH . 'assets/css/outfit.css',
@@ -51,6 +53,7 @@ class StaticExamController extends BaseController
 
         self::$assetSignatureCache = [
             'latest_mtime' => $latestMtime,
+            'proto_hash'   => is_file($protoPath) ? substr((string) hash_file('sha256', $protoPath), 0, 12) : 'dev',
             'app_hash'     => is_file($appPath) ? substr((string) hash_file('sha256', $appPath), 0, 12) : 'dev',
             'css_hash'     => is_file($cssPath) ? substr((string) hash_file('sha256', $cssPath), 0, 12) : 'dev',
         ];
@@ -91,6 +94,9 @@ class StaticExamController extends BaseController
             return true;
         }
 
+        if ($sig['proto_hash'] !== 'dev' && !str_contains($html, 'cbt-proto.js?v=' . $sig['proto_hash'])) {
+            return true;
+        }
         if ($sig['app_hash'] !== 'dev' && !str_contains($html, 'exam-app.js?v=' . $sig['app_hash'])) {
             return true;
         }
@@ -141,7 +147,7 @@ class StaticExamController extends BaseController
         // Sector 2 assets (exam-app.js/css): versi = content hash, sehingga
         // cache immutable 1 tahun aman — URL berubah hanya saat isi berubah.
         $assetVersion = [];
-        foreach (['app' => 'assets/exam-app.js', 'css' => 'assets/exam-app.css'] as $key => $relPath) {
+        foreach (['proto' => 'assets/cbt-proto.js', 'app' => 'assets/exam-app.js', 'css' => 'assets/exam-app.css'] as $key => $relPath) {
             $absPath = FCPATH . $relPath;
             $assetVersion[$key] = file_exists($absPath) ? substr(hash_file('sha256', $absPath), 0, 12) : 'dev';
         }

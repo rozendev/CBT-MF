@@ -16,7 +16,7 @@ final class ExamStatusController extends BaseController
             session_write_close();
         }
         if (!$userId) {
-            return $this->response->setStatusCode(401)->setJSON(['status' => 'error']);
+            return $this->protoError(['status' => 'error'], 401);
         }
         // One indexed snapshot, scoped in SQL to the authenticated owner. Read
         // fresh rows: proctor actions can update attempts without model callbacks.
@@ -28,10 +28,10 @@ final class ExamStatusController extends BaseController
             ->where('u.deleted_at', null)->where('t.deleted_at', null)
             ->get()->getRow();
         if (!$row) {
-            return $this->response->setStatusCode(404)->setJSON(['status' => 'error']);
+            return $this->protoError(['status' => 'error'], 404);
         }
         if (!(int) $row->is_active) {
-            return $this->response->setJSON([
+            return $this->protoResponse('ExamStatusResponse', [
                 'status'               => 'ban',
                 'attempt_id'           => $attemptId,
                 'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken($userId, $attemptId, (int) $row->test_id),
@@ -39,7 +39,7 @@ final class ExamStatusController extends BaseController
             ]);
         }
         if (in_array((int) $row->status, \App\Libraries\AttemptStatus::pausedOrLockedRawValues(), true)) {
-            return $this->response->setJSON([
+            return $this->protoResponse('ExamStatusResponse', [
                 'status'               => 'ejected',
                 'attempt_id'           => $attemptId,
                 'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken($userId, $attemptId, (int) $row->test_id),
@@ -47,7 +47,7 @@ final class ExamStatusController extends BaseController
             ]);
         }
         if (\App\Libraries\AttemptStatus::fromRaw($row->status) === \App\Libraries\AttemptStatus::COMPLETED) {
-            return $this->response->setJSON(['status' => 'finished', 'message' => 'Ujian Anda telah diselesaikan.']);
+            return $this->protoResponse('ExamStatusResponse', ['status' => 'finished', 'message' => 'Ujian Anda telah diselesaikan.']);
         }
         $started      = $row->started_at ? strtotime($row->started_at) : false;
         $attemptEndTs = ($started !== false && (int) $row->duration_minutes > 0)
@@ -72,7 +72,7 @@ final class ExamStatusController extends BaseController
             $credGraceUntilMs = $graceTs * 1000;
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('ExamStatusResponse', [
             'status'              => 'success',
             'test_id'             => (int) $row->test_id,
             'duration_minutes'    => (int) $row->duration_minutes,

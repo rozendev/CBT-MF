@@ -20,16 +20,16 @@ class NotificationController extends BaseController
      */
     public function proctorReports()
     {
-        if (!$this->request->isAJAX()) {
-            return $this->response->setStatusCode(400)->setJSON(['status' => 'error']);
+        if (!$this->request->isAJAX() && !\App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($this->request)) {
+            return $this->protoError(['status' => 'error'], 400);
         }
 
         $role = (string) (session('role') ?? '');
         if (!RolePolicy::canReceiveAccessRequests($role)) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Peran tidak memiliki akses notifikasi ini.',
-            ]);
+            ], 403);
         }
 
         $afterId = (int) ($this->request->getGet('after_id') ?? 0);
@@ -160,8 +160,10 @@ class NotificationController extends BaseController
             log_message('warning', '[NotificationController] Query student_access_requests gagal: ' . $e->getMessage());
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('ProctorReportsResponse', [
             'status'            => 'success',
+            'ok'                => true,
+            'last_id'           => $lastReportId,
             'reports'           => $parsed,
             'last_report_id'    => $lastReportId,
             'access_requests'   => $accessRequests,
@@ -179,23 +181,28 @@ class NotificationController extends BaseController
         }
     }
 
-    /**
-     * Menjawab / mengeksekusi permintaan Unban atau Reset Sesi dari siswa secara atomik.
-     * Jika sudah dijawab oleh Admin/Guru lain (atau sudah di-release dari halaman Keamanan),
-     * mengembalikan HTTP 409 dengan status 'invalidated'.
-     */
     public function resolveRequest()
     {
-        $requestId = (int) $this->request->getPost('request_id');
-        $decision  = trim((string) $this->request->getPost('decision'));
+        try {
+            $input = $this->protoInput('ResolveAccessRequestRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError([
+                'status'    => 'error',
+                'message'   => $e->getMessage(),
+                'csrf_hash' => $this->safeCsrfHash(),
+            ], 415);
+        }
+
+        $requestId = (int) ($input['request_id'] ?? 0);
+        $decision  = trim((string) ($input['decision'] ?? $input['action'] ?? ''));
 
         $allowedDecisions = ['approve_unban', 'approve_reset_session', 'reject'];
         if ($requestId <= 0 || !in_array($decision, $allowedDecisions, true)) {
-            return $this->response->setStatusCode(400)->setJSON([
+            return $this->protoError([
                 'status'    => 'error',
                 'message'   => 'Parameter permintaan tidak valid.',
                 'csrf_hash' => $this->safeCsrfHash(),
-            ]);
+            ], 400);
         }
 
         if ($this->isGuruRole()) {
@@ -207,19 +214,19 @@ class NotificationController extends BaseController
                 ->getRowArray();
 
             if (!$ownedCheck) {
-                return $this->response->setStatusCode(404)->setJSON([
+                return $this->protoError([
                     'status'    => 'error',
                     'message'   => 'Permintaan tidak ditemukan.',
                     'csrf_hash' => $this->safeCsrfHash(),
-                ]);
+                ], 404);
             }
 
             if (!$this->canAccessOwnedResource($ownedCheck['owner_id'] ?? null)) {
-                return $this->response->setStatusCode(403)->setJSON([
+                return $this->protoError([
                     'status'    => 'error',
                     'message'   => 'Anda tidak berwenang memproses permintaan siswa di luar ujian milik Anda.',
                     'csrf_hash' => $this->safeCsrfHash(),
-                ]);
+                ], 403);
             }
         }
 
@@ -247,38 +254,39 @@ class NotificationController extends BaseController
         if (empty($claim['ok'])) {
             $claimStatus = (string) ($claim['status'] ?? '');
             if ($claimStatus === 'invalidated') {
-                return $this->response->setStatusCode(409)->setJSON([
+                return $this->protoResponse('ResolveAccessRequestResponse', [
                     'status'           => 'invalidated',
+                    'ok'               => false,
                     'message'          => $claim['message'],
                     'resolved_status'  => $claim['resolved_status'] ?? 'resolved',
                     'resolved_action'  => $claim['resolved_action'] ?? '',
                     'resolved_by_name' => $claim['resolved_by_name'] ?? 'Admin/Guru lain',
                     'resolved_at'      => $claim['resolved_at'] ?? null,
                     'csrf_hash'        => $this->safeCsrfHash(),
-                ]);
+                ], 409);
             }
 
             if ($claimStatus === 'mismatch') {
-                return $this->response->setStatusCode(422)->setJSON([
+                return $this->protoError([
                     'status'    => 'error',
                     'message'   => $claim['message'] ?? 'Keputusan tidak sesuai dengan jenis permintaan.',
                     'csrf_hash' => $this->safeCsrfHash(),
-                ]);
+                ], 422);
             }
 
             if ($claimStatus === 'exec_failed' || $claimStatus === 'error') {
-                return $this->response->setStatusCode(500)->setJSON([
+                return $this->protoError([
                     'status'    => 'error',
                     'message'   => $claim['message'] ?? 'Gagal mengeksekusi permintaan siswa.',
                     'csrf_hash' => $this->safeCsrfHash(),
-                ]);
+                ], 500);
             }
 
-            return $this->response->setStatusCode(404)->setJSON([
+            return $this->protoError([
                 'status'    => 'error',
                 'message'   => $claim['message'] ?? 'Permintaan tidak ditemukan.',
                 'csrf_hash' => $this->safeCsrfHash(),
-            ]);
+            ], 404);
         }
 
         $reqRow    = $claim['request'];
@@ -308,8 +316,9 @@ class NotificationController extends BaseController
             $msg = 'Sesi login siswa berhasil di-reset. Siswa kini dapat login kembali.';
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('ResolveAccessRequestResponse', [
             'status'           => 'success',
+            'ok'               => true,
             'decision'         => $decision,
             'request_id'       => $requestId,
             'student_id'       => $studentId,

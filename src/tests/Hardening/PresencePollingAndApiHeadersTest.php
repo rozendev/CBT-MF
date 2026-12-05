@@ -10,6 +10,7 @@ use App\Filters\AuthFilter;
 use App\Libraries\FrontendConfig;
 use App\Libraries\KioskPresence;
 use App\Libraries\PresencePolicy;
+use App\Libraries\Protobuf\ProtoSchema;
 use App\Libraries\RedisClient;
 use App\Libraries\StateRegistry;
 use CodeIgniter\Database\Config as DatabaseConfig;
@@ -180,11 +181,11 @@ final class PresencePollingAndApiHeadersTest extends TestCase
     public function testPresencePolicyConstantsAndAlignment(): void
     {
         $this->assertSame(300, PresencePolicy::ONLINE_WINDOW_SECONDS);
-        $this->assertSame(60, PresencePolicy::SESSION_TOUCH_INTERVAL_SECONDS);
+        $this->assertSame(30, PresencePolicy::SESSION_TOUCH_INTERVAL_SECONDS);
         $this->assertSame(30, PresencePolicy::DB_SYNC_INTERVAL_SECONDS);
         $this->assertSame(90, PresencePolicy::WS_PRESENCE_FRESH_SECONDS);
-        $this->assertSame(30, PresencePolicy::KIOSK_ONLINE_FRESH_SECONDS);
-        $this->assertSame(75, PresencePolicy::KIOSK_STALE_FRESH_SECONDS);
+        $this->assertSame(15, PresencePolicy::KIOSK_ONLINE_FRESH_SECONDS);
+        $this->assertSame(45, PresencePolicy::KIOSK_STALE_FRESH_SECONDS);
         $this->assertSame(45, PresencePolicy::QUEUE_DEAD_SECONDS);
 
         $this->assertSame(PresencePolicy::WS_PRESENCE_FRESH_SECONDS, LiveController::WS_PRESENCE_FRESH_SECONDS);
@@ -257,7 +258,8 @@ final class PresencePollingAndApiHeadersTest extends TestCase
         $controller = new SyncController();
         $controller->initController($request, $response, Services::logger());
         $res  = $controller->keepAlive();
-        $body = json_decode((string) $res->getBody(), true);
+        $this->assertStringContainsString('application/x-protobuf', strtolower($res->getHeaderLine('Content-Type')));
+        $body = ProtoSchema::decode('KeepAliveResponse', (string) $res->getBody());
 
         $this->assertSame('ok', $body['status'] ?? null);
         $this->assertSame('nosniff', strtolower($res->getHeaderLine('X-Content-Type-Options')));
@@ -280,17 +282,19 @@ final class PresencePollingAndApiHeadersTest extends TestCase
     public function testFrontendConfigPollingStructureAndLegacyFlatKeys(): void
     {
         $expected = [
-            'keep_alive_student_ms'       => 60000,
-            'exam_fallback_status_ms'     => 15000,
-            'exam_fallback_sync_ms'       => 60000,
-            'queue_poll_ms'               => 5000,
-            'keep_alive_staff_ms'         => 60000,
-            'access_request_dashboard_ms' => 10000,
-            'access_request_default_ms'   => 20000,
-            'proctor_live_fallback_ms'    => 10000,
-            'proctor_periodic_resync_ms'  => 45000,
-            'kiosk_live_poll_ms'          => 10000,
-            'kiosk_outage_poll_ms'        => 60000,
+            'keep_alive_student_ms'       => 30000,
+            'exam_fallback_status_ms'     => 4000,
+            'exam_fallback_sync_ms'       => 12000,
+            'queue_poll_ms'               => 2000,
+            'access_request_poll_ms'      => 2500,
+            'student_exams_poll_ms'       => 8000,
+            'keep_alive_staff_ms'         => 30000,
+            'access_request_dashboard_ms' => 4000,
+            'access_request_default_ms'   => 8000,
+            'proctor_live_fallback_ms'    => 4000,
+            'proctor_periodic_resync_ms'  => 20000,
+            'kiosk_live_poll_ms'          => 4000,
+            'kiosk_outage_poll_ms'        => 30000,
             'kiosk_online_fresh_ms'       => PresencePolicy::KIOSK_ONLINE_FRESH_SECONDS * 1000,
             'kiosk_stale_fresh_ms'        => PresencePolicy::KIOSK_STALE_FRESH_SECONDS * 1000,
             'hidden_ms'                   => 180000,
@@ -328,9 +332,9 @@ final class PresencePollingAndApiHeadersTest extends TestCase
             $this->assertSame($expected, $cfg['polling']);
 
             // Key flat lama tetap dipertahankan untuk kompatibilitas file HTML statis lama
-            $this->assertSame(60000, $cfg['keep_alive_ms'] ?? null);
-            $this->assertSame(5000, $cfg['queue_poll_ms'] ?? null);
-            $this->assertSame(10000, $cfg['proctor_poll_ms'] ?? null);
+            $this->assertSame(30000, $cfg['keep_alive_ms'] ?? null);
+            $this->assertSame(2000, $cfg['queue_poll_ms'] ?? null);
+            $this->assertSame(4000, $cfg['proctor_poll_ms'] ?? null);
         } finally {
             $cacheProp->setValue(null, null);
             $insProp->setValue(null, $prevInstances);

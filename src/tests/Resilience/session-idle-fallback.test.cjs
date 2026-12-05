@@ -3,6 +3,7 @@ const { resolve } = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { CbtProto, protoResponse, wsFrameEvent } = require('./_proto_helper.cjs');
 
 const files = ['public/assets/exam-app.js', 'app/Views/student/exam/take.php'];
 
@@ -63,7 +64,7 @@ function createExamAppFixture(file, options = {}) {
         open() {
             this.readyState = 1;
             this.onopen?.();
-            this.onmessage?.({ data: JSON.stringify({ event: 'connected', data: { attempt_id: 21 } }) });
+            this.onmessage?.(wsFrameEvent({ event: 'connected', data: { attempt_id: 21 } }));
         }
         close() {
             this.readyState = 3;
@@ -74,6 +75,7 @@ function createExamAppFixture(file, options = {}) {
 
     const context = {
         window: {
+            CbtProto,
             APP_CONFIG: {},
             __KIOSK_BUNDLE__: !!options.kioskBundle,
             __examData: { wsToken: 'tok' },
@@ -116,8 +118,20 @@ function createExamAppFixture(file, options = {}) {
             context.window.location.href = target;
             return Promise.resolve();
         },
+        CbtProto,
         fetch: async (url, opts) => {
-            fetchCalls.push({ url, opts, at: now });
+            const urlStr = String(url);
+            if (urlStr.includes('auto-sync') || urlStr.includes('autosave')) {
+                ajaxCalls.push({ url: urlStr, at: now });
+                const isSync = urlStr.includes('auto-sync');
+                const status = isSync ? (options.syncStatus ?? 200) : (options.autosaveStatus ?? 200);
+                const schema = isSync ? 'ExamAutoSyncResponse' : 'ExamAutosaveResponse';
+                const body = status >= 200 && status < 300
+                    ? { status: 'success', ...(isSync ? options.syncSuccessBody : {}) }
+                    : (isSync ? (options.syncBody ?? { status: 'error', action: 'logout' }) : (options.autosaveBody ?? { status: 'error', action: 'logout' }));
+                return protoResponse(schema, body, { status });
+            }
+            fetchCalls.push({ url: urlStr, opts, at: now });
             const status = options.pollStatus ?? 200;
             const body = options.pollBody ?? {
                 status: 'success',
@@ -126,12 +140,7 @@ function createExamAppFixture(file, options = {}) {
                 server_time_ms: now,
                 exam_mode: 'normal',
             };
-            return {
-                ok: status >= 200 && status < 300,
-                status,
-                headers: new Headers(),
-                json: async () => body,
-            };
+            return protoResponse('ExamStatusResponse', body, { status });
         },
         $: {
             ajax(opts) {

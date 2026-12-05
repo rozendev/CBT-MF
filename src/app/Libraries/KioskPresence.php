@@ -21,15 +21,15 @@ namespace App\Libraries;
  */
 class KioskPresence
 {
-    /** Heartbeat masih segar dan perangkat dianggap online penuh. */
-    public const ONLINE_SECONDS = 30;
+    /** Heartbeat masih segar dan perangkat dianggap online penuh (heartbeat 5s). */
+    public const ONLINE_SECONDS = PresencePolicy::KIOSK_ONLINE_FRESH_SECONDS;
 
     /**
      * Heartbeat dianggap hidup bila umurnya di bawah ini. Aplikasi mengirim
-     * tiap 15 detik dan mundur ke 30 detik saat jaringan bermasalah, jadi 75
-     * detik memberi ruang dua kali gagal berturut-turut tanpa menendang siswa.
+     * tiap 5 detik (Protobuf) dan mundur ke 30 detik saat jaringan bermasalah,
+     * jadi 45 detik memberi ruang toleransi jitter/backoff tanpa false-positive.
      */
-    public const STALE_SECONDS = 75;
+    public const STALE_SECONDS = PresencePolicy::KIOSK_STALE_FRESH_SECONDS;
 
     /** Batas umur heartbeat sebelum cron `kiosk:prune` membersihkan key & mencatat offline. */
     public const PRUNE_SECONDS = 120;

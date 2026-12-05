@@ -49,6 +49,19 @@ class KioskOriginCsrfFilter implements FilterInterface
             }
         }
 
+        if ($token === '' && \App\Libraries\Protobuf\ProtoHttp::hasProtobufContentType($request)) {
+            try {
+                $pb = \App\Libraries\Protobuf\ProtoHttp::decodeRequest($request, 'AccessRequestSubmitRequest');
+                if (!empty($pb['access_request_token']) && is_string($pb['access_request_token'])) {
+                    $token = trim($pb['access_request_token']);
+                }
+                if ($attemptId <= 0 && !empty($pb['attempt_id']) && is_numeric($pb['attempt_id'])) {
+                    $attemptId = (int) $pb['attempt_id'];
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
         if ($token === '' && method_exists($request, 'getJSON') && str_contains($request->getHeaderLine('Content-Type'), 'application/json')) {
             try {
                 $json = $request->getJSON(true);
@@ -91,6 +104,16 @@ class KioskOriginCsrfFilter implements FilterInterface
         try {
             service('security')->verify($request);
         } catch (\CodeIgniter\Security\Exceptions\SecurityException $e) {
+            if (\App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request)) {
+                return \App\Libraries\Protobuf\ProtoHttp::error(
+                    service('response'),
+                    [
+                        'status'  => 'error',
+                        'message' => 'Token keamanan sesi habis (CSRF). Silakan muat ulang halaman.',
+                    ],
+                    403
+                );
+            }
             $wantsJson = (method_exists($request, 'isAJAX') && $request->isAJAX())
                 || str_contains($request->getHeaderLine('Accept'), 'application/json');
             if ($wantsJson) {

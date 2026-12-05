@@ -135,6 +135,50 @@
         throw lastError;
     }
 
+    function currentCsrfToken() {
+        return (typeof CSRF_HASH !== 'undefined' && CSRF_HASH)
+            ? CSRF_HASH
+            : ((typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.csrfToken) || (window.CbtProto ? window.CbtProto.getCsrfToken() : ''));
+    }
+
+    function protoHeaders(extra) {
+        const h = Object.assign({
+            'Accept': window.CbtProto.CONTENT_TYPE,
+            'Content-Type': window.CbtProto.CONTENT_TYPE,
+            'X-Requested-With': window.__KIOSK_BUNDLE__ ? 'kiosk-bundle' : 'XMLHttpRequest',
+        }, extra || {});
+        const tok = currentCsrfToken();
+        if (tok && !h['X-CSRF-TOKEN']) h['X-CSRF-TOKEN'] = tok;
+        try {
+            if (window.CommsBridge && typeof window.CommsBridge.getDeviceId === 'function') {
+                const dev = window.CommsBridge.getDeviceId();
+                if (dev && !h['X-Kiosk-Device-Id']) h['X-Kiosk-Device-Id'] = dev;
+            }
+        } catch (e) {}
+        return h;
+    }
+
+    async function protoPost(url, reqSchema, resSchema, payload, timeoutMs = FETCH_TIMEOUT_MS, extraHeaders) {
+        const res = await fetchWithTimeout(url, {
+            method: 'POST',
+            headers: protoHeaders(extraHeaders),
+            body: window.CbtProto.encode(reqSchema, payload || {}),
+        }, timeoutMs);
+        const hdrToken = res.headers ? res.headers.get('X-CSRF-TOKEN') : '';
+        if (hdrToken && typeof updateCsrf === 'function') updateCsrf({ csrf_token: hdrToken });
+        let data = null;
+        try { data = await window.CbtProto.decodeResponse(res, res.ok ? resSchema : 'ErrorResponse'); } catch (e) { data = null; }
+        if (data && typeof updateCsrf === 'function') updateCsrf(data);
+        return {
+            ok: res.ok,
+            status: res.status,
+            data: data,
+            responseJSON: data,
+            headers: res.headers,
+            getResponseHeader: (name) => (res.headers ? res.headers.get(name) : null),
+        };
+    }
+
     let examClientPhase = 'booting'; // 'booting' | 'preparing' | 'active' | 'submitting' | 'post_submit_review' | 'terminated'
     function setExamClientPhase(nextPhase) {
         examClientPhase = nextPhase;
@@ -163,29 +207,14 @@
                 clearTimeout(timer);
                 const hash = (window.SafeExamBrowser.security && window.SafeExamBrowser.security.configKey) || '';
                 if (!hash) { resolve(false); return; }
-                const sebBody = new URLSearchParams();
-                sebBody.set('url', window.location.href.split('#')[0]);
-                sebBody.set('config_key_hash', hash);
-                const csrfName = (typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.csrfName) || (typeof CSRF_NAME !== 'undefined' ? CSRF_NAME : '') || '';
-                const csrfVal = (typeof CSRF_HASH !== 'undefined' && CSRF_HASH) ? CSRF_HASH : ((typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.csrfToken) || '');
-                if (csrfName && csrfVal) sebBody.set(csrfName, csrfVal);
-                const verifyHeaders = {
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'X-Requested-With': 'XMLHttpRequest',
+                protoPost(API + '/api/seb/verify', 'SebVerifyRequest', 'SebVerifyResponse', {
+                    url: window.location.href.split('#')[0],
+                    config_key_hash: hash,
+                }, FETCH_TIMEOUT_MS, {
                     'X-SafeExamBrowser-ConfigKeyHash': hash,
-                };
-                if (csrfVal) verifyHeaders['X-CSRF-TOKEN'] = csrfVal;
-                fetch(API + '/api/seb/verify', {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: verifyHeaders,
-                    body: sebBody.toString(),
-                }).then(async (r) => {
-                    let json = null;
-                    try { json = await r.json(); } catch (e) {}
-                    if (json && json.csrf_token && typeof updateCsrf === 'function') {
-                        updateCsrf(json);
-                        if (typeof EXAM_CONFIG !== 'undefined') EXAM_CONFIG.csrfToken = json.csrf_token;
+                }).then((r) => {
+                    if (r.data && r.data.csrf_token && typeof EXAM_CONFIG !== 'undefined') {
+                        EXAM_CONFIG.csrfToken = r.data.csrf_token;
                     }
                     resolve(r.ok);
                 }).catch(() => {
@@ -213,8 +242,11 @@
             try { window.CommsBridge.setExamActive(false); } catch (e) {}
         }
         try {
-            const fd = buildFormData({});
-            await fetchWithRetry(API + '/logout', { method: 'POST', body: fd });
+            await fetchWithRetry(API + '/logout', {
+                method: 'POST',
+                headers: protoHeaders(),
+                body: window.CbtProto.encode('LogoutRequest', {}),
+            });
         } catch (e) {
             console.warn('Logout request failed, redirecting anyway:', e);
         }
@@ -253,18 +285,12 @@
                     btn.textContent = 'Mengirim permintaan...';
                     const token = accessToken || window.__lastAccessRequestToken || '';
                     const attId = ATTEMPT_ID || window.__lastEjectedAttemptId || 0;
-                    const fd = buildFormData({ request_type: 'unban', attempt_id: attId, access_request_token: token });
-                    fetch(API + '/auth/access-request', {
-                        method: 'POST',
-                        credentials: 'include',
-                        headers: { 'Accept': 'application/json', 'X-Requested-With': window.__KIOSK_BUNDLE__ ? 'kiosk-bundle' : 'XMLHttpRequest' },
-                        body: fd
+                    protoPost(API + '/auth/access-request', 'AccessRequestSubmitRequest', 'AccessRequestSubmitResponse', {
+                        request_type: 'unban',
+                        attempt_id: attId,
+                        access_request_token: token,
                     })
-                        .then(async (r) => {
-                            let data = null;
-                            try { data = await r.json(); } catch (e) { data = null; }
-                            return { ok: r.ok, status: r.status, body: data };
-                        })
+                        .then((r) => ({ ok: r.ok, status: r.status, body: r.data }))
                         .then(({ status: httpStatus, body: res }) => {
                             if (res && typeof updateCsrf === 'function') updateCsrf(res);
                             st.style.display = 'block';
@@ -290,32 +316,34 @@
                                 st.textContent = '⏳ ' + res.message;
                                 btn.textContent = 'Menunggu Persetujuan Pengawas...';
                                 if (res.request && res.request.id && res.request.poll_token) {
+                                    const pollMs = (window.APP_CONFIG && window.APP_CONFIG.polling && Number(window.APP_CONFIG.polling.access_request_poll_ms)) || 2500;
                                     pollTimer = setInterval(() => {
-                                        fetch(API + '/auth/access-request-status?request_id=' + encodeURIComponent(res.request.id) + '&poll_token=' + encodeURIComponent(res.request.poll_token), { credentials: 'include', headers: { 'Accept': 'application/json' } })
-                                            .then(async (r2) => {
-                                                if (r2.status === 403 || r2.status === 404) {
-                                                    clearInterval(pollTimer);
-                                                    return null;
-                                                }
-                                                try { return await r2.json(); } catch (e) { return null; }
-                                            })
-                                            .then(d => {
-                                                if (!d || d.status !== 'success') return;
-                                                if (d.request_status === 'approved' || d.request_status === 'superseded') {
-                                                    clearInterval(pollTimer);
-                                                    st.style.background = '#dcfce7';
-                                                    st.style.color = '#15803d';
-                                                    st.textContent = '✅ ' + (d.message || 'Disetujui! Memuat ulang ujian...');
-                                                    window.isSubmitting = true;
-                                                    setTimeout(() => window.location.reload(), 1200);
-                                                } else if (d.request_status === 'rejected') {
-                                                    clearInterval(pollTimer);
-                                                    st.style.background = '#fee2e2';
-                                                    st.style.color = '#b91c1c';
-                                                    st.textContent = '❌ ' + (d.message || 'Permintaan ditolak oleh Pengawas.');
-                                                }
-                                            }).catch(() => {});
-                                    }, 4000);
+                                        window.CbtProto.get(
+                                            API + '/auth/access-request-status?request_id=' + encodeURIComponent(res.request.id) + '&poll_token=' + encodeURIComponent(res.request.poll_token),
+                                            'AccessRequestStatusResponse',
+                                            { credentials: 'include' }
+                                        ).then((r2) => {
+                                            if (r2.status === 403 || r2.status === 404) {
+                                                clearInterval(pollTimer);
+                                                return;
+                                            }
+                                            const d = r2.data;
+                                            if (!d || d.status !== 'success') return;
+                                            if (d.request_status === 'approved' || d.request_status === 'superseded') {
+                                                clearInterval(pollTimer);
+                                                st.style.background = '#dcfce7';
+                                                st.style.color = '#15803d';
+                                                st.textContent = '✅ ' + (d.message || 'Disetujui! Memuat ulang ujian...');
+                                                window.isSubmitting = true;
+                                                setTimeout(() => window.location.reload(), 1200);
+                                            } else if (d.request_status === 'rejected') {
+                                                clearInterval(pollTimer);
+                                                st.style.background = '#fee2e2';
+                                                st.style.color = '#b91c1c';
+                                                st.textContent = '❌ ' + (d.message || 'Permintaan ditolak oleh Pengawas.');
+                                            }
+                                        }).catch(() => {});
+                                    }, pollMs);
                                 }
                             } else {
                                 st.style.background = '#fee2e2';
@@ -783,8 +811,7 @@
                         e.returnValue = ''; // Memicu konfirmasi penutupan pada browser modern
                     }
                     if (ATTEMPT_ID && this.syncRevision > this.syncedRevision) {
-                        const fd = buildFormData({ attempt_id: ATTEMPT_ID });
-                        navigator.sendBeacon(API + '/api/exam/auto-sync', fd);
+                        window.CbtProto.beacon(API + '/api/exam/auto-sync', 'ExamAutoSyncRequest', { attempt_id: ATTEMPT_ID, client_ts: Date.now() });
                     }
                 });
             },
@@ -984,7 +1011,7 @@
                 if (this.realtimeStopped || window.isSubmitting) return;
                 if (this.ws && this.ws.readyState < 2) return;
                 let socket;
-                try { socket = new WebSocket(wsUrl); }
+                try { socket = new WebSocket(wsUrl); socket.binaryType = 'arraybuffer'; }
                 catch (error) { this.startStatusPolling(); this.reconnectWebSocket(wsUrl); return; }
                 this.ws = socket;
                 this.wsAuthenticated = false;
@@ -1003,10 +1030,10 @@
                 };
 
                 this.ws.onmessage = (e) => {
+                    window.CbtProto.wsDispatch(e.data, (payload) => {
                     if (this.ws !== socket || this.realtimeStopped) return;
-                    const payload = JSON.parse(e.data);
-                    const eventName = payload.event;
-                    const d = payload.data || {};
+                    const eventName = payload.event || payload.type;
+                    const d = payload.data || payload || {};
                     if (eventName === 'connected' && String(d.attempt_id) === String(ATTEMPT_ID)) {
                         this.wsAuthenticated = true;
                         clearTimeout(this.wsReconnectTimeout);
@@ -1094,9 +1121,10 @@
                     }
                     else if (eventName === 'heartbeat') {
                         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-                            this.ws.send(JSON.stringify({event: 'pong'}));
+                            this.ws.send(window.CbtProto.wsEncode({ type: 'pong', event: 'pong' }));
                         }
                     }
+                    });
                 };
 
                 this.ws.onclose = (e) => {
@@ -1162,13 +1190,14 @@
                 if (window.CbtPolling?.suspended() || !this.statusPolling || this.statusPollInFlight || this.realtimeStopped || window.isSubmitting) return;
                 this.statusPollInFlight = true;
                 const generation = this.statusPollGeneration;
-                let delay = window.CbtPolling?.delay('exam-status', ATTEMPT_ID, 10000) ?? 10000 + (retryDelay('ws-status-interval', 3) - 4000);
+                const fallbackStatusBase = Number(APP_CFG.polling?.exam_fallback_status_ms) || 4000;
+                let delay = window.CbtPolling?.delay('exam-status', ATTEMPT_ID, fallbackStatusBase) ?? fallbackStatusBase;
                 try {
                     const response = await (window.CbtPolling?.request || fetchWithTimeout)(API + '/api/exam/status/' + ATTEMPT_ID, {
-                        method: 'GET', credentials: 'include', headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, cache: 'no-store',
+                        method: 'GET', credentials: 'include', headers: { 'Accept': window.CbtProto.CONTENT_TYPE, 'X-Requested-With': 'XMLHttpRequest' }, cache: 'no-store',
                     });
                     if (!response.ok) throw Object.assign(new Error('HTTP ' + response.status), { status: response.status, headers: response.headers });
-                    const status = await response.json();
+                    const status = await window.CbtProto.decodeResponse(response, 'ExamStatusResponse');
                     if (!status || !['success', 'ban', 'ejected', 'finished'].includes(status.status)) {
                         throw Object.assign(new Error('Invalid exam status response'), { status: 400 });
                     }
@@ -1367,7 +1396,7 @@
                 clearTimeout(this.syncTimeout);
                 if (this.storageDown || this.syncQueued || this.syncRetryStopped || this.realtimeStopped || window.CbtPolling?.suspended()) return;
                 if (!(this.syncRevision > this.syncedRevision)) return;
-                const base = Math.max(0, (APP_CFG.auto_sync_debounce_ms || 60000) - (Date.now() - this.lastSyncTime));
+                const base = Math.max(0, (APP_CFG.auto_sync_debounce_ms || 12000) - (Date.now() - this.lastSyncTime));
                 const delay = window.CbtPolling?.delay('exam-sync', ATTEMPT_ID, base) ?? base;
                 this.syncTimeout = setTimeout(() => {
                     this.syncQueued = true;
@@ -1409,16 +1438,11 @@
                     if (action === 'sync') {
                         if (!ATTEMPT_ID || !(this.syncRevision > this.syncedRevision)) return resolve();
                         const revision = this.syncRevision;
-                        const fd = buildFormData({ attempt_id: ATTEMPT_ID });
-                        $.ajax({
-                            url: API + '/api/exam/auto-sync',
-                            type: 'POST',
-                            data: fd,
-                            processData: false,
-                            contentType: false,
-                            dataType: 'json',
-                            timeout: FETCH_TIMEOUT_MS,
-                        }).always(async (res) => {
+                        protoPost(API + '/api/exam/auto-sync', 'ExamAutoSyncRequest', 'ExamAutoSyncResponse', {
+                            attempt_id: ATTEMPT_ID,
+                            client_ts: Date.now(),
+                        }, FETCH_TIMEOUT_MS).then(async (r) => {
+                            const res = r.ok ? r.data : r;
                             if (!res || res.status !== 'success') {
                                 if (res && res.status === 'kicked' && res.reason === 'locked') {
                                     this.syncRetryStopped = true;
@@ -1482,6 +1506,12 @@
                             this.lastSyncTime = Date.now();
                             this.scheduleAutoSync();
                             resolve();
+                        }).catch(() => {
+                            const retry = params.retryAttempt || 0;
+                            if (retry < MAX_RETRIES) {
+                                const delay = retryDelay('sync', retry + 1, { status: 0 });
+                                setTimeout(() => this.performNetworkRequest('sync', { retryAttempt: retry + 1 }).then(resolve), delay);
+                            } else { this.syncRetryStopped = true; resolve(); }
                         });
                     } else if (action === 'autosave') {
                         const { logId } = params;
@@ -1515,7 +1545,6 @@
                         this.isSaving = true;
                         this.showErrorToast = false;
                         this.saveState = 'saving';
-                        const fd = buildFormData(passedData);
 
                         const failed = (err) => {
                             const delay = retryDelay('autosave:' + logId, retryAttempt + 1, err);
@@ -1532,20 +1561,51 @@
                             resolve();
                         };
 
-                        $.ajax({
-                            url: API + '/api/exam/autosave',
-                            type: 'POST',
-                            data: fd,
-                            processData: false,
-                            contentType: false,
-                            dataType: 'json',
-                            timeout: FETCH_TIMEOUT_MS,
-                            success: (res) => {
+                        protoPost(API + '/api/exam/autosave', 'ExamAutosaveRequest', 'ExamAutosaveResponse', passedData, FETCH_TIMEOUT_MS)
+                            .then(async (r) => {
+                                if (!r.ok) {
+                                    const err = r;
+                                    const errPayload = (err && err.responseJSON) || err;
+                                    if (err.status === 403 && !params.sebRetried && isSebRetryableReason(errPayload) && await trySebSelfHeal(errPayload)) {
+                                        this.performNetworkRequest('autosave', { ...params, sebRetried: true }).then(resolve);
+                                        return;
+                                    }
+                                    if (err.status === 403 && window.__KIOSK_BUNDLE__) {
+                                        const kr = errPayload && (errPayload.kiosk_reason || errPayload.reason);
+                                        const hbAttempt = params.hbRetryAttempt || 0;
+                                        if ((kr === 'no_heartbeat' || kr === 'stale_heartbeat') && hbAttempt < 5) {
+                                            if (window.CommsBridge && typeof window.CommsBridge.startKiosk === 'function' && (window.CBT_EXAM_CONFIG?.hbToken || window.CBT_EXAM_CONFIG?.token)) {
+                                                try { window.CommsBridge.startKiosk(String(window.CBT_EXAM_CONFIG.examId || '0'), String(window.CBT_EXAM_CONFIG.hbToken || window.CBT_EXAM_CONFIG.token)); } catch (e) {}
+                                            }
+                                            const delay = Math.min(5000, retryDelay('autosave-hb:' + logId, hbAttempt + 1, err));
+                                            setTimeout(() => {
+                                                this.performNetworkRequest('autosave', {
+                                                    ...params, hbRetryAttempt: hbAttempt + 1
+                                                }).then(resolve);
+                                            }, delay);
+                                            return;
+                                        }
+                                    }
+                                    if (err.status === 401 || err.status === 403) {
+                                         window.__antiCheat?.stop();
+                                        this.isSaving = false;
+                                        this.stopRealtime?.();
+                                        window.__fullscreenConsent?.exit?.();
+                                        const loginUrl = window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login');
+                                        const msg = (err.responseJSON && err.responseJSON.message) || 'Sesi Anda telah habis atau dihentikan.';
+                                        Swal.fire('Sesi Berakhir', msg, 'error').then(() => {
+                                            if (typeof logoutAndRedirect === 'function') logoutAndRedirect(loginUrl);
+                                            else window.location.href = loginUrl;
+                                        });
+                                        resolve();
+                                    } else {
+                                        failed(err);
+                                    }
+                                    return;
+                                }
+                                const res = r.data;
                                 updateCsrf(res);
 
-                                // HTTP 200 TIDAK berarti tersimpan: server bisa menolak
-                                // dengan {status:'error'}. Menampilkan toast "tersimpan"
-                                // di sini membuat jawaban hilang tanpa disadari siswa.
                                 if (res && (res.status === 'kicked' || res.action === 'logout')) {
                                      window.__antiCheat?.stop();
                                     this.isSaving = false;
@@ -1580,46 +1640,10 @@
                                 this.showSavedToast = true;
                                 setTimeout(() => { this.showSavedToast = false; }, 2000);
                                 resolve();
-                            },
-                            error: async (err) => {
-                                const errPayload = (err && err.responseJSON) || err;
-                                if (err.status === 403 && !params.sebRetried && isSebRetryableReason(errPayload) && await trySebSelfHeal(errPayload)) {
-                                    this.performNetworkRequest('autosave', { ...params, sebRetried: true }).then(resolve);
-                                    return;
-                                }
-                                if (err.status === 403 && window.__KIOSK_BUNDLE__) {
-                                    const kr = errPayload && (errPayload.kiosk_reason || errPayload.reason);
-                                    const hbAttempt = params.hbRetryAttempt || 0;
-                                    if ((kr === 'no_heartbeat' || kr === 'stale_heartbeat') && hbAttempt < 5) {
-                                        if (window.CommsBridge && typeof window.CommsBridge.startKiosk === 'function' && (window.CBT_EXAM_CONFIG?.hbToken || window.CBT_EXAM_CONFIG?.token)) {
-                                            try { window.CommsBridge.startKiosk(String(window.CBT_EXAM_CONFIG.examId || '0'), String(window.CBT_EXAM_CONFIG.hbToken || window.CBT_EXAM_CONFIG.token)); } catch (e) {}
-                                        }
-                                        const delay = Math.min(5000, retryDelay('autosave-hb:' + logId, hbAttempt + 1, err));
-                                        setTimeout(() => {
-                                            this.performNetworkRequest('autosave', {
-                                                ...params, hbRetryAttempt: hbAttempt + 1
-                                            }).then(resolve);
-                                        }, delay);
-                                        return;
-                                    }
-                                }
-                                if (err.status === 401 || err.status === 403) {
-                                     window.__antiCheat?.stop();
-                                    this.isSaving = false;
-                                    this.stopRealtime?.();
-                                    window.__fullscreenConsent?.exit?.();
-                                    const loginUrl = window.__KIOSK_BUNDLE__ ? 'login.html' : (API + '/login');
-                                    const msg = (err.responseJSON && err.responseJSON.message) || 'Sesi Anda telah habis atau dihentikan.';
-                                    Swal.fire('Sesi Berakhir', msg, 'error').then(() => {
-                                        if (typeof logoutAndRedirect === 'function') logoutAndRedirect(loginUrl);
-                                        else window.location.href = loginUrl;
-                                    });
-                                    resolve();
-                                } else {
-                                    failed(err);
-                                }
-                            }
-                        });
+                            })
+                            .catch(() => {
+                                failed({ status: 0, responseJSON: null });
+                            });
                     } else {
                         resolve();
                     }
@@ -1913,27 +1937,17 @@
                 }
 
                 this.isSaving = true;
-                const fd = buildFormData({ attempt_id: ATTEMPT_ID });
-
-                $.ajax({
-                    url: API + '/api/exam/check-score',
-                    type: 'POST',
-                    data: fd,
-                    processData: false,
-                    contentType: false,
-                    dataType: 'json',
-                    timeout: FETCH_TIMEOUT_MS,
-                })
-                .done((res) => {
+                protoPost(API + '/api/exam/check-score', 'ExamCheckScoreRequest', 'ExamCheckScoreResponse', { attempt_id: ATTEMPT_ID }, FETCH_TIMEOUT_MS)
+                .then((r) => {
                     this.isSaving = false;
-                    updateCsrf(res);
-                    if (res.status === 'success' && res.score < EXAM_CONFIG.passingScore) {
+                    const res = r.data || {};
+                    if (r.ok && res.status === 'success' && res.score < EXAM_CONFIG.passingScore) {
                         new bootstrap.Modal(document.getElementById('warningFinishModal')).show();
                     } else {
                         new bootstrap.Modal(document.getElementById('finishModal')).show();
                     }
                 })
-                .fail(() => {
+                .catch(() => {
                     this.isSaving = false;
                     new bootstrap.Modal(document.getElementById('finishModal')).show();
                 });
@@ -1990,18 +2004,13 @@
                 }
                 await waitForRetryCooldown();
 
-                const fd = buildFormData({ test_id: EXAM_CONFIG.testId, attempt_id: ATTEMPT_ID });
-
-                $.ajax({
-                    url: API + '/api/exam/finish',
-                    type: 'POST',
-                    data: fd,
-                    processData: false,
-                    contentType: false,
-                    dataType: 'json',
-                    timeout: FINISH_TIMEOUT_MS,
-                })
-                .done((res) => {
+                protoPost(API + '/api/exam/finish', 'ExamFinishRequest', 'ExamFinishResponse', {
+                    test_id: EXAM_CONFIG.testId,
+                    attempt_id: ATTEMPT_ID,
+                }, FINISH_TIMEOUT_MS)
+                .then((r) => {
+                    if (!r.ok) throw r;
+                    const res = r.data;
                     updateCsrf(res);
                     if (!res || typeof res !== 'object' || res.status !== 'success') {
                         this.isSaving = false;
@@ -2045,7 +2054,7 @@
                         window.location.href = API + '/student/results/view/' + EXAM_CONFIG.testId;
                     }
                 })
-                .fail(async (err) => {
+                .catch(async (err) => {
                     const errPayload = (err && err.responseJSON) || err;
                     if (err && err.status === 403 && !sebRetried && isSebRetryableReason(errPayload) && await trySebSelfHeal(errPayload)) {
                         return this.submitFinish(true);
@@ -2115,20 +2124,13 @@
             if (!ATTEMPT_ID || isLockedBrowserApp() || !fullscreenStatus) return null;
             try {
                 const testIdVal = (typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.testId) ? EXAM_CONFIG.testId : 0;
-                const fd = buildFormData({
+                const timeoutCap = typeof FETCH_TIMEOUT_MS === 'number' ? Math.min(FETCH_TIMEOUT_MS, 5000) : 5000;
+                const r = await protoPost(API + '/api/exam/device-status', 'ExamDeviceStatusRequest', 'ExamDeviceStatusResponse', {
                     attempt_id: ATTEMPT_ID,
                     test_id: testIdVal,
-                    fullscreen_status: fullscreenStatus
-                });
-                const timeoutCap = typeof FETCH_TIMEOUT_MS === 'number' ? Math.min(FETCH_TIMEOUT_MS, 5000) : 5000;
-                const response = await fetchWithRetry(API + '/api/exam/device-status', { method: 'POST', body: fd }, 0, timeoutCap);
-                const hdrToken = response && response.headers && typeof response.headers.get === 'function'
-                    ? response.headers.get('X-CSRF-TOKEN')
-                    : '';
-                if (hdrToken && typeof updateCsrf === 'function') updateCsrf({ csrf_token: hdrToken });
-                const data = response && typeof response.json === 'function' ? await response.json().catch(() => null) : null;
-                if (data && typeof updateCsrf === 'function') updateCsrf(data);
-                return data;
+                    fullscreen_status: fullscreenStatus,
+                }, timeoutCap);
+                return r.data;
             } catch (err) {
                 console.warn('Device status update failed:', err);
                 return null;
@@ -2312,13 +2314,13 @@
 
         async function sendReport(type, detail) {
             // A violation changes a counter; retrying it can count the same incident twice.
-            const fd = buildFormData({ attempt_id: ATTEMPT_ID, type, detail });
-            const response = await fetchWithRetry(API + '/api/exam/report-cheat', { method: 'POST', body: fd }, 0, FETCH_TIMEOUT_MS);
-            let data = null;
-            if (response && typeof response.json === 'function') {
-                try { data = await response.json(); } catch (e) { data = null; }
-            }
-            if (response && response.ok === false) {
+            const r = await protoPost(API + '/api/exam/report-cheat', 'ExamReportCheatRequest', 'ExamReportCheatResponse', {
+                attempt_id: ATTEMPT_ID,
+                type: type,
+                detail: detail,
+            }, FETCH_TIMEOUT_MS);
+            const data = r.data;
+            if (!r.ok) {
                 throw new Error((data && data.message) || 'Laporan pelanggaran belum dapat disimpan. Hubungi pengawas.');
             }
             return data;
