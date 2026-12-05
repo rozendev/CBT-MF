@@ -100,9 +100,11 @@ class KioskOriginCsrfFilter implements FilterInterface
             return null; // pasca-ban/eject web request diotorisasi oleh access_request_token + CorsApiFilter + ApiRateLimitFilter
         }
 
-        // Jalur web (Windows) tetap wajib CSRF — pola persis Filter\CSRF bawaan CI4:
+        // Jalur web (Windows) tetap wajib CSRF — pola persis Filter\CSRF bawaan CI4,
+        // dengan pemulihan raw body biner agar Security::removeTokenInRequest() tidak
+        // mengonversi payload Protobuf menjadi urlencoded via parse_str/http_build_query.
         try {
-            service('security')->verify($request);
+            \App\Libraries\Protobuf\ProtoHttp::verifyCsrfPreservingBody($request);
         } catch (\CodeIgniter\Security\Exceptions\SecurityException $e) {
             if (\App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request)) {
                 return \App\Libraries\Protobuf\ProtoHttp::error(

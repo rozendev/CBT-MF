@@ -397,4 +397,73 @@ final class PresencePollingAndApiHeadersTest extends TestCase
         $this->assertStringContainsString('Referrer-Policy "strict-origin-when-cross-origin" always', $apiBlock);
         $this->assertStringContainsString('fastcgi_pass php:9000;', $apiBlock);
     }
+
+    public function testCsrfFiltersPreserveBinaryProtobufRequestBody(): void
+    {
+        $security = Services::security(null, false);
+        Services::injectMock('security', $security);
+        $csrfHash = $security->getHash();
+        $this->assertNotEmpty($csrfHash);
+
+        $rawBytes = ProtoSchema::encode('ExamInitRequest', ['test_id' => 6]);
+        $this->assertSame("\x08\x06", $rawBytes);
+
+        // 1) KioskOriginCsrfFilter (/api/exam/init pada jalur web dengan X-CSRF-TOKEN)
+        $apiReq = new IncomingRequest(
+            new AppConfig(),
+            new URI('http://localhost/api/exam/init'),
+            $rawBytes,
+            new UserAgent()
+        );
+        $apiReq->setMethod('POST');
+        $apiReq->setHeader('Content-Type', 'application/x-protobuf');
+        $apiReq->setHeader('Accept', 'application/x-protobuf');
+        $apiReq->setHeader('X-CSRF-TOKEN', $csrfHash);
+
+        $kioskCsrf = new \App\Filters\KioskOriginCsrfFilter();
+        $res1      = $kioskCsrf->before($apiReq);
+        $this->assertNull($res1, 'KioskOriginCsrfFilter harus meloloskan token CSRF valid.');
+        $this->assertSame($rawBytes, $apiReq->getBody(), 'Body biner Protobuf tidak boleh diubah menjadi urlencoded oleh CSRF verify.');
+        $decoded1 = \App\Libraries\Protobuf\ProtoHttp::decodeRequest($apiReq, 'ExamInitRequest');
+        $this->assertSame(6, $decoded1['test_id'] ?? null);
+
+        // 2) ProtoSafeCsrfFilter (alias global `csrf`, mis. /student/exam/autosave & /proctor/live/*)
+        $freshHash = $security->getHash();
+        $webReq    = new IncomingRequest(
+            new AppConfig(),
+            new URI('http://localhost/student/exam/autosave'),
+            $rawBytes,
+            new UserAgent()
+        );
+        $webReq->setMethod('POST');
+        $webReq->setHeader('Content-Type', 'application/x-protobuf');
+        $webReq->setHeader('Accept', 'application/x-protobuf');
+        $webReq->setHeader('X-CSRF-TOKEN', $freshHash);
+
+        $protoCsrf = new \App\Filters\ProtoSafeCsrfFilter();
+        $res2      = $protoCsrf->before($webReq);
+        $this->assertNull($res2, 'ProtoSafeCsrfFilter harus meloloskan token CSRF valid.');
+        $this->assertSame($rawBytes, $webReq->getBody(), 'Body biner Protobuf tidak boleh rusak setelah ProtoSafeCsrfFilter.');
+        $decoded2 = \App\Libraries\Protobuf\ProtoHttp::decodeRequest($webReq, 'ExamInitRequest');
+        $this->assertSame(6, $decoded2['test_id'] ?? null);
+
+        // 3) Token CSRF tidak valid -> ProtoSafeCsrfFilter mengembalikan 403 ErrorResponse Protobuf
+        $badReq = new IncomingRequest(
+            new AppConfig(),
+            new URI('http://localhost/student/exam/autosave'),
+            $rawBytes,
+            new UserAgent()
+        );
+        $badReq->setMethod('POST');
+        $badReq->setHeader('Content-Type', 'application/x-protobuf');
+        $badReq->setHeader('Accept', 'application/x-protobuf');
+        $badReq->setHeader('X-CSRF-TOKEN', 'invalid-token');
+
+        $res3 = $protoCsrf->before($badReq);
+        $this->assertNotNull($res3);
+        $this->assertSame(403, $res3->getStatusCode());
+        $this->assertStringContainsString('application/x-protobuf', strtolower($res3->getHeaderLine('Content-Type')));
+        $errBody = ProtoSchema::decode('ErrorResponse', (string) $res3->getBody());
+        $this->assertSame('error', $errBody['status'] ?? null);
+    }
 }

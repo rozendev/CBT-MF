@@ -811,7 +811,17 @@
                         e.returnValue = ''; // Memicu konfirmasi penutupan pada browser modern
                     }
                     if (ATTEMPT_ID && this.syncRevision > this.syncedRevision) {
-                        window.CbtProto.beacon(API + '/api/exam/auto-sync', 'ExamAutoSyncRequest', { attempt_id: ATTEMPT_ID, client_ts: Date.now() });
+                        try {
+                            fetch(API + '/api/exam/auto-sync', {
+                                method: 'POST',
+                                credentials: 'include',
+                                keepalive: true,
+                                headers: protoHeaders(),
+                                body: window.CbtProto.encode('ExamAutoSyncRequest', { attempt_id: ATTEMPT_ID, client_ts: Date.now() }),
+                            }).catch(() => {});
+                        } catch (err) {
+                            window.CbtProto.beacon(API + '/api/exam/auto-sync', 'ExamAutoSyncRequest', { attempt_id: ATTEMPT_ID, client_ts: Date.now() });
+                        }
                     }
                 });
             },

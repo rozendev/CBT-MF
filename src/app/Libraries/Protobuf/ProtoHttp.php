@@ -103,6 +103,26 @@ final class ProtoHttp
     }
 
     /**
+     * Run CodeIgniter's CSRF verification without letting Security::removeTokenInRequest()
+     * corrupt binary Protobuf bodies via parse_str() + http_build_query().
+     *
+     * @throws \CodeIgniter\Security\Exceptions\SecurityException
+     */
+    public static function verifyCsrfPreservingBody(RequestInterface $request): void
+    {
+        $isProto = self::hasProtobufContentType($request);
+        $rawBody = $isProto ? $request->getBody() : null;
+
+        try {
+            service('security')->verify($request);
+        } finally {
+            if ($isProto && $rawBody !== null) {
+                $request->setBody($rawBody);
+            }
+        }
+    }
+
+    /**
      * Extract a field value from a Protobuf request body without throwing (used by CSRF filter).
      */
     public static function peekField(RequestInterface $request, string $schema, string $field): ?string
