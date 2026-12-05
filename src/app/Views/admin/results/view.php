@@ -258,6 +258,9 @@ $fmtInt = static fn ($n): string => number_format((int) $n, 0, ',', '.');
                 </a>
             <?php endif; ?>
             <?php if (!empty($hasAnalysis)): ?>
+                <a href="<?= base_url('/admin/results/analytics/' . $test->id) ?>" class="btn btn-ghost btn-sm">
+                    <i class="bi bi-graph-up-arrow me-1" aria-hidden="true"></i>Analitik Hasil
+                </a>
                 <a href="<?= base_url('/admin/results/analysis/' . $test->id) ?>" class="btn btn-ghost btn-sm">
                     <i class="bi bi-clipboard-data me-1" aria-hidden="true"></i>Analisis Butir
                 </a>

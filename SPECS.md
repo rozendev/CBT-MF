@@ -1,3 +1,33 @@
+# Dashboard Analitik Hasil Ujian (`/admin/results/analytics/{id}`) — disetujui 2026-12-05
+
+- **Tujuan**: menyediakan dashboard analitik distribusi nilai, statistik deskriptif, simulasi KKM interaktif (*what-if*), perbandingan per kelas/rombel, dan sinyal proctoring nyata pada halaman tersendiri yang terhubung langsung dari `/admin/results/view/{id}` (di sebelah tombol **Analisis Butir**), dengan 0% CDN eksternal dan tetap selaras dengan desain *Ink & Moss* (`cbt-theme.css`) pada branch aktif (`feat/protobuf-http`, commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-05)**:
+  1. **Jalur Read-Only & Isolasi Guru (`Admin\ResultAnalyticsController` + `App\Libraries\ResultAnalytics`)**:
+     - Rute di dalam grup `admin` (`role:admin,guru`):
+       - `GET /admin/results/analytics/(:num)` → shell halaman view `admin/results/analytics.php`.
+       - `GET /admin/results/analytics-data/(:num)` → payload JSON ringkas (*compact tuple rows*) hasil pembacaan DB (`test_attempts`, `users`, `user_groups`/`groups`, serta `DeviceFlagService::hydrateForTest()`).
+     - Seluruh jalur murni `SELECT` (tanpa penulisan ke DB/session/cache), menegakkan `$this->canAccessOwnedResource($test->user_id)` (isolasi role `guru`), dan memakai `AttemptReasonSchema::hasColumns($db)` agar toleran terhadap instalasi sebelum migrasi kolom `pause_reason`/`completion_reason`.
+     - Statistik nilai (Mean, Trimmed Mean 10%, Median, Modus, Q1/Q3/IQR, P10/P90, SD, CV%, Skewness, Kurtosis, Pearson `r`, Pass Rate, Box-Plot, Grade A–E, Top/Bottom 5, Perbandingan per Kelas) dihitung khusus dari attempt selesai (`status = 3`), sedangkan attempt belum selesai (`status IN (1, 2, 4)`) ditampilkan terpisah pada metrik status, kartu Sinyal Proctoring, dan filter tabel tanpa mendistorsi rata-rata nilai.
+  2. **Pendekatan Hybrid Performa & Visualisasi (`public/assets/result-analytics.js` + `views/admin/results/analytics.php`)**:
+     - Payload baris memakai array tuple ringkas sehingga ukuran transfer tetap kecil untuk ribuan siswa; slider KKM (*what-if*, tidak mengubah `tests.passing_score` di DB), filter kelas/rombel, klik-bar histogram, klik-kartu grade, dan sort/search tabel berjalan instan di browser.
+     - **Decimation otomatis scatter plot**: bila peserta selesai pada filter aktif melebihi `1.500`, titik scatter durasi-vs-nilai disampling secara deterministik berstrata (mempertahankan ekstrem min/maks, outlier, dan distribusi merata hingga ~`1.500` titik) disertai indikator keterangan sampling agar canvas browser tidak macet.
+     - **Sinyal Proctoring Nyata CBT-MF**: 4 kartu filter cepat — (1) *Selesai Ekspres* (`< 10 menit` atau `< 15%` kuota jika durasi ujian `< 30 menit`), (2) *Pelanggaran / Cheat Strikes* (`cheat_strikes > 0`, `kiosk_bypass = 1`, atau `auto_submit_cheat`), (3) *Timeout / Paksa Kumpul* (`expiry_cron` / `force_finish`), dan (4) *Outlier Rendah / Belum Selesai* (`Z < -2` atau attempt aktif/dipause/terkunci).
+     - **Perbandingan per Kelas/Rombel**: filter kelas global (memperbarui seluruh KPI, Box-Plot, 4 grafik Chart.js, perbandingan kelas, dan tabel secara sinkron) + grafik/ringkasan perbandingan rata-rata & tingkat ketuntasan antar kelas.
+     - **Ekspor CSV & Mode Cetak (`@media print`)**: unduh CSV mengikuti filter aktif & KKM simulasi (dengan BOM UTF-8 untuk Excel) dan stylesheet cetak yang menyembunyikan sidebar/topbar admin serta menjaga blok grafik tidak terpotong.
+     - **Modal Detail Peserta**: menampilkan skor, peringkat, persentil, grade, Z-score, selisih terhadap rata-rata, efisiensi (`pt/m`), kuota waktu, kelas, perangkat (`device_class`), catatan proctoring (`cheat_strikes`, `completion_reason`), dan tautan langsung ke **Lembar Jawaban** (`/admin/results/detail/{attemptId}`).
+  3. **Kepatuhan Aset Lokal & Tema**:
+     - 100% aset lokal (`vendor/chartjs/chart.umd.min.js`, Bootstrap Icons, token `cbt-theme.css`), `animation: false` pada Chart.js, pembaruan warna grafik otomatis saat toggle Light/Dark mode (`MutationObserver` pada `html[data-theme]`), tanpa emoji fungsional dan tanpa `window.alert`/`confirm`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Config\Routes`, `Admin\ResultAnalyticsController` (baru), `App\Libraries\ResultAnalytics` (baru), `views/admin/results/analytics.php` (baru), `public/assets/result-analytics.js` (baru), tombol navigasi tambahan di `views/admin/results/view.php`, serta pemakaian read-only `DeviceFlagService::hydrateForTest()` & `AttemptReasonSchema::hasColumns()`.
+  - *Shared state*: tidak mengubah skema DB, tidak menulis ke Redis/session/cache, tidak mengubah alur ujian siswa maupun endpoint `ItemAnalysisController` / `ResultController`.
+  - *Kompatibilitas*: `ResultController::view()` hanya menambah tombol `Analitik Hasil` saat `$hasAnalysis` aktif; seluruh fitur eksisting (`Koreksi Cepat`, `Analisis Butir`, `Export Nilai`, `Reset Semua Hasil`) tidak berubah perilakunya.
+- **Trade-off & Batasan Validasi**:
+  - Menghitung statistik ulang di browser saat menggeser slider KKM atau mengganti filter kelas membuat eksplorasi instan tanpa beban query DB berulang, dengan kompensasi data baris peserta dimuat sekali dalam satu request AJAX (`analytics-data/{id}`) — nyaman hingga ribuan peserta lewat format tuple + decimation scatter plot, namun pada skala ekstrem puluhan ribu peserta per satu ujian tetap lebih ideal memakai agregasi server berpaginasi.
+  - Deteksi `device_class` bergantung pada catatan Redis / `exam_kiosk_events`; untuk attempt lama sebelum pencatatan `DeviceFlagService` aktif, kolom perangkat akan tampil netral (`—`) tanpa gagal.
+  - Validasi dilakukan lewat `php -l` (cek sintaks saja), PHPUnit (`ResultAnalyticsTest` menguji `ResultAnalytics::buildPayload()`, kompatibilitas skala skor non-100, penanganan attempt aktif vs selesai, rute/guard kepemilikan, serta kepatuhan 0% CDN), dan Node.js unit test yang mengeksekusi langsung engine statistik, simulasi KKM, filter kelas, sinyal proctoring, serta decimation scatter plot di `result-analytics.js`; verifikasi visual cetak (`@media print`) dan interaksi DOM penuh tetap perlu dicek di browser nyata.
+
+---
+
 # Strategi Cache Berjenjang: TTL Panjang untuk Master Data Statis & TTL Singkat untuk Data Dinamis — disetujui 2026-12-03
 
 - **Tujuan**: menaikkan *cache hit rate* pada data master admin yang sangat jarang berubah namun sering diakses di setiap halaman (`modules`, `subjects`/bank soal, `topics`, `groups`, `settings`, metadata `tests`) menggunakan **TTL panjang (`86400` detik / 24 jam) + invalidasi otomatis di setiap mutasi**, sambil memperpendek TTL data dinamis (`30`–`60` detik) agar tidak terjadi *stale data* pada branch `v2.0.0` (commit lokal saja).

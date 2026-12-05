@@ -249,6 +249,11 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
     $routes->get('results/analysis/(:num)', 'Admin\ItemAnalysisController::show/$1');
     $routes->get('results/analysis-data/(:num)', 'Admin\ItemAnalysisController::data/$1');
     $routes->get('results/analysis-export/(:num)', 'Admin\ItemAnalysisController::export/$1');
+
+    // Analitik hasil ujian: distribusi nilai, kuartil/box-plot, simulasi KKM,
+    // perbandingan kelas, dan sinyal proctoring. Hanya membaca (SELECT).
+    $routes->get('results/analytics/(:num)', 'Admin\ResultAnalyticsController::show/$1');
+    $routes->get('results/analytics-data/(:num)', 'Admin\ResultAnalyticsController::data/$1');
 });
 
 // ── Student Routes (role-protected: siswa, admin, guru) ───────────
