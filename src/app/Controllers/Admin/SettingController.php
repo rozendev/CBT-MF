@@ -43,6 +43,13 @@ class SettingController extends BaseController
         ],
         'system' => [
             'websocket_url',
+            'log_sleep_enabled', 'log_sleep_window_start', 'log_sleep_window_end',
+            'log_snapshot_cool_days', 'log_prune_archived_test_logs', 'log_prune_archived_days',
+            'log_retention_activity_low_days', 'log_retention_activity_high_days',
+            'log_retention_kiosk_low_days', 'log_retention_kiosk_high_days',
+            'log_retention_intruder_days',
+            'log_max_mb_activity', 'log_max_mb_kiosk', 'log_max_mb_intruder',
+            'log_auto_optimize_tables',
         ],
     ];
 
@@ -61,7 +68,9 @@ class SettingController extends BaseController
             'anti_cheat_force_logout',
             'maintenance_mode',
         ],
-        'system'     => [],
+        'system'     => [
+            'log_sleep_enabled', 'log_prune_archived_test_logs', 'log_auto_optimize_tables',
+        ],
     ];
 
     private const BOOLEAN_KEYS = [
@@ -71,6 +80,7 @@ class SettingController extends BaseController
         'auto_submit', 'mcma_partial_score',
         'show_score_after_exam', 'show_correct_answers', 'allow_review',
         'maintenance_mode', 'default_random_questions', 'default_random_answers',
+        'log_sleep_enabled', 'log_prune_archived_test_logs', 'log_auto_optimize_tables',
     ];
 
     private const FILE_FIELD_CONFIG = [
@@ -168,6 +178,21 @@ class SettingController extends BaseController
         'kiosk_root_strictness'       => ['group' => 'kiosk',    'type' => 'string'],
         'kiosk_offline_exit_enabled'  => ['group' => 'kiosk',    'type' => 'boolean'],
         'websocket_url'               => ['group' => 'system',   'type' => 'string'],
+        'log_sleep_enabled'                => ['group' => 'system', 'type' => 'boolean'],
+        'log_sleep_window_start'           => ['group' => 'system', 'type' => 'string'],
+        'log_sleep_window_end'             => ['group' => 'system', 'type' => 'string'],
+        'log_snapshot_cool_days'           => ['group' => 'system', 'type' => 'integer'],
+        'log_prune_archived_test_logs'     => ['group' => 'system', 'type' => 'boolean'],
+        'log_prune_archived_days'          => ['group' => 'system', 'type' => 'integer'],
+        'log_retention_activity_low_days'  => ['group' => 'system', 'type' => 'integer'],
+        'log_retention_activity_high_days' => ['group' => 'system', 'type' => 'integer'],
+        'log_retention_kiosk_low_days'     => ['group' => 'system', 'type' => 'integer'],
+        'log_retention_kiosk_high_days'    => ['group' => 'system', 'type' => 'integer'],
+        'log_retention_intruder_days'      => ['group' => 'system', 'type' => 'integer'],
+        'log_max_mb_activity'              => ['group' => 'system', 'type' => 'integer'],
+        'log_max_mb_kiosk'                 => ['group' => 'system', 'type' => 'integer'],
+        'log_max_mb_intruder'              => ['group' => 'system', 'type' => 'integer'],
+        'log_auto_optimize_tables'         => ['group' => 'system', 'type' => 'boolean'],
     ];
 
     public function __construct()
@@ -738,5 +763,62 @@ class SettingController extends BaseController
         }
 
         file_put_contents($filePath, $dom->saveXML());
+    }
+
+    /**
+     * GET /admin/settings/log-consolidation-stats
+     * Mengembalikan metrik ukuran tabel log, progres catch-up backlog, dan 5 siklus terakhir.
+     */
+    public function getLogConsolidationStats()
+    {
+        $consolidator = new \App\Libraries\SleepLogConsolidator();
+        return $this->response->setJSON([
+            'status' => 'ok',
+            'data'   => $consolidator->getStorageMetrics(),
+        ]);
+    }
+
+    /**
+     * POST /admin/settings/run-log-consolidation
+     * Menjalankan simulasi (dry-run) atau konsolidasi manual dari Admin UI.
+     */
+    public function runLogConsolidation()
+    {
+        $dryRun   = (string) ($this->request->getPost('dry_run') ?? '0') === '1';
+        $optimize = (string) ($this->request->getPost('optimize') ?? '0') === '1';
+
+        $consolidator = new \App\Libraries\SleepLogConsolidator();
+        $result = $consolidator->run([
+            'dry_run'      => $dryRun,
+            'force'        => true,
+            'trigger_mode' => $dryRun ? 'admin-dryrun' : 'admin-manual',
+            'optimize'     => $optimize ? true : null,
+        ]);
+
+        if (! $dryRun) {
+            $this->activityLog->log(
+                'log_consolidation_manual',
+                session('user_id') ? (int) session('user_id') : null,
+                'system',
+                null,
+                sprintf(
+                    'Status=%s, test_logs=%d, test_log_answers=%d, activity=%d, kiosk=%d, intruder=%d, hemat=%d B',
+                    (string) ($result['status'] ?? ''),
+                    (int) ($result['test_logs_compacted'] ?? 0),
+                    (int) ($result['test_log_answers_compacted'] ?? 0),
+                    (int) ($result['activity_logs_pruned'] ?? 0),
+                    (int) ($result['kiosk_events_pruned'] ?? 0),
+                    (int) ($result['intruder_reports_pruned'] ?? 0),
+                    (int) ($result['bytes_saved_estimate'] ?? 0)
+                )
+            );
+        }
+
+        return $this->response->setJSON([
+            'status'    => 'ok',
+            'result'    => $result,
+            'metrics'   => $consolidator->getStorageMetrics(),
+            'csrf_hash' => csrf_hash(),
+        ]);
     }
 }

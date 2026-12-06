@@ -1672,6 +1672,8 @@ class ReportController extends BaseController
         $attemptIds = array_map(fn($a) => $a->attempt_id, $attempts);
         $inClause   = implode(',', array_fill(0, count($attemptIds), '?'));
 
+        $hasSnapSchema = \App\Libraries\SnapshotHydrator::hasSnapshotSchema($db);
+        $qSnapCol      = $hasSnapSchema ? ', tl.question_snapshot_id' : '';
         $allLogs = $db->query("
             SELECT
                 tl.id as log_id,
@@ -1679,23 +1681,26 @@ class ReportController extends BaseController
                 tl.question_id,
                 tl.display_order,
                 tl.question_type,
-                tl.question_text,
+                tl.question_text{$qSnapCol},
                 tl.answer_text,
                 tl.score
             FROM test_logs tl
             WHERE tl.test_attempt_id IN ({$inClause})
             ORDER BY tl.display_order ASC
         ", $attemptIds)->getResult();
+        $allLogs = \App\Libraries\SnapshotHydrator::hydrateTestLogs($db, $allLogs);
 
         $logIds         = array_map(fn($l) => $l->log_id, $allLogs);
         $selectedAnsMap = [];
         if (!empty($logIds)) {
             $logInClause = implode(',', array_fill(0, count($logIds), '?'));
+            $ansSnapCol  = $hasSnapSchema ? ', answer_snapshot_id' : '';
             $selectedAns = $db->query("
-                SELECT test_log_id, answer_text, is_correct, is_selected
+                SELECT test_log_id, answer_text{$ansSnapCol}, is_correct, is_selected
                 FROM test_log_answers
                 WHERE test_log_id IN ({$logInClause}) AND is_selected = 1
             ", $logIds)->getResult();
+            $selectedAns = \App\Libraries\SnapshotHydrator::hydrateTestLogAnswers($db, $selectedAns);
 
             foreach ($selectedAns as $sa) {
                 $selectedAnsMap[$sa->test_log_id][] = $sa;

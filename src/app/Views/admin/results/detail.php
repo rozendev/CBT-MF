@@ -349,6 +349,21 @@ $fmtInt = static fn ($n): string => number_format((int) $n, 0, ',', '.');
 
     <!-- Daftar Soal & Jawaban -->
     <div class="rd-list rise" style="--d:80ms">
+        <?php if (!empty($attempt->logs_pruned_at) && empty($logs)): ?>
+            <article class="rd-surface p-4">
+                <div class="d-flex align-items-start gap-3">
+                    <i class="bi bi-archive fs-4 text-secondary"></i>
+                    <div>
+                        <h2 class="h6 mb-1">Detail Lembar Jawaban Telah Diarsipkan &amp; Dipangkas</h2>
+                        <p class="mb-0 text-secondary small">
+                            Rincian baris mentah (<code>test_logs</code>) untuk ujian arsip ini telah dibersihkan pada
+                            <strong><?= esc($attempt->logs_pruned_at) ?></strong> oleh kebijakan konsolidasi log.
+                            Skor akhir peserta (<strong><?= esc(number_format((float) ($attempt->score ?? 0), 2)) ?></strong>) tetap tersimpan utuh.
+                        </p>
+                    </div>
+                </div>
+            </article>
+        <?php endif; ?>
         <?php $no = 1; foreach ($logs as $log): ?>
             <article class="rd-surface">
                 <header class="rd-qhead">
