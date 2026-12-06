@@ -190,6 +190,66 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
             flex: 1 0 auto;
             padding: 2rem 0;
         }
+        /* Mobile-only Student Sidebar Drawer (< 992px) */
+        .student-sidebar {
+            width: 280px !important;
+            max-width: 85vw;
+            background-color: var(--bg-surface, var(--color-surface, #fff));
+            color: var(--text-primary, #131517);
+            border-right: 1px solid var(--border-color, rgba(16, 24, 40, 0.1));
+        }
+        .student-sidebar .offcanvas-header {
+            background-color: var(--color-primary);
+            color: #ffffff;
+            padding: 1rem 1.15rem;
+        }
+        .student-sidebar-user {
+            display: flex;
+            align-items: center;
+            gap: 0.65rem;
+            padding: 0.85rem 1rem;
+            border-bottom: 1px solid var(--border-color, rgba(16, 24, 40, 0.08));
+            background-color: var(--bg-raised, rgba(16, 24, 40, 0.02));
+        }
+        .student-sidebar-nav {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 0.75rem;
+        }
+        .student-sidebar-link {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            padding: 0.68rem 0.85rem;
+            border-radius: var(--control-radius);
+            color: var(--text-primary, #131517);
+            text-decoration: none;
+            font-size: 0.92rem;
+            font-weight: 500;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+        .student-sidebar-link:hover,
+        .student-sidebar-link:focus-visible {
+            background-color: rgba(var(--color-primary-rgb), 0.08);
+            color: var(--color-primary);
+        }
+        .student-sidebar-link.active {
+            background-color: rgba(var(--color-primary-rgb), 0.13);
+            color: var(--color-primary);
+            font-weight: 700;
+        }
+        [data-theme="dark"] .student-sidebar-link.active {
+            color: color-mix(in srgb, var(--color-primary) 55%, #ffffff);
+        }
+        .student-sidebar-foot {
+            margin-top: auto;
+            padding: 0.85rem;
+            border-top: 1px solid var(--border-color, rgba(16, 24, 40, 0.08));
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
         .footer {
             background-color: var(--color-surface);
             border-top: 1px solid rgba(16, 24, 40, 0.08);
@@ -204,9 +264,21 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
     <a class="skip-link" href="#main-content">Lewati ke konten</a>
 
     <!-- Top Navbar -->
+    <?php
+        $learningOn = \App\Libraries\LearningModule::isEnabled();
+        $curUri     = trim((string) service('uri')->getPath(), '/');
+        $isStaff    = in_array(session('role'), ['admin', 'guru'], true);
+        $fullName   = trim((string) (session('firstname') . ' ' . session('lastname')));
+        $curLang    = (string) (session('lang') ?? config('App')->defaultLocale);
+    ?>
     <nav class="navbar navbar-expand-lg navbar-dark bg-primary sticky-top shadow-sm">
         <div class="container">
-            <a class="navbar-brand d-flex align-items-center" href="<?= base_url('/student') ?>">
+            <button class="navbar-toggler border-0 me-2 d-lg-none" type="button"
+                    data-bs-toggle="offcanvas" data-bs-target="#studentMobileSidebar"
+                    aria-controls="studentMobileSidebar" aria-label="Buka menu navigasi">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <a class="navbar-brand d-flex align-items-center me-auto" href="<?= base_url('/student') ?>">
                 <?php if ($appLogo): ?>
                     <img src="<?= base_url($appLogo) ?>" alt="Logo" width="30" height="30" style="width: 30px; height: 30px; object-fit: contain; margin-right: 10px; border-radius: 6px;">
                 <?php else: ?>
@@ -214,13 +286,11 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
                 <?php endif; ?>
                 <span><?= esc($appName) ?></span>
             </a>
-            <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#navbarStudent" aria-controls="navbarStudent" aria-expanded="false" aria-label="Toggle navigation">
-                <span class="navbar-toggler-icon"></span>
-            </button>
-            <div class="collapse navbar-collapse" id="navbarStudent">
-                <?php if (\App\Libraries\LearningModule::isEnabled()): ?>
-                    <?php $curUri = trim((string) service('uri')->getPath(), '/'); ?>
-                    <ul class="navbar-nav me-auto mb-2 mb-lg-0 gap-1 ms-lg-3">
+
+            <!-- Desktop Horizontal Navbar (>= 992px) -->
+            <div class="collapse navbar-collapse d-none d-lg-flex" id="navbarStudent">
+                <?php if ($learningOn): ?>
+                    <ul class="navbar-nav me-auto mb-0 gap-1 ms-lg-3">
                         <li class="nav-item">
                             <a class="nav-link small fw-semibold <?= ($curUri === 'student/dashboard' || $curUri === 'student') ? 'active' : '' ?>" href="<?= base_url('student/dashboard') ?>">
                                 <i class="bi bi-house-door me-1"></i>Beranda
@@ -243,8 +313,8 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
                         </li>
                     </ul>
                 <?php endif; ?>
-                <ul class="navbar-nav ms-auto align-items-lg-center gap-2 mt-3 mt-lg-0">
-                    <?php if (in_array(session('role'), ['admin', 'guru'])): ?>
+                <ul class="navbar-nav ms-auto align-items-lg-center gap-2">
+                    <?php if ($isStaff): ?>
                     <li class="nav-item">
                         <a href="<?= base_url('admin/dashboard') ?>" class="btn btn-sm student-nav-admin">
                             <i class="bi bi-shield-lock-fill" aria-hidden="true"></i>
@@ -260,17 +330,17 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
                     <li class="nav-item dropdown">
                         <a class="nav-link dropdown-toggle student-nav-lang" href="#" id="langDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
                             <i class="bi bi-globe" aria-hidden="true"></i>
-                            <span><?= strtoupper(session('lang') ?? config('App')->defaultLocale) ?></span>
+                            <span><?= strtoupper($curLang) ?></span>
                         </a>
                         <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="langDropdown">
-                            <li><a class="dropdown-item py-2 <?= (session('lang') == 'id' || !session('lang')) ? 'active' : '' ?>" href="<?= base_url('lang/id') ?>">Indonesia</a></li>
-                            <li><a class="dropdown-item py-2 <?= session('lang') == 'en' ? 'active' : '' ?>" href="<?= base_url('lang/en') ?>">English</a></li>
+                            <li><a class="dropdown-item py-2 <?= ($curLang === 'id' || $curLang === '') ? 'active' : '' ?>" href="<?= base_url('lang/id') ?>">Indonesia</a></li>
+                            <li><a class="dropdown-item py-2 <?= $curLang === 'en' ? 'active' : '' ?>" href="<?= base_url('lang/en') ?>">English</a></li>
                         </ul>
                     </li>
                     <li class="nav-item">
                         <span class="student-nav-user">
                             <i class="bi bi-person-circle" aria-hidden="true"></i>
-                            <span><?= esc(session('firstname') . ' ' . session('lastname')) ?></span>
+                            <span><?= esc($fullName) ?></span>
                         </span>
                     </li>
                     <li class="nav-item">
@@ -283,6 +353,71 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
             </div>
         </div>
     </nav>
+
+    <!-- Mobile-Only Sidebar Drawer (< 992px) -->
+    <div class="offcanvas offcanvas-start student-sidebar d-lg-none" tabindex="-1" id="studentMobileSidebar" aria-labelledby="studentMobileSidebarLabel">
+        <div class="offcanvas-header">
+            <div class="d-flex align-items-center gap-2" id="studentMobileSidebarLabel">
+                <?php if ($appLogo): ?>
+                    <img src="<?= base_url($appLogo) ?>" alt="Logo" width="26" height="26" style="width: 26px; height: 26px; object-fit: contain; border-radius: 5px;">
+                <?php else: ?>
+                    <i class="bi bi-mortarboard-fill fs-5" aria-hidden="true"></i>
+                <?php endif; ?>
+                <span class="fw-bold"><?= esc($appName) ?></span>
+            </div>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas" aria-label="Tutup menu"></button>
+        </div>
+        <div class="offcanvas-body p-0 d-flex flex-column">
+            <div class="student-sidebar-user">
+                <i class="bi bi-person-circle fs-3 text-secondary" aria-hidden="true"></i>
+                <div class="min-w-0">
+                    <div class="fw-semibold small text-truncate"><?= esc($fullName) ?></div>
+                    <div class="text-secondary" style="font-size: 0.74rem;"><?= esc(ucfirst((string) (session('role') ?? 'siswa'))) ?></div>
+                </div>
+            </div>
+
+            <nav class="student-sidebar-nav" aria-label="Menu Siswa">
+                <a class="student-sidebar-link <?= ($curUri === 'student/dashboard' || $curUri === 'student') ? 'active' : '' ?>" href="<?= base_url('student/dashboard') ?>">
+                    <i class="bi bi-house-door fs-5" aria-hidden="true"></i>
+                    <span>Beranda &amp; Ujian</span>
+                </a>
+                <?php if ($learningOn): ?>
+                    <a class="student-sidebar-link <?= str_starts_with($curUri, 'student/assignments') ? 'active' : '' ?>" href="<?= base_url('student/assignments') ?>">
+                        <i class="bi bi-clipboard-check fs-5" aria-hidden="true"></i>
+                        <span>Tugas</span>
+                    </a>
+                    <a class="student-sidebar-link <?= str_starts_with($curUri, 'student/materials') ? 'active' : '' ?>" href="<?= base_url('student/materials') ?>">
+                        <i class="bi bi-book fs-5" aria-hidden="true"></i>
+                        <span>Materi</span>
+                    </a>
+                    <a class="student-sidebar-link <?= str_starts_with($curUri, 'student/announcements') ? 'active' : '' ?>" href="<?= base_url('student/announcements') ?>">
+                        <i class="bi bi-megaphone fs-5" aria-hidden="true"></i>
+                        <span>Pengumuman</span>
+                    </a>
+                <?php endif; ?>
+                <?php if ($isStaff): ?>
+                    <hr class="my-2 opacity-25">
+                    <a class="student-sidebar-link" href="<?= base_url('admin/dashboard') ?>">
+                        <i class="bi bi-shield-lock-fill fs-5 text-warning" aria-hidden="true"></i>
+                        <span>Admin Panel</span>
+                    </a>
+                <?php endif; ?>
+            </nav>
+
+            <div class="student-sidebar-foot">
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary flex-fill" data-theme-toggle aria-label="Ganti Tema Gelap/Terang">
+                        <i class="bi bi-moon-stars-fill me-1" data-theme-toggle-icon aria-hidden="true"></i> Tema
+                    </button>
+                    <a class="btn btn-sm btn-outline-secondary <?= ($curLang === 'id' || $curLang === '') ? 'active' : '' ?>" href="<?= base_url('lang/id') ?>">ID</a>
+                    <a class="btn btn-sm btn-outline-secondary <?= $curLang === 'en' ? 'active' : '' ?>" href="<?= base_url('lang/en') ?>">EN</a>
+                </div>
+                <button type="submit" form="logout-form" class="btn btn-sm btn-outline-danger w-100 fw-semibold">
+                    <i class="bi bi-box-arrow-right me-1" aria-hidden="true"></i> <?= lang('App.logout') ?>
+                </button>
+            </div>
+        </div>
+    </div>
 
     <!-- Main Content -->
     <main class="main-content" id="main-content" tabindex="-1">
