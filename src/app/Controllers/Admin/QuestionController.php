@@ -450,6 +450,7 @@ class QuestionController extends BaseController
         
         $file->move($uploadPath, $newName);
         $filePath = $uploadPath . '/' . $newName;
+        @chmod($filePath, 0644);
         
         // Auto-resize if image is too large (max 1920px width/height)
         $maxDimension = 1920;

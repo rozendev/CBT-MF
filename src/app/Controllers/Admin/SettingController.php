@@ -655,6 +655,7 @@ class SettingController extends BaseController
         $newName    = $file->getRandomName();
         $targetPath = FCPATH . 'uploads/' . $newName;
         $file->move(FCPATH . 'uploads', $newName);
+        @chmod($targetPath, 0644);
 
         // Sanitize SVG to prevent Stored XSS; optimasi raster via GD untuk PNG/JPG/WebP
         if ($ext === 'svg' || $mime === 'image/svg+xml') {
@@ -662,12 +663,14 @@ class SettingController extends BaseController
             if (!is_file($targetPath)) {
                 return ['ok' => false, 'uploaded' => false, 'error' => 'File SVG tidak valid dan ditolak demi keamanan.'];
             }
+            @chmod($targetPath, 0644);
         } elseif ($maxDimension > 0 && $ext !== 'ico') {
             try {
                 AppearanceHelper::optimizeUploadedImage($targetPath, $maxDimension, $quality);
             } catch (\Throwable $e) {
                 log_message('warning', "Image optimization skipped for {$fieldName}: " . $e->getMessage());
             }
+            @chmod($targetPath, 0644);
         }
 
         $newRelPath = 'uploads/' . $newName;
