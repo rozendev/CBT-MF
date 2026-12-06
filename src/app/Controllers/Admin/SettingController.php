@@ -43,6 +43,7 @@ class SettingController extends BaseController
         ],
         'system' => [
             'websocket_url',
+            'enable_learning_module',
         ],
     ];
 
@@ -61,7 +62,9 @@ class SettingController extends BaseController
             'anti_cheat_force_logout',
             'maintenance_mode',
         ],
-        'system'     => [],
+        'system'     => [
+            'enable_learning_module',
+        ],
     ];
 
     private const BOOLEAN_KEYS = [
@@ -71,6 +74,7 @@ class SettingController extends BaseController
         'auto_submit', 'mcma_partial_score',
         'show_score_after_exam', 'show_correct_answers', 'allow_review',
         'maintenance_mode', 'default_random_questions', 'default_random_answers',
+        'enable_learning_module',
     ];
 
     private const FILE_FIELD_CONFIG = [
@@ -168,6 +172,7 @@ class SettingController extends BaseController
         'kiosk_root_strictness'       => ['group' => 'kiosk',    'type' => 'string'],
         'kiosk_offline_exit_enabled'  => ['group' => 'kiosk',    'type' => 'boolean'],
         'websocket_url'               => ['group' => 'system',   'type' => 'string'],
+        'enable_learning_module'      => ['group' => 'system',   'type' => 'boolean'],
     ];
 
     public function __construct()

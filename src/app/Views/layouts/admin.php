@@ -927,6 +927,24 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
                 </a>
             <?php endforeach; ?>
 
+            <?php if ($isAdminOrGuru && \App\Libraries\LearningModule::isEnabled()): ?>
+                <div class="nav-label">Pembelajaran</div>
+                <?php
+                $learningNav = [
+                    ['url' => '/admin/announcements', 'icon' => 'bi-megaphone',       'label' => 'Pengumuman'],
+                    ['url' => '/admin/materials',     'icon' => 'bi-journal-bookmark', 'label' => 'Materi'],
+                    ['url' => '/admin/assignments',   'icon' => 'bi-clipboard-check',  'label' => 'Tugas'],
+                ];
+                foreach ($learningNav as $item):
+                    $active = str_contains($currentUrl, $item['url']) ? 'active' : '';
+                ?>
+                    <a href="<?= base_url($item['url']) ?>" class="nav-item <?= $active ?>" title="<?= esc($item['label']) ?>">
+                        <i class="bi <?= $item['icon'] ?>"></i>
+                        <span class="nav-text"><?= esc($item['label']) ?></span>
+                    </a>
+                <?php endforeach; ?>
+            <?php endif; ?>
+
             <div class="nav-label">Manajemen</div>
             <?php
             $mgtNav = [

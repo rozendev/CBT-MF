@@ -1,3 +1,42 @@
+# Modul Pembelajaran Fase 1: Beranda Harian Siswa, Pengumuman, Materi & Tugas (Opt-In) — disetujui 2026-12-06
+
+- **Tujuan**: memperluas CBT-MF agar dapat dipakai untuk kegiatan belajar harian sekolah (Pengumuman, Materi, Tugas + Penilaian Guru, dan Beranda Harian Siswa *mobile-first*) secara **modular & opt-in** di belakang sakelar `enable_learning_module` (default `0` / OFF, sehingga sekolah *CBT-Only* tidak terpengaruh sama sekali) pada branch fitur `feat/learning-portal` dari `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-06)**:
+  1. **Sakelar Master Opt-In (`enable_learning_module`)**:
+     - Didaftarkan di `Admin\SettingController` (section `system`, default `0` / OFF).
+     - Saat OFF: menu Pembelajaran di sidebar Admin/Guru tersembunyi, rute `/admin/{announcements,materials,assignments}*` dan `/student/{announcements,materials,assignments}*` menolak akses secara rapi (redirect / 404), dan `/student/dashboard` mempertahankan tampilan CBT-Only 100%.
+  2. **Skema Database (1 Migrasi Tunggal, kompatibel MariaDB & SQLite)**:
+     - `announcements` (`id`, `user_id`, `title`, `content`, `is_pinned`, `published_at`, `expires_at`, `is_published`, `created_at`, `updated_at`, `deleted_at`) + `announcement_groups` (`announcement_id`, `group_id` — kosong = berlaku untuk semua kelas).
+     - `learning_materials` (`id`, `user_id`, `subject_id` nullable, `title`, `content`, `external_url`, `attachment_path`, `attachment_name`, `attachment_size`, `attachment_mime`, `is_published`, `created_at`, `updated_at`, `deleted_at`) + `learning_material_groups` (`material_id`, `group_id`).
+     - `assignments` (`id`, `user_id`, `subject_id` nullable, `linked_test_id` nullable ke `tests`, `title`, `description`, `external_url`, `attachment_path`, `attachment_name`, `attachment_size`, `attachment_mime`, `allow_text_submission`, `allow_file_submission`, `max_score`, `due_at`, `is_published`, `created_at`, `updated_at`, `deleted_at`) + `assignment_groups` (`assignment_id`, `group_id`).
+     - `assignment_submissions` (`id`, `assignment_id`, `user_id`, `answer_text`, `external_url`, `attachment_path`, `attachment_name`, `attachment_size`, `attachment_mime`, `status` [`1=submitted`, `2=graded`], `score`, `feedback`, `graded_by`, `graded_at`, `submitted_at`, `updated_at`, `UNIQUE(assignment_id, user_id)`).
+  3. **Keamanan Upload, Sanitasi & Isolasi Akses (`App\Libraries\LearningAttachmentGuard`)**:
+     - Upload lampiran materi/tugas/pengumpulan siswa dibatasi **maks 5 MB** (`5242880` byte), hanya ekstensi & MIME nyata (`finfo`) `pdf`, `jpg`, `jpeg`, `png`, `docx`, disimpan dengan nama acak kriptografis di folder terpisah `writable/uploads/assignments/YYYY/MM/` (di luar webroot publik!).
+     - Unduhan lampiran selalu melalui endpoint terautentikasi (`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`) yang memverifikasi keanggotaan kelas siswa / kepemilikan guru, sehingga file tugas siswa tidak pernah bisa diakses publik atau ditebak URL-nya.
+     - Validasi ketat `external_url` hanya menerima skema `http://` atau `https://` (menolak `javascript:` / `data:`).
+     - Isolasi role `guru`: `canAccessOwnedResource($row->user_id)` diterapkan pada seluruh edit/hapus/penilaian materi, tugas, dan pengumuman; role `proctor` tidak diberi akses manajemen pembelajaran.
+     - Isolasi Kiosk: seluruh halaman pembelajaran siswa berjalan di browser/PWA biasa tanpa memicu aturan *require kiosk* ujian.
+  4. **Antarmuka Admin/Guru & Beranda Harian Siswa (0% CDN, Tema *Ink & Moss*)**:
+     - **Admin/Guru** (`role:admin,guru`):
+       - `/admin/announcements`: daftar, buat, edit, pin, hapus pengumuman (target semua / multi-kelas).
+       - `/admin/materials`: daftar, buat, edit, hapus materi per mapel & kelas (teks, tautan, lampiran maks 5 MB).
+       - `/admin/assignments`: daftar, buat, edit, hapus tugas per mapel & kelas (opsional tautkan ke ujian CBT sebagai latihan mandiri), plus halaman **Pengumpulan & Penilaian** (`/admin/assignments/submissions/{id}`) dengan input skor & umpan balik cepat per siswa.
+     - **Siswa** (`role:student`):
+       - **Beranda Harian** (`/student/dashboard` saat modul ON): header sapaan & tanggal, pill status cepat (*Tugas Tertunda*, *CBT Tersedia*), kartu **Pengumuman Terbaru** (pinned di atas), **Tugas Aktif & Tenggat**, **Materi Terbaru**, serta bagian **Ujian CBT** eksisting — disertai tab/navigasi ringkas (*Beranda*, *Tugas*, *Materi*, *Pengumuman*).
+       - `/student/assignments` & `/student/assignments/{id}`: detail tugas, unduh lampiran guru, form kumpul/perbarui jawaban (teks, tautan, dan/atau upload file ≤ 5 MB) sebelum dikunci/dinilai, serta tampilan skor & umpan balik guru.
+       - `/student/materials` & `/student/materials/{id}`: daftar materi terfilter kelas/mapel, baca materi, buka tautan, unduh lampiran.
+       - `/student/announcements`: papan pengumuman lengkap terfilter kelas siswa.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Config\Routes`, `Admin\SettingController`, `Student\DashboardController`, `views/layouts/admin.php`, `views/layouts/student.php`, `views/student/dashboard.php`, serta controller/model/library baru (`Admin\{Announcement,Material,Assignment}Controller`, `Student\LearningController`, `LearningAttachmentGuard`, `AnnouncementModel`, `LearningMaterialModel`, `AssignmentModel`, `AssignmentSubmissionModel`).
+  - *Shared state*: 7 tabel baru (`announcements`, `announcement_groups`, `learning_materials`, `learning_material_groups`, `assignments`, `assignment_groups`, `assignment_submissions`), 1 kunci setting `enable_learning_module`, dan direktori file baru `writable/uploads/assignments/`. Tidak mengubah tabel ujian (`tests`, `test_attempts`, `test_logs`), sesi ujian aktif, maupun alur Kiosk/WebSocket.
+  - *Kompatibilitas*: default `enable_learning_module = 0` menjaga perilaku & UI lama 100% identik untuk sekolah *CBT-Only*.
+- **Trade-off & Batasan Validasi**:
+  - Menyimpan lampiran tugas di `writable/uploads/assignments/` (di luar `public/`) menutup celah akses langsung tanpa login antar-siswa, dengan kompensasi setiap unduhan melewati 1 request PHP (`readfile`/streaming CI4) — masih sangat ringan untuk batas file ≤ 5 MB.
+  - Ruang disk tetap akan bertambah seiring jumlah file tugas siswa yang diunggah; di fase berikutnya dapat ditambahkan pembersihan otomatis lampiran tugas lama pada menu Optimasi Log.
+  - Validasi akan dilakukan lewat `php -l` (cek sintaks saja) dan PHPUnit (uji migrasi, isolasi toggle OFF/ON, isolasi grup siswa & kepemilikan guru, validasi MIME/ukuran upload, pengumpulan & penilaian tugas, serta validasi URL eksternal); verifikasi tampilan responsif mobile & dark mode tetap perlu dicek di browser nyata.
+
+---
+
 # Dashboard Analitik Hasil Ujian (`/admin/results/analytics/{id}`) — disetujui 2026-12-05
 
 - **Tujuan**: menyediakan dashboard analitik distribusi nilai, statistik deskriptif, simulasi KKM interaktif (*what-if*), perbandingan per kelas/rombel, dan sinyal proctoring nyata pada halaman tersendiri yang terhubung langsung dari `/admin/results/view/{id}` (di sebelah tombol **Analisis Butir**), dengan 0% CDN eksternal dan tetap selaras dengan desain *Ink & Moss* (`cbt-theme.css`) pada branch aktif (`feat/protobuf-http`, commit lokal saja).

@@ -254,6 +254,33 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
     // perbandingan kelas, dan sinyal proctoring. Hanya membaca (SELECT).
     $routes->get('results/analytics/(:num)', 'Admin\ResultAnalyticsController::show/$1');
     $routes->get('results/analytics-data/(:num)', 'Admin\ResultAnalyticsController::data/$1');
+
+    // Modul Pembelajaran (Opt-In: enable_learning_module)
+    $routes->get('announcements', 'Admin\AnnouncementController::index');
+    $routes->get('announcements/create', 'Admin\AnnouncementController::create');
+    $routes->post('announcements/store', 'Admin\AnnouncementController::store');
+    $routes->get('announcements/edit/(:num)', 'Admin\AnnouncementController::edit/$1');
+    $routes->post('announcements/update/(:num)', 'Admin\AnnouncementController::update/$1');
+    $routes->post('announcements/delete/(:num)', 'Admin\AnnouncementController::delete/$1');
+
+    $routes->get('materials', 'Admin\MaterialController::index');
+    $routes->get('materials/create', 'Admin\MaterialController::create');
+    $routes->post('materials/store', 'Admin\MaterialController::store');
+    $routes->get('materials/edit/(:num)', 'Admin\MaterialController::edit/$1');
+    $routes->post('materials/update/(:num)', 'Admin\MaterialController::update/$1');
+    $routes->post('materials/delete/(:num)', 'Admin\MaterialController::delete/$1');
+    $routes->get('materials/download/(:num)', 'Admin\MaterialController::download/$1');
+
+    $routes->get('assignments', 'Admin\AssignmentController::index');
+    $routes->get('assignments/create', 'Admin\AssignmentController::create');
+    $routes->post('assignments/store', 'Admin\AssignmentController::store');
+    $routes->get('assignments/edit/(:num)', 'Admin\AssignmentController::edit/$1');
+    $routes->post('assignments/update/(:num)', 'Admin\AssignmentController::update/$1');
+    $routes->post('assignments/delete/(:num)', 'Admin\AssignmentController::delete/$1');
+    $routes->get('assignments/download/(:num)', 'Admin\AssignmentController::downloadAttachment/$1');
+    $routes->get('assignments/submissions/(:num)', 'Admin\AssignmentController::submissions/$1');
+    $routes->post('assignments/grade/(:num)', 'Admin\AssignmentController::grade/$1');
+    $routes->get('assignments/submission-download/(:num)', 'Admin\AssignmentController::downloadSubmission/$1');
 });
 
 // ── Student Routes (role-protected: siswa, admin, guru) ───────────
@@ -279,6 +306,17 @@ $routes->group('student', ['filter' => 'role:siswa,admin,guru'], static function
     // Results / Feedback
     $routes->get('results/view/(:num)', 'Student\ResultController::view/$1');
     $routes->get('results/review/(:num)', 'Student\ResultController::review/$1');
+
+    // Modul Pembelajaran Siswa (Opt-In: enable_learning_module)
+    $routes->get('announcements', 'Student\LearningController::announcements');
+    $routes->get('materials', 'Student\LearningController::materials');
+    $routes->get('materials/(:num)', 'Student\LearningController::materialDetail/$1');
+    $routes->get('materials/download/(:num)', 'Student\LearningController::downloadMaterial/$1');
+    $routes->get('assignments', 'Student\LearningController::assignments');
+    $routes->get('assignments/(:num)', 'Student\LearningController::assignmentDetail/$1');
+    $routes->post('assignments/submit/(:num)', 'Student\LearningController::submitAssignment/$1');
+    $routes->get('assignments/download/(:num)', 'Student\LearningController::downloadAssignment/$1');
+    $routes->get('assignments/my-file/(:num)', 'Student\LearningController::downloadMySubmission/$1');
 });
 
 // ── Proctor Routes (role-protected: guru, admin, proctor) ───

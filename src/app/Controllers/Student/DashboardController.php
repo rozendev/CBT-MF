@@ -47,8 +47,33 @@ class DashboardController extends BaseController
             $cache->save($cacheKey, $availableTests, 60);
         }
 
+        $learningEnabled      = \App\Libraries\LearningModule::isEnabled($db) && \App\Libraries\LearningModule::hasSchema($db);
+        $recentAnnouncements  = [];
+        $activeAssignments    = [];
+        $recentMaterials      = [];
+        $pendingAssignments   = 0;
+
+        if ($learningEnabled) {
+            $groupIds            = \App\Libraries\LearningModule::getUserGroupIds($db, (int) $userId);
+            $recentAnnouncements = (new \App\Models\AnnouncementModel())->getVisibleForStudent($groupIds, 3);
+            $allAssignments      = (new \App\Models\AssignmentModel())->getVisibleForStudent((int) $userId, $groupIds, 10);
+            $recentMaterials     = (new \App\Models\LearningMaterialModel())->getVisibleForStudent($groupIds, 4);
+
+            foreach ($allAssignments as $asg) {
+                if (empty($asg->submission_id)) {
+                    $pendingAssignments++;
+                }
+            }
+            $activeAssignments = array_slice($allAssignments, 0, 4);
+        }
+
         return view('student/dashboard', [
-            'availableTests' => $availableTests
+            'availableTests'      => $availableTests,
+            'learningEnabled'     => $learningEnabled,
+            'recentAnnouncements' => $recentAnnouncements,
+            'activeAssignments'   => $activeAssignments,
+            'recentMaterials'     => $recentMaterials,
+            'pendingAssignments'  => $pendingAssignments,
         ]);
     }
 }
