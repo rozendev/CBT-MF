@@ -21,8 +21,11 @@ class MaterialController extends BaseController
 
     private function guardEnabled()
     {
-        if (! LearningModule::isEnabled() || ! LearningModule::hasSchema()) {
+        if (! LearningModule::isEnabled()) {
             return redirect()->to('/admin/dashboard')->with('error', 'Modul Pembelajaran belum diaktifkan di Pengaturan Sistem.');
+        }
+        if (! LearningModule::hasSchema()) {
+            return redirect()->to('/admin/dashboard')->with('error', 'Tabel Modul Pembelajaran belum dibuat. Jalankan "php spark migrate" terlebih dahulu.');
         }
         return null;
     }

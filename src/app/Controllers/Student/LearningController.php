@@ -14,8 +14,11 @@ class LearningController extends BaseController
 {
     private function guardEnabled()
     {
-        if (! LearningModule::isEnabled() || ! LearningModule::hasSchema()) {
+        if (! LearningModule::isEnabled()) {
             return redirect()->to('/student/dashboard')->with('error', 'Modul Pembelajaran sedang tidak aktif.');
+        }
+        if (! LearningModule::hasSchema()) {
+            return redirect()->to('/student/dashboard')->with('error', 'Tabel Modul Pembelajaran belum siap. Hubungi Admin untuk menjalankan migrasi database.');
         }
         return null;
     }
