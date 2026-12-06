@@ -10,23 +10,23 @@ $wnRole      = (string) (session('role') ?? 'guru');
 $wnIsAdmin   = $wnRole === 'admin';
 $wnLang      = (string) (session('lang') ?: (config('App')->defaultLocale ?? 'id'));
 $wnIsEn      = $wnLang === 'en';
-$wnStorageKey = 'cbt_whats_new_dismissed_v' . preg_replace('/[^a-zA-Z0-9._-]/', '_', $wnVersion) . '_r4_u' . $wnUserId;
+$wnStorageKey = 'cbt_whats_new_dismissed_v' . preg_replace('/[^a-zA-Z0-9._-]/', '_', $wnVersion) . '_r5_u' . $wnUserId;
 
 if ($wnIsAdmin) {
     $wnItems = $wnIsEn ? [
         [
-            'icon'  => 'bi-cpu-fill',
-            'title' => 'Protobuf v3 Binary Transport & Faster Real-Time Monitoring',
-            'desc'  => 'All student exam APIs, binary WebSocket frames, Kiosk APK, and live dashboards now use Protobuf v3 without gzip overhead for multi-year scaling—with 5s Kiosk heartbeats and 4s live/fallback polling. Regenerate static HTML, UI Bundle & APK.',
-            'href'  => base_url('/admin/kiosk/live'),
-            'cta'   => 'Kiosk Monitor',
+            'icon'  => 'bi-speedometer2',
+            'title' => 'Performance Improvements',
+            'desc'  => 'Exam pages, live monitoring, and data storage now run faster, lighter, and more reliably for long-term school operations.',
+            'href'  => base_url('/admin/settings/system'),
+            'cta'   => 'System Settings',
         ],
         [
-            'icon'  => 'bi-lightning-charge-fill',
-            'title' => 'Snappy UX: Async Lists, Fast Skeletons & Zero Sudden Reloads',
-            'desc'  => 'Users, Question Bank, Modules, Subjects & Exams filter/paginate asynchronously with a top progress bar; entrance fade-ins & slow ripples are replaced by disciplined fast skeletons.',
-            'href'  => base_url('/admin/tests'),
-            'cta'   => 'Manage Exams',
+            'icon'  => 'bi-journal-bookmark-fill',
+            'title' => 'Optional Learning Module (Announcements, Materials & Assignments)',
+            'desc'  => 'Turn on the daily student portal from System Settings to share announcements, study materials, and assignments with grading—or keep the app CBT-only.',
+            'href'  => base_url('/admin/settings/system'),
+            'cta'   => 'Configure Module',
         ],
         [
             'icon'  => 'bi-moon-stars-fill',
@@ -58,18 +58,18 @@ if ($wnIsAdmin) {
         ],
     ] : [
         [
-            'icon'  => 'bi-cpu-fill',
-            'title' => 'Protokol Biner Protobuf v3 & Real-Time Lebih Responsif',
-            'desc'  => 'Seluruh komunikasi ujian siswa, WebSocket biner, Kiosk APK, dan monitoring live kini memakai Protobuf v3 tanpa beban gzip untuk ketahanan skala bertahun-tahun—heartbeat Kiosk 5 dtk & polling live/fallback 4 dtk. Perbarui HTML statis, UI Bundle & APK.',
-            'href'  => base_url('/admin/kiosk/live'),
-            'cta'   => 'Monitoring Kiosk',
+            'icon'  => 'bi-speedometer2',
+            'title' => 'Peningkatan Performa',
+            'desc'  => 'Halaman ujian, pengawasan langsung, dan penyimpanan data kini berjalan lebih cepat, ringan, dan stabil untuk pemakaian jangka panjang.',
+            'href'  => base_url('/admin/settings/system'),
+            'cta'   => 'Pengaturan Sistem',
         ],
         [
-            'icon'  => 'bi-lightning-charge-fill',
-            'title' => 'UX Lebih Snappy: Filter Asinkron, Fast Skeleton & Anti-Reload Mendadak',
-            'desc'  => 'Filter/halaman Pengguna, Bank Soal, Modul, Subjek & Ujian kini asinkron dengan progress bar tipis; animasi fade-in & ripple lambat diganti fast skeleton yang rapi.',
-            'href'  => base_url('/admin/tests'),
-            'cta'   => 'Kelola Ujian',
+            'icon'  => 'bi-journal-bookmark-fill',
+            'title' => 'Modul Pembelajaran (Opsional)',
+            'desc'  => 'Aktifkan Beranda Harian Siswa, Pengumuman, Materi, dan Tugas beserta penilaian guru dari Pengaturan Sistem—atau tetap gunakan mode CBT murni.',
+            'href'  => base_url('/admin/settings/system'),
+            'cta'   => 'Atur Modul',
         ],
         [
             'icon'  => 'bi-moon-stars-fill',
@@ -103,16 +103,16 @@ if ($wnIsAdmin) {
 } else {
     $wnItems = $wnIsEn ? [
         [
-            'icon'  => 'bi-broadcast-pin',
-            'title' => 'Faster Live Proctoring (Protobuf v3 & Binary WebSocket)',
-            'desc'  => 'Student exam and live monitoring traffic now run on compact binary Protobuf v3 for long-term scaling—4s live/fallback polling, faster Kiosk offline detection (15s/45s), plus auto-resync on WS recovery.',
+            'icon'  => 'bi-speedometer2',
+            'title' => 'Performance Improvements',
+            'desc'  => 'Exam delivery, live proctoring, and page navigation now run faster and more smoothly with fewer full page reloads.',
             'href'  => base_url('/proctor'),
             'cta'   => 'Live Proctoring',
         ],
         [
-            'icon'  => 'bi-lightning-charge-fill',
-            'title' => 'Snappy Navigation: Async Filters & Fast Skeletons',
-            'desc'  => 'Modules, Subjects, Question Bank & Exams now filter and paginate without full page reloads, with instant rendering and fast skeleton loading states.',
+            'icon'  => 'bi-journal-bookmark-fill',
+            'title' => 'Daily Learning Portal (When Enabled)',
+            'desc'  => 'Share announcements, study materials, and assignments with student submissions and quick grading whenever the Learning Module is enabled.',
             'href'  => base_url('/admin/tests'),
             'cta'   => 'Manage Exams',
         ],
@@ -146,16 +146,16 @@ if ($wnIsAdmin) {
         ],
     ] : [
         [
-            'icon'  => 'bi-broadcast-pin',
-            'title' => 'Proctor Live Lebih Real-Time (Protobuf v3 & WebSocket Biner)',
-            'desc'  => 'Komunikasi ujian siswa & pengawasan live kini memakai Protobuf v3 biner yang ringan untuk skala jangka panjang—polling live/fallback 4 dtk, deteksi offline Kiosk lebih cepat (15/45 dtk), plus auto-resync WS.',
+            'icon'  => 'bi-speedometer2',
+            'title' => 'Peningkatan Performa',
+            'desc'  => 'Halaman ujian, pengawasan langsung, dan navigasi daftar kini berjalan lebih cepat, ringan, dan mulus tanpa muat ulang penuh.',
             'href'  => base_url('/proctor'),
             'cta'   => 'Live Proctoring',
         ],
         [
-            'icon'  => 'bi-lightning-charge-fill',
-            'title' => 'Navigasi Lebih Snappy: Filter Asinkron & Fast Skeleton',
-            'desc'  => 'Filter dan pagination di Modul, Subjek, Bank Soal & Ujian kini berjalan mulus tanpa reload penuh, tanpa delay fade-in, dan memakai fast skeleton.',
+            'icon'  => 'bi-journal-bookmark-fill',
+            'title' => 'Modul Pembelajaran Harian (Bila Diaktifkan)',
+            'desc'  => 'Kelola Pengumuman, Materi, serta Tugas dan penilaian siswa langsung dari panel Guru apabila Admin mengaktifkan Modul Pembelajaran.',
             'href'  => base_url('/admin/tests'),
             'cta'   => 'Kelola Ujian',
         ],

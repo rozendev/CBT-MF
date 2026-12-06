@@ -69,8 +69,8 @@ return [
     // Banner Admin — What's New / Apa yang Baru
     'wn_eyebrow' => 'What\'s New',
     'wn_title' => 'What\'s New — Apa yang Baru',
-    'wn_subtitle_admin' => 'Pembaruan besar v2.0.0: protokol biner Protobuf v3 & monitoring real-time lebih responsif, Dark Mode terpadu, filter asinkron, brankas backup, dan ketahanan skala jangka panjang.',
-    'wn_subtitle_guru' => 'Pembaruan besar v2.0.0: Proctor Live lebih real-time (Protobuf v3 & WebSocket biner), filter asinkron, Dark Mode seragam, koreksi esai cepat, dan jadwal 24 jam.',
+    'wn_subtitle_admin' => 'Pembaruan besar v2.0.0: peningkatan performa menyeluruh, Modul Pembelajaran opsional, Dark Mode terpadu, manajemen grup lebih cepat, dan brankas backup.',
+    'wn_subtitle_guru' => 'Pembaruan besar v2.0.0: peningkatan performa menyeluruh, Modul Pembelajaran harian, Dark Mode seragam, koreksi esai cepat, dan jadwal 24 jam.',
     'wn_dismiss' => 'Mengerti, Tutup',
     'wn_reopen' => 'Apa yang Baru',
     'wn_close_aria' => 'Tutup banner Apa yang Baru',
