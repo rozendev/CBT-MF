@@ -145,7 +145,7 @@ class ResultController extends BaseController
             WHERE tl.test_attempt_id = ?
             ORDER BY tl.display_order ASC
         ";
-        $logs = $db->query($sql, [$attempt->id])->getResult();
+        $logs = \App\Libraries\SnapshotHydrator::hydrateTestLogs($db, $db->query($sql, [$attempt->id])->getResult());
 
         $logIds = array_column($logs, 'log_id');
         $answers = [];
@@ -156,7 +156,7 @@ class ResultController extends BaseController
                 WHERE tla.test_log_id IN ?
                 ORDER BY tla.display_order ASC
             ";
-            $rawAnswers = $db->query($ansSql, [$logIds])->getResult();
+            $rawAnswers = \App\Libraries\SnapshotHydrator::hydrateTestLogAnswers($db, $db->query($ansSql, [$logIds])->getResult());
             foreach ($rawAnswers as $ans) {
                 $answers[$ans->test_log_id][] = $ans;
             }

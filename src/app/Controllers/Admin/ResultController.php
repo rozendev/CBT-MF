@@ -127,7 +127,7 @@ class ResultController extends BaseController
             WHERE tl.test_attempt_id = ?
             ORDER BY tl.display_order ASC
         ";
-        $logs = $db->query($sql, [$attemptId])->getResult();
+        $logs = \App\Libraries\SnapshotHydrator::hydrateTestLogs($db, $db->query($sql, [$attemptId])->getResult());
 
         $answers = [];
         $logIds = array_column($logs, 'id');
@@ -139,7 +139,7 @@ class ResultController extends BaseController
                 WHERE tla.test_log_id IN ?
                 ORDER BY tla.display_order ASC
             ";
-            $rawAnswers = $db->query($ansSql, [$logIds])->getResult();
+            $rawAnswers = \App\Libraries\SnapshotHydrator::hydrateTestLogAnswers($db, $db->query($ansSql, [$logIds])->getResult());
             
             foreach ($rawAnswers as $ans) {
                 $answers[$ans->test_log_id][] = $ans;
@@ -469,16 +469,19 @@ class ResultController extends BaseController
             ORDER BY u.firstname ASC, u.lastname ASC
         ", [$testId, $questionId])->getResult();
 
+        $hasSnapSchema = \App\Libraries\SnapshotHydrator::hasSnapshotSchema($db);
         // Kunci referensi per log (snapshot ikut attempt).
         $keys   = [];
         $logIds = array_column($rows, 'log_id');
         if (!empty($logIds)) {
+            $ansSnapCol = $hasSnapSchema ? ', tla.answer_snapshot_id' : '';
             $keyRows = $db->query("
-                SELECT tla.test_log_id, tla.answer_text
+                SELECT tla.test_log_id, tla.answer_text{$ansSnapCol}
                 FROM test_log_answers tla
                 WHERE tla.test_log_id IN ? AND tla.is_correct = 1
                 ORDER BY tla.display_order ASC
             ", [$logIds])->getResult();
+            $keyRows = \App\Libraries\SnapshotHydrator::hydrateTestLogAnswers($db, $keyRows);
             foreach ($keyRows as $k) {
                 $keys[$k->test_log_id] ??= $k->answer_text;
             }
@@ -499,9 +502,10 @@ class ResultController extends BaseController
         }
 
         // Dropdown pemilih soal: semua soal manual ujian ini + counter pending.
+        $qSnapCol = $hasSnapSchema ? ', MAX(tl.question_snapshot_id) AS question_snapshot_id' : '';
         $qRows = $db->query("
             SELECT tl.question_id AS id,
-                   COALESCE(MAX(q.description), MAX(tl.question_text)) AS description,
+                   COALESCE(MAX(q.description), MAX(tl.question_text)) AS description{$qSnapCol},
                    COUNT(*) AS total,
                    SUM(tl.score IS NULL) AS pending
             FROM test_logs tl
@@ -511,6 +515,7 @@ class ResultController extends BaseController
             GROUP BY tl.question_id
             ORDER BY MIN(tl.display_order) ASC
         ", [$testId])->getResult();
+        $qRows = \App\Libraries\SnapshotHydrator::hydrateTestLogs($db, $qRows, 'description', 'question_snapshot_id');
 
         $questions = [];
         foreach ($qRows as $qr) {

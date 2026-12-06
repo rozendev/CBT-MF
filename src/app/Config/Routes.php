@@ -106,6 +106,8 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         // Settings (sub-pages per section + legacy fallback)
         $routes->get('settings', 'Admin\SettingController::index');
         $routes->get('settings/system-info', 'Admin\SettingController::getSystemInfo');
+        $routes->get('settings/log-consolidation-stats', 'Admin\SettingController::getLogConsolidationStats');
+        $routes->post('settings/run-log-consolidation', 'Admin\SettingController::runLogConsolidation');
         $routes->post('settings/clear-cache', 'Admin\SettingController::clearCache');
         $routes->post('settings/reset', 'Admin\SettingController::resetSettings');
         $routes->post('settings/update', 'Admin\SettingController::update');

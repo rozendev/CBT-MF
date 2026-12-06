@@ -217,15 +217,21 @@ class StudentApiController extends BaseController
         }
 
         $db = \Config\Database::connect();
-        $logs = $db->table('test_logs')->where('test_attempt_id', $attempt->id)->orderBy('display_order', 'ASC')->get()->getResult();
+        $logs = \App\Libraries\SnapshotHydrator::hydrateTestLogs(
+            $db,
+            $db->table('test_logs')->where('test_attempt_id', $attempt->id)->orderBy('display_order', 'ASC')->get()->getResult()
+        );
 
         $answersByLogId = [];
         $logIds = array_map(static fn (object $row): int => (int) $row->id, $logs);
         if (!empty($logIds)) {
-            $rawAnswers = $db->table('test_log_answers')
-                ->whereIn('test_log_id', $logIds)
-                ->orderBy('display_order', 'ASC')
-                ->get()->getResult();
+            $rawAnswers = \App\Libraries\SnapshotHydrator::hydrateTestLogAnswers(
+                $db,
+                $db->table('test_log_answers')
+                    ->whereIn('test_log_id', $logIds)
+                    ->orderBy('display_order', 'ASC')
+                    ->get()->getResult()
+            );
             foreach ($rawAnswers as $ansRow) {
                 $answersByLogId[$ansRow->test_log_id][] = $ansRow;
             }
