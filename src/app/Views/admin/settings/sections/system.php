@@ -228,52 +228,99 @@
     </div>
 
     <div class="s-row">
-        <div class="s-main">
-            <label class="s-label">Retensi &amp; Batas Ukuran Log Sistem</label>
-            <p class="s-desc">Log rutin diringkas per hari sebelum dihapus. Log keamanan penting disimpan lebih lama.</p>
-        </div>
-        <div class="s-ctrl w-100" style="max-width: 420px;">
-            <div class="row g-2 small">
-                <div class="col-4">
-                    <label class="form-label mb-0 text-secondary">Aktivitas Rutin (hr)</label>
-                    <input type="number" min="1" max="3650" class="form-control form-control-sm" name="settings[log_retention_activity_low_days]"
-                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_activity_low_days', '30')) ?>">
-                </div>
-                <div class="col-4">
-                    <label class="form-label mb-0 text-secondary">Aktivitas Penting (hr)</label>
-                    <input type="number" min="1" max="3650" class="form-control form-control-sm" name="settings[log_retention_activity_high_days]"
-                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_activity_high_days', '180')) ?>">
-                </div>
-                <div class="col-4">
-                    <label class="form-label mb-0 text-secondary">Batas Aktivitas (MB)</label>
-                    <input type="number" min="8" max="10240" class="form-control form-control-sm" name="settings[log_max_mb_activity]"
-                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_max_mb_activity', '128')) ?>">
-                </div>
-                <div class="col-4">
-                    <label class="form-label mb-0 text-secondary">Kiosk Rutin (hr)</label>
-                    <input type="number" min="1" max="3650" class="form-control form-control-sm" name="settings[log_retention_kiosk_low_days]"
-                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_kiosk_low_days', '30')) ?>">
-                </div>
-                <div class="col-4">
-                    <label class="form-label mb-0 text-secondary">Kiosk Penting (hr)</label>
-                    <input type="number" min="1" max="3650" class="form-control form-control-sm" name="settings[log_retention_kiosk_high_days]"
-                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_kiosk_high_days', '180')) ?>">
-                </div>
-                <div class="col-4">
-                    <label class="form-label mb-0 text-secondary">Batas Kiosk (MB)</label>
-                    <input type="number" min="8" max="10240" class="form-control form-control-sm" name="settings[log_max_mb_kiosk]"
-                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_max_mb_kiosk', '128')) ?>">
-                </div>
-                <div class="col-6">
-                    <label class="form-label mb-0 text-secondary">Intruder (hr)</label>
-                    <input type="number" min="1" max="3650" class="form-control form-control-sm" name="settings[log_retention_intruder_days]"
-                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_intruder_days', '90')) ?>">
-                </div>
-                <div class="col-6">
-                    <label class="form-label mb-0 text-secondary">Batas Intruder (MB)</label>
-                    <input type="number" min="4" max="10240" class="form-control form-control-sm" name="settings[log_max_mb_intruder]"
-                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_max_mb_intruder', '64')) ?>">
-                </div>
+        <div class="w-100">
+            <div class="mb-2">
+                <label class="s-label mb-1">Retensi &amp; Batas Ukuran Log Sistem</label>
+                <p class="s-desc mb-0">Log rutin diringkas per hari sebelum dihapus. Log keamanan penting disimpan lebih lama. Jika ukuran tabel melebihi batas MB, baris rutin tertua akan dibersihkan lebih dulu.</p>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0 small" style="min-width: 540px;">
+                    <thead>
+                        <tr class="text-secondary">
+                            <th style="width: 34%;">Jenis Log</th>
+                            <th style="width: 22%;">Simpan Rutin</th>
+                            <th style="width: 22%;">Simpan Penting</th>
+                            <th style="width: 22%;">Batas Ukuran</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">Log Aktivitas</div>
+                                <div class="text-secondary" style="font-size: 0.75rem;"><code>activity_logs</code></div>
+                            </td>
+                            <td>
+                                <div class="input-group input-group-sm">
+                                    <input type="number" min="1" max="3650" class="form-control sp-num" name="settings[log_retention_activity_low_days]"
+                                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_activity_low_days', '30')) ?>">
+                                    <span class="input-group-text">hari</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="input-group input-group-sm">
+                                    <input type="number" min="1" max="3650" class="form-control sp-num" name="settings[log_retention_activity_high_days]"
+                                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_activity_high_days', '180')) ?>">
+                                    <span class="input-group-text">hari</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="input-group input-group-sm">
+                                    <input type="number" min="8" max="10240" class="form-control sp-num" name="settings[log_max_mb_activity]"
+                                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_max_mb_activity', '128')) ?>">
+                                    <span class="input-group-text">MB</span>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">Log Kiosk</div>
+                                <div class="text-secondary" style="font-size: 0.75rem;"><code>exam_kiosk_events</code></div>
+                            </td>
+                            <td>
+                                <div class="input-group input-group-sm">
+                                    <input type="number" min="1" max="3650" class="form-control sp-num" name="settings[log_retention_kiosk_low_days]"
+                                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_kiosk_low_days', '30')) ?>">
+                                    <span class="input-group-text">hari</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="input-group input-group-sm">
+                                    <input type="number" min="1" max="3650" class="form-control sp-num" name="settings[log_retention_kiosk_high_days]"
+                                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_kiosk_high_days', '180')) ?>">
+                                    <span class="input-group-text">hari</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="input-group input-group-sm">
+                                    <input type="number" min="8" max="10240" class="form-control sp-num" name="settings[log_max_mb_kiosk]"
+                                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_max_mb_kiosk', '128')) ?>">
+                                    <span class="input-group-text">MB</span>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">Laporan Intruder</div>
+                                <div class="text-secondary" style="font-size: 0.75rem;"><code>intruder_reports</code></div>
+                            </td>
+                            <td class="text-secondary text-center">&mdash;</td>
+                            <td>
+                                <div class="input-group input-group-sm">
+                                    <input type="number" min="1" max="3650" class="form-control sp-num" name="settings[log_retention_intruder_days]"
+                                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_intruder_days', '90')) ?>">
+                                    <span class="input-group-text">hari</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="input-group input-group-sm">
+                                    <input type="number" min="4" max="10240" class="form-control sp-num" name="settings[log_max_mb_intruder]"
+                                           value="<?= esc(settingVal($groupedSettings, 'system', 'log_max_mb_intruder', '64')) ?>">
+                                    <span class="input-group-text">MB</span>
+                                </div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
         </div>
     </div>
