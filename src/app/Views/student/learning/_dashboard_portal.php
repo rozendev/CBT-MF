@@ -1,6 +1,7 @@
 <?php
-$pendingCnt = (int) ($pendingAssignments ?? 0);
-$cbtReadyCnt = count($groups['ongoing'] ?? []) + count($groups['ready'] ?? []);
+$pendingCnt  = (int) ($pendingAssignments ?? 0);
+$cbtReadyCnt = (int) ($cbtReadyCnt ?? 0);
+$totalTests  = (int) ($totalTests ?? count($availableTests ?? []));
 ?>
 <section class="mb-4" aria-label="Beranda Harian Pembelajaran">
     <!-- Status Pills Cepat -->

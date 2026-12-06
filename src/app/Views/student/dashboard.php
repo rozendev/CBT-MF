@@ -785,7 +785,10 @@ $primaryAssigned = false;
 </header>
 
 <?php if (! empty($learningEnabled)): ?>
-    <?= $this->include('student/learning/_dashboard_portal') ?>
+    <?= $this->include('student/learning/_dashboard_portal', [
+        'cbtReadyCnt' => count($groups['ongoing'] ?? []) + count($groups['ready'] ?? []),
+        'totalTests'  => $totalTests,
+    ]) ?>
 <?php endif; ?>
 
 <?= $this->include('student/_howto_banner') ?>

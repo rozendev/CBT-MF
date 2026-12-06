@@ -219,7 +219,7 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
             </button>
             <div class="collapse navbar-collapse" id="navbarStudent">
                 <?php if (\App\Libraries\LearningModule::isEnabled()): ?>
-                    <?php $curUri = uri_string(); ?>
+                    <?php $curUri = trim((string) service('uri')->getPath(), '/'); ?>
                     <ul class="navbar-nav me-auto mb-2 mb-lg-0 gap-1 ms-lg-3">
                         <li class="nav-item">
                             <a class="nav-link small fw-semibold <?= ($curUri === 'student/dashboard' || $curUri === 'student') ? 'active' : '' ?>" href="<?= base_url('student/dashboard') ?>">
