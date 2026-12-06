@@ -40,7 +40,7 @@ class AnnouncementController extends BaseController
             ->join('users u', 'u.id = a.user_id', 'left')
             ->where('a.deleted_at', null);
 
-        if ($this->isGuru()) {
+        if ($this->isGuruRole()) {
             $builder->where('a.user_id', (int) session('user_id'));
         }
 

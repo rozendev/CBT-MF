@@ -43,7 +43,7 @@ class MaterialController extends BaseController
             ->join('users u', 'u.id = m.user_id', 'left')
             ->where('m.deleted_at', null);
 
-        if ($this->isGuru()) {
+        if ($this->isGuruRole()) {
             $builder->where('m.user_id', (int) session('user_id'));
         }
 
@@ -260,7 +260,7 @@ class MaterialController extends BaseController
     {
         $subjectModel = new SubjectModel();
         $all = $subjectModel->getAllWithModuleCached();
-        if (! $this->isGuru()) {
+        if (! $this->isGuruRole()) {
             return $all;
         }
         $uid = (int) session('user_id');

@@ -47,7 +47,7 @@ class AssignmentController extends BaseController
             ->join('users u', 'u.id = a.user_id', 'left')
             ->where('a.deleted_at', null);
 
-        if ($this->isGuru()) {
+        if ($this->isGuruRole()) {
             $builder->where('a.user_id', (int) session('user_id'));
         }
 
@@ -386,7 +386,7 @@ class AssignmentController extends BaseController
     private function getAccessibleSubjects(): array
     {
         $all = (new SubjectModel())->getAllWithModuleCached();
-        if (! $this->isGuru()) {
+        if (! $this->isGuruRole()) {
             return $all;
         }
         $uid = (int) session('user_id');
@@ -401,7 +401,7 @@ class AssignmentController extends BaseController
             ->where('deleted_at', null)
             ->orderBy('created_at', 'DESC')
             ->limit(100);
-        if ($this->isGuru()) {
+        if ($this->isGuruRole()) {
             $builder->where('user_id', (int) session('user_id'));
         }
         return $builder->get()->getResult();
