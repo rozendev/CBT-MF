@@ -135,6 +135,7 @@ cbt_init_runtime_volumes() {
         "${APP_DIR}/writable/backups/jobs" \
         "${APP_DIR}/writable/backups/rollback" \
         "${APP_DIR}/writable/backups/work" \
+        "${APP_DIR}/writable/uploads/assignments" \
         "${APP_DIR}/public/uploads/kiosk" \
         "${APP_DIR}/public/uploads/questions" \
         "${APP_DIR}/public/static" \
@@ -164,7 +165,13 @@ cbt_init_runtime_volumes() {
         "${APP_DIR}/writable/backups/incoming" \
         "${APP_DIR}/writable/backups/jobs" \
         "${APP_DIR}/writable/backups/rollback" \
-        "${APP_DIR}/writable/backups/work"
+        "${APP_DIR}/writable/backups/work" \
+        "${APP_DIR}/writable/uploads/assignments"
+
+    # Pastikan aset publik di public/uploads selalu terbaca oleh Nginx (UID 101),
+    # termasuk file lama yang terlanjur dibuat mode 0600 oleh PHP-FPM (UID 33).
+    find "${APP_DIR}/public/uploads" -type d ! -perm -o=rx -exec chmod a+rx {} + 2>/dev/null || true
+    find "${APP_DIR}/public/uploads" -type f ! -perm -o=r -exec chmod a+r {} + 2>/dev/null || true
 
     chown 0:33 "$CFG_DIR"
     chmod 750 "$CFG_DIR"
