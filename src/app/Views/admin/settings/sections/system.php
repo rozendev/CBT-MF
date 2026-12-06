@@ -71,10 +71,10 @@
 
 <div class="s-panel">
     <div class="s-panel-head">
-        <div class="ph-icon"><i class="bi bi-moon-stars"></i></div>
+        <div class="ph-icon"><i class="bi bi-hdd-stack"></i></div>
         <div>
-            <h6>Optimasi &amp; Konsolidasi Log (Journald + Sleep Mechanism)</h6>
-            <p>Deduplikasi snapshot <code>test_logs</code> saat jam tidur (0 ujian aktif) serta vacuum berbatas umur &amp; ukuran MB pada tabel log sistem.</p>
+            <h6>Optimasi &amp; Pembersihan Log</h6>
+            <p>Kompresi teks soal berulang pada <code>test_logs</code> saat jam sepi (0 ujian aktif) dan pembersihan otomatis log lama.</p>
         </div>
     </div>
 
@@ -83,26 +83,26 @@
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
                 <div class="d-flex flex-wrap gap-2" id="logSleepBadges">
                     <span class="badge bg-secondary-subtle text-secondary border" id="badgeSleepGate">Memuat status...</span>
-                    <span class="badge bg-secondary-subtle text-secondary border" id="badgeSnapRatio">Snapshot: ...</span>
+                    <span class="badge bg-secondary-subtle text-secondary border" id="badgeSnapRatio">Kompresi: ...</span>
                 </div>
                 <div class="d-flex flex-wrap gap-2">
                     <button type="button" class="btn btn-sm btn-ghost fw-semibold" id="btnLogDryRun">
                         <i class="bi bi-search me-1"></i> Simulasi (Dry-Run)
                     </button>
                     <button type="button" class="btn btn-sm btn-primary fw-semibold" id="btnLogRunNow">
-                        <i class="bi bi-play-fill me-1"></i> Jalankan Konsolidasi Sekarang
+                        <i class="bi bi-play-fill me-1"></i> Jalankan Sekarang
                     </button>
                 </div>
             </div>
 
             <div id="logRunFeedback" class="alert d-none small py-2 px-3 mb-3" role="status"></div>
 
-            <!-- Indikator Progres Catch-Up Backlog -->
+            <!-- Indikator Progres Kompresi -->
             <div class="row g-3 mb-3">
                 <div class="col-md-6">
                     <div class="p-3 rounded-3 border" style="background: var(--bg-subtle, rgba(0,0,0,0.02));">
                         <div class="d-flex justify-content-between small mb-1">
-                            <span class="fw-semibold">Catch-up <code>test_logs</code> (soal ujian selesai)</span>
+                            <span class="fw-semibold">Kompresi <code>test_logs</code> (soal ujian selesai)</span>
                             <span class="sp-num" id="backlogLogsPct">...</span>
                         </div>
                         <div class="progress" style="height: 6px;">
@@ -114,7 +114,7 @@
                 <div class="col-md-6">
                     <div class="p-3 rounded-3 border" style="background: var(--bg-subtle, rgba(0,0,0,0.02));">
                         <div class="d-flex justify-content-between small mb-1">
-                            <span class="fw-semibold">Catch-up <code>test_log_answers</code> (opsi jawaban)</span>
+                            <span class="fw-semibold">Kompresi <code>test_log_answers</code> (opsi jawaban)</span>
                             <span class="sp-num" id="backlogAnsPct">...</span>
                         </div>
                         <div class="progress" style="height: 6px;">
@@ -143,7 +143,7 @@
             </div>
 
             <!-- Riwayat 5 Siklus Terakhir -->
-            <div class="small fw-semibold text-secondary mb-1">5 Siklus Konsolidasi Terakhir</div>
+            <div class="small fw-semibold text-secondary mb-1">5 Riwayat Terakhir</div>
             <div class="table-responsive">
                 <table class="table table-sm align-middle mb-0 small">
                     <thead>
@@ -151,8 +151,8 @@
                             <th>Waktu</th>
                             <th>Pemicu</th>
                             <th>Status</th>
-                            <th class="text-end">Snapshot</th>
-                            <th class="text-end">Log Dipangkas</th>
+                            <th class="text-end">Terkompresi</th>
+                            <th class="text-end">Log Dihapus</th>
                             <th class="text-end">Est. Hemat</th>
                         </tr>
                     </thead>
@@ -166,8 +166,8 @@
 
     <div class="s-row">
         <div class="s-main">
-            <label class="s-label" for="log_sleep_enabled">Aktifkan Konsolidasi Tidur Otomatis</label>
-            <p class="s-desc">Menjalankan <code>logs:consolidate</code> secara berkala saat 0 ujian aktif dan dalam jendela jam sepi.</p>
+            <label class="s-label" for="log_sleep_enabled">Aktifkan Optimasi Log Otomatis</label>
+            <p class="s-desc">Menjalankan optimasi secara berkala saat 0 ujian aktif dan berada dalam jadwal jam sepi.</p>
         </div>
         <div class="s-ctrl">
             <div class="form-check form-switch">
@@ -179,8 +179,8 @@
 
     <div class="s-row">
         <div class="s-main">
-            <label class="s-label">Jendela Jam Tidur (Waktu Server)</label>
-            <p class="s-desc">Siklus otomatis hanya berjalan pada rentang jam ini (mendukung lintas tengah malam, mis. <code>23:00</code>–<code>05:00</code>).</p>
+            <label class="s-label">Jadwal Jam Sepi (Waktu Server)</label>
+            <p class="s-desc">Optimasi otomatis hanya berjalan pada rentang jam ini (mendukung lintas tengah malam, mis. <code>23:00</code>–<code>05:00</code>).</p>
         </div>
         <div class="s-ctrl d-flex gap-2 align-items-center">
             <input type="time" class="form-control form-control-sm" name="settings[log_sleep_window_start]"
@@ -193,8 +193,8 @@
 
     <div class="s-row">
         <div class="s-main">
-            <label class="s-label" for="log_snapshot_cool_days">Masa Dingin Snapshot Ujian Selesai (Hari)</label>
-            <p class="s-desc">Ujian yang selesai lebih dari N hari otomatis dideduplikasi &amp; dikompresi <em>lossless</em> ke <code>content_snapshots</code> (lembar jawaban tetap utuh).</p>
+            <label class="s-label" for="log_snapshot_cool_days">Masa Tunggu Kompresi Ujian Selesai (Hari)</label>
+            <p class="s-desc">Ujian yang selesai lebih dari N hari otomatis dideduplikasi &amp; dikompresi tanpa menghilangkan lembar jawaban siswa.</p>
         </div>
         <div class="s-ctrl">
             <input type="number" min="0" max="3650" class="form-control form-control-sm" id="log_snapshot_cool_days"
@@ -205,8 +205,8 @@
 
     <div class="s-row">
         <div class="s-main">
-            <label class="s-label" for="log_prune_archived_test_logs">Tier-2: Pangkas Baris Mentah Ujian Arsip (Opt-In)</label>
-            <p class="s-desc">Jika aktif, baris mentah <code>test_logs</code> &amp; <code>test_log_answers</code> untuk ujian yang sudah diarsipkan/dihapus dan melewati batas hari akan dipangkas. <strong>Skor akhir peserta tetap utuh.</strong></p>
+            <label class="s-label" for="log_prune_archived_test_logs">Hapus Rincian Ujian Arsip Lama (Opsional)</label>
+            <p class="s-desc">Jika aktif, rincian baris mentah <code>test_logs</code> &amp; <code>test_log_answers</code> untuk ujian yang sudah diarsipkan/dihapus dan melewati batas hari akan dihapus. <strong>Nilai akhir peserta tetap utuh.</strong></p>
         </div>
         <div class="s-ctrl d-flex flex-column align-items-end gap-2">
             <div class="form-check form-switch">
@@ -223,38 +223,38 @@
 
     <div class="s-row">
         <div class="s-main">
-            <label class="s-label">Retensi Umur &amp; Batas MB Log Sistem (<em>Journald Cap</em>)</label>
-            <p class="s-desc">Log rutin (<em>low-salience</em>) diringkas ke <code>log_daily_rollups</code> sebelum dihapus. Log keamanan (<em>high-salience</em>) disimpan jauh lebih lama.</p>
+            <label class="s-label">Retensi &amp; Batas Ukuran Log Sistem</label>
+            <p class="s-desc">Log rutin diringkas per hari sebelum dihapus. Log keamanan penting disimpan lebih lama.</p>
         </div>
         <div class="s-ctrl w-100" style="max-width: 420px;">
             <div class="row g-2 small">
                 <div class="col-4">
-                    <label class="form-label mb-0 text-secondary">Activity Low (hr)</label>
+                    <label class="form-label mb-0 text-secondary">Aktivitas Rutin (hr)</label>
                     <input type="number" min="1" max="3650" class="form-control form-control-sm" name="settings[log_retention_activity_low_days]"
                            value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_activity_low_days', '30')) ?>">
                 </div>
                 <div class="col-4">
-                    <label class="form-label mb-0 text-secondary">Activity High (hr)</label>
+                    <label class="form-label mb-0 text-secondary">Aktivitas Penting (hr)</label>
                     <input type="number" min="1" max="3650" class="form-control form-control-sm" name="settings[log_retention_activity_high_days]"
                            value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_activity_high_days', '180')) ?>">
                 </div>
                 <div class="col-4">
-                    <label class="form-label mb-0 text-secondary">Cap Activity (MB)</label>
+                    <label class="form-label mb-0 text-secondary">Batas Aktivitas (MB)</label>
                     <input type="number" min="8" max="10240" class="form-control form-control-sm" name="settings[log_max_mb_activity]"
                            value="<?= esc(settingVal($groupedSettings, 'system', 'log_max_mb_activity', '128')) ?>">
                 </div>
                 <div class="col-4">
-                    <label class="form-label mb-0 text-secondary">Kiosk Low (hr)</label>
+                    <label class="form-label mb-0 text-secondary">Kiosk Rutin (hr)</label>
                     <input type="number" min="1" max="3650" class="form-control form-control-sm" name="settings[log_retention_kiosk_low_days]"
                            value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_kiosk_low_days', '30')) ?>">
                 </div>
                 <div class="col-4">
-                    <label class="form-label mb-0 text-secondary">Kiosk High (hr)</label>
+                    <label class="form-label mb-0 text-secondary">Kiosk Penting (hr)</label>
                     <input type="number" min="1" max="3650" class="form-control form-control-sm" name="settings[log_retention_kiosk_high_days]"
                            value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_kiosk_high_days', '180')) ?>">
                 </div>
                 <div class="col-4">
-                    <label class="form-label mb-0 text-secondary">Cap Kiosk (MB)</label>
+                    <label class="form-label mb-0 text-secondary">Batas Kiosk (MB)</label>
                     <input type="number" min="8" max="10240" class="form-control form-control-sm" name="settings[log_max_mb_kiosk]"
                            value="<?= esc(settingVal($groupedSettings, 'system', 'log_max_mb_kiosk', '128')) ?>">
                 </div>
@@ -264,7 +264,7 @@
                            value="<?= esc(settingVal($groupedSettings, 'system', 'log_retention_intruder_days', '90')) ?>">
                 </div>
                 <div class="col-6">
-                    <label class="form-label mb-0 text-secondary">Cap Intruder (MB)</label>
+                    <label class="form-label mb-0 text-secondary">Batas Intruder (MB)</label>
                     <input type="number" min="4" max="10240" class="form-control form-control-sm" name="settings[log_max_mb_intruder]"
                            value="<?= esc(settingVal($groupedSettings, 'system', 'log_max_mb_intruder', '64')) ?>">
                 </div>
@@ -274,8 +274,8 @@
 
     <div class="s-row">
         <div class="s-main">
-            <label class="s-label" for="log_auto_optimize_tables">Reclaim Ruang Disk InnoDB (<code>OPTIMIZE TABLE</code>, Opt-In)</label>
-            <p class="s-desc">Hanya berjalan saat jam tidur, 0 ujian aktif, fragmentasi &gt; 20% (&gt; 32 MB), dan ruang disk bebas terverifikasi mencukupi (&ge; 2&times; tabel + 256 MB).</p>
+            <label class="s-label" for="log_auto_optimize_tables">Bebaskan Ruang Disk Database (<code>OPTIMIZE TABLE</code>, Opsional)</label>
+            <p class="s-desc">Hanya berjalan saat jam sepi, 0 ujian aktif, fragmentasi &gt; 20% (&gt; 32 MB), dan ruang disk bebas mencukupi (&ge; 2&times; tabel + 256 MB).</p>
         </div>
         <div class="s-ctrl">
             <div class="form-check form-switch">
@@ -314,20 +314,20 @@
                 gateEl.textContent = 'Migrasi skema belum dijalankan';
             } else if (data.active_attempts > 0) {
                 gateEl.className = 'badge bg-danger-subtle text-danger border';
-                gateEl.textContent = 'Ujian aktif: ' + data.active_attempts + ' (Sleep Gate terkunci)';
+                gateEl.textContent = 'Ada ' + data.active_attempts + ' ujian aktif (ditunda sementara)';
             } else if (data.in_sleep_window) {
                 gateEl.className = 'badge bg-success-subtle text-success border';
-                gateEl.textContent = 'Sleep Gate siap (dalam jam tidur, 0 ujian aktif)';
+                gateEl.textContent = 'Siap berjalan (jam sepi, 0 ujian aktif)';
             } else {
                 gateEl.className = 'badge bg-secondary-subtle text-secondary border';
-                gateEl.textContent = 'Siaga (di luar jam tidur, 0 ujian aktif)';
+                gateEl.textContent = 'Siaga (di luar jam sepi, 0 ujian aktif)';
             }
         }
 
         const snapEl = document.getElementById('badgeSnapRatio');
         if (snapEl && data.snapshots) {
-            snapEl.textContent = 'Snapshot unik: ' + Number(data.snapshots.unique_snapshots || 0).toLocaleString('id-ID')
-                + ' (' + fmtBytes(data.snapshots.total_gz_bytes) + ', rasio hemat ' + Number(data.snapshots.compression_pct || 0).toFixed(1) + '%)';
+            snapEl.textContent = 'Teks unik tersimpan: ' + Number(data.snapshots.unique_snapshots || 0).toLocaleString('id-ID')
+                + ' (' + fmtBytes(data.snapshots.total_gz_bytes) + ', hemat ' + Number(data.snapshots.compression_pct || 0).toFixed(1) + '%)';
         }
 
         const bl = data.backlog || {};
@@ -338,7 +338,7 @@
             const elD = document.getElementById(detId);
             if (elP) elP.textContent = p.toFixed(1) + '%';
             if (elB) elB.style.width = p + '%';
-            if (elD) elD.textContent = Number(comp || 0).toLocaleString('id-ID') + ' terkompresi · ' + Number(pend || 0).toLocaleString('id-ID') + ' menunggu catch-up';
+            if (elD) elD.textContent = Number(comp || 0).toLocaleString('id-ID') + ' terkompresi · ' + Number(pend || 0).toLocaleString('id-ID') + ' menunggu';
         };
         setBar('backlogLogsPct', 'backlogLogsBar', 'backlogLogsDetail', bl.test_logs_percent, bl.test_logs_compacted, bl.test_logs_pending);
         setBar('backlogAnsPct', 'backlogAnsBar', 'backlogAnsDetail', bl.test_log_answers_percent, bl.test_log_answers_compacted, bl.test_log_answers_pending);

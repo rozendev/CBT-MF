@@ -211,31 +211,31 @@ class SleepLogConsolidator
         // 1. Cek schema tersedia
         if (! SnapshotHydrator::hasSnapshotSchema($this->db)) {
             $summary['status'] = 'skipped';
-            $summary['reason'] = 'Skema konsolidasi log belum dimigrasi.';
+            $summary['reason'] = 'Skema optimasi log belum dimigrasi.';
             return $this->finalizeRun($summary, $startedMicro, false);
         }
 
         // 2. Cek toggle global saat cron
         if (! $force && ! $dryRun && (int) $this->config['log_sleep_enabled'] !== 1) {
             $summary['status'] = 'skipped';
-            $summary['reason'] = 'Konsolidasi tidur otomatis nonaktif.';
+            $summary['reason'] = 'Optimasi log otomatis nonaktif.';
             return $this->finalizeRun($summary, $startedMicro, false);
         }
 
-        // 3. Sleep Gate: cek ujian aktif (selalu blokir mutasi bila ada siswa sedang ujian!)
+        // 3. Cek ujian aktif (selalu blokir mutasi bila ada siswa sedang ujian!)
         $activeCount = $this->countActiveExamAttempts();
         $summary['active_attempts'] = $activeCount;
         if (! $dryRun && $activeCount > 0) {
             $summary['status'] = 'skipped';
-            $summary['reason'] = "Ada {$activeCount} peserta ujian sedang aktif (Sleep Gate menolak mutasi).";
+            $summary['reason'] = "Ada {$activeCount} peserta ujian sedang aktif (ditunda sementara).";
             return $this->finalizeRun($summary, $startedMicro, $force);
         }
 
-        // 4. Sleep Gate: cek jendela tidur (hanya berlaku untuk cron otomatis)
+        // 4. Cek jadwal jam sepi (hanya berlaku untuk cron otomatis)
         if (! $force && ! $dryRun && ! $summary['in_sleep_window']) {
             $summary['status'] = 'skipped';
             $summary['reason'] = sprintf(
-                'Di luar jendela tidur (%s–%s).',
+                'Di luar jadwal jam sepi (%s–%s).',
                 $this->config['log_sleep_window_start'],
                 $this->config['log_sleep_window_end']
             );
@@ -318,8 +318,9 @@ class SleepLogConsolidator
         $totalCount = 0;
         $totalSaved = 0;
 
+        $limit = max(1, (int) $batchSize);
         for ($b = 0; $b < $maxBatches; $b++) {
-            $rows = $this->db->query(
+            $query = $this->db->query(
                 "SELECT tl.id, tl.question_text
                  FROM test_logs tl
                  INNER JOIN test_attempts ta ON ta.id = tl.test_attempt_id
@@ -329,9 +330,10 @@ class SleepLogConsolidator
                    AND tl.question_text IS NOT NULL
                    AND tl.question_text <> ''
                  ORDER BY tl.id ASC
-                 LIMIT ?",
-                [AttemptStatus::COMPLETED->value, $cutoff, $batchSize]
-            )->getResult();
+                 LIMIT {$limit}",
+                [AttemptStatus::COMPLETED->value, $cutoff]
+            );
+            $rows = $this->resultOrThrow($query, 'compactTestLogs');
 
             if ($rows === []) {
                 break;
@@ -393,8 +395,9 @@ class SleepLogConsolidator
         $totalCount = 0;
         $totalSaved = 0;
 
+        $limit = max(1, (int) $batchSize);
         for ($b = 0; $b < $maxBatches; $b++) {
-            $rows = $this->db->query(
+            $query = $this->db->query(
                 "SELECT tla.id, tla.answer_text
                  FROM test_log_answers tla
                  INNER JOIN test_logs tl ON tl.id = tla.test_log_id
@@ -405,9 +408,10 @@ class SleepLogConsolidator
                    AND tla.answer_text IS NOT NULL
                    AND tla.answer_text <> ''
                  ORDER BY tla.id ASC
-                 LIMIT ?",
-                [AttemptStatus::COMPLETED->value, $cutoff, $batchSize]
-            )->getResult();
+                 LIMIT {$limit}",
+                [AttemptStatus::COMPLETED->value, $cutoff]
+            );
+            $rows = $this->resultOrThrow($query, 'compactTestLogAnswers');
 
             if ($rows === []) {
                 break;
@@ -480,7 +484,7 @@ class SleepLogConsolidator
         $bytesSaved = 0;
 
         for ($b = 0; $b < $maxBatches; $b++) {
-            $attempts = $this->db->query(
+            $query = $this->db->query(
                 "SELECT ta.id
                  FROM test_attempts ta
                  INNER JOIN tests t ON t.id = ta.test_id
@@ -490,9 +494,10 @@ class SleepLogConsolidator
                    AND ta.finished_at <= ?
                    AND {$archiveCond}
                  ORDER BY ta.id ASC
-                 LIMIT ?",
-                [AttemptStatus::COMPLETED->value, $cutoff, $attemptBatchLimit]
-            )->getResult();
+                 LIMIT {$attemptBatchLimit}",
+                [AttemptStatus::COMPLETED->value, $cutoff]
+            );
+            $attempts = $this->resultOrThrow($query, 'pruneArchivedAttemptLogs');
 
             if ($attempts === []) {
                 break;
@@ -508,7 +513,10 @@ class SleepLogConsolidator
             }
 
             $this->db->transStart();
-            $logRows = $this->db->table('test_logs')->select('id')->whereIn('test_attempt_id', $attemptIds)->get()->getResult();
+            $logRows = $this->resultOrThrow(
+                $this->db->table('test_logs')->select('id')->whereIn('test_attempt_id', $attemptIds)->get(),
+                'pruneArchivedAttemptLogs:test_logs'
+            );
             $logIds  = array_map(static fn ($r): int => (int) $r->id, $logRows);
             if ($logIds !== []) {
                 foreach (array_chunk($logIds, 500) as $chunk) {
@@ -552,20 +560,19 @@ class SleepLogConsolidator
         $overSizeCap = $this->getTableSizeBytes('activity_logs') > $maxBytes;
 
         for ($b = 0; $b < $maxBatches; $b++) {
-            $rows = $overSizeCap
+            $query = $overSizeCap
                 ? $this->db->table('activity_logs')
                     ->select('id, user_id, action, created_at, description, user_agent')
                     ->orderBy('id', 'ASC')
                     ->limit($batchSize)
                     ->get()
-                    ->getResult()
                 : $this->db->table('activity_logs')
                     ->select('id, user_id, action, created_at, description, user_agent')
                     ->where('created_at <=', $lowCutoff)
                     ->orderBy('id', 'ASC')
                     ->limit($batchSize)
-                    ->get()
-                    ->getResult();
+                    ->get();
+            $rows = $this->resultOrThrow($query, 'vacuumActivityLogs');
 
             if ($rows === []) {
                 break;
@@ -667,20 +674,19 @@ class SleepLogConsolidator
         $overSizeCap = $this->getTableSizeBytes('exam_kiosk_events') > $maxBytes;
 
         for ($b = 0; $b < $maxBatches; $b++) {
-            $rows = $overSizeCap
+            $query = $overSizeCap
                 ? $this->db->table('exam_kiosk_events')
                     ->select('id, student_id, event_type, event_details, created_at')
                     ->orderBy('id', 'ASC')
                     ->limit($batchSize)
                     ->get()
-                    ->getResult()
                 : $this->db->table('exam_kiosk_events')
                     ->select('id, student_id, event_type, event_details, created_at')
                     ->where('created_at <=', $lowCutoff)
                     ->orderBy('id', 'ASC')
                     ->limit($batchSize)
-                    ->get()
-                    ->getResult();
+                    ->get();
+            $rows = $this->resultOrThrow($query, 'vacuumKioskEvents');
 
             if ($rows === []) {
                 break;
@@ -776,20 +782,19 @@ class SleepLogConsolidator
         $overSizeCap = $this->getTableSizeBytes('intruder_reports') > $maxBytes;
 
         for ($b = 0; $b < $maxBatches; $b++) {
-            $rows = $overSizeCap
+            $query = $overSizeCap
                 ? $this->db->table('intruder_reports')
-                    ->select('id, ip_address, http_status, created_at')
+                    ->select('id, ip_address, created_at')
                     ->orderBy('id', 'ASC')
                     ->limit($batchSize)
                     ->get()
-                    ->getResult()
                 : $this->db->table('intruder_reports')
-                    ->select('id, ip_address, http_status, created_at')
+                    ->select('id, ip_address, created_at')
                     ->where('created_at <=', $cutoff)
                     ->orderBy('id', 'ASC')
                     ->limit($batchSize)
-                    ->get()
-                    ->getResult();
+                    ->get();
+            $rows = $this->resultOrThrow($query, 'vacuumIntruderReports');
 
             if ($rows === []) {
                 break;
@@ -806,7 +811,7 @@ class SleepLogConsolidator
                 if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $day)) {
                     $day = date('Y-m-d', $this->nowTs);
                 }
-                $eventKey = 'intruder_' . (int) ($row->http_status ?? 403);
+                $eventKey = 'intruder_report';
                 $bKey = "{$day}|{$eventKey}";
                 if (! isset($rollupBuckets[$bKey])) {
                     $rollupBuckets[$bKey] = [
@@ -859,16 +864,17 @@ class SleepLogConsolidator
      */
     private function gcOrphanSnapshots(int $batchSize, bool $dryRun): array
     {
-        $rows = $this->db->query(
+        $limit = max(1, (int) $batchSize);
+        $query = $this->db->query(
             "SELECT cs.id, cs.gz_bytes
              FROM content_snapshots cs
              LEFT JOIN test_logs tl ON tl.question_snapshot_id = cs.id
              LEFT JOIN test_log_answers tla ON tla.answer_snapshot_id = cs.id
              WHERE tl.id IS NULL AND tla.id IS NULL
              ORDER BY cs.id ASC
-             LIMIT ?",
-            [$batchSize]
-        )->getResult();
+             LIMIT {$limit}"
+        );
+        $rows = $this->resultOrThrow($query, 'gcOrphanSnapshots');
 
         if ($rows === []) {
             return ['count' => 0, 'bytes_saved' => 0];
@@ -1159,6 +1165,20 @@ class SleepLogConsolidator
     private function isMySqlDriver(): bool
     {
         return stripos((string) $this->db->DBDriver, 'MySQL') !== false;
+    }
+
+    /**
+     * @param mixed $queryResult
+     * @return list<object>
+     */
+    private function resultOrThrow($queryResult, string $context): array
+    {
+        if ($queryResult === false || ! is_object($queryResult)) {
+            $err = $this->db->error();
+            $msg = is_array($err) && ! empty($err['message']) ? (string) $err['message'] : 'Query database gagal.';
+            throw new \RuntimeException("{$context}: {$msg}");
+        }
+        return $queryResult->getResult();
     }
 
     /**

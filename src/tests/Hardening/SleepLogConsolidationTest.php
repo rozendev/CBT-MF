@@ -119,7 +119,7 @@ final class SleepLogConsolidationTest extends TestCase
             CREATE TABLE intruder_reports (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ip_address TEXT NULL,
-                http_status INTEGER DEFAULT 403,
+                requested_uri TEXT NULL,
                 created_at DATETIME NULL
             )
         ");
@@ -165,7 +165,7 @@ final class SleepLogConsolidationTest extends TestCase
         $consolidatorDay = new SleepLogConsolidator($this->db, [], strtotime('2026-12-06 10:00:00'));
         $resWindow = $consolidatorDay->run(['skip_lock' => true]);
         $this->assertSame('skipped', $resWindow['status']);
-        $this->assertStringContainsString('Di luar jendela tidur', (string) $resWindow['reason']);
+        $this->assertStringContainsString('Di luar jadwal jam sepi', (string) $resWindow['reason']);
 
         // Tambah 1 attempt ujian aktif (status = 1)
         $this->db->table('test_attempts')->insert([
@@ -389,8 +389,8 @@ final class SleepLogConsolidationTest extends TestCase
 
         // intruder_reports: 1 tua (> 90 hari), 1 segar
         $this->db->table('intruder_reports')->insertBatch([
-            ['ip_address' => '10.0.0.9', 'http_status' => 403, 'created_at' => $daysAgo100],
-            ['ip_address' => '10.0.0.8', 'http_status' => 404, 'created_at' => $daysAgo5],
+            ['ip_address' => '10.0.0.9', 'requested_uri' => '/.env', 'created_at' => $daysAgo100],
+            ['ip_address' => '10.0.0.8', 'requested_uri' => '/wp-admin', 'created_at' => $daysAgo5],
         ]);
 
         $consolidator = new SleepLogConsolidator($this->db, [], $nowTs);

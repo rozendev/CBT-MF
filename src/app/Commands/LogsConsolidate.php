@@ -19,7 +19,7 @@ class LogsConsolidate extends BaseCommand
 {
     protected $group       = 'Maintenance';
     protected $name        = 'logs:consolidate';
-    protected $description = 'Konsolidasi snapshot test_logs dan vacuum log sistem (Journald + Sleep Mechanism).';
+    protected $description = 'Kompresi snapshot test_logs dan pembersihan otomatis log lama.';
     protected $usage       = 'logs:consolidate [--dry-run] [--force] [--max-batches=N] [--optimize]';
     protected $options     = [
         '--dry-run'     => 'Simulasi tanpa mengubah data di database.',
