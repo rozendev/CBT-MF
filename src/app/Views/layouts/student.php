@@ -218,6 +218,31 @@ $siteAuthor = $settingModel->getValue('site_author', 'Sistem Ujian Online');
                 <span class="navbar-toggler-icon"></span>
             </button>
             <div class="collapse navbar-collapse" id="navbarStudent">
+                <?php if (\App\Libraries\LearningModule::isEnabled()): ?>
+                    <?php $curUri = uri_string(); ?>
+                    <ul class="navbar-nav me-auto mb-2 mb-lg-0 gap-1 ms-lg-3">
+                        <li class="nav-item">
+                            <a class="nav-link small fw-semibold <?= ($curUri === 'student/dashboard' || $curUri === 'student') ? 'active' : '' ?>" href="<?= base_url('student/dashboard') ?>">
+                                <i class="bi bi-house-door me-1"></i>Beranda
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link small fw-semibold <?= str_starts_with($curUri, 'student/assignments') ? 'active' : '' ?>" href="<?= base_url('student/assignments') ?>">
+                                <i class="bi bi-clipboard-check me-1"></i>Tugas
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link small fw-semibold <?= str_starts_with($curUri, 'student/materials') ? 'active' : '' ?>" href="<?= base_url('student/materials') ?>">
+                                <i class="bi bi-book me-1"></i>Materi
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link small fw-semibold <?= str_starts_with($curUri, 'student/announcements') ? 'active' : '' ?>" href="<?= base_url('student/announcements') ?>">
+                                <i class="bi bi-megaphone me-1"></i>Pengumuman
+                            </a>
+                        </li>
+                    </ul>
+                <?php endif; ?>
                 <ul class="navbar-nav ms-auto align-items-lg-center gap-2 mt-3 mt-lg-0">
                     <?php if (in_array(session('role'), ['admin', 'guru'])): ?>
                     <li class="nav-item">

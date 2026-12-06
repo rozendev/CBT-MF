@@ -784,6 +784,10 @@ $primaryAssigned = false;
     <?php endif; ?>
 </header>
 
+<?php if (! empty($learningEnabled)): ?>
+    <?= $this->include('student/learning/_dashboard_portal') ?>
+<?php endif; ?>
+
 <?= $this->include('student/_howto_banner') ?>
 
 <?php if ($totalTests === 0): ?>

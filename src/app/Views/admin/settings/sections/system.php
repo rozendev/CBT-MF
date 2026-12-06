@@ -33,6 +33,31 @@
 
 <div class="s-panel">
     <div class="s-panel-head">
+        <div class="ph-icon"><i class="bi bi-journal-bookmark"></i></div>
+        <div>
+            <h6>Fitur Modular</h6>
+            <p>Aktifkan modul tambahan sesuai kebutuhan sekolah. Jika dimatikan, aplikasi tetap berjalan sebagai CBT murni.</p>
+        </div>
+    </div>
+    <div class="s-row">
+        <div class="s-main">
+            <label class="s-label" for="enable_learning_module">Aktifkan Modul Pembelajaran (Pengumuman, Materi &amp; Tugas)</label>
+            <p class="s-desc">
+                Menampilkan menu <strong>Pengumuman</strong>, <strong>Materi</strong>, dan <strong>Tugas</strong> untuk Admin/Guru serta
+                <strong>Beranda Harian</strong> untuk Siswa. Lampiran dibatasi maksimal 5 MB (PDF/JPG/PNG/DOCX) dan tidak memengaruhi mode Kiosk ujian.
+            </p>
+        </div>
+        <div class="s-ctrl">
+            <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="enable_learning_module" name="settings[enable_learning_module]" value="1"
+                       <?= settingVal($groupedSettings, 'system', 'enable_learning_module', '0') == '1' ? 'checked' : '' ?>>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="s-panel">
+    <div class="s-panel-head">
         <div class="ph-icon"><i class="bi bi-speedometer2"></i></div>
         <div>
             <h6>Status Layanan</h6>

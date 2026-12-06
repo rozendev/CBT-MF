@@ -43,6 +43,7 @@ class SettingController extends BaseController
         ],
         'system' => [
             'websocket_url',
+            'enable_learning_module',
             'log_sleep_enabled', 'log_sleep_window_start', 'log_sleep_window_end',
             'log_snapshot_cool_days', 'log_prune_archived_test_logs', 'log_prune_archived_days',
             'log_retention_activity_low_days', 'log_retention_activity_high_days',
@@ -69,6 +70,7 @@ class SettingController extends BaseController
             'maintenance_mode',
         ],
         'system'     => [
+            'enable_learning_module',
             'log_sleep_enabled', 'log_prune_archived_test_logs', 'log_auto_optimize_tables',
         ],
     ];
@@ -80,6 +82,7 @@ class SettingController extends BaseController
         'auto_submit', 'mcma_partial_score',
         'show_score_after_exam', 'show_correct_answers', 'allow_review',
         'maintenance_mode', 'default_random_questions', 'default_random_answers',
+        'enable_learning_module',
         'log_sleep_enabled', 'log_prune_archived_test_logs', 'log_auto_optimize_tables',
     ];
 
@@ -177,7 +180,8 @@ class SettingController extends BaseController
         'kiosk_min_app_version'       => ['group' => 'kiosk',    'type' => 'string'],
         'kiosk_root_strictness'       => ['group' => 'kiosk',    'type' => 'string'],
         'kiosk_offline_exit_enabled'  => ['group' => 'kiosk',    'type' => 'boolean'],
-        'websocket_url'               => ['group' => 'system',   'type' => 'string'],
+        'websocket_url'                    => ['group' => 'system', 'type' => 'string'],
+        'enable_learning_module'           => ['group' => 'system', 'type' => 'boolean'],
         'log_sleep_enabled'                => ['group' => 'system', 'type' => 'boolean'],
         'log_sleep_window_start'           => ['group' => 'system', 'type' => 'string'],
         'log_sleep_window_end'             => ['group' => 'system', 'type' => 'string'],
