@@ -179,14 +179,20 @@
 
     <div class="s-row">
         <div class="s-main">
-            <label class="s-label">Jadwal Jam Sepi (Waktu Server)</label>
-            <p class="s-desc">Optimasi otomatis hanya berjalan pada rentang jam ini (mendukung lintas tengah malam, mis. <code>23:00</code>–<code>05:00</code>).</p>
+            <label class="s-label">Jadwal Jam Sepi (24 Jam, Waktu Server)</label>
+            <p class="s-desc">Optimasi otomatis hanya berjalan pada rentang jam ini dalam format 24 jam (<code>00:00</code>–<code>23:59</code>, mendukung lintas tengah malam, mis. <code>23:00</code>–<code>05:00</code>).</p>
         </div>
         <div class="s-ctrl d-flex gap-2 align-items-center">
-            <input type="time" class="form-control form-control-sm" name="settings[log_sleep_window_start]"
+            <input type="text" class="form-control form-control-sm sp-num text-center" style="width: 84px;"
+                   inputmode="numeric" maxlength="5" pattern="^([01]\d|2[0-3]):[0-5]\d$"
+                   placeholder="01:00" title="Format 24 jam (HH:MM), contoh 01:00"
+                   name="settings[log_sleep_window_start]"
                    value="<?= esc(settingVal($groupedSettings, 'system', 'log_sleep_window_start', '01:00')) ?>">
             <span class="text-secondary small">s/d</span>
-            <input type="time" class="form-control form-control-sm" name="settings[log_sleep_window_end]"
+            <input type="text" class="form-control form-control-sm sp-num text-center" style="width: 84px;"
+                   inputmode="numeric" maxlength="5" pattern="^([01]\d|2[0-3]):[0-5]\d$"
+                   placeholder="05:00" title="Format 24 jam (HH:MM), contoh 05:00"
+                   name="settings[log_sleep_window_end]"
                    value="<?= esc(settingVal($groupedSettings, 'system', 'log_sleep_window_end', '05:00')) ?>">
         </div>
     </div>
