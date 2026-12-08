@@ -206,7 +206,7 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
         }
 
         /* ════════════════════════════════════════════════════════════
-           SIDEBAR — the dark ink rail
+           SIDEBAR — clean structured rail
            ════════════════════════════════════════════════════════════ */
         .sidebar {
             position: fixed;
@@ -214,46 +214,46 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
             width: var(--sidebar-width);
             height: 100vh;
             height: 100dvh;
-            background:
-                radial-gradient(120% 60% at 20% 0%, rgba(14, 138, 107, 0.06) 0%, transparent 55%),
-                var(--rail);
+            background: var(--rail);
             border-right: 1px solid var(--rail-line);
             z-index: 1040;
             display: flex;
             flex-direction: column;
-            transition: width 0.35s var(--ease), transform 0.35s var(--ease);
+            transition: width 0.3s var(--ease), transform 0.3s var(--ease);
         }
         .sidebar-brand {
-            padding: 1.4rem 1.5rem;
+            height: var(--topbar-height);
+            padding: 0 16px;
             display: flex;
             align-items: center;
-            gap: 0.85rem;
+            gap: 12px;
             overflow: hidden;
             white-space: nowrap;
             border-bottom: 1px solid var(--rail-line);
-            min-height: var(--topbar-height);
+            flex-shrink: 0;
         }
         .sidebar-brand .icon-box {
-            width: 38px; height: 38px;
-            background: linear-gradient(135deg, var(--rail-accent), #0e8a6b);
-            border-radius: 12px;
-            display: flex; align-items: center; justify-content: center;
-            color: #06251c;
-            font-size: 1.15rem;
+            width: 36px; height: 36px;
+            background: var(--brand-color);
+            border-radius: 10px;
+            display: inline-flex; align-items: center; justify-content: center;
+            color: var(--brand-on);
+            font-size: 1.05rem;
             flex-shrink: 0;
-            box-shadow: inset 0 1px 0 rgba(255,255,255,0.25), 0 6px 16px -6px rgba(14,138,107,0.55);
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.22);
         }
         .sidebar-brand .brand-logo {
-            width: 38px; height: 38px;
+            width: 36px; height: 36px;
             object-fit: contain;
-            border-radius: 12px;
+            border-radius: 10px;
             flex-shrink: 0;
         }
         .sidebar-brand h4.brand-name {
             margin: 0;
             font-weight: 650;
-            font-size: 1.08rem;
-            letter-spacing: -0.02em;
+            font-size: 1rem;
+            line-height: 1.2;
+            letter-spacing: -0.015em;
             color: var(--rail-heading);
             white-space: nowrap;
             overflow: hidden;
@@ -263,49 +263,63 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
             flex: 1;
             overflow-y: auto;
             overflow-x: hidden;
-            padding: 1.1rem 0.9rem 1.5rem;
+            padding: 12px 12px 20px;
             scrollbar-width: thin;
             scrollbar-color: var(--rail-line) transparent;
         }
-        .sidebar-nav::-webkit-scrollbar { width: 5px; }
-        .sidebar-nav::-webkit-scrollbar-thumb { background: var(--rail-line); border: none; }
+        .sidebar-nav::-webkit-scrollbar { width: 4px; }
+        .sidebar-nav::-webkit-scrollbar-thumb { background: var(--rail-line); border-radius: 9999px; }
 
+        .nav-group {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .nav-group + .nav-group {
+            margin-top: 12px;
+            padding-top: 12px;
+            border-top: 1px solid var(--rail-line);
+        }
         .nav-label {
-            padding: 1.35rem 0.9rem 0.45rem;
-            font-family: var(--mono);
-            font-size: 0.62rem;
+            padding: 2px 10px 6px;
+            font-family: var(--font-sans);
+            font-size: 0.6875rem;
+            font-weight: 600;
+            line-height: 1.2;
             text-transform: uppercase;
-            letter-spacing: 0.18em;
+            letter-spacing: 0.08em;
             color: var(--rail-label);
             white-space: nowrap;
             overflow: hidden;
+            text-overflow: ellipsis;
+            user-select: none;
         }
         .nav-item {
             position: relative;
             display: flex;
             align-items: center;
-            gap: 0.8rem;
-            padding: 0.62rem 0.85rem;
-            margin-bottom: 2px;
+            gap: 10px;
+            min-height: 38px;
+            padding: 7px 10px;
             color: var(--rail-text);
             text-decoration: none;
-            font-size: 0.895rem;
+            font-size: 0.875rem;
             font-weight: 500;
-            border-radius: 11px;
+            line-height: 1.25;
+            border-radius: 8px;
             white-space: nowrap;
             overflow: hidden;
-            transition: background 0.2s var(--ease), color 0.2s var(--ease);
+            transition: background-color 0.16s var(--ease), color 0.16s var(--ease);
         }
         .nav-item::before {
             content: "";
             position: absolute;
-            left: -1px; top: 50%;
+            left: 0; top: 50%;
             transform: translateY(-50%) scaleY(0);
-            width: 3px; height: 55%;
-            border-radius: 3px;
+            width: 3px; height: 18px;
+            border-radius: 0 3px 3px 0;
             background: var(--rail-accent);
-            box-shadow: 0 0 10px rgba(52, 199, 155, 0.7);
-            transition: transform 0.25s var(--ease);
+            transition: transform 0.2s var(--ease);
         }
         .nav-item:hover {
             background: var(--rail-hover);
@@ -314,8 +328,7 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
         .nav-item:focus-visible {
             outline: 2px solid var(--rail-accent);
             outline-offset: -2px;
-            box-shadow: inset 0 0 0 2px var(--brand-ring);
-            border-radius: 11px;
+            border-radius: 8px;
         }
         .nav-item.active {
             background: var(--rail-active);
@@ -323,11 +336,45 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
             font-weight: 600;
         }
         .nav-item.active::before { transform: translateY(-50%) scaleY(1); }
-        .nav-item i { font-size: 1.08rem; flex-shrink: 0; opacity: 0.9; }
+        .nav-item i {
+            width: 20px;
+            height: 20px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1rem;
+            flex-shrink: 0;
+            opacity: 0.82;
+            transition: opacity 0.16s var(--ease), color 0.16s var(--ease);
+        }
+        .nav-item:hover i,
+        .nav-item.active i {
+            opacity: 1;
+        }
         .nav-item .nav-text {
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+        }
+
+        /* Sub-items (nested tree line) */
+        .nav-sub-group {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            margin: 2px 0 2px 19px;
+            padding-left: 10px;
+            border-left: 1px solid var(--rail-line);
+        }
+        .nav-sub-item {
+            min-height: 34px;
+            padding: 6px 10px;
+            font-size: 0.8125rem;
+        }
+        .nav-sub-item i {
+            width: 18px;
+            height: 18px;
+            font-size: 0.9rem;
         }
 
         /* Collapsed (desktop) */
@@ -338,7 +385,7 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
         html.sidebar-collapsed body .main-content,
         body.sidebar-collapsed .main-content { margin-left: var(--sidebar-collapsed-width); }
         html.sidebar-collapsed body .sidebar-brand,
-        body.sidebar-collapsed .sidebar-brand { padding: 1.4rem 0.7rem; justify-content: center; border-bottom-color: transparent; }
+        body.sidebar-collapsed .sidebar-brand { padding: 0; justify-content: center; }
         html.sidebar-collapsed body .sidebar-brand .brand-name,
         body.sidebar-collapsed .brand-name,
         html.sidebar-collapsed body .nav-label,
@@ -346,9 +393,15 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
         html.sidebar-collapsed body .nav-item .nav-text,
         body.sidebar-collapsed .nav-item .nav-text { display: none; }
         html.sidebar-collapsed body .sidebar-nav,
-        body.sidebar-collapsed .sidebar-nav { padding: 1.1rem 0.55rem; }
+        body.sidebar-collapsed .sidebar-nav { padding: 12px 10px 20px; }
+        html.sidebar-collapsed body .nav-group + .nav-group,
+        body.sidebar-collapsed .nav-group + .nav-group { margin-top: 10px; padding-top: 10px; }
         html.sidebar-collapsed body .nav-item,
-        body.sidebar-collapsed .nav-item { justify-content: center; padding: 0.68rem 0; gap: 0; }
+        body.sidebar-collapsed .nav-item { justify-content: center; padding: 8px 0; gap: 0; }
+        html.sidebar-collapsed body .nav-sub-group,
+        body.sidebar-collapsed .nav-sub-group { margin: 2px 0 0; padding-left: 0; border-left: none; }
+        html.sidebar-collapsed body .nav-sub-item,
+        body.sidebar-collapsed .nav-sub-item { min-height: 36px; padding: 7px 0; }
 
         /* ════════════════════════════════════════════════════════════
            TOPBAR — glass strip
@@ -850,11 +903,14 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
            ════════════════════════════════════════════════════════════ */
         @media (max-width: 991.98px) {
             html.sidebar-collapsed body .sidebar, body.sidebar-collapsed .sidebar { width: var(--sidebar-width); }
-            html.sidebar-collapsed body .sidebar-brand, body.sidebar-collapsed .sidebar-brand { justify-content: flex-start; padding: 1.4rem 1.5rem; }
+            html.sidebar-collapsed body .sidebar-brand, body.sidebar-collapsed .sidebar-brand { justify-content: flex-start; padding: 0 16px; }
             html.sidebar-collapsed body .sidebar-brand .brand-name, body.sidebar-collapsed .brand-name,
             html.sidebar-collapsed body .nav-label, body.sidebar-collapsed .nav-label,
             html.sidebar-collapsed body .nav-item .nav-text, body.sidebar-collapsed .nav-item .nav-text { display: block; }
-            html.sidebar-collapsed body .nav-item, body.sidebar-collapsed .nav-item { justify-content: flex-start; padding: 0.62rem 0.85rem; gap: 0.8rem; }
+            html.sidebar-collapsed body .sidebar-nav, body.sidebar-collapsed .sidebar-nav { padding: 12px 12px 20px; }
+            html.sidebar-collapsed body .nav-item, body.sidebar-collapsed .nav-item { justify-content: flex-start; padding: 7px 10px; gap: 10px; }
+            html.sidebar-collapsed body .nav-sub-group, body.sidebar-collapsed .nav-sub-group { margin: 2px 0 2px 19px; padding-left: 10px; border-left: 1px solid var(--rail-line); }
+            html.sidebar-collapsed body .nav-sub-item, body.sidebar-collapsed .nav-sub-item { min-height: 34px; padding: 6px 10px; }
 
             .sidebar { transform: translateX(-100%); width: var(--sidebar-width) !important; box-shadow: 24px 0 60px rgba(0,0,0,0.35); }
             .sidebar.show { transform: translateX(0); }
@@ -900,34 +956,43 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
             <h4 class="brand-name"><?= esc($appName) ?></h4>
         </div>
 
-        <nav class="sidebar-nav">
-            <div class="nav-label">Utama</div>
+        <nav class="sidebar-nav" aria-label="Navigasi Admin">
             <?php
             $currentUrl = current_url();
             $userRole = session()->get('role');
             $isAdmin = $userRole === 'admin';
-            $isAdminOrGuru = in_array($userRole, ['admin', 'guru']);
+            $isAdminOrGuru = in_array($userRole, ['admin', 'guru'], true);
 
-            $mainNav = [
-                ['url' => '/admin/dashboard', 'icon' => 'bi-grid-1x2', 'label' => lang('App.menu_dashboard')],
-                ['url' => '/admin/tests',     'icon' => 'bi-file-earmark-text', 'label' => lang('App.menu_exams')],
-                ['url' => '/proctor',         'icon' => 'bi-broadcast', 'label' => lang('App.menu_proctoring')],
-            ];
-
-            if ($isAdminOrGuru) {
-                $mainNav[] = ['url' => '/student/dashboard', 'icon' => 'bi-mortarboard', 'label' => lang('App.menu_student_view')];
-            }
-
-            foreach ($mainNav as $item):
-                $active = str_contains($currentUrl, $item['url']) ? 'active' : '';
+            $renderNavLink = static function (string $url, string $icon, string $label, bool $isActive, string $extraClass = '', ?string $title = null): string {
+                $cls  = trim('nav-item ' . $extraClass . ($isActive ? ' active' : ''));
+                $curr = $isActive ? ' aria-current="page"' : '';
+                $ttl  = esc($title ?? $label, 'attr');
+                return '<a href="' . base_url($url) . '" class="' . $cls . '" title="' . $ttl . '"' . $curr . '>'
+                    . '<i class="bi ' . esc($icon, 'attr') . '" aria-hidden="true"></i>'
+                    . '<span class="nav-text">' . esc($label) . '</span>'
+                    . '</a>';
+            };
             ?>
-                <a href="<?= base_url($item['url']) ?>" class="nav-item <?= $active ?>" title="<?= esc($item['label']) ?>">
-                    <i class="bi <?= $item['icon'] ?>"></i>
-                    <span class="nav-text"><?= esc($item['label']) ?></span>
-                </a>
-            <?php endforeach; ?>
+
+            <div class="nav-group">
+                <div class="nav-label">Utama</div>
+                <?php
+                $mainNav = [
+                    ['url' => '/admin/dashboard', 'icon' => 'bi-grid-1x2', 'label' => lang('App.menu_dashboard')],
+                    ['url' => '/admin/tests',     'icon' => 'bi-file-earmark-text', 'label' => lang('App.menu_exams')],
+                    ['url' => '/proctor',         'icon' => 'bi-broadcast', 'label' => lang('App.menu_proctoring')],
+                ];
+                if ($isAdminOrGuru) {
+                    $mainNav[] = ['url' => '/student/dashboard', 'icon' => 'bi-mortarboard', 'label' => lang('App.menu_student_view')];
+                }
+                foreach ($mainNav as $item) {
+                    echo $renderNavLink($item['url'], $item['icon'], $item['label'], str_contains($currentUrl, $item['url']));
+                }
+                ?>
+            </div>
 
             <?php if ($isAdminOrGuru && \App\Libraries\LearningModule::isEnabled()): ?>
+            <div class="nav-group">
                 <div class="nav-label">Pembelajaran</div>
                 <?php
                 $learningNav = [
@@ -935,78 +1000,56 @@ $pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/p
                     ['url' => '/admin/materials',     'icon' => 'bi-journal-bookmark', 'label' => 'Materi'],
                     ['url' => '/admin/assignments',   'icon' => 'bi-clipboard-check',  'label' => 'Tugas'],
                 ];
-                foreach ($learningNav as $item):
-                    $active = str_contains($currentUrl, $item['url']) ? 'active' : '';
+                foreach ($learningNav as $item) {
+                    echo $renderNavLink($item['url'], $item['icon'], $item['label'], str_contains($currentUrl, $item['url']));
+                }
                 ?>
-                    <a href="<?= base_url($item['url']) ?>" class="nav-item <?= $active ?>" title="<?= esc($item['label']) ?>">
-                        <i class="bi <?= $item['icon'] ?>"></i>
-                        <span class="nav-text"><?= esc($item['label']) ?></span>
-                    </a>
-                <?php endforeach; ?>
+            </div>
             <?php endif; ?>
 
-            <div class="nav-label">Manajemen</div>
-            <?php
-            $mgtNav = [
-                ['url' => '/admin/results',   'icon' => 'bi-bar-chart', 'label' => lang('App.menu_results')],
-                ['url' => '/admin/reports',   'icon' => 'bi-file-earmark-spreadsheet', 'label' => lang('App.menu_reports')],
-                ['url' => '/admin/questions', 'icon' => 'bi-journal-text', 'label' => lang('App.menu_questions')],
-                ['url' => '/admin/subjects',  'icon' => 'bi-book', 'label' => lang('App.menu_subjects')],
-                ['url' => '/admin/modules',   'icon' => 'bi-folder2', 'label' => lang('App.menu_modules')],
-            ];
-            if ($isAdmin) {
-                array_unshift($mgtNav, ['url' => '/admin/users', 'icon' => 'bi-people', 'label' => lang('App.menu_users')]);
-                $mgtNav[] = ['url' => '/admin/groups', 'icon' => 'bi-collection', 'label' => lang('App.menu_groups')];
-            }
-            foreach ($mgtNav as $item):
-                $active = str_contains($currentUrl, $item['url']) ? 'active' : '';
-            ?>
-                <a href="<?= base_url($item['url']) ?>" class="nav-item <?= $active ?>" title="<?= esc($item['label']) ?>">
-                    <i class="bi <?= $item['icon'] ?>"></i>
-                    <span class="nav-text"><?= esc($item['label']) ?></span>
-                </a>
-            <?php endforeach; ?>
+            <div class="nav-group">
+                <div class="nav-label">Bank Soal &amp; Evaluasi</div>
+                <?php
+                $bankEvalNav = [
+                    ['url' => '/admin/modules',   'icon' => 'bi-folder2', 'label' => lang('App.menu_modules')],
+                    ['url' => '/admin/subjects',  'icon' => 'bi-book', 'label' => lang('App.menu_subjects')],
+                    ['url' => '/admin/questions', 'icon' => 'bi-journal-text', 'label' => lang('App.menu_questions')],
+                    ['url' => '/admin/results',   'icon' => 'bi-bar-chart', 'label' => lang('App.menu_results')],
+                    ['url' => '/admin/reports',   'icon' => 'bi-file-earmark-spreadsheet', 'label' => lang('App.menu_reports')],
+                ];
+                foreach ($bankEvalNav as $item) {
+                    echo $renderNavLink($item['url'], $item['icon'], $item['label'], str_contains($currentUrl, $item['url']));
+                }
+                ?>
+            </div>
 
             <?php if ($isAdmin): ?>
-            <div class="nav-label">Sistem</div>
-            <a href="<?= base_url('/admin/analytics') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/analytics') ? 'active' : '' ?>" title="<?= esc(lang('App.menu_analytics')) ?>">
-                <i class="bi bi-graph-up-arrow"></i>
-                <span class="nav-text"><?= lang('App.menu_analytics') ?></span>
-            </a>
-            <a href="<?= base_url('/admin/logging') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/logging') && !str_contains($currentUrl, '/admin/logging/intruders') ? 'active' : '' ?>" title="<?= esc(lang('App.menu_logging')) ?>">
-                <i class="bi bi-journal-richtext"></i>
-                <span class="nav-text"><?= lang('App.menu_logging') ?></span>
-            </a>
-            <a href="<?= base_url('/admin/logging/intruders') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/logging/intruders') ? 'active' : '' ?>" title="<?= esc(lang('App.menu_intruder')) ?>">
-                <i class="bi bi-bug"></i>
-                <span class="nav-text"><?= lang('App.menu_intruder') ?></span>
-            </a>
-            <a href="<?= base_url('/admin/suspend') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/suspend') ? 'active' : '' ?>" title="<?= esc(lang('App.menu_security')) ?>">
-                <i class="bi bi-shield-lock"></i>
-                <span class="nav-text"><?= lang('App.menu_security') ?></span>
-            </a>
-            <a href="<?= base_url('/admin/kiosk') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/kiosk') && !str_contains($currentUrl, '/admin/kiosk/live') ? 'active' : '' ?>" title="Integrasi EXAMBRO">
-                <i class="bi bi-phone"></i>
-                <span class="nav-text">Integrasi EXAMBRO</span>
-            </a>
-            <a href="<?= base_url('/admin/kiosk/live') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/kiosk/live') ? 'active' : '' ?>" title="Monitoring EXAMBRO Real-Time">
-                <i class="bi bi-broadcast-pin"></i>
-                <span class="nav-text">EXAMBRO Live</span>
-            </a>
-            <a href="<?= base_url('/admin/settings') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/settings') && !str_contains($currentUrl, '/admin/settings/backup') && !str_contains($currentUrl, '/admin/settings/tmf-migration') ? 'active' : '' ?>" title="<?= esc(lang('App.menu_settings')) ?>">
-                <i class="bi bi-gear"></i>
-                <span class="nav-text"><?= lang('App.menu_settings') ?></span>
-            </a>
-            <?php if (str_contains($currentUrl, '/admin/settings')): ?>
-            <a href="<?= base_url('/admin/settings/tmf-migration') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/settings/tmf-migration') ? 'active' : '' ?>" style="padding-left: 2.15rem; font-size: 0.82rem;" title="Migrasi Bank Soal & Siswa dari TMF / TCExam">
-                <i class="bi bi-box-arrow-in-down"></i>
-                <span class="nav-text">Migrasi TMF</span>
-            </a>
-            <a href="<?= base_url('/admin/settings/backup') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/settings/backup') ? 'active' : '' ?>" style="padding-left: 2.15rem; font-size: 0.82rem;" title="Cadangan & Pemulihan Database (Admin)">
-                <i class="bi bi-database-fill-lock"></i>
-                <span class="nav-text">Cadangan DB</span>
-            </a>
-            <?php endif; ?>
+            <div class="nav-group">
+                <div class="nav-label">Peserta &amp; Akses</div>
+                <?= $renderNavLink('/admin/users', 'bi-people', lang('App.menu_users'), str_contains($currentUrl, '/admin/users')) ?>
+                <?= $renderNavLink('/admin/groups', 'bi-collection', lang('App.menu_groups'), str_contains($currentUrl, '/admin/groups')) ?>
+            </div>
+
+            <div class="nav-group">
+                <div class="nav-label">Monitoring &amp; Kiosk</div>
+                <?= $renderNavLink('/admin/analytics', 'bi-graph-up-arrow', lang('App.menu_analytics'), str_contains($currentUrl, '/admin/analytics')) ?>
+                <?= $renderNavLink('/admin/kiosk', 'bi-phone', 'Integrasi EXAMBRO', str_contains($currentUrl, '/admin/kiosk') && !str_contains($currentUrl, '/admin/kiosk/live')) ?>
+                <?= $renderNavLink('/admin/kiosk/live', 'bi-broadcast-pin', 'EXAMBRO Live', str_contains($currentUrl, '/admin/kiosk/live'), '', 'Monitoring EXAMBRO Real-Time') ?>
+                <?= $renderNavLink('/admin/suspend', 'bi-shield-lock', lang('App.menu_security'), str_contains($currentUrl, '/admin/suspend')) ?>
+                <?= $renderNavLink('/admin/logging', 'bi-journal-richtext', lang('App.menu_logging'), str_contains($currentUrl, '/admin/logging') && !str_contains($currentUrl, '/admin/logging/intruders')) ?>
+                <?= $renderNavLink('/admin/logging/intruders', 'bi-bug', lang('App.menu_intruder'), str_contains($currentUrl, '/admin/logging/intruders')) ?>
+            </div>
+
+            <div class="nav-group">
+                <div class="nav-label">Pengaturan</div>
+                <?= $renderNavLink('/admin/settings', 'bi-gear', lang('App.menu_settings'), str_contains($currentUrl, '/admin/settings') && !str_contains($currentUrl, '/admin/settings/backup') && !str_contains($currentUrl, '/admin/settings/tmf-migration')) ?>
+                <?php if (str_contains($currentUrl, '/admin/settings')): ?>
+                <div class="nav-sub-group">
+                    <?= $renderNavLink('/admin/settings/tmf-migration', 'bi-box-arrow-in-down', 'Migrasi TMF', str_contains($currentUrl, '/admin/settings/tmf-migration'), 'nav-sub-item', 'Migrasi Bank Soal & Siswa dari TMF / TCExam') ?>
+                    <?= $renderNavLink('/admin/settings/backup', 'bi-database-fill-lock', 'Cadangan DB', str_contains($currentUrl, '/admin/settings/backup'), 'nav-sub-item', 'Cadangan & Pemulihan Database (Admin)') ?>
+                </div>
+                <?php endif; ?>
+            </div>
             <?php endif; ?>
         </nav>
         <script>
