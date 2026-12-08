@@ -58,7 +58,8 @@ class UserModel extends Model
     ];
 
     protected $beforeInsert = ['hashPassword'];
-    protected $beforeUpdate = ['hashPassword'];
+    protected $beforeUpdate = ['protectPrimaryAdminUpdate', 'hashPassword'];
+    protected $beforeDelete = ['protectPrimaryAdminDelete'];
 
     /**
      * Find soft-deleted user by username
@@ -163,6 +164,67 @@ class UserModel extends Model
                 }
             }
         }
+    }
+
+    /**
+     * Defense-in-depth: pada mode demo (DEMO_INSTANCE=true), larang perubahan
+     * password, username, role, atau penonaktifan pada Administrator utama (ID #1),
+     * sementara pembaruan telemetri login (last_login_at, login_attempts, dsb.)
+     * tetap diperbolehkan.
+     */
+    protected function protectPrimaryAdminUpdate(array $data): array
+    {
+        if (! \App\Libraries\DemoMode::isEnabled()) {
+            return $data;
+        }
+
+        $ids = array_map('intval', (array) ($data['id'] ?? []));
+        $payload = is_array($data['data'] ?? null) ? $data['data'] : [];
+        if (isset($payload['id'])) {
+            $ids[] = (int) $payload['id'];
+        }
+
+        if (! in_array(\App\Libraries\DemoMode::PRIMARY_ADMIN_ID, $ids, true)) {
+            return $data;
+        }
+
+        if (array_key_exists('password', $payload) && (string) $payload['password'] !== '') {
+            throw new \RuntimeException('Mode Demo: Kata sandi Administrator utama tidak dapat diubah.');
+        }
+
+        if (
+            array_key_exists('username', $payload)
+            && strtolower(trim((string) $payload['username'])) !== \App\Libraries\DemoMode::PRIMARY_ADMIN_USER
+        ) {
+            throw new \RuntimeException('Mode Demo: Username Administrator utama tidak dapat diubah.');
+        }
+
+        if (array_key_exists('role', $payload) && (string) $payload['role'] !== 'admin') {
+            throw new \RuntimeException('Mode Demo: Role Administrator utama tidak dapat diubah.');
+        }
+
+        if (array_key_exists('is_active', $payload) && (int) $payload['is_active'] !== 1) {
+            throw new \RuntimeException('Mode Demo: Akun Administrator utama tidak dapat dinonaktifkan.');
+        }
+
+        return $data;
+    }
+
+    /**
+     * Defense-in-depth: pada mode demo, larang penghapusan Administrator utama (ID #1).
+     */
+    protected function protectPrimaryAdminDelete(array $data): array
+    {
+        if (! \App\Libraries\DemoMode::isEnabled()) {
+            return $data;
+        }
+
+        $ids = array_map('intval', (array) ($data['id'] ?? []));
+        if (in_array(\App\Libraries\DemoMode::PRIMARY_ADMIN_ID, $ids, true)) {
+            throw new \RuntimeException('Mode Demo: Akun Administrator utama tidak dapat dihapus.');
+        }
+
+        return $data;
     }
 
     /**

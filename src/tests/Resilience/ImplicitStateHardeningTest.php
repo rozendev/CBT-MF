@@ -15,9 +15,9 @@ use App\Libraries\WebSocketServerHandler;
 use App\Libraries\WebSocketToken;
 use App\Libraries\WordImport\RichContent\DocxTableSpanHelper;
 use App\Libraries\WordImport\RichContent\RichContentState;
-use CodeIgniter\Test\CIUnitTestCase;
+use PHPUnit\Framework\TestCase;
 
-final class ImplicitStateHardeningTest extends CIUnitTestCase
+final class ImplicitStateHardeningTest extends TestCase
 {
     public function testKioskThresholdsAreUnified(): void
     {

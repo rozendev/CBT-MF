@@ -35,6 +35,9 @@ function makeFakeElement(id, initial = {}) {
                 fn({ target: el, type });
             }
         },
+        setCustomValidity(msg) {
+            el.validationMessage = String(msg || '');
+        },
         setAttribute(k, v) {
             attrs[k] = String(v);
         },
@@ -119,14 +122,15 @@ test('bundle/results.php renders Menunggu stat only when pending > 0', async () 
             },
         };
         const window = { KIOSK_BASE_URL: '' };
+        const reviewData = {
+            status: 'success',
+            test: { id: 1, name: 'Ujian Esai' },
+            show_score: true,
+            allow_review: false,
+            summary: summaryPayload,
+        };
         const fetchPromise = Promise.resolve({
-            json: async () => ({
-                status: 'success',
-                test: { id: 1, name: 'Ujian Esai' },
-                show_score: true,
-                allow_review: false,
-                summary: summaryPayload,
-            }),
+            json: async () => reviewData,
         });
         vm.runInNewContext(script, {
             window,
@@ -134,6 +138,9 @@ test('bundle/results.php renders Menunggu stat only when pending > 0', async () 
             location: { search: '?test_id=1' },
             URLSearchParams,
             fetch: () => fetchPromise,
+            CbtProto: {
+                get: async () => ({ data: reviewData }),
+            },
         });
         await new Promise((r) => setTimeout(r, 10));
         return JSON.stringify(box);

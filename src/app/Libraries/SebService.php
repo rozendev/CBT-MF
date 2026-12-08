@@ -959,7 +959,7 @@ final class SebService
             foreach ($value as $item) {
                 if (is_array($item)) {
                     $norm = self::normalizeForConfigKey($item);
-                    if (!array_is_list($item) && $norm === []) {
+                    if ($norm === []) {
                         continue;
                     }
                     $out[] = $norm;
@@ -975,7 +975,7 @@ final class SebService
         foreach ($value as $k => $v) {
             if (is_array($v)) {
                 $norm = self::normalizeForConfigKey($v);
-                if (!array_is_list($v) && $norm === []) {
+                if ($norm === []) {
                     continue;
                 }
                 $dict[$k] = $norm;

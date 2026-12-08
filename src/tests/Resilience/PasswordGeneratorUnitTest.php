@@ -6,10 +6,10 @@ namespace Tests\Resilience;
 
 use App\Libraries\CredentialSheetExporter;
 use App\Libraries\PasswordGenerator;
-use CodeIgniter\Test\CIUnitTestCase;
+use PHPUnit\Framework\TestCase;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
-final class PasswordGeneratorUnitTest extends CIUnitTestCase
+final class PasswordGeneratorUnitTest extends TestCase
 {
     public function testNormalizeOptionsClampsLengthAndSanitizesPrefix(): void
     {

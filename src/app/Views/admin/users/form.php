@@ -440,6 +440,7 @@ $fullName = $isEdit ? trim(($user->firstname ?? '') . ' ' . ($user->lastname ?? 
 $initial  = $isEdit ? strtoupper(substr(($user->firstname ?? '') !== '' ? $user->firstname : ($user->username ?? 'U'), 0, 1)) : '';
 $lockedUntilTs = ($isEdit && !empty($user->locked_until)) ? strtotime((string) $user->locked_until) : false;
 $isCurrentlyLocked = $lockedUntilTs !== false && $lockedUntilTs > time();
+$isProtectedDemoAdmin = $isEdit && \App\Libraries\DemoMode::isProtectedPrimaryAdmin($user);
 ?>
 
 <div class="uf">
@@ -486,16 +487,29 @@ $isCurrentlyLocked = $lockedUntilTs !== false && $lockedUntilTs > time();
                     <p class="uf-sec-desc">Digunakan untuk autentikasi dan penentuan ruang akses di dalam aplikasi.</p>
                 </div>
 
+                <?php if ($isProtectedDemoAdmin): ?>
+                <div class="alert alert-warning uf-alert mb-3" role="status">
+                    <i class="bi bi-shield-lock-fill" aria-hidden="true"></i>
+                    <div>
+                        <p class="uf-alert-title">Mode Demo — Akun Administrator Utama Terkunci</p>
+                        <div style="font-size: 0.8125rem; line-height: 1.5;">
+                            Kata sandi, username, role, dan status aktif akun Administrator utama (ID #1) dilindungi dan tidak dapat diubah atau dihapus pada instans demo publik.
+                        </div>
+                    </div>
+                </div>
+                <?php endif; ?>
+
                 <div class="uf-fields">
                     <div class="uf-field">
                         <div class="uf-label-row">
                             <label for="username" class="form-label">Username<span class="uf-req" aria-hidden="true">*</span></label>
-                            <span class="uf-opt">min. 3 karakter</span>
+                            <span class="uf-opt"><?= $isProtectedDemoAdmin ? 'terkunci' : 'min. 3 karakter' ?></span>
                         </div>
                         <input type="text"
                                class="form-control mono<?= $errOf('username') ? ' is-invalid' : '' ?>"
                                id="username" name="username" required minlength="3" maxlength="100"
                                autocomplete="off" spellcheck="false"
+                               <?= $isProtectedDemoAdmin ? 'readonly ' : '' ?>
                                <?= $errOf('username') ? 'aria-invalid="true" aria-describedby="err-username"' : '' ?>
                                value="<?= esc(old('username', $user->username ?? '')) ?>">
                         <?php if ($e = $errOf('username')): ?>
@@ -508,8 +522,12 @@ $isCurrentlyLocked = $lockedUntilTs !== false && $lockedUntilTs > time();
                             <label for="role" class="form-label">Role<span class="uf-req" aria-hidden="true">*</span></label>
                         </div>
                         <?php $curRole = (string) old('role', $user->role ?? 'siswa'); ?>
+                        <?php if ($isProtectedDemoAdmin): ?>
+                            <input type="hidden" name="role" value="admin">
+                        <?php endif; ?>
                         <select class="form-select<?= $errOf('role') ? ' is-invalid' : '' ?>"
-                                id="role" name="role" required
+                                id="role" name="<?= $isProtectedDemoAdmin ? 'role_locked' : 'role' ?>" required
+                                <?= $isProtectedDemoAdmin ? 'disabled ' : '' ?>
                                 <?= $errOf('role') ? 'aria-invalid="true" aria-describedby="err-role"' : '' ?>>
                             <option value="siswa" <?= $curRole === 'siswa' ? 'selected' : '' ?>>Siswa (Peserta Ujian)</option>
                             <option value="guru" <?= $curRole === 'guru' ? 'selected' : '' ?>>Guru (Pembuat Soal &amp; Ujian)</option>
@@ -526,26 +544,33 @@ $isCurrentlyLocked = $lockedUntilTs !== false && $lockedUntilTs > time();
                             <label for="password" class="form-label">
                                 Password<?php if (!$isEdit): ?><span class="uf-req" aria-hidden="true">*</span><?php endif; ?>
                             </label>
+                            <?php if (!$isProtectedDemoAdmin): ?>
                             <button type="button" class="uf-gen-btn" id="btnGenPw">
                                 <i class="bi bi-shuffle" aria-hidden="true"></i> Isi acak
                             </button>
+                            <?php else: ?>
+                            <span class="uf-opt">terkunci</span>
+                            <?php endif; ?>
                         </div>
                         <div class="uf-pw-wrap">
                             <input type="password"
                                    class="form-control mono<?= $errOf('password') ? ' is-invalid' : '' ?>"
-                                   id="password" name="password" minlength="6" autocomplete="new-password"
-                                   placeholder="<?= $isEdit ? 'Biarkan kosong jika tetap' : 'Minimal 6 karakter' ?>"
-                                   <?= !$isEdit ? 'required ' : '' ?><?= $errOf('password') ? 'aria-invalid="true" aria-describedby="err-password"' : 'aria-describedby="hint-password"' ?>>
+                                   id="password" name="<?= $isProtectedDemoAdmin ? 'password_locked' : 'password' ?>" minlength="6" autocomplete="new-password"
+                                   placeholder="<?= $isProtectedDemoAdmin ? 'Terkunci pada Mode Demo' : ($isEdit ? 'Biarkan kosong jika tetap' : 'Minimal 6 karakter') ?>"
+                                   <?= $isProtectedDemoAdmin ? 'disabled ' : '' ?>
+                                   <?= (!$isEdit && !$isProtectedDemoAdmin) ? 'required ' : '' ?><?= $errOf('password') ? 'aria-invalid="true" aria-describedby="err-password"' : 'aria-describedby="hint-password"' ?>>
+                            <?php if (!$isProtectedDemoAdmin): ?>
                             <button type="button" class="uf-pw-btn toggle-password" data-target="password" aria-label="Tampilkan password" aria-pressed="false">
                                 <i class="bi bi-eye" aria-hidden="true"></i>
                                 <i class="bi bi-eye-slash d-none" aria-hidden="true"></i>
                             </button>
+                            <?php endif; ?>
                         </div>
                         <?php if ($e = $errOf('password')): ?>
                             <div class="uf-err" id="err-password"><?= esc($e) ?></div>
                         <?php else: ?>
                             <div class="uf-hint" id="hint-password">
-                                <?= $isEdit ? 'Kosongkan bila tidak ingin mengganti kata sandi saat ini.' : 'Minimal 6 karakter; gunakan "Isi acak" untuk sandi mudah baca.' ?>
+                                <?= $isProtectedDemoAdmin ? 'Perubahan kata sandi dinonaktifkan untuk Administrator utama pada mode demo.' : ($isEdit ? 'Kosongkan bila tidak ingin mengganti kata sandi saat ini.' : 'Minimal 6 karakter; gunakan "Isi acak" untuk sandi mudah baca.') ?>
                             </div>
                         <?php endif; ?>
                     </div>
@@ -685,11 +710,15 @@ $isCurrentlyLocked = $lockedUntilTs !== false && $lockedUntilTs > time();
                 <label class="uf-switch-row" for="is_active">
                     <span>
                         <span class="uf-switch-title">Akun Aktif</span>
-                        <span class="uf-switch-sub">Nonaktifkan untuk menolak login tanpa menghapus riwayat nilai.</span>
+                        <span class="uf-switch-sub"><?= $isProtectedDemoAdmin ? 'Terkunci aktif pada Mode Demo untuk Administrator utama.' : 'Nonaktifkan untuk menolak login tanpa menghapus riwayat nilai.' ?></span>
                     </span>
                     <span class="form-check form-switch">
-                        <input class="form-check-input" type="checkbox" role="switch" id="is_active" name="is_active" value="1"
-                               <?= $isActiveChecked ? 'checked' : '' ?>>
+                        <?php if ($isProtectedDemoAdmin): ?>
+                            <input type="hidden" name="is_active" value="1">
+                        <?php endif; ?>
+                        <input class="form-check-input" type="checkbox" role="switch" id="is_active" name="<?= $isProtectedDemoAdmin ? 'is_active_locked' : 'is_active' ?>" value="1"
+                               <?= ($isProtectedDemoAdmin || $isActiveChecked) ? 'checked' : '' ?>
+                               <?= $isProtectedDemoAdmin ? 'disabled' : '' ?>>
                     </span>
                 </label>
             </div>

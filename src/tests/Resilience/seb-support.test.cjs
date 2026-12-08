@@ -447,10 +447,10 @@ test('auth/login.php and bundle views gate exit buttons strictly to SEB and Andr
 
     assert.match(authLogin, /SebService::isEnabled\(\)\s*&&\s*\\?App\\Libraries\\SebService::isSebRequest/);
     assert.match(authLogin, /id="sebLoginQuitLink"/);
-    assert.match(authLogin, /id="webKioskExitWrap" style="display: none;/);
+    assert.match(authLogin, /id="webKioskExitWrap"[^>]*style="display:\s*none;/);
     assert.match(authLogin, /typeof window\.CommsBridge\.requestExit === 'function'/);
 
-    assert.match(bundleLogin, /id="kioskExitWrap" style="display:none;/);
+    assert.match(bundleLogin, /id="kioskExitWrap"[^>]*style="display:\s*none\b/);
     assert.match(bundleLogin, /\/api\/kiosk\/login-exit-token/);
     assert.match(bundleLogin, /window\.CommsBridge\.requestExit/);
 

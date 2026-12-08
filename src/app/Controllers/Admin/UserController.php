@@ -132,6 +132,12 @@ class UserController extends BaseController
         // Check if there is a soft-deleted user with the same username to reuse
         $deletedUser = $this->userModel->findDeletedByUsername((string) $data['username']);
         if ($deletedUser) {
+            if (\App\Libraries\DemoMode::isProtectedPrimaryAdmin($deletedUser)) {
+                return redirect()->back()->withInput()->with(
+                    'error',
+                    'Mode Demo: Akun Administrator utama dilindungi dan tidak dapat ditimpa.'
+                );
+            }
             $reused = false;
             $dupErrors = [];
             try {
@@ -228,6 +234,26 @@ class UserController extends BaseController
             return redirect()->to('/admin/users')->with('error', 'Pengguna tidak ditemukan.');
         }
 
+        // Mode Demo: larang perubahan password, username, role, atau penonaktifan Administrator utama (ID #1).
+        if (\App\Libraries\DemoMode::isProtectedPrimaryAdmin($user)) {
+            $incomingPassword = trim((string) $this->request->getPost('password'));
+            $incomingUsername = trim((string) $this->request->getPost('username'));
+            $incomingRole     = trim((string) $this->request->getPost('role'));
+            $incomingActive   = $this->request->getPost('is_active') ? 1 : 0;
+
+            if (
+                $incomingPassword !== ''
+                || ($incomingUsername !== '' && strtolower($incomingUsername) !== strtolower((string) $user->username))
+                || ($incomingRole !== '' && $incomingRole !== 'admin')
+                || $incomingActive !== 1
+            ) {
+                return redirect()->back()->withInput()->with(
+                    'error',
+                    'Mode Demo: Akun Administrator utama dilindungi. Kata sandi, username, role, dan status aktif tidak dapat diubah.'
+                );
+            }
+        }
+
         $rules = $this->resolveUserValidationRules((int) $id);
         if ($this->request->getPost('password')) {
             $rules['password'] = 'min_length[6]';
@@ -255,6 +281,13 @@ class UserController extends BaseController
 
         if (empty($data['password'])) {
             unset($data['password']);
+        }
+
+        if (\App\Libraries\DemoMode::isProtectedPrimaryAdmin($user)) {
+            unset($data['password']);
+            $data['username']  = (string) $user->username;
+            $data['role']      = 'admin';
+            $data['is_active'] = 1;
         }
 
         // Larang perubahan role siswa ke role mana pun selagi masih "Sedang Mengerjakan"
@@ -381,7 +414,10 @@ class UserController extends BaseController
             return redirect()->back()->with('error', 'Pengguna tidak ditemukan.');
         }
 
-        // Prevent deleting self or other admins (role-independent protection)
+        // Prevent deleting self, protected demo admin, or other admins (role-independent protection)
+        if (\App\Libraries\DemoMode::isProtectedPrimaryAdmin($user)) {
+            return redirect()->back()->with('error', 'Mode Demo: Akun Administrator utama tidak dapat dihapus.');
+        }
         if ($id == session('user_id') || $user->role === 'admin') {
             return redirect()->back()->with('error', 'Anda tidak dapat menghapus akun ini.');
         }
@@ -426,8 +462,8 @@ class UserController extends BaseController
                 continue;
             }
 
-            // Prevent deleting self or other admins (role-independent protection)
-            if ($id == session('user_id') || $user->role === 'admin') {
+            // Prevent deleting self, protected demo admin, or other admins (role-independent protection)
+            if (\App\Libraries\DemoMode::isProtectedPrimaryAdmin($user) || $id == session('user_id') || $user->role === 'admin') {
                 $skipCount++;
                 continue;
             }

@@ -12,6 +12,19 @@ if (! function_exists('env')) {
     }
 }
 
+if (! defined('WRITEPATH')) {
+    define('WRITEPATH', realpath(__DIR__ . '/../writable') . DIRECTORY_SEPARATOR);
+}
+
+if (! function_exists('base_url')) {
+    function base_url(string $relativePath = ''): string
+    {
+        $base = rtrim((string) env('app.baseURL', 'http://localhost:8080/'), '/');
+        $rel  = ltrim($relativePath, '/');
+        return $rel === '' ? $base . '/' : $base . '/' . $rel;
+    }
+}
+
 if (! function_exists('log_message')) {
     function log_message(string $level, string $message, array $context = []): void
     {

@@ -7,9 +7,9 @@ namespace Tests\Resilience;
 use App\Libraries\TmfImport\TmfArchiveParser;
 use App\Libraries\TmfImport\TmfHtmlSanitizer;
 use App\Libraries\TmfImport\TmfQuestionMapper;
-use CodeIgniter\Test\CIUnitTestCase;
+use PHPUnit\Framework\TestCase;
 
-final class TmfMigrationUnitTest extends CIUnitTestCase
+final class TmfMigrationUnitTest extends TestCase
 {
     public function testSanitizerDecodesEntitiesExtractsMarkersAndStripsXss(): void
     {

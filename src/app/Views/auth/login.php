@@ -698,6 +698,82 @@ if (!$activeTest) {
             filter: brightness(0.92);
         }
 
+        /* Demo credentials panel (concentric with --banner-r) */
+        .demo-panel {
+            margin-top: 18px;
+            padding: 12px;
+            border-radius: var(--banner-r);
+            border: 1px solid var(--border);
+            background: var(--surface-soft);
+        }
+        .demo-panel-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+        .demo-panel-title {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.03em;
+            text-transform: uppercase;
+            color: var(--text-main);
+        }
+        .demo-countdown {
+            font-size: 11.5px;
+            font-weight: 600;
+            color: var(--text-muted);
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+        .demo-cred-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 6px;
+        }
+        .demo-cred-btn {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 2px;
+            padding: 8px 10px;
+            border: 1px solid var(--border-strong);
+            border-radius: max(6px, calc(var(--banner-r) - 8px));
+            background: var(--surface);
+            color: var(--text-main);
+            text-align: left;
+            font-family: inherit;
+            cursor: pointer;
+            transition: border-color 0.15s ease, background-color 0.15s ease;
+        }
+        .demo-cred-btn:hover {
+            border-color: var(--primary);
+            background: #FFFFFF;
+        }
+        .demo-cred-role {
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+        }
+        .demo-cred-val {
+            font-size: 12.5px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            color: var(--text-main);
+        }
+        .demo-panel-note {
+            margin-top: 8px;
+            font-size: 11.5px;
+            line-height: 1.45;
+            color: var(--text-muted);
+        }
+
         /* Responsive adjustments */
         @media (max-width: 480px) {
             body {
@@ -799,6 +875,68 @@ if (!$activeTest) {
 
             <button type="submit" id="btnSubmit" class="btn-submit">Masuk</button>
         </form>
+
+        <?php if (\App\Libraries\DemoMode::isEnabled()):
+            $demoMeta  = \App\Libraries\DemoMode::readResetMeta();
+            $demoCreds = \App\Libraries\DemoMode::credentials();
+        ?>
+        <div class="demo-panel" id="demoCredentialsPanel" data-next-reset="<?= (int) $demoMeta['next_reset_at'] ?>" data-reset-hours="<?= (int) $demoMeta['reset_hours'] ?>">
+            <div class="demo-panel-head">
+                <span class="demo-panel-title">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                    <span>Akun Demo (Reset <?= (int) $demoMeta['reset_hours'] ?> Jam)</span>
+                </span>
+                <span class="demo-countdown" id="demoResetCountdown">Reset tiap <?= (int) $demoMeta['reset_hours'] ?> jam</span>
+            </div>
+            <div class="demo-cred-grid">
+                <?php foreach ($demoCreds as $cred): ?>
+                <button type="button"
+                        class="demo-cred-btn"
+                        data-demo-user="<?= esc($cred['username'], 'attr') ?>"
+                        data-demo-pass="<?= esc($cred['password'], 'attr') ?>"
+                        title="<?= esc($cred['note'], 'attr') ?>">
+                    <span class="demo-cred-role"><?= esc($cred['role']) ?></span>
+                    <span class="demo-cred-val"><?= esc($cred['username']) ?> / <?= esc($cred['password']) ?></span>
+                </button>
+                <?php endforeach; ?>
+            </div>
+            <div class="demo-panel-note">
+                Klik peran di atas untuk mengisi otomatis. Data direset otomatis setiap <?= (int) $demoMeta['reset_hours'] ?> jam; akun Admin utama tidak dapat dihapus atau diubah kata sandinya.
+            </div>
+        </div>
+        <script>
+        (function () {
+            var panel = document.getElementById('demoCredentialsPanel');
+            if (!panel) return;
+            var userInput = document.getElementById('username');
+            var passInput = document.getElementById('password');
+            panel.querySelectorAll('.demo-cred-btn').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    if (userInput) userInput.value = btn.getAttribute('data-demo-user') || '';
+                    if (passInput) passInput.value = btn.getAttribute('data-demo-pass') || '';
+                    if (userInput) userInput.focus();
+                });
+            });
+            var cdEl = document.getElementById('demoResetCountdown');
+            var nextTs = parseInt(panel.getAttribute('data-next-reset') || '0', 10);
+            function pad(v) { return v < 10 ? '0' + v : String(v); }
+            function tick() {
+                if (!cdEl || !nextTs) return;
+                var diff = nextTs - Math.floor(Date.now() / 1000);
+                if (diff <= 0) {
+                    cdEl.textContent = 'Reset dijadwalkan...';
+                    return;
+                }
+                var h = Math.floor(diff / 3600);
+                var m = Math.floor((diff % 3600) / 60);
+                var s = diff % 60;
+                cdEl.textContent = 'Reset ' + pad(h) + ':' + pad(m) + ':' + pad(s);
+            }
+            tick();
+            setInterval(tick, 1000);
+        })();
+        </script>
+        <?php endif; ?>
 
         <?php
             $sebOfferSsr = \App\Libraries\SebService::shouldOfferLaunch(service('request'));

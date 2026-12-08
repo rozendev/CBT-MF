@@ -49,6 +49,7 @@ services:
       - app_config_data:/var/www/cbt-config
       - ./docker/php-fpm/security.ini:/usr/local/etc/php/conf.d/security.ini:ro,z
       - ./docker/php-fpm/opcache.ini:/usr/local/etc/php/conf.d/opcache.ini:ro,z
+      - ./docker/demo:/demo:ro,z
     healthcheck:
       test: ["CMD-SHELL", "php -r '$$s=@fsockopen(\"127.0.0.1\",9000,$$e,$$m,1); if(!$$s){exit(1);} fclose($$s);'"]
       interval: 2s
@@ -83,6 +84,8 @@ services:
       - BACKUP_SERVICE_SECRET=${BACKUP_SERVICE_SECRET:-}
       - APK_BUILDER_URL=http://apk_builder:8091
       - APK_BUILDER_SECRET=${APK_BUILDER_SECRET:-}
+      - DEMO_INSTANCE=${DEMO_INSTANCE:-false}
+      - DEMO_RESET_HOURS=${DEMO_RESET_HOURS:-3}
 
   # Admin import work is isolated from PHP-FPM/exam requests. No schema changes.
   import-worker:
@@ -191,7 +194,7 @@ services:
     restart: unless-stopped
     entrypoint: []
     user: "33:33"
-    command: sh -c "echo '[cron] Auto-finalizer started'; while true; do php /var/www/html/spark finalize:expired 2>&1; sleep 60; done & while true; do php /var/www/html/spark deps:probe 2>&1; touch /tmp/cron_heartbeat; sleep 10; done & while true; do php /var/www/html/spark kiosk:prune 2>&1; sleep 60; done & while true; do php /var/www/html/spark logs:consolidate 2>&1; sleep 900; done & wait"
+    command: sh -c "echo '[cron] Auto-finalizer started'; while true; do php /var/www/html/spark finalize:expired 2>&1; sleep 60; done & while true; do php /var/www/html/spark deps:probe 2>&1; touch /tmp/cron_heartbeat; sleep 10; done & while true; do php /var/www/html/spark kiosk:prune 2>&1; sleep 60; done & while true; do php /var/www/html/spark logs:consolidate 2>&1; sleep 900; done & sh /demo/reset-loop.sh 2>&1 & wait"
     healthcheck:
       test: ["CMD-SHELL", "test -f /tmp/cron_heartbeat && find /tmp/cron_heartbeat -mmin -2 | grep -q ."]
       interval: 30s
@@ -207,6 +210,7 @@ services:
       - ui_bundle_data:/var/www/html/public/ui-bundle
       - app_config_data:/var/www/cbt-config
       - ./docker/php-fpm/security.ini:/usr/local/etc/php/conf.d/security.ini:ro,z
+      - ./docker/demo:/demo:ro,z
     depends_on:
       php:
         condition: service_healthy
@@ -229,6 +233,8 @@ services:
       - BACKUP_SERVICE_SECRET=${BACKUP_SERVICE_SECRET:-}
       - APK_BUILDER_URL=http://apk_builder:8091
       - APK_BUILDER_SECRET=${APK_BUILDER_SECRET:-}
+      - DEMO_INSTANCE=${DEMO_INSTANCE:-false}
+      - DEMO_RESET_HOURS=${DEMO_RESET_HOURS:-3}
 
   # ─── Isolated Backup & Restore Sidecar (Python, non-PHP) ────
   backup:

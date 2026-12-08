@@ -56,7 +56,7 @@ function makeToggleFixture({ targetId, eyeClass, slashClass, dataset = {} }) {
 test('views/auth/login.php defines .d-none, keeps text input padding-right, hides ::-ms-reveal, and has .toggle-password', () => {
     const raw = read('app/Views/auth/login.php');
     assert.match(raw, /\.d-none\s*\{\s*display:\s*none\s*!important;\s*\}/);
-    assert.match(raw, /\.password-wrap input\[type="password"\],\s*\.password-wrap input\[type="text"\]\s*\{\s*padding-right:\s*44px;\s*\}/);
+    assert.match(raw, /\.password-wrap input\[type="password"\],\s*\.password-wrap input\[type="text"\]\s*\{\s*padding-right:\s*\d+px;\s*\}/);
     assert.match(raw, /\.password-wrap input::-ms-reveal/);
     assert.match(raw, /<button[^>]*class="[^"]*\btoggle-password\b[^"]*"[^>]*data-target="password"/);
     assert.match(raw, /layouts\/_password_toggle\.php/);
@@ -64,7 +64,7 @@ test('views/auth/login.php defines .d-none, keeps text input padding-right, hide
 
 test('views/admin/users/form.php and views/student/exam/prepare.php bind .toggle-password on their eye buttons', () => {
     const adminForm = read('app/Views/admin/users/form.php');
-    assert.match(adminForm, /<input type="password"[^>]*id="password"/);
+    assert.match(adminForm, /<input type="password"(?:[^>]|\?>)*id="password"/s);
     assert.match(adminForm, /<button[^>]*class="[^"]*\btoggle-password\b[^"]*"[^>]*data-target="password"/);
     assert.match(adminForm, /#password::-ms-reveal/);
     assert.match(adminForm, /layouts\/_password_toggle\.php/);

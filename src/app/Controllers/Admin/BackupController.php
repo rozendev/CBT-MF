@@ -239,6 +239,12 @@ class BackupController extends BaseController
 
     public function uploadChunk()
     {
+        if (\App\Libraries\DemoMode::isEnabled()) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Mode Demo: Unggah & pemulihan basis data dinonaktifkan untuk menjaga kredensial demo.',
+            ]);
+        }
         $ctx = $this->resolveStepUpContext();
         if (! $ctx['admin'] || $ctx['remaining'] <= 0) {
             return $this->response->setStatusCode(403)->setJSON([
@@ -410,6 +416,12 @@ class BackupController extends BaseController
 
     public function startRestore()
     {
+        if (\App\Libraries\DemoMode::isEnabled()) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'error',
+                'message' => 'Mode Demo: Pemulihan basis data dinonaktifkan untuk melindungi kredensial Administrator utama.',
+            ]);
+        }
         $ctx = $this->resolveStepUpContext();
         if (! $ctx['admin'] || $ctx['remaining'] <= 0) {
             return $this->response->setStatusCode(403)->setJSON([
