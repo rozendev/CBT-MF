@@ -1,0 +1,183 @@
+name: Build Windows Launcher (CBT-MF)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versi rilis kustom (mis. 2.0.0). Kosongkan untuk deteksi otomatis dari CHANGELOG.md / git.'
+        required: false
+        default: ''
+      publish_release:
+        description: 'Publikasikan GitHub Release otomatis jika tag versi belum ada'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-windows-launcher-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Compile windows-launcher & Package Windows x64 Portable
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go (from windows-launcher/go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: windows-launcher/go.mod
+          cache: false
+
+      - name: Setup PHP 8.3 & Composer (for staging src/vendor)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: intl, mbstring, gd, zip, xml, dom, fileinfo, curl, mysqli
+          tools: composer:v2
+
+      - name: Resolve version & changelog release notes
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
+        run: |
+          set -euo pipefail
+          mkdir -p .windows-build
+
+          CHANGELOG_VER=""
+          if [[ -f CHANGELOG.md ]]; then
+            CHANGELOG_VER="$(sed -nE 's/^## \[?v?([0-9]+\.[0-9]+\.[0-9]+[^] ]*)\]?.*/\1/p' CHANGELOG.md | head -n 1 || true)"
+          fi
+
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          VERSION=""
+          SHOULD_RELEASE="false"
+          RELEASE_TAG=""
+
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && "${GITHUB_REF_NAME:-}" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+            SHOULD_RELEASE="true"
+          elif [[ -n "${INPUT_VERSION}" ]]; then
+            VERSION="${INPUT_VERSION#v}"
+            RELEASE_TAG="v${VERSION}"
+            if [[ "${INPUT_PUBLISH_RELEASE}" == "true" ]]; then
+              SHOULD_RELEASE="true"
+            fi
+          elif [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/main" && -n "${CHANGELOG_VER}" ]]; then
+            if gh release view "v${CHANGELOG_VER}" >/dev/null 2>&1; then
+              VERSION="${CHANGELOG_VER}-dev.${SHORT_SHA}"
+              SHOULD_RELEASE="false"
+            else
+              VERSION="${CHANGELOG_VER}"
+              RELEASE_TAG="v${CHANGELOG_VER}"
+              SHOULD_RELEASE="true"
+            fi
+          else
+            BASE_VER="${CHANGELOG_VER:-0.0.0}"
+            VERSION="${BASE_VER}-ci.${SHORT_SHA}"
+            SHOULD_RELEASE="false"
+          fi
+
+          # Extract matching section from CHANGELOG.md for release notes
+          NOTES_FILE=".windows-build/release-notes.md"
+          BASE_CLEAN="${VERSION%%-*}"
+          if [[ -f CHANGELOG.md ]]; then
+            awk -v ver="${BASE_CLEAN}" '
+              BEGIN { gsub(/\./, "\\.", ver) }
+              $0 ~ "^## \\[?v?" ver "(\\]| |$)" { found=1; next }
+              found && /^## / { exit }
+              found { print }
+            ' CHANGELOG.md > "${NOTES_FILE}"
+          fi
+          if [[ ! -s "${NOTES_FILE}" ]]; then
+            printf 'Rilis CBT-MF Windows x64 Portable (`%s`) dari commit `%s`.\n' "${VERSION}" "${SHORT_SHA}" > "${NOTES_FILE}"
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "notes_file=${NOTES_FILE}" >> "$GITHUB_OUTPUT"
+
+          echo "Resolved version:       ${VERSION}"
+          echo "Resolved release_tag:   ${RELEASE_TAG:-<none>}"
+          echo "Resolved should_release:${SHOULD_RELEASE}"
+
+      - name: Test & vet windows-launcher
+        working-directory: windows-launcher
+        run: |
+          go test -v ./...
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...
+
+      - name: Cache Windows runtime binaries
+        uses: actions/cache@v4
+        with:
+          path: .windows-build/cache
+          key: windows-runtime-${{ hashFiles('scripts/build-windows-release.sh') }}
+          restore-keys: |
+            windows-runtime-
+
+      - name: Build CBT-MF Windows x64 Portable package & cbt-server.exe
+        run: |
+          bash scripts/build-windows-release.sh \
+            --version "${{ steps.meta.outputs.version }}" \
+            --cache-dir .windows-build/cache
+          bash scripts/build-windows-release.sh \
+            --version "${{ steps.meta.outputs.version }}" \
+            --only-binary
+          ls -lh dist/
+
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cbt-windows-portable-${{ steps.meta.outputs.version }}-x64
+          path: |
+            dist/cbt-windows-portable-${{ steps.meta.outputs.version }}-x64.zip
+            dist/cbt-windows-portable-${{ steps.meta.outputs.version }}-x64.zip.sha256
+            dist/cbt-server.exe
+            dist/cbt-server.exe.sha256
+          retention-days: 14
+
+      - name: Publish GitHub Release (on new CHANGELOG.md version or v* tag)
+        if: steps.meta.outputs.should_release == 'true' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.release_tag }}"
+          VER="${{ steps.meta.outputs.version }}"
+          NOTES="${{ steps.meta.outputs.notes_file }}"
+          ZIP_FILE="dist/cbt-windows-portable-${VER}-x64.zip"
+          ZIP_SHA="dist/cbt-windows-portable-${VER}-x64.zip.sha256"
+          EXE_FILE="dist/cbt-server.exe"
+          EXE_SHA="dist/cbt-server.exe.sha256"
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              "${ZIP_FILE}" "${ZIP_SHA}" "${EXE_FILE}" "${EXE_SHA}" \
+              --clobber
+          else
+            gh release create "${TAG}" \
+              "${ZIP_FILE}" "${ZIP_SHA}" "${EXE_FILE}" "${EXE_SHA}" \
+              --title "${TAG} — CBT-MF Windows x64 Portable" \
+              --notes-file "${NOTES}" \
+              --target "${GITHUB_SHA}"
+          fi
