@@ -30,9 +30,13 @@ class AuthController extends BaseController
      */
     public function login()
     {
+        $session = session();
         // If already logged in, redirect
-        if (session()->get('logged_in')) {
+        if ($session->get('logged_in')) {
             return $this->redirectByRole();
+        }
+        if ($session->get('is_queued')) {
+            return redirect()->to('/queue');
         }
 
         return view('auth/login');
@@ -51,15 +55,24 @@ class AuthController extends BaseController
      */
     public function attemptLogin()
     {
-        $wantsJson = str_contains($this->request->getHeaderLine('Accept'), 'application/json')
+        $wantsProto = \App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($this->request)
             || $this->request->getHeaderLine('X-Requested-With') === 'kiosk-bundle';
 
-        $fail = function (string $message, array $extra = []) use ($wantsJson) {
-            if ($wantsJson) {
-                return $this->response->setStatusCode(401)->setJSON(array_merge([
+        $protoData = [];
+        if (\App\Libraries\Protobuf\ProtoHttp::hasProtobufContentType($this->request)) {
+            try {
+                $protoData = $this->protoInput('LoginRequest');
+            } catch (\InvalidArgumentException $e) {
+                return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
+            }
+        }
+
+        $fail = function (string $message, array $extra = []) use ($wantsProto) {
+            if ($wantsProto) {
+                return $this->protoResponse('LoginResponse', array_merge([
                     'status'  => 'error',
                     'message' => $message,
-                ], $extra));
+                ], $extra), 401);
             }
             $redirect = redirect()->back()->withInput()->with('error', $message);
             foreach ($extra as $key => $val) {
@@ -68,18 +81,12 @@ class AuthController extends BaseController
             return $redirect;
         };
 
-        // Validate input
-        $rules = [
-            'username' => 'required',
-            'password' => 'required',
-        ];
+        $username = trim((string) ($protoData['username'] ?? $this->request->getPost('username') ?? ''));
+        $password = (string) ($protoData['password'] ?? $this->request->getPost('password') ?? '');
 
-        if (!$this->validate($rules)) {
+        if ($username === '' || $password === '') {
             return $fail('Username dan password wajib diisi.');
         }
-
-        $username = trim((string) $this->request->getPost('username'));
-        $password = (string) $this->request->getPost('password');
 
         // Find user
         $user = $this->userModel->getByUsername($username);
@@ -117,6 +124,18 @@ class AuthController extends BaseController
             return $fail('Username atau password salah, atau akun Anda terblokir.');
         }
 
+        // Tolak login siswa saat mode maintenance aktif (admin/guru/proktor tetap diizinkan
+        // untuk memelihara dan mematikan mode maintenance dari dashboard).
+        if (!\App\Libraries\RolePolicy::isExemptFromStudentSessionRules($user->role)
+            && $this->getSettingValue('maintenance_mode', false)
+        ) {
+            $maintMsg = (string) $this->getSettingValue(
+                'maintenance_message',
+                'Sistem sedang dalam pemeliharaan. Silakan coba lagi beberapa saat lagi.'
+            );
+            return $fail($maintMsg);
+        }
+
         // Try to connect to Redis
         $redis = \App\Libraries\RedisClient::getInstance();
         if (!$redis) {
@@ -136,7 +155,7 @@ class AuthController extends BaseController
         // DeviceIdentityStore — sumber yang sama dengan heartbeat dan
         // /api/kiosk/config. Browser biasa tidak mengirimnya, dan itu berarti
         // ia tidak pernah bisa merebut sesi milik perangkat lain.
-        $rawDevice = $this->request->getPost('device_id');
+        $rawDevice = $protoData['device_id'] ?? $this->request->getPost('device_id');
         $incomingDevice = is_string($rawDevice) ? $rawDevice : '';
         if (!DeviceBan::isValidDeviceId($incomingDevice)) {
             $incomingDevice = '';
@@ -238,14 +257,6 @@ class AuthController extends BaseController
         // kedua jalur di atas.
         $this->syncSessionDevice($redis, $user->id, $incomingDevice, $sessionTtl);
 
-        if ($user->role === 'siswa') {
-            try {
-                StudentIdleSession::initialize($redis, (int) $user->id, $loginToken, $nowTs);
-            } catch (\Exception $e) {
-                log_message('warning', 'Gagal menulis state idle siswa: ' . $e->getMessage());
-            }
-        }
-
         // Regenerate session ID to prevent fixation
         session()->regenerate(true);
 
@@ -254,7 +265,7 @@ class AuthController extends BaseController
         $isQueued = false;
         
         try {
-            $redis->zRemRangeByScore('active_sessions', 0, time() - 300); // Clean dead sessions
+            $redis->zRemRangeByScore('active_sessions', 0, time() - \App\Libraries\PresencePolicy::ONLINE_WINDOW_SECONDS); // Clean dead sessions
             $activeCount = $redis->zCard('active_sessions');
             
             // If this user is already in active_sessions (or is staff), let them re-login without queuing
@@ -267,11 +278,22 @@ class AuthController extends BaseController
                 $isQueued = true;
                 // EDGE-05: Use microtime(true) as score for login_queue
                 $redis->zAdd('login_queue', microtime(true), $user->id);
+                $redis->hSet('queue_heartbeats', $user->id, $nowTs);
+                $redis->expire('queue_heartbeats', 3600);
             } else {
-                $redis->zAdd('active_sessions', time(), $user->id);
+                $redis->zAdd('active_sessions', $nowTs, $user->id);
             }
         } catch (\Exception $e) {
             log_message('error', 'Redis error in AuthController during queue management: ' . $e->getMessage());
+        }
+
+        // Mulai timer idle 30 menit hanya setelah siswa benar-benar masuk sesi aktif (bukan di antrean)
+        if ($user->role === 'siswa' && !$isQueued) {
+            try {
+                StudentIdleSession::initialize($redis, (int) $user->id, $loginToken, $nowTs);
+            } catch (\Exception $e) {
+                log_message('warning', 'Gagal menulis state idle siswa: ' . $e->getMessage());
+            }
         }
 
         try {
@@ -315,8 +337,8 @@ class AuthController extends BaseController
                     'auth/login',
                     (int) $user->id,
                     $this->request,
-                    (string) ($this->request->getPost('seb_url') ?? ''),
-                    (string) ($this->request->getPost('seb_ck_hash') ?? '')
+                    (string) ($protoData['seb_url'] ?? $this->request->getPost('seb_url') ?? ''),
+                    (string) ($protoData['seb_ck_hash'] ?? $this->request->getPost('seb_ck_hash') ?? '')
                 );
             }
         } catch (\Exception $e) {
@@ -337,6 +359,17 @@ class AuthController extends BaseController
         // Redirect to queue if limited
         if ($isQueued) {
             $this->activityLog->log('login_queued', $user->id, 'user', $user->id, 'Login ditunda (masuk antrean)');
+            if ($wantsProto) {
+                return $this->protoResponse('LoginResponse', [
+                    'status'   => 'queued',
+                    'queued'   => true,
+                    'redirect' => base_url('queue'),
+                    'message'  => (string) $this->getSettingValue(
+                        'queue_waiting_message',
+                        'Server sedang penuh. Anda berada dalam antrean. Mohon tunggu tanpa menutup halaman ini.'
+                    ),
+                ]);
+            }
             return redirect()->to('/queue');
         }
 
@@ -363,15 +396,18 @@ class AuthController extends BaseController
             }
         }
 
-        if ($wantsJson) {
-            return $this->response->setJSON([
-                'status' => 'success',
+        if ($wantsProto) {
+            return $this->protoResponse('LoginResponse', [
+                'status'  => 'success',
                 'message' => 'Login berhasil.',
-                'user' => [
-                    'id' => (int) session('user_id'),
-                    'username' => session('username'),
+                'user_id' => (int) session('user_id'),
+                'username' => (string) session('username'),
+                'role'    => (string) session('role'),
+                'user'    => [
+                    'id'        => (int) session('user_id'),
+                    'username'  => session('username'),
                     'firstname' => session('firstname'),
-                    'lastname' => session('lastname'),
+                    'lastname'  => session('lastname'),
                 ],
             ]);
         }
@@ -434,11 +470,11 @@ class AuthController extends BaseController
         // Bundle kiosk memanggil lewat fetch lintas origin: redirect tidak berguna
         // di sana (fetch mengikutinya dan menerima HTML login). Pola sama dengan
         // attemptLogin.
-        $wantsJson = str_contains($this->request->getHeaderLine('Accept'), 'application/json')
+        $wantsProto = \App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($this->request)
             || $this->request->getHeaderLine('X-Requested-With') === 'kiosk-bundle';
 
-        if ($wantsJson) {
-            return $this->response->setJSON([
+        if ($wantsProto) {
+            return $this->protoResponse('LogoutResponse', [
                 'status'  => 'success',
                 'message' => 'Anda telah berhasil logout.',
             ]);
@@ -532,28 +568,29 @@ class AuthController extends BaseController
      */
     public function submitAccessRequest()
     {
-        $jsonBody = [];
         try {
-            if (str_contains($this->request->getHeaderLine('Content-Type'), 'application/json')) {
-                $jsonBody = $this->request->getJSON(true) ?? [];
-            }
-        } catch (\Throwable $e) {
-            $jsonBody = [];
+            $pbBody = $this->protoInput('AccessRequestSubmitRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError([
+                'status'    => 'error',
+                'message'   => $e->getMessage(),
+                'csrf_hash' => $this->safeCsrfHash(),
+            ], 415);
         }
 
-        $username           = trim((string) ($this->request->getPost('username') ?? ($jsonBody['username'] ?? '')));
-        $password           = (string) ($this->request->getPost('password') ?? ($jsonBody['password'] ?? ''));
-        $attemptId          = (int) ($this->request->getPost('attempt_id') ?? ($jsonBody['attempt_id'] ?? 0));
-        $requestType        = trim((string) ($this->request->getPost('request_type') ?? ($jsonBody['request_type'] ?? '')));
-        $note               = trim((string) ($this->request->getPost('note') ?? ($jsonBody['note'] ?? '')));
-        $accessRequestToken = trim((string) ($this->request->getPost('access_request_token') ?? ($jsonBody['access_request_token'] ?? '')));
+        $username           = trim((string) ($pbBody['username'] ?? ''));
+        $password           = (string) ($pbBody['password'] ?? '');
+        $attemptId          = (int) ($pbBody['attempt_id'] ?? 0);
+        $requestType        = trim((string) ($pbBody['request_type'] ?? ''));
+        $note               = trim((string) ($pbBody['note'] ?? $pbBody['reason'] ?? ''));
+        $accessRequestToken = trim((string) ($pbBody['access_request_token'] ?? ''));
 
         $failUnauthorized = function (?string $customMessage = null) {
-            return $this->response->setStatusCode(401)->setJSON([
+            return $this->protoError([
                 'status'    => 'error',
                 'message'   => $customMessage ?? 'Username atau password salah. Masukkan username dan password yang valid sebelum mengajukan permintaan.',
                 'csrf_hash' => $this->safeCsrfHash(),
-            ]);
+            ], 401);
         };
 
         $user                   = null;
@@ -624,13 +661,13 @@ class AuthController extends BaseController
             $clientIp = $this->request->getIPAddress();
             try {
                 $pairMax   = \App\Libraries\LoginThrottle::pairMaxAttempts();
-                $pairCount = \App\Libraries\LoginThrottle::hitPair($clientIp, $username);
+                $pairCount = \App\Libraries\LoginThrottle::hitAccessRequestPair($clientIp, $username);
                 if ($pairCount !== null && $pairCount > $pairMax) {
-                    return $this->response->setStatusCode(429)->setJSON([
+                    return $this->protoError([
                         'status'    => 'error',
                         'message'   => 'Terlalu banyak percobaan verifikasi. Silakan coba lagi dalam 15 menit.',
                         'csrf_hash' => $this->safeCsrfHash(),
-                    ]);
+                    ], 429);
                 }
             } catch (\Throwable $e) {
                 // Fail-open bila Redis bermasalah, selaras dengan LoginRateLimitFilter
@@ -648,7 +685,7 @@ class AuthController extends BaseController
                 return $failUnauthorized();
             }
 
-            \App\Libraries\LoginThrottle::clearForPair($clientIp, $username);
+            \App\Libraries\LoginThrottle::clearAccessRequestPair($clientIp, $username);
             $user = $candidate;
         }
 
@@ -688,14 +725,14 @@ class AuthController extends BaseController
         if ($requestType === StudentAccessRequestService::TYPE_UNBAN) {
             if (!$isBannedOrLocked && !$hasPausedAttempt && !$isRedisBanned) {
                 if ($usedAccessRequestToken) {
-                    return $this->response->setJSON([
+                    return $this->protoResponse('AccessRequestSubmitResponse', [
                         'status'    => 'already_resolved',
                         'message'   => 'Akun dan sesi ujian Anda sudah dibuka oleh Pengawas/Admin! Silakan muat ulang untuk melanjutkan ujian.',
                         'csrf_hash' => $this->safeCsrfHash(),
                     ]);
                 }
 
-                return $this->response->setJSON([
+                return $this->protoResponse('AccessRequestSubmitResponse', [
                     'status'    => 'not_required',
                     'message'   => 'Akun dan sesi ujian Anda tidak sedang diblokir, sehingga tidak ada permintaan unban yang dikirim ke pengawas.',
                     'csrf_hash' => $this->safeCsrfHash(),
@@ -706,7 +743,7 @@ class AuthController extends BaseController
             if ($isBannedOrLocked || $isRedisBanned) {
                 $requestType = StudentAccessRequestService::TYPE_UNBAN;
             } elseif (!MultiLoginPolicy::isEnabled() || !$hasRedisSession) {
-                return $this->response->setJSON([
+                return $this->protoResponse('AccessRequestSubmitResponse', [
                     'status'    => 'not_required',
                     'message'   => !MultiLoginPolicy::isEnabled()
                         ? 'Pembatasan multi-login sedang tidak aktif, sehingga Anda dapat langsung masuk tanpa perlu reset sesi.'
@@ -720,19 +757,22 @@ class AuthController extends BaseController
         $result  = $service->submitOrGetPending($user, $requestType, $note);
 
         if (empty($result['ok'])) {
-            return $this->response->setStatusCode(500)->setJSON([
+            return $this->protoError([
                 'status'    => 'error',
                 'message'   => $result['message'] ?? 'Gagal mengirim permintaan.',
                 'csrf_hash' => $this->safeCsrfHash(),
-            ]);
+            ], 500);
         }
 
-        return $this->response->setJSON([
-            'status'    => 'success',
-            'is_new'    => (bool) ($result['is_new'] ?? false),
-            'request'   => $result['request'] ?? null,
-            'message'   => $result['message'] ?? 'Permintaan berhasil dikirim.',
-            'csrf_hash' => $this->safeCsrfHash(),
+        $reqObj = $result['request'] ?? null;
+        return $this->protoResponse('AccessRequestSubmitResponse', [
+            'status'     => 'success',
+            'is_new'     => (bool) ($result['is_new'] ?? false),
+            'request_id' => is_array($reqObj) ? (int) ($reqObj['id'] ?? 0) : null,
+            'poll_token' => is_array($reqObj) ? (string) ($reqObj['poll_token'] ?? '') : null,
+            'request'    => $reqObj,
+            'message'    => $result['message'] ?? 'Permintaan berhasil dikirim.',
+            'csrf_hash'  => $this->safeCsrfHash(),
         ]);
     }
 
@@ -745,17 +785,17 @@ class AuthController extends BaseController
         $requestId = (int) $this->request->getGet('request_id');
         $pollToken = trim((string) $this->request->getGet('poll_token'));
         if ($requestId <= 0) {
-            return $this->response->setStatusCode(400)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'ID permintaan tidak valid.',
-            ]);
+            ], 400);
         }
 
         if ($pollToken === '') {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Token polling permintaan tidak valid.',
-            ]);
+            ], 403);
         }
 
         $db  = \Config\Database::connect();
@@ -767,10 +807,10 @@ class AuthController extends BaseController
 
         $service = new StudentAccessRequestService();
         if (!$row || !$service->verifyPollToken($requestId, $pollToken, $row)) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Token polling permintaan tidak valid.',
-            ]);
+            ], 403);
         }
 
         $reqStatus = (string) ($row['status'] ?? 'pending');
@@ -783,11 +823,13 @@ class AuthController extends BaseController
             $msg = "Permintaan Anda ditolak oleh {$byName}. Silakan hubungi pengawas ruangan secara langsung.";
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('AccessRequestStatusResponse', [
             'status'           => 'success',
             'request_id'       => (int) $row['id'],
             'request_type'     => (string) $row['request_type'],
             'request_status'   => $reqStatus,
+            'resolved'         => $reqStatus !== 'pending',
+            'approved'         => in_array($reqStatus, [StudentAccessRequestService::STATUS_APPROVED, StudentAccessRequestService::STATUS_SUPERSEDED], true),
             'resolved_action'  => (string) ($row['resolved_action'] ?? ''),
             'resolved_by_name' => $byName,
             'resolved_at'      => $row['resolved_at'] ?? null,

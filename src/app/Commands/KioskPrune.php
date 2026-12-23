@@ -20,8 +20,8 @@ class KioskPrune extends BaseCommand
     protected $name        = 'kiosk:prune';
     protected $description = 'Remove stale kiosk_live keys and audit offline transitions (run every 60s from cron).';
 
-    /** No heartbeat within this window → device considered offline. */
-    private const STALE_SECONDS = 90;
+    /** No heartbeat within this window → device considered offline (must be > KioskPresence::STALE_SECONDS 75s). */
+    private const STALE_SECONDS = 120;
 
     public function run(array $params)
     {

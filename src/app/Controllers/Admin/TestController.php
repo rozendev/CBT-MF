@@ -20,15 +20,113 @@ class TestController extends BaseController
 
     public function index()
     {
-        if ($this->isGuruRole()) {
-            $this->testModel->where('user_id', $this->actorUserId());
+        $scopeInfo   = $this->resolveOwnerScope();
+        $isGuru      = $scopeInfo['is_guru'];
+        $scope       = $scopeInfo['scope'];
+        $ownerFilter = $scopeInfo['owner_filter'];
+        $effectiveId = $scopeInfo['effective_owner_id'];
+        $isArchived  = $this->isArchivedFilterActive();
+        $search      = trim((string) ($this->request->getGet('q') ?? ''));
+        $status      = trim((string) ($this->request->getGet('status') ?? ''));
+
+        $this->testModel
+            ->select('tests.*, users.firstname as owner_firstname, users.lastname as owner_lastname, users.username as owner_username')
+            ->join('users', 'users.id = tests.user_id', 'left');
+
+        if ($effectiveId !== null) {
+            $this->testModel->where('tests.user_id', $effectiveId);
         }
-        $tests = $this->testModel->orderBy('id', 'DESC')->paginate(15);
+
+        if ($isArchived) {
+            $this->testModel->where('tests.archived_at IS NOT NULL', null, false);
+        } else {
+            $this->testModel->where('tests.archived_at IS NULL', null, false);
+            if ($status === 'active') {
+                $this->testModel->where('tests.is_enabled', 1);
+            } elseif ($status === 'inactive') {
+                $this->testModel->where('tests.is_enabled', 0);
+            }
+        }
+
+        if ($search !== '') {
+            $this->testModel->groupStart()
+                ->like('tests.name', $search);
+            if (!$isGuru && $scope === 'all') {
+                $this->testModel
+                    ->orLike('users.firstname', $search)
+                    ->orLike('users.lastname', $search)
+                    ->orLike('users.username', $search);
+            }
+            $this->testModel->groupEnd();
+        }
+
+        $tests = $this->testModel->orderBy('tests.id', 'DESC')->paginate(15);
         $pager = $this->testModel->pager;
 
+        $db = \Config\Database::connect();
+
+        // Hitung jumlah ujian aktif & arsip pada scope saat ini untuk badge tab
+        $activeCountBuilder = $db->table('tests')
+            ->where('deleted_at IS NULL', null, false)
+            ->where('archived_at IS NULL', null, false);
+        $archivedCountBuilder = $db->table('tests')
+            ->where('deleted_at IS NULL', null, false)
+            ->where('archived_at IS NOT NULL', null, false);
+        if ($effectiveId !== null) {
+            $activeCountBuilder->where('user_id', $effectiveId);
+            $archivedCountBuilder->where('user_id', $effectiveId);
+        }
+        $activeCount   = (int) $activeCountBuilder->countAllResults();
+        $archivedCount = (int) $archivedCountBuilder->countAllResults();
+
+        // Daftar pembuat untuk dropdown filter khusus Admin
+        $owners = [];
+        if (!$isGuru) {
+            $owners = $db->table('tests')
+                ->select('users.id, users.firstname, users.lastname, users.username')
+                ->join('users', 'users.id = tests.user_id', 'inner')
+                ->where('tests.deleted_at IS NULL', null, false)
+                ->groupBy('users.id, users.firstname, users.lastname, users.username')
+                ->orderBy('users.firstname', 'ASC')
+                ->get()
+                ->getResult();
+        }
+
+        $outdatedStaticIds = [];
+        foreach ($tests as $t) {
+            if (empty($t->archived_at) && StaticExamController::isStaticExamOutdated($t)) {
+                $outdatedStaticIds[(int) $t->id] = true;
+            }
+        }
+
+        // Hitung total ujian statis usang (non-arsip) lintas halaman yang terlihat pada scope aktif ini
+        $staticCheckModel = new TestModel();
+        $staticCheckModel->where('archived_at IS NULL', null, false);
+        if ($effectiveId !== null) {
+            $staticCheckModel->where('user_id', $effectiveId);
+        }
+        $allStaticTests      = $staticCheckModel->where('exam_mode', 'static')->findAll();
+        $outdatedStaticTotal = 0;
+        foreach ($allStaticTests as $st) {
+            if (StaticExamController::isStaticExamOutdated($st)) {
+                $outdatedStaticTotal++;
+            }
+        }
+
         return view('admin/tests/index', [
-            'tests' => $tests,
-            'pager' => $pager
+            'tests'               => $tests,
+            'pager'               => $pager,
+            'outdatedStaticIds'   => $outdatedStaticIds,
+            'outdatedStaticTotal' => $outdatedStaticTotal,
+            'search'              => $search,
+            'statusFilter'        => $isArchived ? '' : $status,
+            'ownerFilter'         => $ownerFilter,
+            'owners'              => $owners,
+            'isGuru'              => $isGuru,
+            'scope'               => $scope,
+            'isArchived'          => $isArchived,
+            'activeCount'         => $activeCount,
+            'archivedCount'       => $archivedCount,
         ]);
     }
 
@@ -37,10 +135,31 @@ class TestController extends BaseController
         $settingModel = new \App\Models\SettingModel();
 
         return view('admin/tests/form', [
-            'test' => null,
-            'defaultDuration' => (int) $settingModel->getValue('default_duration', 90),
-            'defaultPassingGrade' => (float) $settingModel->getValue('default_passing_grade', 0),
+            'test'                   => null,
+            'defaultDuration'        => (int) $settingModel->getValue('default_duration', 90),
+            'defaultPassingGrade'    => (float) $settingModel->getValue('default_passing_grade', 0),
+            'defaultScoreRight'      => (float) $settingModel->getValue('default_score_right', 1.0),
+            'defaultScoreWrong'      => (float) $settingModel->getValue('default_score_wrong', 0.0),
+            'defaultScoreUnanswered' => (float) $settingModel->getValue('default_score_unanswered', 0.0),
+            'defaultMcmaPartial'     => (bool) $settingModel->getValue('mcma_partial_score', true) ? '1' : '0',
+            'defaultRandomQuestions' => (bool) $settingModel->getValue('default_random_questions', true) ? '1' : '0',
+            'defaultRandomAnswers'   => (bool) $settingModel->getValue('default_random_answers', true) ? '1' : '0',
+            'defaultAutoSubmit'      => (bool) $settingModel->getValue('auto_submit', false) ? '1' : '0',
         ]);
+    }
+
+    private function hasDuplicateTestNameForOwner(string $name, ?int $ownerId, ?int $excludeId = null): bool
+    {
+        $builder = $this->testModel->where('name', $name);
+        if ($ownerId === null) {
+            $builder->where('user_id IS NULL', null, false);
+        } else {
+            $builder->where('user_id', $ownerId);
+        }
+        if ($excludeId !== null) {
+            $builder->where('id !=', $excludeId);
+        }
+        return $builder->first() !== null;
     }
 
     public function store()
@@ -50,6 +169,14 @@ class TestController extends BaseController
         }
 
         $data = $this->request->getPost();
+        $data['name'] = trim((string) ($data['name'] ?? ''));
+        $ownerId = $this->actorUserId();
+
+        if ($this->hasDuplicateTestNameForOwner($data['name'], $ownerId)) {
+            return redirect()->back()->withInput()->with('errors', [
+                'name' => 'Anda sudah memiliki ujian dengan nama ini, silakan pilih nama lain.',
+            ]);
+        }
         
         // Handle checkboxes (boolean fields)
         $checkboxFields = [
@@ -62,6 +189,7 @@ class TestController extends BaseController
         foreach ($checkboxFields as $field) {
             $data[$field] = $this->request->getPost($field) ? 1 : 0;
         }
+        unset($data['archived_at']);
 
         $triStateFields = ['show_score_after_exam', 'show_correct_answers', 'allow_review'];
         foreach ($triStateFields as $field) {
@@ -69,16 +197,16 @@ class TestController extends BaseController
             $data[$field] = ($val === '' || $val === 'default' || $val === null) ? null : (int) $val;
         }
 
-        if (array_key_exists('show_score_after_exam', $data) && $data['show_score_after_exam'] !== null) {
-            $data['results_visible'] = (int)$data['show_score_after_exam'];
-        }
+        $globals = \App\Libraries\ExamVisibility::globals();
+        $data['results_visible'] = $data['show_score_after_exam'] !== null
+            ? (int) $data['show_score_after_exam']
+            : (int) ($globals['show_score'] ?? 1);
 
-        // Auto-calculate end_time based on begin_time and duration_minutes (Hardcap logic)
-        if (!empty($data['begin_time']) && !empty($data['duration_minutes'])) {
-            $data['end_time'] = date('Y-m-d H:i:s', strtotime($data['begin_time'] . " + {$data['duration_minutes']} minutes"));
-        } else {
-            $data['end_time'] = null;
+        $resolvedEnd = $this->resolveScheduleEndTime($data);
+        if (!$resolvedEnd['ok']) {
+            return redirect()->back()->withInput()->with('errors', ['end_time' => $resolvedEnd['error']]);
         }
+        $data['end_time'] = $resolvedEnd['end_time'];
 
         if (empty($data['password'])) $data['password'] = null;
 
@@ -119,14 +247,21 @@ class TestController extends BaseController
         }
 
         $rules = $this->testModel->getValidationRules();
-        $rules['name'] = "required|max_length[255]|is_unique[tests.name,id,{$id}]";
 
         if (!$this->validate($rules)) {
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
         $data = $this->request->getPost();
+        $data['name'] = trim((string) ($data['name'] ?? ''));
         unset($data['user_id']);
+
+        $ownerId = $test->user_id !== null ? (int) $test->user_id : null;
+        if ($this->hasDuplicateTestNameForOwner($data['name'], $ownerId, (int) $id)) {
+            return redirect()->back()->withInput()->with('errors', [
+                'name' => 'Pemilik ujian ini sudah memiliki ujian aktif dengan nama yang sama, silakan pilih nama lain.',
+            ]);
+        }
         
         $checkboxFields = [
             'results_visible', 'report_visible', 'random_questions', 
@@ -139,31 +274,91 @@ class TestController extends BaseController
             $data[$field] = $this->request->getPost($field) ? 1 : 0;
         }
 
+        // Ujian yang sedang diarsipkan selalu dipaksa nonaktif hingga dipulihkan dari arsip.
+        if (!empty($test->archived_at)) {
+            $data['is_enabled'] = 0;
+        }
+        unset($data['archived_at']);
+
         $triStateFields = ['show_score_after_exam', 'show_correct_answers', 'allow_review'];
         foreach ($triStateFields as $field) {
             $val = $this->request->getPost($field);
             $data[$field] = ($val === '' || $val === 'default' || $val === null) ? null : (int) $val;
         }
 
-        if (array_key_exists('show_score_after_exam', $data) && $data['show_score_after_exam'] !== null) {
-            $data['results_visible'] = (int)$data['show_score_after_exam'];
-        }
+        $globals = \App\Libraries\ExamVisibility::globals();
+        $data['results_visible'] = $data['show_score_after_exam'] !== null
+            ? (int) $data['show_score_after_exam']
+            : (int) ($globals['show_score'] ?? 1);
 
-        // Auto-calculate end_time based on begin_time and duration_minutes (Hardcap logic)
-        if (!empty($data['begin_time']) && !empty($data['duration_minutes'])) {
-            $data['end_time'] = date('Y-m-d H:i:s', strtotime($data['begin_time'] . " + {$data['duration_minutes']} minutes"));
-        } else {
-            $data['end_time'] = null;
+        $resolvedEnd = $this->resolveScheduleEndTime($data);
+        if (!$resolvedEnd['ok']) {
+            return redirect()->back()->withInput()->with('errors', ['end_time' => $resolvedEnd['error']]);
         }
+        $data['end_time'] = $resolvedEnd['end_time'];
 
         if (empty($data['password'])) $data['password'] = null;
 
         if ($this->testModel->skipValidation(true)->update($id, $data)) {
+            $this->invalidateStudentDashboardCachesForTest((int) $id);
             $this->activityLog->log('update', session('user_id'), 'test', $id, "Mengupdate ujian: {$data['name']}");
             return redirect()->to('/admin/tests')->with('success', 'Pengaturan ujian berhasil diperbarui.');
         }
 
         return redirect()->back()->withInput()->with('error', 'Gagal memperbarui ujian.');
+    }
+
+    /**
+     * Hitung/validasi `end_time`:
+     * - Kosong = mode otomatis (ujian serentak ketat): `begin_time + duration_minutes`.
+     * - Terisi = batas tutup manual (jendela fleksibel/susulan), wajib >= `begin_time + duration_minutes`
+     *   dan > `begin_time`.
+     *
+     * @param array<string, mixed> $data
+     * @return array{ok:bool, end_time:?string, error:?string}
+     */
+    private function resolveScheduleEndTime(array $data): array
+    {
+        $beginRaw = trim((string) ($data['begin_time'] ?? ''));
+        $endRaw   = trim((string) ($data['end_time'] ?? ''));
+        $duration = max(0, (int) ($data['duration_minutes'] ?? 0));
+        $beginTs  = $beginRaw !== '' ? strtotime($beginRaw) : false;
+
+        if ($endRaw === '') {
+            if ($beginTs !== false && $duration > 0) {
+                return [
+                    'ok'       => true,
+                    'end_time' => date('Y-m-d H:i:s', $beginTs + ($duration * 60)),
+                    'error'    => null,
+                ];
+            }
+            return ['ok' => true, 'end_time' => null, 'error' => null];
+        }
+
+        $endTs = strtotime($endRaw);
+        if ($endTs === false) {
+            return ['ok' => false, 'end_time' => null, 'error' => 'Format Waktu Berakhir tidak valid.'];
+        }
+
+        if ($beginTs !== false) {
+            if ($endTs <= $beginTs) {
+                return ['ok' => false, 'end_time' => null, 'error' => 'Waktu Berakhir harus lebih lambat dari Waktu Mulai.'];
+            }
+            if ($duration > 0 && $endTs < ($beginTs + ($duration * 60))) {
+                $minEnd = date('d/m/Y H:i', $beginTs + ($duration * 60));
+                return [
+                    'ok'       => false,
+                    'end_time' => null,
+                    'error'    => "Waktu Berakhir minimal {$minEnd} (Waktu Mulai + Durasi Pengerjaan {$duration} menit).",
+                ];
+            }
+        }
+
+        return [
+            'ok'       => true,
+            'end_time' => date('Y-m-d H:i:s', $endTs),
+            'error'    => null,
+        ];
     }
 
     /**
@@ -253,6 +448,66 @@ class TestController extends BaseController
         return redirect()->back()->with('error', 'Gagal mereset sesi peserta ujian.');
     }
 
+    /**
+     * Arsipkan ujian: set `archived_at = NOW()` dan otomatis nonaktifkan (`is_enabled = 0`)
+     * agar tidak tampil di dashboard siswa baru, sambil menjaga seluruh attempt/nilai/laporan tetap utuh.
+     */
+    public function archive($id)
+    {
+        $test = $this->testModel->find($id);
+        if (!$test) {
+            return redirect()->to('/admin/tests')->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses untuk mengarsipkan ujian ini.');
+        }
+
+        $now = date('Y-m-d H:i:s');
+        if ($this->testModel->skipValidation(true)->update($id, [
+            'archived_at' => $now,
+            'is_enabled'  => 0,
+        ])) {
+            try {
+                service('cache')->delete("test_details_{$id}");
+            } catch (\Throwable $e) {
+            }
+            $this->invalidateStudentDashboardCachesForTest((int) $id);
+            $this->activityLog->log('archive_test', session('user_id'), 'test', (int) $id, "Mengarsipkan ujian (otomatis nonaktif): {$test->name}");
+
+            return redirect()->back()->with('success', "Ujian \"{$test->name}\" berhasil diarsipkan dan dinonaktifkan. Riwayat nilai serta laporan tetap utuh.");
+        }
+
+        return redirect()->back()->with('error', 'Gagal mengarsipkan ujian.');
+    }
+
+    /**
+     * Pulihkan ujian dari arsip: set `archived_at = NULL`. Status `is_enabled` dibiarkan apa adanya
+     * (Nonaktif) agar tidak langsung aktif ke dashboard siswa sebelum diaktifkan secara sadar.
+     */
+    public function unarchive($id)
+    {
+        $test = $this->testModel->find($id);
+        if (!$test) {
+            return redirect()->to('/admin/tests')->with('error', 'Ujian tidak ditemukan.');
+        }
+        if (!$this->canAccessOwnedResource($test->user_id)) {
+            return $this->denyOwnershipRedirect('/admin/tests', 'Anda tidak memiliki akses untuk memulihkan ujian ini.');
+        }
+
+        if ($this->testModel->skipValidation(true)->update($id, ['archived_at' => null])) {
+            try {
+                service('cache')->delete("test_details_{$id}");
+            } catch (\Throwable $e) {
+            }
+            $this->invalidateStudentDashboardCachesForTest((int) $id);
+            $this->activityLog->log('unarchive_test', session('user_id'), 'test', (int) $id, "Memulihkan ujian dari arsip: {$test->name}");
+
+            return redirect()->back()->with('success', "Ujian \"{$test->name}\" berhasil dipulihkan dari arsip.");
+        }
+
+        return redirect()->back()->with('error', 'Gagal memulihkan ujian dari arsip.');
+    }
+
     public function delete($id)
     {
         $test = $this->testModel->find($id);
@@ -268,6 +523,7 @@ class TestController extends BaseController
 
         // 1. Clean up all attempts, logs, and answers for this test
         $attempts = $this->_purgeTestAttempts((int) $id);
+        $this->invalidateStudentDashboardCachesForTest((int) $id);
 
         // 2. Clean up test relations & static page if any
         $db->table('test_groups')->where('test_id', $id)->delete();
@@ -364,11 +620,7 @@ class TestController extends BaseController
         $openRows = $db->table('test_attempts')
             ->select('started_at')
             ->where('test_id', (int) $id)
-            ->whereIn('status', [
-                \App\Libraries\AttemptStatus::CREATED->value,
-                \App\Libraries\AttemptStatus::ACTIVE->value,
-                \App\Libraries\AttemptStatus::PAUSED->value,
-            ])
+            ->whereIn('status', \App\Libraries\AttemptStatus::activeQueryValues())
             ->get()
             ->getResultArray();
         foreach ($openRows as $row) {
@@ -419,6 +671,7 @@ class TestController extends BaseController
                     service('cache')->delete("test_details_{$id}");
                 } catch (\Throwable $e) {
                 }
+                $this->invalidateStudentDashboardCachesForTest((int) $id);
 
                 $reopenedRows  = $payload['reopened_rows'] ?? [];
                 $reopenedCount = count($reopenedRows);
@@ -499,18 +752,15 @@ class TestController extends BaseController
         $subjectModel = new \App\Models\SubjectModel();
         $testSubjectSetModel = new \App\Models\TestSubjectSetModel();
 
-        $allGroups = $groupModel->where('is_active', 1)->findAll();
+        $allGroups = $groupModel->getActiveCached();
         $testGroups = array_column($testGroupModel->getTestGroups($id), 'id');
 
-        $subjectQuery = $subjectModel->select('subjects.*, modules.name as module_name')
-            ->join('modules', 'modules.id = subjects.module_id')
-            ->where('subjects.is_enabled', 1);
-        if ($this->isGuruRole()) {
-            $subjectQuery->where('subjects.user_id', $this->actorUserId());
-        }
-        $dbSubjects = $subjectQuery->orderBy('modules.name', 'ASC')
-            ->orderBy('subjects.name', 'ASC')
-            ->findAll();
+        $dbSubjects = $subjectModel->getFilteredCached(
+            null,
+            $this->isGuruRole() ? $this->actorUserId() : null,
+            true,
+            true
+        );
         
         $subjectsByModule = [];
         foreach ($dbSubjects as $sub) {
@@ -519,12 +769,52 @@ class TestController extends BaseController
 
         $subjectSets = $testSubjectSetModel->getSetsByTest($id);
 
+        $db = \Config\Database::connect();
+
+        // 1 batch query: jumlah soal aktif per subjek (cocok dengan kriteria ExamService)
+        $subjectQuestionCounts = [];
+        $allSubjectIds = array_map(static fn ($s): int => (int) $s->id, $dbSubjects);
+        if (!empty($allSubjectIds)) {
+            $qCountRows = $db->table('questions')
+                ->select('subject_id, COUNT(*) as total')
+                ->whereIn('subject_id', $allSubjectIds)
+                ->where('is_enabled', 1)
+                ->where('deleted_at', null)
+                ->groupBy('subject_id')
+                ->get()
+                ->getResultArray();
+            foreach ($qCountRows as $row) {
+                $subjectQuestionCounts[(int) $row['subject_id']] = (int) $row['total'];
+            }
+        }
+
+        // 1 batch query: jumlah siswa aktif per grup peserta
+        $groupStudentCounts = [];
+        $allGroupIds = array_map(static fn ($g): int => (int) $g->id, $allGroups);
+        if (!empty($allGroupIds)) {
+            $gCountRows = $db->table('user_groups ug')
+                ->select('ug.group_id, COUNT(DISTINCT ug.user_id) as total')
+                ->join('users u', 'u.id = ug.user_id')
+                ->whereIn('ug.group_id', $allGroupIds)
+                ->where('u.role', 'siswa')
+                ->where('u.is_active', 1)
+                ->where('u.deleted_at', null)
+                ->groupBy('ug.group_id')
+                ->get()
+                ->getResultArray();
+            foreach ($gCountRows as $row) {
+                $groupStudentCounts[(int) $row['group_id']] = (int) $row['total'];
+            }
+        }
+
         return view('admin/tests/config', [
-            'test' => $test,
-            'allGroups' => $allGroups,
-            'testGroups' => $testGroups,
-            'subjectsByModule' => $subjectsByModule,
-            'subjectSets' => $subjectSets
+            'test'                  => $test,
+            'allGroups'             => $allGroups,
+            'testGroups'            => $testGroups,
+            'subjectsByModule'      => $subjectsByModule,
+            'subjectSets'           => $subjectSets,
+            'subjectQuestionCounts' => $subjectQuestionCounts,
+            'groupStudentCounts'    => $groupStudentCounts,
         ]);
     }
 
@@ -539,18 +829,44 @@ class TestController extends BaseController
         }
 
         $testGroupModel = new \App\Models\TestGroupModel();
-        
-        // Clear existing
-        $testGroupModel->where('test_id', $id)->delete();
+        $oldGroupIds = array_map(
+            static fn ($row): int => (int) ($row['group_id'] ?? 0),
+            $testGroupModel->asArray()->select('group_id')->where('test_id', $id)->findAll()
+        );
 
-        $groups = $this->request->getPost('groups') ?? [];
-        foreach ($groups as $groupId) {
-            $testGroupModel->insert([
-                'test_id' => $id,
-                'group_id' => $groupId
-            ]);
+        $rawGroups = $this->request->getPost('groups') ?? [];
+        $groupIds  = array_values(array_unique(array_filter(
+            array_map('intval', is_array($rawGroups) ? $rawGroups : [$rawGroups]),
+            static fn (int $gid): bool => $gid > 0
+        )));
+
+        if (!empty($groupIds)) {
+            $validRows = (new \App\Models\GroupModel())
+                ->asArray()
+                ->select('id')
+                ->where('is_active', 1)
+                ->whereIn('id', $groupIds)
+                ->findAll();
+            $groupIds = array_map(static fn (array $r): int => (int) $r['id'], $validRows);
         }
 
+        $db = \Config\Database::connect();
+        $db->transStart();
+        $testGroupModel->where('test_id', $id)->delete();
+        if (!empty($groupIds)) {
+            $batch = array_map(
+                static fn (int $gid): array => ['test_id' => (int) $id, 'group_id' => $gid],
+                $groupIds
+            );
+            $testGroupModel->insertBatch($batch);
+        }
+        $db->transComplete();
+
+        if (!$db->transStatus()) {
+            return redirect()->back()->with('error', 'Gagal menyimpan pengaturan grup peserta.');
+        }
+
+        $this->invalidateStudentDashboardCachesForTest((int) $id, $oldGroupIds);
         $this->activityLog->log('update', session('user_id'), 'test_groups', $id, "Mengupdate grup peserta untuk ujian ID: {$id}");
         return redirect()->back()->with('success', 'Pengaturan peserta grup berhasil disimpan.');
     }
@@ -568,7 +884,7 @@ class TestController extends BaseController
         $rules = [
             'subjects'      => 'required',
             'topic_id'      => 'permit_empty|is_natural_no_zero',
-            'question_type' => 'required|in_list[0,1,2,3,4]',
+            'question_type' => 'required|in_list[0,1,2,3,4,5]',
             'difficulty'    => 'required|is_natural',
             'quantity'      => 'required|is_natural_no_zero',
         ];
@@ -587,13 +903,20 @@ class TestController extends BaseController
         }
 
         $subjectModel  = new \App\Models\SubjectModel();
-        $foundSubjects = $subjectModel->whereIn('id', $subjectIds)->findAll();
+        $foundSubjects = $subjectModel
+            ->select('subjects.*, modules.archived_at as module_archived_at')
+            ->join('modules', 'modules.id = subjects.module_id')
+            ->whereIn('subjects.id', $subjectIds)
+            ->findAll();
         if (count($foundSubjects) !== count($subjectIds)) {
             return redirect()->back()->withInput()->with('error', 'Sebagian subjek yang dipilih tidak ditemukan.');
         }
         foreach ($foundSubjects as $subject) {
             if (!$this->canAccessOwnedResource($subject->user_id)) {
                 return $this->denyOwnershipRedirect("/admin/tests/config/{$id}", 'Anda tidak memiliki akses ke subjek yang dipilih.');
+            }
+            if (!empty($subject->module_archived_at)) {
+                return redirect()->back()->withInput()->with('error', 'Subjek yang dipilih berasal dari modul terarsip. Pulihkan modul terlebih dahulu untuk menambah set soal baru.');
             }
         }
 
@@ -603,30 +926,39 @@ class TestController extends BaseController
             if (!$validTopic) {
                 return redirect()->back()->withInput()->with('error', 'Topik yang dipilih tidak sesuai dengan subjek set soal.');
             }
+            $topicId    = (int) $validTopic->id;
+            $subjectIds = [(int) $validTopic->subject_id];
         }
 
         $testSubjectSetModel = new \App\Models\TestSubjectSetModel();
         $testSubjectModel = new \App\Models\TestSubjectModel();
 
         $setData = [
-            'test_id'       => $id,
+            'test_id'       => (int) $id,
             'topic_id'      => $topicId,
-            'question_type' => $this->request->getPost('question_type'),
-            'difficulty'    => $this->request->getPost('difficulty'),
-            'quantity'      => $this->request->getPost('quantity'),
-            'num_answers'   => $this->request->getPost('num_answers') ?: 0,
+            'question_type' => (int) $this->request->getPost('question_type'),
+            'difficulty'    => (int) $this->request->getPost('difficulty'),
+            'quantity'      => (int) $this->request->getPost('quantity'),
+            'num_answers'   => (int) ($this->request->getPost('num_answers') ?: 0),
         ];
 
-        if ($testSubjectSetModel->insert($setData)) {
-            $setId = $testSubjectSetModel->getInsertID();
-            
-            foreach ($subjectIds as $subjectId) {
-                $testSubjectModel->insert([
+        $db = \Config\Database::connect();
+        $db->transStart();
+        $inserted = $testSubjectSetModel->insert($setData);
+        if ($inserted) {
+            $setId = (int) $testSubjectSetModel->getInsertID();
+            $batch = array_map(
+                static fn (int $sid): array => [
                     'test_subject_set_id' => $setId,
-                    'subject_id'          => $subjectId
-                ]);
-            }
+                    'subject_id'          => $sid,
+                ],
+                $subjectIds
+            );
+            $testSubjectModel->insertBatch($batch);
+        }
+        $db->transComplete();
 
+        if ($inserted && $db->transStatus()) {
             return redirect()->back()->with('success', 'Set penarikan soal berhasil ditambahkan.');
         }
 
@@ -654,5 +986,35 @@ class TestController extends BaseController
         $testSubjectModel->where('test_subject_set_id', $setId)->delete();
         $testSubjectSetModel->delete($setId);
         return redirect()->back()->with('success', 'Set penarikan soal berhasil dihapus.');
+    }
+
+    /**
+     * Invalidate student dashboard test list caches for all students in groups assigned to a test.
+     *
+     * @param list<int> $extraGroupIds
+     */
+    private function invalidateStudentDashboardCachesForTest(int $testId, array $extraGroupIds = []): void
+    {
+        try {
+            $db = \Config\Database::connect();
+            $rows = $db->table('test_groups')->select('group_id')->where('test_id', $testId)->get()->getResultArray();
+            $groupIds = array_values(array_unique(array_filter(
+                array_merge(array_column($rows, 'group_id'), $extraGroupIds),
+                static fn ($gid): bool => (int) $gid > 0
+            )));
+            if ($groupIds === []) {
+                return;
+            }
+            $userRows = $db->table('user_groups')->select('user_id')->whereIn('group_id', $groupIds)->distinct()->get()->getResultArray();
+            $cache = service('cache');
+            foreach ($userRows as $uRow) {
+                $uid = (int) ($uRow['user_id'] ?? 0);
+                if ($uid > 0) {
+                    $cache->delete("student_dashboard_tests_{$uid}");
+                }
+            }
+        } catch (\Throwable $e) {
+            // Best-effort cache invalidation
+        }
     }
 }

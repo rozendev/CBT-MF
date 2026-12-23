@@ -20,31 +20,31 @@ class IntruderReportController extends BaseController
     public function report()
     {
         try {
-            $body = $this->request->getJSON(true);
-            if (!is_array($body)) {
-                return $this->response->setStatusCode(400)->setJSON(['status' => 'error', 'message' => 'Invalid payload']);
+            try {
+                $body = $this->protoInput('IntruderReportRequest');
+            } catch (\InvalidArgumentException $e) {
+                return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
             }
 
-            // Tidak ada token bawaan. Repositori ini publik, jadi token yang
-            // tertulis di dalamnya sama saja dengan tanpa token: siapa pun bisa
-            // memalsukan laporan penyusup pada pemasangan yang belum mengaturnya.
-            // Kalau INTRUDER_TOKEN kosong, gerbang ini menutup sepenuhnya —
-            // honeypot mati lebih baik daripada honeypot yang bisa dibanjiri.
+            if ($body === []) {
+                return $this->protoError(['status' => 'error', 'message' => 'Invalid payload'], 400);
+            }
+
             $token = trim((string) env('INTRUDER_TOKEN', ''));
             if ($token === '') {
                 log_message('warning', 'Laporan penyusup ditolak: INTRUDER_TOKEN belum diatur di .env.');
 
-                return $this->response->setStatusCode(503)->setJSON(['status' => 'error', 'message' => 'Service unavailable']);
+                return $this->protoError(['status' => 'error', 'message' => 'Service unavailable'], 503);
             }
 
             if (!hash_equals($token, (string) ($body['token'] ?? ''))) {
-                return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'message' => 'Forbidden']);
+                return $this->protoError(['status' => 'error', 'message' => 'Forbidden'], 403);
             }
 
             $photoPath = $this->savePhoto($body['photo'] ?? '');
             if ($photoPath !== null && !$this->withinPhotoQuota()) {
                 @unlink(FCPATH . 'uploads/intruder/' . $photoPath);
-                return $this->response->setStatusCode(429)->setJSON(['status' => 'error', 'message' => 'Melebihi batas laporan harian.']);
+                return $this->protoError(['status' => 'error', 'message' => 'Melebihi batas laporan harian.'], 429);
             }
 
             $ip = $this->detectIp();
@@ -62,10 +62,10 @@ class IntruderReportController extends BaseController
                 'platform'     => mb_substr((string) ($body['platform'] ?? ''), 0, 100),
             ]);
 
-            return $this->response->setJSON(['status' => 'ok']);
+            return $this->protoResponse('IntruderReportResponse', ['status' => 'ok', 'ok' => true]);
         } catch (\Throwable $e) {
             log_message('error', 'IntruderReport ERROR: ' . $e->getMessage());
-            return $this->response->setStatusCode(500)->setJSON(['status' => 'error', 'message' => 'Internal error']);
+            return $this->protoError(['status' => 'error', 'message' => 'Internal error'], 500);
         }
     }
 

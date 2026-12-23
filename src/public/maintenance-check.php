@@ -16,7 +16,13 @@
  *             "ts": int, "now": int }
  */
 
-header('Content-Type: application/json');
+require_once dirname(__DIR__) . '/app/Libraries/Protobuf/ProtoWire.php';
+require_once dirname(__DIR__) . '/app/Libraries/Protobuf/ProtoSchema.php';
+
+use App\Libraries\Protobuf\ProtoSchema;
+
+header('Content-Type: application/x-protobuf');
+header('X-Proto-Schema: MaintenanceCheckResponse');
 header('Cache-Control: no-store, max-age=0');
 http_response_code(200); // always 200: the BODY carries the state
 
@@ -48,26 +54,98 @@ foreach ($flags as $flagMode => $flagPath) {
 
     $data = json_decode($raw, true);
     if (is_array($data)) {
-        $mode    = $flagMode;
-        $message = (string) ($data['message'] ?? '');
-        $down    = is_array($data['down'] ?? null) ? array_values($data['down']) : [];
-        $ts      = (int) ($data['ts'] ?? 0);
+        if ($flagMode === 'deps' && is_array($data['down'] ?? null)) {
+            $down = array_values(array_unique(array_merge($down, $data['down'])));
+        }
+        if ($mode === 'none') {
+            $mode    = $flagMode;
+            $message = (string) ($data['message'] ?? '');
+            $ts      = (int) ($data['ts'] ?? 0);
+        } elseif ($message === '' && !empty($data['message'])) {
+            $message = (string) $data['message'];
+        }
     } else {
-        $mode = $flagMode;
-        $ts   = (int) @filemtime($flagPath);
+        if ($mode === 'none') {
+            $mode = $flagMode;
+            $ts   = (int) @filemtime($flagPath);
+        }
     }
-    break; // manual takes precedence for display
 }
 
 $now      = time();
 $clientIp = (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
 $cfIp     = trim((string) ($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
-if (
-    $cfIp !== ''
-    && filter_var($cfIp, FILTER_VALIDATE_IP) !== false
-    && preg_match('/\A(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|::1\z)/', $clientIp) === 1
-) {
+
+$isTrustedProxyIp = static function (string $ip): bool {
+    if ($ip === '' || filter_var($ip, FILTER_VALIDATE_IP) === false) {
+        return false;
+    }
+    $trustedCidrs = [
+        '172.16.0.0/12',
+        '10.0.0.0/8',
+        '192.168.0.0/16',
+        '127.0.0.0/8',
+        '::1/128',
+    ];
+    $extra = getenv('app.trustedProxyIPs');
+    if (is_string($extra) && trim($extra) !== '') {
+        foreach (explode(',', $extra) as $cidr) {
+            $cidr = trim($cidr);
+            if ($cidr !== '') {
+                $trustedCidrs[] = $cidr;
+            }
+        }
+    }
+    foreach ($trustedCidrs as $cidr) {
+        if (!str_contains($cidr, '/')) {
+            if ($ip === $cidr) {
+                return true;
+            }
+            continue;
+        }
+        [$subnet, $bitsStr] = explode('/', $cidr, 2);
+        $ipBin  = @inet_pton($ip);
+        $subBin = @inet_pton($subnet);
+        if ($ipBin === false || $subBin === false || strlen($ipBin) !== strlen($subBin)) {
+            continue;
+        }
+        $bits    = (int) $bitsStr;
+        $maxBits = strlen($ipBin) * 8;
+        if ($bits < 0 || $bits > $maxBits) {
+            continue;
+        }
+        $bytes = intdiv($bits, 8);
+        $rem   = $bits % 8;
+        if ($bytes > 0 && substr($ipBin, 0, $bytes) !== substr($subBin, 0, $bytes)) {
+            continue;
+        }
+        if ($rem > 0) {
+            $mask = (~((1 << (8 - $rem)) - 1)) & 0xFF;
+            if ((ord($ipBin[$bytes]) & $mask) !== (ord($subBin[$bytes]) & $mask)) {
+                continue;
+            }
+        }
+        return true;
+    }
+    return false;
+};
+
+if ($cfIp !== '' && filter_var($cfIp, FILTER_VALIDATE_IP) !== false && $isTrustedProxyIp($clientIp)) {
     $clientIp = $cfIp;
+}
+
+// Bersihkan file rate-limit basi secara probabilistik agar direktori cache tidak menumpuk.
+if (mt_rand(1, 50) === 1) {
+    $staleCutoff = $now - (PROBE_RATE_WINDOW * 6);
+    $staleFiles  = @glob(rtrim($cacheDir, '/') . '/maint_rl_*');
+    if (is_array($staleFiles)) {
+        foreach ($staleFiles as $sf) {
+            $mtime = @filemtime($sf);
+            if ($mtime !== false && $mtime < $staleCutoff) {
+                @unlink($sf);
+            }
+        }
+    }
 }
 
 // Rate limit ringan per IP (berbasis lock file lokal agar tetap berjalan walau Redis mati).
@@ -96,15 +174,17 @@ if ($fh !== false) {
 if ($rateExceeded) {
     http_response_code(429);
     header('Retry-After: ' . PROBE_RATE_WINDOW);
-    echo json_encode([
-        'status'   => 'rate_limited',
-        'mode'     => $mode,
-        'down'     => $down,
-        'redis_ok' => false,
-        'db_ok'    => false,
-        'message'  => $message,
-        'ts'       => $ts,
-        'now'      => $now,
+    echo ProtoSchema::encode('MaintenanceCheckResponse', [
+        'status'      => 'rate_limited',
+        'maintenance' => $mode !== 'none',
+        'mode'        => $mode,
+        'down'        => $down,
+        'redis_ok'    => false,
+        'db_ok'       => false,
+        'message'     => $message,
+        'server_time' => $now,
+        'ts'          => $ts,
+        'now'         => $now,
     ]);
     exit;
 }
@@ -191,12 +271,15 @@ if ($cachedProbe !== null) {
     }
 }
 
-echo json_encode([
-    'mode'     => $mode,
-    'down'     => $down,
-    'redis_ok' => (bool) $redisOk,
-    'db_ok'    => (bool) $dbOk,
-    'message'  => $message,
-    'ts'       => $ts,
-    'now'      => $now,
+echo ProtoSchema::encode('MaintenanceCheckResponse', [
+    'status'      => $mode === 'none' ? 'ok' : 'maintenance',
+    'maintenance' => $mode !== 'none',
+    'mode'        => $mode,
+    'down'        => $down,
+    'redis_ok'    => (bool) $redisOk,
+    'db_ok'       => (bool) $dbOk,
+    'message'     => $message,
+    'server_time' => $now,
+    'ts'          => $ts,
+    'now'         => $now,
 ]);

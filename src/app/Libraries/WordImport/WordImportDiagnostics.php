@@ -166,6 +166,16 @@ final class WordImportDiagnostics
         } elseif ($type === 4 || $type === 5) {
             $label = $type === 5 ? 'Benar/Salah' : 'Menjodohkan';
             $matches = is_array($q['matches'] ?? null) ? $q['matches'] : [];
+            if (!empty($q['pair_table_has_merge'])) {
+                $errors[] = [
+                    'code'      => 'E008',
+                    'severity'  => 'error',
+                    'paragraph' => $paragraph,
+                    'snippet'   => $snippet,
+                    'message'   => "Soal #{$questionNumber} \"{$snippet}\" bertipe {$label} menggunakan sel gabungan (merge cell / colspan / rowspan) pada tabel pasangan.",
+                    'help'      => "Pisahkan seluruh sel gabungan (Unmerge Cells) agar tabel pasangan {$label} murni terdiri dari 2 kolom datar.",
+                ];
+            }
             if ($matches === []) {
                 $errors[] = [
                     'code'      => 'E008',
@@ -444,7 +454,7 @@ final class WordImportDiagnostics
 
     private function isBlankHtml(string $html): bool
     {
-        if (stripos($html, '<img') !== false) {
+        if (stripos($html, '<img') !== false || stripos($html, '<math') !== false) {
             return false;
         }
         return preg_replace('/[\pZ\s]+/u', '', strip_tags($html)) === '';

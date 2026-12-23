@@ -7,6 +7,7 @@ use App\Libraries\AttemptReasonSchema;
 use App\Libraries\AttemptStatus;
 use App\Libraries\AttemptTransition;
 use App\Libraries\DeviceBan;
+use App\Libraries\PresencePolicy;
 use App\Libraries\ProctorAction;
 use App\Libraries\RedisClient;
 use App\Libraries\SessionTakeover;
@@ -15,8 +16,8 @@ use App\Models\TestAttemptModel;
 
 class KioskLiveController extends BaseController
 {
-    public const ONLINE_SECONDS = 30;
-    public const STALE_SECONDS  = 90;
+    public const ONLINE_SECONDS = PresencePolicy::KIOSK_ONLINE_FRESH_SECONDS;
+    public const STALE_SECONDS  = PresencePolicy::KIOSK_STALE_FRESH_SECONDS;
 
     public const PRESENCE_STATES = ['online', 'stale', 'offline', 'redis_degraded'];
 
@@ -52,7 +53,7 @@ class KioskLiveController extends BaseController
     {
         $testId = (int) $this->request->getGet('test_id');
         if ($testId <= 0) {
-            return $this->response->setStatusCode(400)->setJSON(['status' => 'error', 'message' => 'test_id wajib']);
+            return $this->protoError(['status' => 'error', 'message' => 'test_id wajib'], 400);
         }
 
         $db            = \Config\Database::connect();
@@ -215,7 +216,11 @@ class KioskLiveController extends BaseController
         }
         unset($student);
 
-        return $this->response->setJSON([
+        return $this->protoResponse('KioskLiveDataResponse', [
+            'status'          => 'success',
+            'ok'              => true,
+            'server_time'     => $now,
+            'server_time_ms'  => $now * 1000,
             'test_id'         => $testId,
             'now'             => $now,
             'redis_available' => $redisHealthy,
@@ -226,21 +231,14 @@ class KioskLiveController extends BaseController
 
     /**
      * Tindakan pengawas pada Live EXAMBRO (khusus sesi kiosk & perangkat).
-     * POST { test_id, user_id, action: eject|resume_kiosk|ban_device|unlock_device, reason?, device_id? }
+     * POST Protobuf KioskLiveActionRequest { test_id, user_id, action, reason?, device_id? }
      */
     public function action()
     {
-        $body = null;
         try {
-            $rawBody = (string) $this->request->getBody();
-            if ($rawBody !== '' && str_contains(strtolower($this->request->getHeaderLine('Content-Type')), 'application/json')) {
-                $body = $this->request->getJSON(true);
-            }
-        } catch (\Throwable $e) {
-            $body = null;
-        }
-        if (!is_array($body)) {
-            $body = $this->request->getPost();
+            $body = $this->protoInput('KioskLiveActionRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
         }
 
         $testId   = (int) ($body['test_id'] ?? 0);
@@ -251,65 +249,64 @@ class KioskLiveController extends BaseController
         $actorId  = (int) session('user_id');
 
         if (in_array($action, ['lock', 'eject_lock'], true)) {
-            return $this->response->setStatusCode(400)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'reason'  => 'moved_to_suspend',
                 'message' => 'Pengelolaan blokir/buka blokir akun dipindahkan ke menu Keamanan (/admin/suspend).',
-            ]);
+            ], 400);
         }
 
         if (!in_array($action, self::KIOSK_LIVE_ACTIONS, true)) {
-            return $this->response->setStatusCode(400)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Aksi tidak dikenal.',
-            ]);
+            ], 400);
         }
 
         if ($action === 'unlock_device') {
             if (!DeviceBan::isValidDeviceId($deviceId)) {
-                return $this->response->setStatusCode(400)->setJSON([
+                return $this->protoError([
                     'status'  => 'error',
                     'message' => 'ID perangkat tidak sah atau kosong.',
-                ]);
+                ], 400);
             }
 
             $unlockResult = DeviceBan::unlock($deviceId, $actorId);
-            return $this->response
-                ->setStatusCode($unlockResult['ok'] ? 200 : 400)
-                ->setJSON([
-                    'status'  => $unlockResult['ok'] ? 'success' : 'error',
-                    'message' => $unlockResult['message'],
-                ]);
+            return $this->protoResponse('KioskLiveActionResponse', [
+                'status'  => $unlockResult['ok'] ? 'success' : 'error',
+                'ok'      => (bool) $unlockResult['ok'],
+                'message' => $unlockResult['message'],
+            ], $unlockResult['ok'] ? 200 : 400);
         }
 
         if ($testId <= 0 || $userId <= 0) {
-            return $this->response->setStatusCode(400)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'test_id dan user_id wajib.',
-            ]);
+            ], 400);
         }
 
         if ($action === 'ban_device') {
             if (!DeviceBan::isValidDeviceId($deviceId)) {
-                return $this->response->setStatusCode(400)->setJSON([
+                return $this->protoError([
                     'status'  => 'error',
                     'message' => 'Perangkat ini belum melaporkan ID — aplikasinya perlu diperbarui.',
-                ]);
+                ], 400);
             }
 
             $banResult = DeviceBan::ban($deviceId, $reason, $actorId, $userId, $testId);
             if (!$banResult['ok']) {
-                return $this->response->setStatusCode(400)->setJSON([
+                return $this->protoError([
                     'status'  => 'error',
                     'message' => $banResult['message'],
-                ]);
+                ], 400);
             }
 
-            // Blokir perangkat SEKALIGUS mengeluarkan sesi berjalan; akun TIDAK dikunci.
             $ejectResult = (new ProctorAction())->eject($testId, $userId, $actorId, 'Perangkat diblokir pengawas', 'device_ban_eject');
 
-            return $this->response->setJSON([
+            return $this->protoResponse('KioskLiveActionResponse', [
                 'status'  => 'success',
+                'ok'      => true,
                 'message' => $banResult['message'] . ' ' . $ejectResult['message'],
             ]);
         }
@@ -329,25 +326,24 @@ class KioskLiveController extends BaseController
                 default     => 409,
             };
 
-            return $this->response->setStatusCode($httpCode)->setJSON([
+            return $this->protoResponse('KioskLiveActionResponse', [
                 'status'     => $res['ok'] ? 'success' : 'error',
+                'ok'         => (bool) $res['ok'],
                 'code'       => $res['code'],
                 'attempt_id' => $res['attempt_id'] ?? null,
                 'message'    => $res['message'],
-            ]);
+            ], $httpCode);
         }
 
-        // action === 'eject'
         $result = (new ProctorAction())->eject($testId, $userId, $actorId, $reason, 'proctor_eject');
 
-        return $this->response
-            ->setStatusCode($result['ok'] ? 200 : 409)
-            ->setJSON([
-                'status'       => $result['ok'] ? 'success' : 'error',
-                'attempt_id'   => $result['attempt_id'] ?? 0,
-                'pause_reason' => $result['pause_reason'] ?? null,
-                'message'      => $result['message'],
-            ]);
+        return $this->protoResponse('KioskLiveActionResponse', [
+            'status'       => $result['ok'] ? 'success' : 'error',
+            'ok'           => (bool) $result['ok'],
+            'attempt_id'   => $result['attempt_id'] ?? 0,
+            'pause_reason' => $result['pause_reason'] ?? null,
+            'message'      => $result['message'],
+        ], $result['ok'] ? 200 : 409);
     }
 
     /**

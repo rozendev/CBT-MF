@@ -47,12 +47,16 @@ final class AttemptTransition
         string $now,
         bool $includeReasonColumn = false
     ): array {
+        $resolved = AttemptStatus::fromRaw($currentStatus);
+        if ($resolved === AttemptStatus::COMPLETED) {
+            return ['updated_at' => $now];
+        }
+
         $update = [
             'cheat_strikes' => 0,
             'updated_at'    => $now,
         ];
 
-        $resolved = AttemptStatus::fromRaw($currentStatus);
         if (($resolved === AttemptStatus::PAUSED || $resolved === AttemptStatus::LOCKED) && $userIsActive) {
             $update['status'] = AttemptStatus::ACTIVE->value;
             if ($includeReasonColumn) {
@@ -68,10 +72,11 @@ final class AttemptTransition
         $now            = date('Y-m-d H:i:s');
         $hasReasonCols  = AttemptReasonSchema::hasColumns($db);
         $pausedOrLocked = AttemptStatus::pausedOrLockedRawValues();
+        $nonCompleted   = AttemptStatus::activeQueryValues();
 
         $result = self::runWithPostCommit(
             $db,
-            static function () use ($db, $userId, $now, $hasReasonCols, $pausedOrLocked): array {
+            static function () use ($db, $userId, $now, $hasReasonCols, $pausedOrLocked, $nonCompleted): array {
                 $userBefore = $db->table('users')
                     ->select('is_active')
                     ->where('id', $userId)
@@ -82,6 +87,7 @@ final class AttemptTransition
                 $attempts = $db->table('test_attempts')
                     ->select('id, test_id, user_id')
                     ->where('user_id', $userId)
+                    ->whereIn('status', $nonCompleted)
                     ->groupStart()
                         ->whereIn('status', $pausedOrLocked)
                         ->orWhere('cheat_strikes >', 0)
@@ -114,6 +120,7 @@ final class AttemptTransition
 
                 $db->table('test_attempts')
                     ->where('user_id', $userId)
+                    ->whereIn('status', $nonCompleted)
                     ->where('cheat_strikes >', 0)
                     ->update([
                         'cheat_strikes' => 0,
@@ -186,10 +193,11 @@ final class AttemptTransition
         $now            = date('Y-m-d H:i:s');
         $hasReasonCols  = AttemptReasonSchema::hasColumns($db);
         $pausedOrLocked = AttemptStatus::pausedOrLockedRawValues();
+        $nonCompleted   = AttemptStatus::activeQueryValues();
 
         $result = self::runWithPostCommit(
             $db,
-            static function () use ($db, $userId, $now, $hasReasonCols, $pausedOrLocked): array {
+            static function () use ($db, $userId, $now, $hasReasonCols, $pausedOrLocked, $nonCompleted): array {
                 $user = $db->table('users')
                     ->select('id, is_active')
                     ->where('id', $userId)
@@ -199,6 +207,7 @@ final class AttemptTransition
                 $attempts = $db->table('test_attempts')
                     ->select('id, test_id, user_id, status')
                     ->where('user_id', $userId)
+                    ->whereIn('status', $nonCompleted)
                     ->groupStart()
                         ->whereIn('status', $pausedOrLocked)
                         ->orWhere('cheat_strikes >', 0)
@@ -206,11 +215,21 @@ final class AttemptTransition
                     ->get()
                     ->getResult();
 
-                $db->table('users')
-                    ->where('id', $userId)
-                    ->update(['unbanned_at' => $now]);
-
                 $userIsActive = $user && (int) ($user->is_active ?? 0) === 1;
+                $hasBlockedAttempt = false;
+                foreach ($attempts as $a) {
+                    if (in_array((int) ($a->status ?? 0), $pausedOrLocked, true)) {
+                        $hasBlockedAttempt = true;
+                        break;
+                    }
+                }
+
+                if ($userIsActive && $hasBlockedAttempt) {
+                    $db->table('users')
+                        ->where('id', $userId)
+                        ->update(['unbanned_at' => $now]);
+                }
+
                 if ($userIsActive) {
                     $reopenUpdate = [
                         'status'        => AttemptStatus::ACTIVE->value,
@@ -229,6 +248,7 @@ final class AttemptTransition
 
                 $db->table('test_attempts')
                     ->where('user_id', $userId)
+                    ->whereIn('status', $nonCompleted)
                     ->where('cheat_strikes >', 0)
                     ->update([
                         'cheat_strikes' => 0,
@@ -310,6 +330,9 @@ final class AttemptTransition
         if (!$attempt) {
             return ['ok' => false, 'found' => false, 'message' => 'Sesi ujian tidak ditemukan.'];
         }
+        if (AttemptStatus::fromRaw($attempt->status) === AttemptStatus::COMPLETED) {
+            return ['ok' => false, 'found' => true, 'message' => 'Riwayat pelanggaran ujian yang sudah selesai tidak dapat direset.'];
+        }
 
         $now  = date('Y-m-d H:i:s');
         $user = $db->table('users')
@@ -319,6 +342,7 @@ final class AttemptTransition
             ->getRow();
 
         $userIsActive = !$user || (int) ($user->is_active ?? 0) === 1;
+        $resolved     = AttemptStatus::fromRaw($attempt->status);
         $update       = self::buildStrikeResetUpdate(
             $attempt->status,
             $userIsActive,
@@ -328,9 +352,9 @@ final class AttemptTransition
 
         $result = self::runWithPostCommit(
             $db,
-            static function () use ($db, $attemptId, $attempt, $user, $update, $now, $userIsActive): array {
+            static function () use ($db, $attemptId, $attempt, $user, $update, $now, $userIsActive, $resolved): array {
                 $db->table('test_attempts')->where('id', $attemptId)->update($update);
-                if ($user) {
+                if ($user && $userIsActive && ($resolved === AttemptStatus::PAUSED || $resolved === AttemptStatus::LOCKED)) {
                     $db->table('users')->where('id', $attempt->user_id)->update(['unbanned_at' => $now]);
                 }
 

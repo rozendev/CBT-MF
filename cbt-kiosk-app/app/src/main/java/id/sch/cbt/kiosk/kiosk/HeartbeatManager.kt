@@ -12,6 +12,7 @@ import android.os.Looper
 import android.util.Log
 import id.sch.cbt.kiosk.BuildConfig
 import id.sch.cbt.kiosk.DeviceIdentityStore
+import id.sch.cbt.kiosk.net.KioskProto
 import id.sch.cbt.kiosk.security.DndGuard
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -20,9 +21,9 @@ import kotlin.concurrent.thread
 
 /**
  * Sends device status heartbeats to the CBT-MF server while the kiosk
- * exam is active: `POST {server_url}/kiosk-heartbeat.php` every 15s.
+ * exam is active: `POST {server_url}/kiosk-heartbeat.php` every 5s (Protobuf v3).
  *
- * - 200 → continue
+ * - 200 → continue (honoring optional `next_interval_ms` from server)
  * - 401 → stop and block the session via [onUnauthorized]
  * - 403 → stop and block the device via [onDeviceBanned]
  * - 503 / network error → back off to 30s (outage noise guard)
@@ -35,7 +36,9 @@ class HeartbeatManager(
 
     companion object {
         private const val TAG = "HeartbeatManager"
-        private const val INTERVAL_MS = 15_000L
+        private const val INTERVAL_MS = 5_000L
+        private const val MIN_INTERVAL_MS = 3_000L
+        private const val MAX_INTERVAL_MS = 60_000L
         private const val BACKOFF_MS = 30_000L
         private const val TIMEOUT_MS = 5_000
     }
@@ -43,6 +46,9 @@ class HeartbeatManager(
     private val handler = Handler(Looper.getMainLooper())
     private var examId = ""
     private var token = ""
+
+    @Volatile
+    private var intervalMs = INTERVAL_MS
 
     @Volatile
     private var running = false
@@ -53,11 +59,9 @@ class HeartbeatManager(
     @Volatile
     private var generation = 0
 
-    fun start(examId: String, token: String) {
-        // The pre-JS placeholder token must never arm the timer: it would fire a
-        // false 401 heartbeat before the page hands off the real token. When the
-        // real token arrives, running == false and the loop starts normally.
-        if (token.isBlank() || token == "TOKEN") return
+    fun start(examId: String, token: String?) {
+        // Only start when a real non-null/non-blank token is supplied.
+        if (token.isNullOrBlank() || token == "TOKEN") return
         if (running && this.examId == examId && this.token == token) return
         this.examId = examId
         this.token = token
@@ -80,7 +84,7 @@ class HeartbeatManager(
 
     private fun schedule() {
         if (!running) return
-        handler.postDelayed({ tick() }, if (backoff) BACKOFF_MS else INTERVAL_MS)
+        handler.postDelayed({ tick() }, if (backoff) BACKOFF_MS else intervalMs)
     }
 
     private fun tick() {
@@ -105,7 +109,7 @@ class HeartbeatManager(
         thread(start = true, isDaemon = true, name = "KioskHeartbeat") {
             var response = HeartbeatResponse(0, JSONObject())
             try {
-                response = postJson(url, payload)
+                response = postProto(url, payload)
             } catch (e: Throwable) {
                 Log.w(TAG, "heartbeat request failed", e)
             }
@@ -132,6 +136,10 @@ class HeartbeatManager(
                 }
                 200 -> {
                     backoff = false
+                    val nextInterval = response.body.optLong("next_interval_ms", 0L)
+                    if (nextInterval in MIN_INTERVAL_MS..MAX_INTERVAL_MS) {
+                        intervalMs = nextInterval
+                    }
                     val phase = response.body.optString("phase", "in_exam")
                     if (phase == "post_submit_review" || phase == "paused") {
                         running = false
@@ -148,7 +156,7 @@ class HeartbeatManager(
         }
     }
 
-    private fun buildPayload(deviceId: String): String {
+    private fun buildPayload(deviceId: String): ByteArray {
         val battery = (activity.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
             .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val isCharging = try {
@@ -167,50 +175,43 @@ class HeartbeatManager(
             }
         } catch (e: Throwable) { "none" }
 
-        return JSONObject()
+        val dnd = DndGuard.statusFor(
+            activity.getSharedPreferences("cbt_kiosk_prefs", Context.MODE_PRIVATE)
+                .getBoolean("kiosk_enforce_dnd", true),
+            DndGuard.currentFilter(activity)
+        )
+        val pinned = KioskManager.isInLockTask(activity)
+
+        val obj = JSONObject()
             .put("token", token)
             .put("device_id", deviceId)
-            .put("battery", battery)
-            .put("charging", isCharging)
-            .put("network", network)
+            .put("battery_level", battery)
+            .put("is_charging", isCharging)
+            .put("network_type", network)
             .put("app_version", BuildConfig.VERSION_NAME)
-            // Izin overlay diberikan pengguna dan bisa dicabut kapan saja,
-            // termasuk di tengah ujian. Perangkat tanpa izin ini kehilangan
-            // satu-satunya mekanisme tarik-kembali yang tersisa, dan pengawas
-            // tidak punya cara lain mengetahuinya. Server saat ini mengabaikan
-            // field tak dikenal, jadi datanya mulai mengalir lebih dulu.
             .put("overlay_guard", KioskOverlay.isGranted(activity))
-            // Status penguncian sesungguhnya, bukan yang diklaim aplikasi.
-            // Tanpa ini pengawas tidak punya cara apa pun mengetahui perangkat
-            // yang siswanya menolak "Sematkan layar?" di awal ujian.
-            .put("pinned", KioskManager.isInLockTask(activity) ?: JSONObject.NULL)
-            // Tri-state, bukan boolean: "on" = perangkat benar-benar senyap,
-            // "waived" = kebijakan menuntut senyap tapi perangkat ini tidak
-            // (dilewati saat setup ATAU izinnya dicabut di tengah ujian —
-            // sama gentingnya bagi pengawas), "off" = sekolah mematikan
-            // kebijakannya. Boolean akan meleburkan tiga keadaan berbeda ini.
-            .put("dnd", DndGuard.statusFor(
-                activity.getSharedPreferences("cbt_kiosk_prefs", Context.MODE_PRIVATE)
-                    .getBoolean("kiosk_enforce_dnd", true),
-                DndGuard.currentFilter(activity)
-            ))
-            .toString()
+            .put("dnd_status", dnd)
+        if (pinned != null) {
+            obj.put("screen_pinned", pinned)
+        }
+        return KioskProto.encode("KioskHeartbeatRequest", obj)
     }
 
     private data class HeartbeatResponse(val code: Int, val body: JSONObject)
 
-    private fun postJson(url: String, body: String): HeartbeatResponse {
+    private fun postProto(url: String, body: ByteArray): HeartbeatResponse {
         val conn = URL(url).openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "POST"
             conn.connectTimeout = TIMEOUT_MS
             conn.readTimeout = TIMEOUT_MS
             conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            conn.setRequestProperty("Content-Type", KioskProto.CONTENT_TYPE)
+            conn.setRequestProperty("Accept", KioskProto.CONTENT_TYPE)
+            conn.outputStream.use { it.write(body) }
             val code = conn.responseCode
             // Header Date adalah satu-satunya sumber waktu tepercaya yang dimiliki
-            // perangkat, dan heartbeat tiap 15 detik adalah kesempatan paling sering
+            // perangkat, dan heartbeat tiap 5 detik adalah kesempatan paling sering
             // memperbaruinya. Harus dibaca di sini: koneksinya sudah ditutup di
             // blok finally sebelum pemanggil sempat menyentuhnya.
             id.sch.cbt.kiosk.security.OfflineExitCode.rememberServerDay(
@@ -218,13 +219,15 @@ class HeartbeatManager(
                 serverDayFromHeader(conn.getHeaderField("Date"))
             )
             val stream = if (code >= 400) conn.errorStream else conn.inputStream
-            val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
-            val json = try {
-                JSONObject(text)
+            val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            val schema = conn.getHeaderField("X-Proto-Schema")?.takeIf { it.isNotBlank() }
+                ?: "KioskHeartbeatResponse"
+            val parsed = try {
+                KioskProto.decode(schema, bytes)
             } catch (_: Throwable) {
                 JSONObject()
             }
-            HeartbeatResponse(code, json)
+            HeartbeatResponse(code, parsed)
         } finally {
             conn.disconnect()
         }

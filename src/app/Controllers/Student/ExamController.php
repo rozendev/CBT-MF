@@ -337,19 +337,28 @@ class ExamController extends BaseController
                     foreach ($questions as &$q) {
                         if (isset($redisAnswers[$q->log_id])) {
                             $saved = json_decode($redisAnswers[$q->log_id], true);
-                            
+                            if (is_array($saved) && array_key_exists('is_unsure', $saved)) {
+                                $q->is_unsure = ((int) $saved['is_unsure']) === 1 ? 1 : 0;
+                            }
+
                             if ($q->question_type == 3) {
                                 // Essay override
-                                $q->answer_text = $saved['answer_text'] ?? '';
+                                if (is_array($saved) && array_key_exists('answer_text', $saved)) {
+                                    $q->answer_text = $saved['answer_text'];
+                                }
                             } elseif ($q->question_type == 4 || $q->question_type == 5) {
                                 // Matching override
-                                $q->answer_text = json_encode($saved['matching_answers'] ?? []);
+                                if (is_array($saved) && array_key_exists('matching_answers', $saved)) {
+                                    $q->answer_text = json_encode($saved['matching_answers'] ?? []);
+                                }
                             } else {
                                 // Multiple Choice override
-                                $selectedIds = $saved['selected_answers'] ?? [];
-                                if (isset($answers[$q->log_id])) {
-                                    foreach ($answers[$q->log_id] as &$ans) {
-                                        $ans->is_selected = in_array($ans->answer_id, $selectedIds) ? 1 : 0;
+                                if (is_array($saved) && array_key_exists('selected_answers', $saved)) {
+                                    $selectedIds = $saved['selected_answers'] ?? [];
+                                    if (isset($answers[$q->log_id])) {
+                                        foreach ($answers[$q->log_id] as &$ans) {
+                                            $ans->is_selected = in_array($ans->answer_id, $selectedIds) ? 1 : 0;
+                                        }
                                     }
                                 }
                             }
@@ -391,21 +400,27 @@ class ExamController extends BaseController
      */
     public function saveAnswer()
     {
-        if (!$this->request->isAJAX()) {
-            return $this->response->setStatusCode(400)->setJSON(['status' => 'error', 'message' => 'Bad request']);
+        if (!$this->request->isAJAX() && !\App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($this->request)) {
+            return $this->protoError(['status' => 'error', 'message' => 'Bad request'], 400);
         }
 
-        $logId = $this->request->getPost('log_id');
-        $questionType = $this->request->getPost('question_type');
-        
+        try {
+            $input = $this->protoInput('ExamAutosaveRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
+        }
+
+        $logId = $input['log_id'] ?? null;
+
         $testLogModel = new TestLogModel();
         $log = $testLogModel->findCached($logId);
-        if (!$log) return $this->response->setJSON(['status' => 'error']);
+        if (!$log) return $this->protoError(['status' => 'error'], 404);
+        $questionType = (int) ($log->question_type ?? 1);
 
         $attemptModel = new \App\Models\TestAttemptModel();
         $attempt = $attemptModel->findCached($log->test_attempt_id);
         if (!$attempt || $attempt->user_id !== session('user_id')) {
-            return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized']);
+            return $this->protoError(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
         if (!$this->passesKioskGate((int) $attempt->test_id, $attempt, (int) session('user_id'), 'student/exam/autosave')) {
@@ -427,31 +442,47 @@ class ExamController extends BaseController
         );
         if (!$auth['ok']) {
             if ($auth['reason'] === 'closed') {
-                return $this->response->setJSON(['status' => 'kicked', 'message' => $auth['message']]);
+                return $this->protoResponse('ExamAutosaveResponse', ['status' => 'kicked', 'message' => $auth['message']]);
             }
-            return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'reason'  => $auth['reason'],
                 'message' => $auth['message'],
-            ]);
+            ], (int) ($auth['http_status'] ?? 403));
         }
 
         // Release session lock early to prevent Redis bottleneck and CSRF token loss on concurrent AJAX
         session_write_close();
 
         $payload = [];
-        if ($questionType == 3) {
-            $answerText = $this->request->getPost('answer_text') ?? '';
-            $sanitized = strip_tags($answerText);
-            $payload['answer_text'] = mb_substr($sanitized, 0, 5000);
-        } elseif ($questionType == 4 || $questionType == 5) {
-            $payload['matching_answers'] = json_decode($this->request->getPost('matching_answers_json') ?? '{}', true) ?: [];
-        } else {
-            $selectedIds = $this->request->getPost('selected_answers') ?? [];
-            if (!is_array($selectedIds)) {
-                $selectedIds = [$selectedIds];
+        $hasUnsureParam = array_key_exists('is_unsure', $input) || array_key_exists('is_flagged', $input);
+        if ($questionType === 3) {
+            $answerText = $input['answer_text'] ?? null;
+            if ($answerText !== null) {
+                $payload['answer_text'] = mb_substr((string) $answerText, 0, 5000);
+                $payload['answered_at'] = date('Y-m-d H:i:s');
             }
-            $payload['selected_answers'] = $selectedIds;
+        } elseif ($questionType === 4 || $questionType === 5) {
+            if (isset($input['matching_answers']) && is_array($input['matching_answers'])) {
+                $payload['matching_answers'] = $input['matching_answers'];
+                $payload['answered_at'] = date('Y-m-d H:i:s');
+            } elseif (array_key_exists('matching_answers_json', $input) && $input['matching_answers_json'] !== null) {
+                $payload['matching_answers'] = json_decode((string) $input['matching_answers_json'], true) ?: [];
+                $payload['answered_at'] = date('Y-m-d H:i:s');
+            }
+        } else {
+            if (array_key_exists('selected_answers', $input) || !$hasUnsureParam) {
+                $selectedIds = $input['selected_answers'] ?? [];
+                if (!is_array($selectedIds)) {
+                    $selectedIds = [$selectedIds];
+                }
+                $payload['selected_answers'] = $selectedIds;
+                $payload['answered_at'] = date('Y-m-d H:i:s');
+            }
+        }
+        if ($hasUnsureParam) {
+            $rawUnsure = $input['is_unsure'] ?? $input['is_flagged'] ?? false;
+            $payload['is_unsure'] = ($rawUnsure === true || in_array((string) $rawUnsure, ['1', 'true', 'on'], true)) ? 1 : 0;
         }
 
         // Save payload to Redis (Write-Behind Cache)
@@ -461,37 +492,36 @@ class ExamController extends BaseController
         try {
             $redis = \App\Libraries\RedisClient::getInstance();
             if ($redis) {
+                $existingRaw = $redis->hGet($redisKey, (string) $logId);
+                if (is_string($existingRaw) && $existingRaw !== '') {
+                    $existingPayload = json_decode($existingRaw, true);
+                    if (is_array($existingPayload)) {
+                        $payload = array_merge($existingPayload, $payload);
+                    }
+                }
                 $redis->hSet($redisKey, $logId, json_encode($payload));
-                // Jangan beri TTL pendek: kebijakan volatile-lru dapat meng-evict key ber-TTL.
-                // Key dibersihkan eksplisit saat flush/finish/reset/delete.
                 $redis->persist($redisKey);
             } else {
-                // FAIL-CLOSED: Redis unavailable — refuse to silently drop the answer.
                 log_message('critical', "[FAIL-CLOSED] saveAnswer: Redis unavailable for attempt #{$attemptId}, log #{$logId}. Answer NOT saved.");
-                return $this->response->setStatusCode(503)->setJSON([
+                return $this->protoError([
                     'status'  => 'error',
                     'message' => 'Sistem penyimpanan sementara tidak dapat diakses. Jawaban Anda belum tersimpan. Mohon tunggu sebentar dan coba kirim ulang.',
-                ]);
+                ], 503);
             }
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             log_message('critical', "[FAIL-CLOSED] saveAnswer: Redis exception for attempt #{$attemptId}, log #{$logId}: " . $e->getMessage());
-            return $this->response->setStatusCode(503)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Sistem penyimpanan sementara tidak dapat diakses. Jawaban Anda belum tersimpan. Mohon tunggu sebentar dan coba kirim ulang.',
-            ]);
+            ], 503);
         }
 
-        // Update answered_at timestamp directly on DB for simple tracking
-        // (This is lightweight enough, but if extreme concurrency is needed, this can be moved to Redis too)
-        $testLogModel->update($logId, ['answered_at' => date('Y-m-d H:i:s')]);
-
-        try {
-            $cache = service('cache');
-            $cache->delete("attempt_questions_{$attemptId}");
-            $cache->delete("attempt_answers_{$attemptId}");
-        } catch (\Exception $e) {}
-
-        return $this->response->setJSON(['status' => 'success']);
+        return $this->protoResponse('ExamAutosaveResponse', [
+            'status'         => 'success',
+            'saved'          => true,
+            'log_id'         => (int) $logId,
+            'server_time_ms' => (int) round(microtime(true) * 1000),
+        ]);
     }
 
     /**
@@ -499,18 +529,27 @@ class ExamController extends BaseController
      */
     public function finish($id)
     {
-        $userId = session('user_id');
+        $userId     = session('user_id');
+        $wantsProto = $this->request->isAJAX() || \App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($this->request);
+        $input      = [];
+        if (\App\Libraries\Protobuf\ProtoHttp::hasProtobufContentType($this->request)) {
+            try {
+                $input = $this->protoInput('ExamFinishRequest');
+            } catch (\InvalidArgumentException $e) {
+                return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
+            }
+        }
         $attempt = $this->attemptModel->getActiveAttemptCached($id, $userId);
         
         if ($attempt && !\App\Libraries\AttemptStatus::fromRaw($attempt->status)?->canAcceptWork()) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setStatusCode(409)->setJSON([
+            if ($wantsProto) {
+                return $this->protoResponse('ExamFinishResponse', [
                     'status'               => 'kicked',
                     'reason'               => 'locked',
                     'attempt_id'           => (int) $attempt->id,
                     'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken((int) $userId, (int) $attempt->id, (int) $attempt->test_id),
                     'message'              => 'Sesi ujian sedang dikunci dan tidak dapat dikumpulkan.',
-                ]);
+                ], 409);
             }
             return redirect()->to('/student/dashboard')->with('error', 'Sesi ujian sedang dikunci dan tidak dapat dikumpulkan.');
         }
@@ -526,18 +565,18 @@ class ExamController extends BaseController
                 true
             );
             if (!$auth['ok']) {
-                if ($this->request->isAJAX()) {
-                    return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+                if ($wantsProto) {
+                    return $this->protoError([
                         'status'  => 'error',
                         'reason'  => $auth['reason'],
                         'message' => $auth['message'],
-                    ]);
+                    ], (int) ($auth['http_status'] ?? 403));
                 }
                 return redirect()->to('/student/dashboard')->with('error', $auth['message']);
             }
 
             if (!$this->passesKioskGate((int) $id, $attempt, (int) $userId, 'student/exam/finish')) {
-                if ($this->request->isAJAX()) {
+                if ($wantsProto) {
                     return $this->kioskBlockedJson();
                 }
                 return $this->denyKioskRedirect((int) $id, (int) $userId, 'student/exam/finish', null, false);
@@ -545,13 +584,13 @@ class ExamController extends BaseController
 
             if (!$this->flushRedisAnswersToDb($attempt->id)) {
                 $syncErrMsg = 'Gagal menyinkronkan jawaban ke database. Jawaban Anda tetap tersimpan sementara; silakan coba lagi.';
-                if ($this->request->isAJAX()) {
-                    return $this->response->setStatusCode(503)->setJSON([
+                if ($wantsProto) {
+                    return $this->protoError([
                         'status'  => 'error',
                         'state'   => 'sync_pending_retry',
                         'reason'  => 'flush_failed',
                         'message' => $syncErrMsg,
-                    ]);
+                    ], 503);
                 }
                 return redirect()->to('/student/exam/take/' . $id)->with('error', $syncErrMsg);
             }
@@ -562,13 +601,13 @@ class ExamController extends BaseController
                 $fresh = $this->attemptModel->find($attempt->id);
                 if (!$fresh || \App\Libraries\AttemptStatus::fromRaw($fresh->status) !== \App\Libraries\AttemptStatus::COMPLETED) {
                     $scoreErrMsg = 'Gagal menyimpan penilaian akhir ujian. Silakan coba kumpulkan ulang.';
-                    if ($this->request->isAJAX()) {
-                        return $this->response->setStatusCode(503)->setJSON([
+                    if ($wantsProto) {
+                        return $this->protoError([
                             'status'  => 'error',
                             'state'   => 'scoring_failed_retry',
                             'reason'  => 'scoring_failed',
                             'message' => $scoreErrMsg,
-                        ]);
+                        ], 503);
                     }
                     return redirect()->to('/student/exam/take/' . $id)->with('error', $scoreErrMsg);
                 }
@@ -576,12 +615,15 @@ class ExamController extends BaseController
             
             $this->activityLog->log('finish_test', $userId, 'test', $id, "Menyelesaikan ujian");
             $this->attemptModel->clearCacheForAttempt($attempt->id, (int)$id, (int)$userId);
+            $finishDev = trim((string) ($this->request->getHeaderLine('X-Kiosk-Device-Id') ?: ($input['device_id'] ?? $this->request->getPost('device_id') ?? '')));
+            \App\Libraries\KioskPresence::clearDeviceUserMapping((int) $userId, $finishDev !== '' ? $finishDev : null);
         }
 
-        if ($this->request->isAJAX()) {
-            return $this->response->setJSON([
-                'status' => 'success',
-                'redirect' => site_url('/student/results/view/' . $id)
+        if ($wantsProto) {
+            return $this->protoResponse('ExamFinishResponse', [
+                'status'     => 'success',
+                'attempt_id' => $attempt ? (int) $attempt->id : null,
+                'redirect'   => site_url('/student/results/view/' . $id),
             ]);
         }
 
@@ -591,20 +633,26 @@ class ExamController extends BaseController
     public function reportCheat()
     {
         $userId = session('user_id');
-        $attemptId = $this->request->getPost('attempt_id') ?? $this->request->getGet('attempt_id');
-        $cheatType = $this->request->getPost('type') ?? 'unknown';
+        try {
+            $input = $this->protoInput('ExamReportCheatRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
+        }
+
+        $attemptId = $input['attempt_id'] ?? null;
+        $cheatType = (string) ($input['type'] ?? $input['event_type'] ?? 'unknown');
 
         $examService = new \App\Libraries\ExamService();
         $result = $examService->handleCheat((int)$attemptId, (int)$userId, $cheatType);
         if (($result['status'] ?? '') === 'error' && ($result['action'] ?? '') !== 'kick') {
-            return $this->response->setStatusCode(503)->setJSON($result);
+            return $this->protoResponse('ExamReportCheatResponse', $result, 503);
         }
 
         if (isset($result['action']) && $result['action'] === 'lock') {
             session()->destroy();
         }
 
-        return $this->response->setJSON($result);
+        return $this->protoResponse('ExamReportCheatResponse', $result);
     }
 
 
@@ -643,14 +691,14 @@ class ExamController extends BaseController
         }
         $kioskReason = ($effectiveReason !== null && $effectiveReason !== '') ? $effectiveReason : $reason;
 
-        return $this->response->setStatusCode(403)->setJSON([
+        return $this->protoError([
             'status'       => 'error',
             'message'      => \App\Libraries\SebService::messageForBlockedRequest($this->request, null, $kioskReason),
             'reason'       => $reason,
             'kiosk_reason' => $kioskReason,
             'csrf_name'    => csrf_token(),
             'csrf_token'   => csrf_hash(),
-        ]);
+        ], 403);
     }
 
     /**
@@ -678,7 +726,13 @@ class ExamController extends BaseController
      */
     public function autoSync()
     {
-        $attemptId = $this->request->getPost('attempt_id');
+        try {
+            $input = $this->protoInput('ExamAutoSyncRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
+        }
+
+        $attemptId = $input['attempt_id'] ?? null;
         $userId = session('user_id');
         $clientIp = $this->request->getIPAddress();
 
@@ -687,7 +741,7 @@ class ExamController extends BaseController
 
         $attempt = $this->attemptModel->findCached($attemptId);
         if (!$attempt || (string)$attempt->user_id !== (string)$userId) {
-            return $this->response->setJSON(['status' => 'error', 'message' => 'Invalid attempt.']);
+            return $this->protoError(['status' => 'error', 'message' => 'Invalid attempt.'], 400);
         }
         if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
             return $blocked;
@@ -704,13 +758,13 @@ class ExamController extends BaseController
         );
         if (!$auth['ok']) {
             if ($auth['reason'] === 'closed') {
-                return $this->response->setJSON(['status' => 'kicked', 'message' => $auth['message']]);
+                return $this->protoResponse('ExamAutoSyncResponse', ['status' => 'kicked', 'message' => $auth['message']]);
             }
-            return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'reason'  => $auth['reason'],
                 'message' => $auth['message'],
-            ]);
+            ], (int) ($auth['http_status'] ?? 403));
         }
 
         if (!$this->passesKioskGate((int) $attempt->test_id, $attempt, (int) $userId, 'student/exam/auto-sync')) {
@@ -719,15 +773,19 @@ class ExamController extends BaseController
 
         // Flush redis cache
         if (!$this->flushRedisAnswersToDb($attemptId)) {
-            return $this->response->setStatusCode(503)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'state'   => 'sync_pending_retry',
                 'reason'  => 'flush_failed',
                 'message' => 'Gagal menyinkronkan jawaban ke database.',
-            ]);
+            ], 503);
         }
 
-        return $this->response->setJSON(['status' => 'success']);
+        return $this->protoResponse('ExamAutoSyncResponse', [
+            'status'         => 'success',
+            'synced'         => true,
+            'server_time_ms' => (int) round(microtime(true) * 1000),
+        ]);
     }
 
     /**
@@ -735,7 +793,13 @@ class ExamController extends BaseController
      */
     public function checkCurrentScore()
     {
-        $attemptId = $this->request->getPost('attempt_id');
+        try {
+            $input = $this->protoInput('ExamCheckScoreRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
+        }
+
+        $attemptId = $input['attempt_id'] ?? null;
         $userId = session('user_id');
         $clientIp = $this->request->getIPAddress();
 
@@ -745,7 +809,7 @@ class ExamController extends BaseController
         $attemptModel = new \App\Models\TestAttemptModel();
         $attempt = $attemptModel->findCached($attemptId);
         if (!$attempt || (string)$attempt->user_id !== (string)$userId) {
-            return $this->response->setJSON(['status' => 'error', 'message' => 'Invalid attempt.']);
+            return $this->protoError(['status' => 'error', 'message' => 'Invalid attempt.'], 400);
         }
         if ($blocked = $this->nonWorkableAttemptResponse($attempt)) {
             return $blocked;
@@ -762,32 +826,32 @@ class ExamController extends BaseController
         );
         if (!$auth['ok']) {
             if ($auth['reason'] === 'closed') {
-                return $this->response->setJSON(['status' => 'kicked', 'message' => $auth['message']]);
+                return $this->protoResponse('ExamCheckScoreResponse', ['status' => 'kicked', 'message' => $auth['message']]);
             }
-            return $this->response->setStatusCode($auth['http_status'] ?? 403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'reason'  => $auth['reason'],
                 'message' => $auth['message'],
-            ]);
+            ], (int) ($auth['http_status'] ?? 403));
         }
 
         // Flush redis cache first
         if (!$this->flushRedisAnswersToDb($attemptId)) {
-            return $this->response->setStatusCode(503)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'state'   => 'sync_pending_retry',
                 'reason'  => 'flush_failed',
                 'message' => 'Gagal menyinkronkan jawaban sebelum mengecek skor.',
-            ]);
+            ], 503);
         }
 
         // Preview score
         $scoringEngine = new \App\Libraries\ScoringEngine();
         $score = $scoringEngine->calculateScorePreview($attemptId);
 
-        return $this->response->setJSON([
+        return $this->protoResponse('ExamCheckScoreResponse', [
             'status' => 'success',
-            'score' => $score
+            'score'  => (float) $score,
         ]);
     }
 
@@ -799,26 +863,30 @@ class ExamController extends BaseController
         }
 
         if ($status === \App\Libraries\AttemptStatus::PAUSED || $status === \App\Libraries\AttemptStatus::LOCKED) {
-            $isAccountLocked = ($status === \App\Libraries\AttemptStatus::LOCKED);
-            return $this->response->setJSON([
+            $reason = \App\Libraries\AttemptStatus::resolveEffectivePauseReason(
+                $status->value,
+                $status !== \App\Libraries\AttemptStatus::LOCKED,
+                (int) ($attempt->cheat_strikes ?? 0),
+                $attempt->pause_reason ?? null
+            );
+            return $this->protoResponse('GenericEnvelope', [
                 'status'               => 'kicked',
                 'reason'               => 'locked',
+                'pause_reason'         => $reason,
                 'attempt_id'           => (int) $attempt->id,
                 'access_request_token' => \App\Libraries\StudentAccessRequestService::issueAccessRequestToken((int) $attempt->user_id, (int) $attempt->id, (int) $attempt->test_id),
-                'message'              => $isAccountLocked
-                    ? 'Akun atau sesi ujian Anda telah dikunci karena pelanggaran/tindakan admin.'
-                    : 'Ujian Anda dihentikan oleh pengawas.',
+                'message'              => \App\Libraries\AttemptStatus::messageForPauseReason($reason, $status),
             ]);
         }
 
         if ($status === \App\Libraries\AttemptStatus::COMPLETED) {
-            return $this->response->setJSON([
+            return $this->protoResponse('GenericEnvelope', [
                 'status'  => 'kicked',
                 'message' => 'Ujian Anda telah diselesaikan (waktu habis/dikumpulkan).',
             ]);
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('GenericEnvelope', [
             'status'  => 'kicked',
             'message' => 'Ujian Anda telah dikunci karena melanggar aturan.',
         ]);

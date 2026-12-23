@@ -33,6 +33,16 @@ class ActivityLogModel extends Model
         // dan CLIRequest tidak punya getUserAgent(): memanggilnya di sana
         // melempar Error dan menghentikan perintahnya di tengah jalan.
         $isCli = $request instanceof \CodeIgniter\HTTP\CLIRequest;
+        $ipAddress = $request->getIPAddress();
+
+        // Journald-style write-time burst coalescing khusus event low-salience:
+        // hindari banjir baris identik beruntun dalam jendela 5 detik.
+        // Event keamanan (high-salience) tidak pernah di-coalesce.
+        if (! $isCli && ! \App\Libraries\LogSalienceClassifier::isHighSalienceActivity($action)) {
+            if ($this->shouldCoalesceBurst($action, $userId, $entityType, $entityId, $ipAddress)) {
+                return false;
+            }
+        }
 
         $ok = $this->insert([
             'user_id'     => $userId,
@@ -40,7 +50,7 @@ class ActivityLogModel extends Model
             'entity_type' => $entityType,
             'entity_id'   => $entityId,
             'description' => $description,
-            'ip_address'  => $request->getIPAddress(),
+            'ip_address'  => $ipAddress,
             'user_agent'  => $isCli ? 'CLI' : (string) $request->getUserAgent(),
             'created_at'  => date('Y-m-d H:i:s'),
         ]);
@@ -51,6 +61,36 @@ class ActivityLogModel extends Model
 
         $insertId = (int) $this->getInsertID();
         return $insertId > 0 ? $insertId : false;
+    }
+
+    /**
+     * Cek burst identik 5 detik via Redis. Gagal/tanpa Redis -> tidak coalesce (fail-open).
+     */
+    protected function shouldCoalesceBurst(
+        string $action,
+        ?int $userId,
+        ?string $entityType,
+        ?int $entityId,
+        string $ipAddress
+    ): bool {
+        try {
+            $redis = \App\Libraries\RedisClient::getInstance();
+            if ($redis === null) {
+                return false;
+            }
+            $fingerprint = sha1(implode('|', [
+                strtolower(trim($action)),
+                (string) ($userId ?? ''),
+                (string) ($entityType ?? ''),
+                (string) ($entityId ?? ''),
+                $ipAddress,
+            ]));
+            $key = 'cbt:actlog_burst:' . $fingerprint;
+            $acquired = $redis->set($key, '1', ['nx', 'ex' => 5]);
+            return ! $acquired;
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 
     /**

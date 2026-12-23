@@ -58,40 +58,27 @@ class SebController extends BaseController
     {
         $userId = (int) session('user_id');
         if ($userId <= 0) {
-            return $this->response->setStatusCode(401)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Silakan login terlebih dahulu.',
-            ]);
+            ], 401);
         }
 
         if (!SebService::isEnabled()) {
-            return $this->response->setStatusCode(404)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Dukungan Safe Exam Browser belum diaktifkan.',
-            ]);
+            ], 404);
         }
 
-        $url  = (string) ($this->request->getPost('url') ?? $this->request->getPost('seb_url') ?? '');
-        $hash = (string) ($this->request->getPost('config_key_hash') ?? $this->request->getPost('seb_ck_hash') ?? '');
-
-        if ($url === '' || $hash === '') {
-            $json = null;
-            try {
-                if (str_contains($this->request->getHeaderLine('Content-Type'), 'application/json')) {
-                    $json = $this->request->getJSON(true);
-                }
-            } catch (\Throwable $e) {
-                $json = null;
-            }
-            if (is_array($json)) {
-                if ($url === '' && isset($json['url']) && is_string($json['url'])) {
-                    $url = $json['url'];
-                }
-                if ($hash === '' && isset($json['config_key_hash']) && is_string($json['config_key_hash'])) {
-                    $hash = $json['config_key_hash'];
-                }
-            }
+        try {
+            $input = $this->protoInput('SebVerifyRequest');
+        } catch (\InvalidArgumentException $e) {
+            return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
         }
+
+        $url  = (string) ($input['url'] ?? $input['seb_url'] ?? '');
+        $hash = (string) ($input['config_key_hash'] ?? $input['seb_ck_hash'] ?? '');
 
         if (!SebService::verifyPayloadOrHeader($this->request, null, $url, $hash)) {
             SebService::logVerificationFailure('api/seb/verify', $userId, $this->request, $url, $hash);
@@ -107,14 +94,15 @@ class SebController extends BaseController
                 $reason = 'seb_config_mismatch';
             }
 
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoResponse('SebVerifyResponse', [
                 'status'             => 'error',
+                'valid'              => false,
                 'reason'             => $reason,
                 'message'            => SebService::messageForBlockedRequest($this->request, null, $reason),
                 'config_fingerprint' => SebService::getConfigKeyFingerprint(),
                 'csrf_name'          => csrf_token(),
                 'csrf_token'         => csrf_hash(),
-            ]);
+            ], 403);
         }
 
         $loginToken  = session('login_token');
@@ -128,8 +116,9 @@ class SebController extends BaseController
             $matchedKey
         );
 
-        return $this->response->setJSON([
+        return $this->protoResponse('SebVerifyResponse', [
             'status'             => 'success',
+            'valid'              => true,
             'verified'           => true,
             'config_fingerprint' => SebService::getConfigKeyFingerprint(),
             'csrf_name'          => csrf_token(),

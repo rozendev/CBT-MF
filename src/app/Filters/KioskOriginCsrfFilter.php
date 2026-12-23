@@ -17,7 +17,7 @@ class KioskOriginCsrfFilter implements FilterInterface
      */
     private function isKioskOrigin(string $origin): bool
     {
-        $kioskOrigin = env('KIOSK_CORS_ORIGIN', 'https://appassets.androidplatform.net');
+        $kioskOrigin = CorsApiFilter::kioskOrigin();
         return $origin !== '' && $origin === $kioskOrigin;
     }
 
@@ -46,6 +46,19 @@ class KioskOriginCsrfFilter implements FilterInterface
             $rawAttempt = $request->getPost('attempt_id');
             if (is_numeric($rawAttempt)) {
                 $attemptId = (int) $rawAttempt;
+            }
+        }
+
+        if ($token === '' && \App\Libraries\Protobuf\ProtoHttp::hasProtobufContentType($request)) {
+            try {
+                $pb = \App\Libraries\Protobuf\ProtoHttp::decodeRequest($request, 'AccessRequestSubmitRequest');
+                if (!empty($pb['access_request_token']) && is_string($pb['access_request_token'])) {
+                    $token = trim($pb['access_request_token']);
+                }
+                if ($attemptId <= 0 && !empty($pb['attempt_id']) && is_numeric($pb['attempt_id'])) {
+                    $attemptId = (int) $pb['attempt_id'];
+                }
+            } catch (\Throwable $e) {
             }
         }
 
@@ -87,10 +100,22 @@ class KioskOriginCsrfFilter implements FilterInterface
             return null; // pasca-ban/eject web request diotorisasi oleh access_request_token + CorsApiFilter + ApiRateLimitFilter
         }
 
-        // Jalur web (Windows) tetap wajib CSRF — pola persis Filter\CSRF bawaan CI4:
+        // Jalur web (Windows) tetap wajib CSRF — pola persis Filter\CSRF bawaan CI4,
+        // dengan pemulihan raw body biner agar Security::removeTokenInRequest() tidak
+        // mengonversi payload Protobuf menjadi urlencoded via parse_str/http_build_query.
         try {
-            service('security')->verify($request);
+            \App\Libraries\Protobuf\ProtoHttp::verifyCsrfPreservingBody($request);
         } catch (\CodeIgniter\Security\Exceptions\SecurityException $e) {
+            if (\App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request)) {
+                return \App\Libraries\Protobuf\ProtoHttp::error(
+                    service('response'),
+                    [
+                        'status'  => 'error',
+                        'message' => 'Token keamanan sesi habis (CSRF). Silakan muat ulang halaman.',
+                    ],
+                    403
+                );
+            }
             $wantsJson = (method_exists($request, 'isAJAX') && $request->isAJAX())
                 || str_contains($request->getHeaderLine('Accept'), 'application/json');
             if ($wantsJson) {

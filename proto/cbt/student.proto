@@ -1,0 +1,116 @@
+syntax = "proto3";
+
+package cbt.student;
+
+import "cbt/common.proto";
+
+message LoginRequest {
+  optional string username = 1;
+  optional string password = 2;
+  optional string device_id = 3;
+  optional string csrf_test_name = 4;
+  optional string app_version = 5;
+  optional bool remember = 6;
+  optional cbt.common.Struct extra = 15;
+}
+
+message LoginResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional string redirect = 3;
+  optional string role = 4;
+  optional int64 user_id = 5;
+  optional string username = 6;
+  optional string full_name = 7;
+  optional bool queued = 8;
+  optional string access_request_token = 9;
+  optional string code = 10;
+  optional string csrf_hash = 11;
+  optional cbt.common.Struct extra = 15;
+}
+
+message LogoutRequest {
+  optional string device_id = 1;
+  optional cbt.common.Struct extra = 15;
+}
+
+message LogoutResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional string redirect = 3;
+  optional cbt.common.Struct extra = 15;
+}
+
+message AccessRequestSubmitRequest {
+  optional string access_request_token = 1;
+  optional string reason = 2;
+  optional string username = 3;
+  optional int64 attempt_id = 4;
+  optional cbt.common.Struct extra = 15;
+}
+
+message AccessRequestSubmitResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional int64 request_id = 3;
+  optional string poll_token = 4;
+  optional cbt.common.Struct extra = 15;
+}
+
+message AccessRequestStatusResponse {
+  optional string status = 1;
+  optional string request_status = 2;
+  optional string message = 3;
+  optional bool resolved = 4;
+  optional bool approved = 5;
+  optional string resolution_note = 6;
+  optional cbt.common.Struct extra = 15;
+}
+
+message QueuePingRequest {
+  optional int64 client_time_ms = 1;
+  optional cbt.common.Struct extra = 15;
+}
+
+message QueuePingResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional int32 position = 3;
+  optional int32 total_queued = 4;
+  optional cbt.common.Struct extra = 15;
+}
+
+message StudentExamsResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional int64 server_time_ms = 3;
+  optional cbt.common.Struct extra = 15;
+}
+
+message StudentResultsResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional cbt.common.Struct extra = 15;
+}
+
+message StudentReviewResponse {
+  optional string status = 1;
+  optional string message = 2;
+  optional cbt.common.Struct extra = 15;
+}
+
+message SebVerifyRequest {
+  optional string url = 1;
+  optional string config_key_hash = 2;
+  optional string request_hash = 3;
+  optional int64 test_id = 4;
+  optional cbt.common.Struct extra = 15;
+}
+
+message SebVerifyResponse {
+  optional string status = 1;
+  optional bool valid = 2;
+  optional string message = 3;
+  optional string seb_state = 4;
+  optional cbt.common.Struct extra = 15;
+}

@@ -14,7 +14,7 @@ $school = ($school ?? []) + ['name' => 'CBT', 'tagline' => '', 'logo' => ''];
         <img class="k-appbar__logo" src="<?= esc($school['logo']) ?>" alt="">
     <?php else: ?>
         <span class="k-appbar__emblem" aria-hidden="true">
-            <svg viewBox="0 0 32 32" fill="none"><path d="M7 5h13l5 5v17H7z" stroke="currentColor" stroke-width="2"/><path d="M19 5v6h6M11 15h10M11 20h7" stroke="currentColor" stroke-width="2"/></svg>
+            <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5h13l5 5v17H7z"/><path d="M19 5v6h6M11 15h10M11 20h7"/></svg>
         </span>
     <?php endif; ?>
     <div class="k-appbar__id">

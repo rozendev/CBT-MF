@@ -20,6 +20,14 @@ class CorsApiFilter implements FilterInterface
      */
     private const KIOSK_ORIGIN = 'https://appassets.androidplatform.net';
 
+    public static function kioskOrigin(): string
+    {
+        $configured = env('KIOSK_CORS_ORIGIN', self::KIOSK_ORIGIN);
+        $trimmed = is_string($configured) ? trim($configured) : '';
+
+        return $trimmed !== '' ? rtrim($trimmed, '/') : self::KIOSK_ORIGIN;
+    }
+
     /**
      * Get the list of allowed origins from environment configuration.
      *
@@ -31,7 +39,7 @@ class CorsApiFilter implements FilterInterface
         $list = $raw === '' ? [] : array_map('trim', explode(',', $raw));
 
         $list[] = rtrim((string) config('App')->baseURL, '/');
-        $list[] = self::KIOSK_ORIGIN;
+        $list[] = self::kioskOrigin();
 
         return array_values(array_unique(array_filter($list)));
     }
@@ -57,10 +65,10 @@ class CorsApiFilter implements FilterInterface
             ->setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
             ->setHeader(
                 'Access-Control-Allow-Headers',
-                'Accept, Content-Type, X-Requested-With, X-CSRF-TOKEN, Authorization, X-Kiosk-Device-Id, X-Idempotency-Key, X-SafeExamBrowser-ConfigKeyHash, X-SafeExamBrowser-RequestHash'
+                'Accept, Content-Type, X-Requested-With, X-CSRF-TOKEN, Authorization, X-Kiosk-Device-Id, X-Idempotency-Key, X-SafeExamBrowser-ConfigKeyHash, X-SafeExamBrowser-RequestHash, X-Proto-Schema'
             )
             ->setHeader('Access-Control-Allow-Credentials', 'true')
-            ->setHeader('Access-Control-Expose-Headers', 'Retry-After, X-CSRF-TOKEN')
+            ->setHeader('Access-Control-Expose-Headers', 'Retry-After, X-CSRF-TOKEN, X-Proto-Schema')
             ->setHeader('Vary', 'Origin');
     }
 
@@ -105,10 +113,14 @@ class CorsApiFilter implements FilterInterface
             }
 
             if (!$isValid) {
-                return service('response')->setStatusCode(403)->setJSON([
-                    'status' => 'error',
-                    'message' => 'CSRF detected via Origin/Referer mismatch.'
-                ]);
+                $payload = [
+                    'status'  => 'error',
+                    'message' => 'CSRF detected via Origin/Referer mismatch.',
+                ];
+                if (\App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request)) {
+                    return \App\Libraries\Protobuf\ProtoHttp::error(service('response'), $payload, 403);
+                }
+                return service('response')->setStatusCode(403)->setJSON($payload);
             }
         }
     }

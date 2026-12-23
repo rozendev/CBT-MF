@@ -197,8 +197,8 @@ class AnalyticsController extends BaseController
             'totals' => $totals
         ];
 
-        // Save to cache for 300 seconds (5 mins)
-        $cache->save($cacheKey, $responseData, 300);
+        // Save to cache for 60 seconds (dinamis, anti-stale)
+        $cache->save($cacheKey, $responseData, 60);
 
         return $this->respond($responseData);
     }

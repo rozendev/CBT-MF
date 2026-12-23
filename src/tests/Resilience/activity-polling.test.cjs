@@ -115,14 +115,19 @@ test('Retry-After also delays other tasks and manual checks', async () => {
     await f.advance(12000);await waiting;assert.equal(f.calls.length,1);
 });
 
-test('layout presence recognizes both dashboard aliases and base paths',async()=>{
-    for(const layout of ['student','admin'])for(const path of ['/'+layout,'/'+layout+'/dashboard','/school/'+layout+'/dashboard']){
-        const f=fixture();f.context.window.location.pathname=path;f.context.CbtPolling=f.api;
+test('layout presence uses configured keep-alive cadence and CbtProto on student and admin layouts',async()=>{
+    for(const [layout,defaultMs] of [['student',30000],['admin',60000]]){
+        const f=fixture();
+        f.context.window.APP_CONFIG={polling:{}};
+        f.context.CbtPolling=f.api;
+        f.context.CbtProto={CONTENT_TYPE:'application/x-protobuf',getCsrfToken:()=>'tok',encode:()=>new Uint8Array([1])};
         const src=readFileSync(resolve(__dirname,'../../app/Views/layouts/'+layout+'.php'),'utf8');
-        const start=src.indexOf('const dashboardPath'),end=src.indexOf('}).start();',start)+11;
+        const start=src.indexOf('const APP_CFG = window.APP_CONFIG'),end=src.indexOf('}).start();',start)+11;
+        assert.ok(start>0&&end>start,layout+' layout must configure CbtPolling presence');
         const js=src.slice(start,end).replace(/<\?=[\s\S]*?\?>/g,'/api/keep-alive');
-        vm.runInNewContext(js,f.context);await f.advance(12000);
-        assert.equal(f.calls.length,1,path+' must use dashboard cadence');
+        vm.runInNewContext(js,f.context);
+        await f.advance(defaultMs+5000);
+        assert.equal(f.calls.length,1,layout+' layout must send keep-alive using configured cadence');
     }
 });
 

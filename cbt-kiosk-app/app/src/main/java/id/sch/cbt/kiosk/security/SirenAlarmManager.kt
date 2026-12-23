@@ -198,7 +198,6 @@ object SirenAlarmManager {
      */
     fun playWarningBeep(context: Context) {
         if (!isWarningBeepEnabled) return
-        if (isSuppressed()) return
 
         val appContext = context.applicationContext
         val generation: Int

@@ -145,50 +145,44 @@ class KioskController extends BaseController
             ];
         }
 
-        return $this->response->setJSON($payload);
+        $payload['heartbeat_interval_ms'] = 5000;
+        $payload['server_time']           = time();
+
+        return $this->protoResponse('KioskConfigResponse', $payload);
     }
 
     /**
      * Verify a proctor/teacher exit password.
-     * Password NEVER leaves the device as a deliverable: it is only sent here
-     * from the native app when the proctor types it into the unlock dialog.
-     *
-     * POST /api/kiosk/verify-exit  { "password": "..." }
+     * POST /api/kiosk/verify-exit (application/x-protobuf KioskVerifyExitRequest)
      */
     public function verifyExit()
     {
         try {
-            $body = $this->request->getJSON(true);
-            if (!is_array($body)) {
-                return $this->response->setStatusCode(400)->setJSON(['status' => 'error', 'allowed' => false]);
+            try {
+                $body = $this->protoInput('KioskVerifyExitRequest');
+            } catch (\InvalidArgumentException $e) {
+                return $this->protoResponse('KioskVerifyExitResponse', ['status' => 'error', 'allowed' => false, 'message' => $e->getMessage()], 415);
             }
 
-            $password = (string) ($body['password'] ?? '');
+            $password = (string) ($body['password'] ?? $body['pin'] ?? '');
 
-            // Optional shared secret for defense-in-depth (env KIOSK_APP_SECRET)
             $expectedSecret = env('KIOSK_APP_SECRET', '');
             if ($expectedSecret !== '') {
                 $givenSecret = (string) ($body['app_secret'] ?? '');
                 if (!hash_equals($expectedSecret, $givenSecret)) {
-                    return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'allowed' => false]);
+                    return $this->protoResponse('KioskVerifyExitResponse', ['status' => 'error', 'allowed' => false], 403);
                 }
             }
 
             if ($password === '') {
-                return $this->response->setStatusCode(400)->setJSON(['status' => 'error', 'allowed' => false]);
+                return $this->protoResponse('KioskVerifyExitResponse', ['status' => 'error', 'allowed' => false], 400);
             }
 
-            // Brute-force lockout dua lapis (A7):
-            // 1) Limit ketat per device (5x / 10 menit) bila device_id valid dikirim
-            //    (atau limit ketat per IP 5x / 10 menit bila device_id absen/invalid).
-            // 2) Limit sekunder per IP (15x / 10 menit) di semua kasus agar attacker
-            //    tidak bisa memutar device_id acak dari satu IP untuk bypass limit.
             $deviceId = (string) ($body['device_id'] ?? '');
             $deviceId = preg_replace('/[^a-zA-Z0-9_-]/', '', $deviceId);
             $hasValidDevice = ($deviceId !== '' && strlen($deviceId) <= 64);
 
             $ip          = (string) $this->request->getIPAddress();
-            // NB: colon tidak boleh dipakai di cache key CI4 (reservedCharacters)
             $primaryKey  = $hasValidDevice
                 ? ('kiosk_exit_fail_dev_' . md5($deviceId))
                 : ('kiosk_exit_fail_ip_' . md5($ip));
@@ -199,23 +193,25 @@ class KioskController extends BaseController
             $ipGlobalFails = (int) $cache->get($ipGlobalKey);
 
             if ($primaryFails >= self::MAX_EXIT_FAILS || $ipGlobalFails >= self::MAX_EXIT_FAILS_IP) {
-                return $this->response->setStatusCode(429)->setJSON([
+                return $this->protoResponse('KioskVerifyExitResponse', [
                     'status'   => 'error',
+                    'ok'       => false,
                     'allowed'  => false,
                     'message'  => 'Terlalu banyak percobaan. Kunci dibuka sementara.',
                     'retry_in' => self::EXIT_LOCKOUT_SECONDS,
-                ]);
+                ], 429);
             }
 
             $settingModel = new SettingModel();
             $expected = (string) $settingModel->getValue('kiosk_exit_password', '');
 
             if (trim($expected) === '') {
-                return $this->response->setStatusCode(403)->setJSON([
+                return $this->protoResponse('KioskVerifyExitResponse', [
                     'status'  => 'error',
+                    'ok'      => false,
                     'allowed' => false,
                     'message' => 'Password keluar belum dikonfigurasi oleh admin.',
-                ]);
+                ], 403);
             }
 
             if (!hash_equals($expected, $password)) {
@@ -229,92 +225,73 @@ class KioskController extends BaseController
                     max(0, self::MAX_EXIT_FAILS_IP - $nextIpGlobal)
                 );
 
-                return $this->response->setStatusCode(403)->setJSON([
+                return $this->protoResponse('KioskVerifyExitResponse', [
                     'status'             => 'error',
+                    'ok'                 => false,
                     'allowed'            => false,
                     'message'            => 'Password salah.',
                     'remaining_attempts' => $remaining,
-                ]);
+                ], 403);
             }
 
             $cache->delete($primaryKey);
 
-            return $this->response->setJSON(['status' => 'ok', 'allowed' => true]);
+            return $this->protoResponse('KioskVerifyExitResponse', ['status' => 'ok', 'ok' => true, 'valid' => true, 'allowed' => true]);
         } catch (\Throwable $e) {
             log_message('error', 'Kiosk verifyExit ERROR: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
-            return $this->response->setStatusCode(500)->setJSON(['status' => 'error', 'allowed' => false]);
+            return $this->protoResponse('KioskVerifyExitResponse', ['status' => 'error', 'allowed' => false], 500);
         }
     }
 
     /**
-     * Terbitkan token keluar sekali pakai untuk APK Kiosk Android di layar
-     * login atau beranda pra-ujian, HANYA jika perangkat tidak diblokir dan
-     * tidak ada attempt ujian aktif/terjeda/terkunci yang terkait perangkat/akun.
-     *
-     * POST /api/kiosk/login-exit-token
+     * POST /api/kiosk/login-exit-token (application/x-protobuf KioskLoginExitTokenRequest)
      */
     public function loginExitToken()
     {
         try {
             if (!DeviceFlagService::isKioskAppContext($this->request)) {
-                return $this->response->setStatusCode(403)->setJSON([
+                return $this->protoError([
                     'status'  => 'error',
                     'reason'  => 'kiosk_context_required',
                     'message' => 'Aksi keluar ini hanya tersedia melalui aplikasi CBT Kiosk.',
-                ]);
+                ], 403);
             }
 
-            $rawDevice = (string) ($this->request->getPost('device_id') ?? '');
-            if ($rawDevice === '') {
-                $contentType = strtolower($this->request->getHeaderLine('Content-Type'));
-                $rawBody     = (string) $this->request->getBody();
-                if ($rawBody !== '' && str_contains($contentType, 'application/x-www-form-urlencoded')) {
-                    $form = [];
-                    parse_str($rawBody, $form);
-                    if (isset($form['device_id']) && is_scalar($form['device_id'])) {
-                        $rawDevice = (string) $form['device_id'];
-                    }
-                }
+            try {
+                $body = $this->protoInput('KioskLoginExitTokenRequest');
+            } catch (\InvalidArgumentException $e) {
+                return $this->protoError(['status' => 'error', 'message' => $e->getMessage()], 415);
             }
-            if ($rawDevice === '') {
-                $body = null;
-                try {
-                    $body = $this->request->getJSON(true);
-                } catch (\Throwable $e) {
-                    $body = null;
-                }
-                if (is_array($body) && isset($body['device_id'])) {
-                    $rawDevice = (string) $body['device_id'];
-                }
-            }
+
+            $rawDevice = (string) ($body['device_id'] ?? '');
             if ($rawDevice === '') {
                 $rawDevice = (string) $this->request->getHeaderLine('X-Kiosk-Device-Id');
             }
             $deviceId = trim($rawDevice);
 
             if (!DeviceBan::isValidDeviceId($deviceId)) {
-                return $this->response->setStatusCode(400)->setJSON([
+                return $this->protoError([
                     'status'  => 'error',
                     'reason'  => 'invalid_device_id',
                     'message' => 'Identitas perangkat kiosk tidak valid.',
-                ]);
+                ], 400);
             }
 
             if (DeviceBan::isBanned($deviceId)) {
-                return $this->response->setStatusCode(403)->setJSON([
+                return $this->protoError([
                     'status'  => 'error',
                     'reason'  => 'device_banned',
                     'message' => 'Perangkat ini sedang diblokir dari mode kiosk. Hubungi pengawas untuk membuka blokir.',
-                ]);
+                ], 403);
             }
 
             $redis = RedisClient::getInstance();
             if (!$redis) {
-                return $this->response->setStatusCode(503)->setJSON([
+                return $this->protoError([
                     'status'  => 'error',
                     'reason'  => 'redis_unavailable',
                     'message' => 'Layanan verifikasi sementara tidak tersedia. Gunakan password pengawas jika perlu keluar.',
-                ]);
+                ], 503);
             }
 
             $sessionUserId = (int) (session('user_id') ?? 0);
@@ -333,11 +310,11 @@ class KioskController extends BaseController
                     log_message('error', 'Kiosk loginExitToken audit error: ' . $e->getMessage());
                 }
 
-                return $this->response->setStatusCode(403)->setJSON([
+                return $this->protoError([
                     'status'  => 'error',
                     'reason'  => 'unfinished_attempt',
                     'message' => 'Perangkat atau akun ini masih memiliki ujian aktif/terkunci. Minta bantuan pengawas untuk keluar.',
-                ]);
+                ], 403);
             }
 
             $token   = bin2hex(random_bytes(16));
@@ -348,53 +325,51 @@ class KioskController extends BaseController
             ]);
 
             if ($payload === false || !$redis->setex("kiosk_login_exit_token:{$token}", 60, $payload)) {
-                return $this->response->setStatusCode(503)->setJSON([
+                return $this->protoError([
                     'status'  => 'error',
                     'reason'  => 'redis_unavailable',
                     'message' => 'Gagal menyiapkan token keluar sementara.',
-                ]);
+                ], 503);
             }
 
-            return $this->response->setJSON([
-                'status' => 'ok',
-                'token'  => $token,
+            return $this->protoResponse('KioskLoginExitTokenResponse', [
+                'status'     => 'ok',
+                'ok'         => true,
+                'token'      => $token,
+                'expires_at' => time() + 60,
             ]);
         } catch (\Throwable $e) {
             log_message('error', 'Kiosk loginExitToken ERROR: ' . $e->getMessage());
 
-            return $this->response->setStatusCode(500)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'reason'  => 'internal_error',
                 'message' => 'Gagal memproses permintaan keluar kiosk.',
-            ]);
+            ], 500);
         }
     }
 
     /**
-     * Native app asks "may this kiosk session exit?".
-     * The ws_token was bound to (user_id, attempt_id, test_id) by the server
-     * when the exam page was served, so only a genuinely finished attempt of
-     * the actual student can unlock the device.
-     *
-     * At login/pre-exam dashboard, a short-lived single-use `kiosk_login_exit_token`
-     * issued by loginExitToken() is also accepted provided the device stays clean
-     * (not banned and no unfinished attempts).
-     *
-     * POST /api/kiosk/can-exit  { "token": "<32 hex>" }
+     * POST /api/kiosk/can-exit (application/x-protobuf KioskCanExitRequest)
      */
     public function canExit()
     {
         try {
-            $body = $this->request->getJSON(true);
-            $token = (string) ($body['token'] ?? '');
+            try {
+                $body = $this->protoInput('KioskCanExitRequest');
+            } catch (\InvalidArgumentException $e) {
+                return $this->protoResponse('KioskCanExitResponse', ['status' => 'error', 'allowed' => false, 'message' => $e->getMessage()], 415);
+            }
+
+            $token = (string) ($body['token'] ?? $body['exit_token'] ?? '');
 
             if (!preg_match('/^[a-f0-9]{32}$/i', $token)) {
-                return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'allowed' => false]);
+                return $this->protoResponse('KioskCanExitResponse', ['status' => 'error', 'allowed' => false], 403);
             }
 
             $redis = RedisClient::getInstance();
             if (!$redis) {
-                return $this->response->setStatusCode(503)->setJSON(['status' => 'error', 'allowed' => false]);
+                return $this->protoResponse('KioskCanExitResponse', ['status' => 'error', 'allowed' => false], 503);
             }
 
             $rawWsToken = $redis->get("ws_student_token:{$token}");
@@ -405,27 +380,16 @@ class KioskController extends BaseController
             $tokenData = json_decode((string) $rawWsToken, true);
             $attemptId = (int) ($tokenData['attempt_id'] ?? 0);
             if ($attemptId <= 0) {
-                return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'allowed' => false]);
+                return $this->protoResponse('KioskCanExitResponse', ['status' => 'error', 'allowed' => false], 403);
             }
 
             $db = \Config\Database::connect();
             $attempt = $db->table('test_attempts')->select('status')->where('id', $attemptId)->get()->getRow();
 
-            // Hanya izinkan unlock jika ujian benar-benar SELESAI (status 3).
-            // Status 2 (dikunci karena pelanggaran) TIDAK melepas kiosk:
-            // siswa menunggu pengawas membuka lewat password (verify-exit).
             if (!$attempt || (int) $attempt->status !== 3) {
-                return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'allowed' => false]);
+                return $this->protoResponse('KioskCanExitResponse', ['status' => 'error', 'allowed' => false], 403);
             }
 
-            // Token ini hanya membuktikan SATU attempt selesai. Kalau siswa masih
-            // punya ujian lain yang berjalan atau terkunci, kiosk tetap tidak
-            // boleh lepas: sekali ujian dimulai, satu-satunya jalan keluar adalah
-            // password pengawas. Tanpa cek ini, token dari ujian yang sudah
-            // selesai tetap sah selama 4 jam dan bisa dipakai membuka kunci di
-            // tengah ujian berikutnya -- termasuk lewat jalur wajar, mis. ujian
-            // kedua sudah dibuat oleh exam/start tapi halamannya gagal memuat
-            // sehingga token di sessionStorage belum tertimpa.
             $userId  = (int) ($tokenData['user_id'] ?? 0);
             try {
                 $pending = $db->table('test_attempts ta')
@@ -457,12 +421,13 @@ class KioskController extends BaseController
                     log_message('error', 'Kiosk canExit audit error: ' . $e->getMessage());
                 }
 
-                return $this->response->setStatusCode(403)->setJSON([
+                return $this->protoResponse('KioskCanExitResponse', [
                     'status'  => 'error',
                     'allowed' => false,
+                    'can_exit' => false,
                     'reason'  => 'unfinished_attempt',
                     'message' => 'Masih ada ujian yang belum selesai. Minta pengawas membuka kunci.',
-                ]);
+                ], 403);
             }
 
             try {
@@ -471,10 +436,10 @@ class KioskController extends BaseController
                 log_message('error', 'Kiosk canExit activity log error: ' . $e->getMessage());
             }
 
-            return $this->response->setJSON(['status' => 'ok', 'allowed' => true]);
+            return $this->protoResponse('KioskCanExitResponse', ['status' => 'ok', 'ok' => true, 'allowed' => true, 'can_exit' => true]);
         } catch (\Throwable $e) {
             log_message('error', 'Kiosk canExit ERROR: ' . $e->getMessage());
-            return $this->response->setStatusCode(500)->setJSON(['status' => 'error', 'allowed' => false]);
+            return $this->protoResponse('KioskCanExitResponse', ['status' => 'error', 'allowed' => false], 500);
         }
     }
 
@@ -483,10 +448,9 @@ class KioskController extends BaseController
         $key          = "kiosk_login_exit_token:{$token}";
         $rawExitToken = $redis->get($key);
         if (!$rawExitToken) {
-            return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'allowed' => false]);
+            return $this->protoResponse('KioskCanExitResponse', ['status' => 'error', 'allowed' => false], 403);
         }
 
-        // Token sekali pakai: hapus segera setelah dibaca agar tidak bisa di-replay.
         try {
             $redis->del($key);
         } catch (\Throwable $e) {
@@ -498,16 +462,16 @@ class KioskController extends BaseController
         $exitSessionUserId = is_array($exitData) ? (int) ($exitData['session_user_id'] ?? 0) : 0;
 
         if (!DeviceBan::isValidDeviceId($deviceId)) {
-            return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'allowed' => false]);
+            return $this->protoResponse('KioskCanExitResponse', ['status' => 'error', 'allowed' => false], 403);
         }
 
         if (DeviceBan::isBanned($deviceId)) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoResponse('KioskCanExitResponse', [
                 'status'  => 'error',
                 'allowed' => false,
                 'reason'  => 'device_banned',
                 'message' => 'Perangkat ini sedang diblokir dari mode kiosk.',
-            ]);
+            ], 403);
         }
 
         $db = \Config\Database::connect();
@@ -524,12 +488,12 @@ class KioskController extends BaseController
                 log_message('error', 'Kiosk handleLoginExitCanExit audit error: ' . $e->getMessage());
             }
 
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoResponse('KioskCanExitResponse', [
                 'status'  => 'error',
                 'allowed' => false,
                 'reason'  => 'unfinished_attempt',
                 'message' => 'Masih ada ujian yang belum selesai. Minta pengawas membuka kunci.',
-            ]);
+            ], 403);
         }
 
         try {
@@ -544,7 +508,7 @@ class KioskController extends BaseController
             log_message('error', 'Kiosk handleLoginExitCanExit log error: ' . $e->getMessage());
         }
 
-        return $this->response->setJSON(['status' => 'ok', 'allowed' => true]);
+        return $this->protoResponse('KioskCanExitResponse', ['status' => 'ok', 'ok' => true, 'allowed' => true, 'can_exit' => true]);
     }
 
     private function deviceHasPendingAttempts(object $db, ?object $redis, string $deviceId, int $sessionUserId = 0): bool
@@ -628,33 +592,32 @@ class KioskController extends BaseController
     public function offlineExitLog()
     {
         try {
-            $body = $this->request->getJSON(true);
-            if (!is_array($body)) {
-                return $this->response->setStatusCode(400)->setJSON(['status' => 'error']);
+            try {
+                $body = $this->protoInput('KioskOfflineExitLogRequest');
+            } catch (\InvalidArgumentException $e) {
+                return $this->protoResponse('KioskOfflineExitLogResponse', ['status' => 'error', 'message' => $e->getMessage()], 415);
             }
 
             $deviceId = (string) ($body['device_id'] ?? '');
             if (!DeviceBan::isValidDeviceId($deviceId)) {
-                return $this->response->setStatusCode(400)->setJSON(['status' => 'error']);
+                return $this->protoResponse('KioskOfflineExitLogResponse', ['status' => 'error'], 400);
             }
 
-            // Tolak sebelum sanitizeEvents() memindai apa pun: lihat komentar
-            // di MAX_RAW_EVENTS di atas.
             $rawEvents = $body['events'] ?? null;
             if (!is_array($rawEvents) || count($rawEvents) > self::MAX_RAW_EVENTS) {
-                return $this->response->setStatusCode(400)->setJSON(['status' => 'error']);
+                return $this->protoResponse('KioskOfflineExitLogResponse', ['status' => 'error'], 400);
             }
 
             $events = KioskOfflineCode::sanitizeEvents($rawEvents);
             if ($events === []) {
-                return $this->response->setJSON(['status' => 'ok', 'recorded' => 0]);
+                return $this->protoResponse('KioskOfflineExitLogResponse', ['status' => 'ok', 'ok' => true, 'recorded' => 0]);
             }
 
             $cache    = service('cache');
             $cacheKey = 'kiosk_offline_log_' . md5($deviceId);
             $posts    = (int) $cache->get($cacheKey);
             if ($posts >= self::MAX_OFFLINE_LOG_POSTS) {
-                return $this->response->setStatusCode(429)->setJSON(['status' => 'error']);
+                return $this->protoResponse('KioskOfflineExitLogResponse', ['status' => 'error'], 429);
             }
             $cache->save($cacheKey, $posts + 1, self::OFFLINE_LOG_WINDOW_SECONDS);
 
@@ -679,11 +642,11 @@ class KioskController extends BaseController
                 }
             }
 
-            return $this->response->setJSON(['status' => 'ok', 'recorded' => count($events)]);
+            return $this->protoResponse('KioskOfflineExitLogResponse', ['status' => 'ok', 'ok' => true, 'recorded' => count($events)]);
         } catch (\Throwable $e) {
             log_message('error', 'Kiosk offlineExitLog ERROR: ' . $e->getMessage());
 
-            return $this->response->setStatusCode(500)->setJSON(['status' => 'error']);
+            return $this->protoResponse('KioskOfflineExitLogResponse', ['status' => 'error'], 500);
         }
     }
 }

@@ -42,7 +42,7 @@ final class ImportProcessorTest extends CIUnitTestCase
         $this->db->transException(false);
         $this->db->resetTransStatus();
         $this->assertSame(0, $this->db->table('users')->like('username', $this->prefix, 'after')->countAllResults(), 'Fixture user escaped rollback');
-        $this->assertSame(0, $this->db->table('groups')->where('name', $this->prefix)->countAllResults(), 'Fixture group escaped rollback');
+        $this->assertSame(0, $this->db->table('groups')->like('name', $this->prefix, 'after')->countAllResults(), 'Fixture group escaped rollback');
         $this->assertSame(0, $this->db->table('modules')->where('name', $this->prefix)->countAllResults(), 'Fixture module escaped rollback');
         config('Database')->defaultGroup = $this->originalGroup;
         (new \ReflectionProperty(\CodeIgniter\Database\Config::class, 'instances'))->setValue(null, $this->originalConnections);
@@ -138,6 +138,75 @@ final class ImportProcessorTest extends CIUnitTestCase
         } finally {
             foreach ($images as $written) if (is_file($written)) unlink($written);
             unlink($path); unlink(substr($path, 0, -5)); unlink($image); unlink(substr($image, 0, -4));
+        }
+    }
+
+    public function testStudentImportAutoCreatesAndReusesGroupsWithFallbackPrecedence(): void
+    {
+        $deletedGroupName = $this->prefix . '_deleted_cls';
+        $this->db->table('groups')->insert([
+            'name'       => $deletedGroupName,
+            'is_active'  => 0,
+            'deleted_at' => '2026-01-01 00:00:00',
+        ]);
+        $deletedGroupId = (int) $this->db->insertID();
+
+        $autoGroupName   = $this->prefix . ' XII TKJ 1';
+        $ekskulGroupName = $this->prefix . '_ekskul';
+
+        $sheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+        $sheet->getActiveSheet()->fromArray([
+            ['Username', 'Password', 'Nama Depan', 'Nama Belakang', 'Email', 'group'],
+            [$this->prefix . '_stu_auto', 'pw-auto-123', 'Auto', 'Satu', '', ' "' . $this->prefix . '  XII   TKJ 1" '],
+            [$this->prefix . '_stu_multi', 'pw-multi-123', 'Multi', 'Dua', '', $autoGroupName . ', ' . $deletedGroupName . '; ' . $ekskulGroupName],
+            [$this->prefix . '_stu_fallback', 'pw-fall-123', 'Fallback', 'Tiga', '', ''],
+        ]);
+        $path = tempnam(sys_get_temp_dir(), 'cbt-autogroup-') . '.xlsx';
+        (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($sheet))->save($path);
+
+        try {
+            $result = (new StudentImporter(null, 0))->process(
+                ['source' => $path, 'options' => ['group_id' => $this->group], 'progress' => []],
+                static function () {}
+            );
+
+            $this->assertSame(3, $result['success']);
+            $this->assertSame(0, $result['failed']);
+            $this->assertSame(2, $result['groups_created']);
+
+            $autoGroup = $this->db->table('groups')->where('name', $autoGroupName)->get()->getRow();
+            $ekskulGroup = $this->db->table('groups')->where('name', $ekskulGroupName)->get()->getRow();
+            $reactivatedGroup = $this->db->table('groups')->where('id', $deletedGroupId)->get()->getRow();
+
+            $this->assertNotNull($autoGroup);
+            $this->assertSame(1, (int) $autoGroup->is_active);
+            $this->assertNotNull($ekskulGroup);
+            $this->assertSame(1, (int) $ekskulGroup->is_active);
+            $this->assertNull($reactivatedGroup->deleted_at);
+            $this->assertSame(1, (int) $reactivatedGroup->is_active);
+
+            $stuAuto = $this->db->table('users')->where('username', $this->prefix . '_stu_auto')->get()->getRow();
+            $stuMulti = $this->db->table('users')->where('username', $this->prefix . '_stu_multi')->get()->getRow();
+            $stuFallback = $this->db->table('users')->where('username', $this->prefix . '_stu_fallback')->get()->getRow();
+
+            // Row with GROUP overrides manual dropdown fallback
+            $autoGroupIds = array_map('intval', array_column($this->db->table('user_groups')->where('user_id', $stuAuto->id)->get()->getResultArray(), 'group_id'));
+            $this->assertSame([(int) $autoGroup->id], $autoGroupIds);
+
+            // Multi-group cell links all resolved/created/reactivated groups
+            $multiGroupIds = array_map('intval', array_column($this->db->table('user_groups')->where('user_id', $stuMulti->id)->get()->getResultArray(), 'group_id'));
+            sort($multiGroupIds);
+            $expectedMulti = [(int) $autoGroup->id, $deletedGroupId, (int) $ekskulGroup->id];
+            sort($expectedMulti);
+            $this->assertSame($expectedMulti, $multiGroupIds);
+
+            // Empty GROUP cell falls back to manual dropdown group_id
+            $fallbackGroupIds = array_map('intval', array_column($this->db->table('user_groups')->where('user_id', $stuFallback->id)->get()->getResultArray(), 'group_id'));
+            $this->assertSame([$this->group], $fallbackGroupIds);
+        } finally {
+            unlink($path);
+            unlink(substr($path, 0, -5));
+            $sheet->disconnectWorksheets();
         }
     }
 }

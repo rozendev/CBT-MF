@@ -24,21 +24,25 @@ class TestModel extends Model
         'passing_score', 'random_questions', 'random_answers', 'show_menu',
         'allow_noanswer', 'mcma_partial_score', 'is_repeatable',
         'auto_logout_on_timeout', 'auto_submit_on_cheat', 'require_kiosk', 'is_enabled', 'user_id',
-        'exam_mode', 'static_page_path', 'static_generated_at'
+        'exam_mode', 'static_page_path', 'static_generated_at', 'archived_at'
     ];
 
     protected $validationRules = [
-        'name'             => 'required|max_length[255]|is_unique[tests.name,id,{id}]',
+        'name'             => 'required|max_length[255]',
         'begin_time'       => 'required|valid_date',
+        'end_time'         => 'permit_empty|valid_date',
         'duration_minutes' => 'required|is_natural',
         'max_score'        => 'required|numeric',
     ];
 
     protected $validationMessages = [
         'name' => [
-            'is_unique' => 'Nama ujian ini sudah digunakan, silakan pilih nama lain.'
+            'required'   => 'Nama ujian wajib diisi.',
+            'max_length' => 'Nama ujian maksimal 255 karakter.',
         ]
     ];
+
+    public const CACHE_TTL = 86400; // 24 jam (di-invalidate otomatis saat update/delete)
 
     protected $afterUpdate = ['clearCache'];
     protected $afterDelete = ['clearCache'];
@@ -55,7 +59,7 @@ class TestModel extends Model
             $test = $this->find($id);
             if ($test) {
                 try {
-                    $cache->save($cacheKey, $test, 300); // 5 minutes
+                    $cache->save($cacheKey, $test, self::CACHE_TTL);
                 } catch (\Exception $e) {}
             }
         }

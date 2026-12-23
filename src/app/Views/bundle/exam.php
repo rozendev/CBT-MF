@@ -2,9 +2,14 @@
 <body class="k-bundle k-exam noselect">
 
 <div id="loading-screen" class="loading-screen">
-    <div class="kiosk-spinner"></div>
-    <h1 class="k-loading-title">Menyiapkan ruang ujian</h1>
-    <p class="k-muted">Memuat soal dan jawaban yang tersimpan…</p>
+    <div class="k-card cbt-skel-stack" style="width:min(540px,92vw);text-align:left;" role="status" aria-label="Menyiapkan ruang ujian">
+        <span class="cbt-skel cbt-skel-line is-sm" style="width:32%;"></span>
+        <span class="cbt-skel cbt-skel-line is-lg" style="width:70%;"></span>
+        <span class="cbt-skel cbt-skel-block" style="height:88px;"></span>
+        <span class="cbt-skel cbt-skel-line" style="width:88%;"></span>
+        <span class="cbt-skel cbt-skel-line" style="width:80%;"></span>
+        <p class="k-muted" style="margin:6px 0 0;font-size:0.88rem;">Memuat soal dan jawaban yang tersimpan…</p>
+    </div>
 </div>
 
 <!-- LAYAR PERSIAPAN UJIAN
@@ -66,7 +71,10 @@
 <!-- Suspend Overlay (Anti-Cheat) -->
 <div class="suspend-overlay" id="suspendOverlay" style="display:none;">
     <img src="" alt="Warning Logo" id="antiCheatLogoImg" style="max-height:120px;display:none;margin-bottom:16px">
-    <h2 id="antiCheatTitle">⚠️ Peringatan Kecurangan!</h2>
+    <div class="k-suspend-symbol" aria-hidden="true">
+        <svg class="k-svg-icon k-svg-icon--lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    </div>
+    <h2 id="antiCheatTitle">Peringatan Kecurangan!</h2>
     <p id="antiCheatMessage" style="font-size:16px;max-width:600px;padding:0 16px;margin-bottom:16px">Sistem mendeteksi Anda meninggalkan halaman ujian.</p>
     <div style="margin-bottom:16px">
         <span id="suspendTimerDisplay" style="font-size:5rem;font-weight:700;">30</span>
@@ -75,19 +83,23 @@
 </div>
 
 <!-- Overlay Dikeluarkan Pengawas -->
-<div id="ejectedOverlay" style="display:none;position:fixed;inset:0;z-index:99999;background:var(--kiosk-danger-bg,#fef2f2);color:var(--kiosk-ink,#0f172a);flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center">
-    <div style="font-size:64px;line-height:1;margin-bottom:16px">&#9940;</div>
-    <h2 style="font-weight:800;color:var(--kiosk-danger,#b91c1c);margin:0 0 12px">DIKELUARKAN</h2>
-    <p id="ejectedMessage" style="font-size:18px;max-width:560px;margin:0 0 20px"></p>
-    <p style="font-size:15px;color:var(--kiosk-muted,#475569);max-width:560px;margin:0 0 20px">
-        Perangkat ini masih terkunci. Serahkan kepada pengawas untuk membukanya atau ajukan permohonan buka blokir di bawah.
-    </p>
-    <div style="max-width:420px;width:100%">
-        <button type="button" id="btnEjectedReqUnban" onclick="window.submitEjectedUnbanRequest && window.submitEjectedUnbanRequest()"
-                style="padding:12px 20px;border-radius:10px;border:none;background:#b91c1c;color:#fff;font-weight:700;font-size:15px;cursor:pointer;width:100%">
-            🔓 Ajukan Request Unban ke Pengawas
-        </button>
-        <div id="ejectedReqStatus" style="display:none;margin-top:14px;padding:12px 14px;border-radius:10px;font-size:14px;font-weight:600"></div>
+<div id="ejectedOverlay" style="display:none">
+    <div class="k-ejected-card">
+        <div class="k-ejected-symbol" aria-hidden="true">
+            <svg class="k-svg-icon k-svg-icon--lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+        </div>
+        <h2>DIKELUARKAN</h2>
+        <p id="ejectedMessage" class="k-ejected-msg"></p>
+        <p class="k-ejected-hint">
+            Perangkat ini masih terkunci. Serahkan kepada pengawas untuk membukanya atau ajukan permohonan buka blokir di bawah.
+        </p>
+        <div>
+            <button type="button" id="btnEjectedReqUnban" class="k-btn k-btn--danger" onclick="window.submitEjectedUnbanRequest && window.submitEjectedUnbanRequest()">
+                <svg class="k-svg-icon k-svg-icon--sm" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true"><path d="M11 1a2 2 0 0 0-2 2v4a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h5V3a3 3 0 0 1 6 0v4a.5.5 0 0 1-1 0V3a2 2 0 0 0-2-2M3 8a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1z"/></svg>
+                <span>Ajukan Request Unban ke Pengawas</span>
+            </button>
+            <div id="ejectedReqStatus" class="k-note k-ejected-status"></div>
+        </div>
     </div>
 </div>
 
@@ -137,21 +149,16 @@
                 : (window.__lastEjectedAttemptId || 0);
             var token = window.__lastAccessRequestToken || '';
 
-            fetch(base + '/auth/access-request', {
-                method: 'POST',
+            CbtProto.post(base + '/auth/access-request', 'AccessRequestSubmitRequest', 'AccessRequestSubmitResponse', {
+                request_type: 'unban',
+                attempt_id: attId,
+                access_request_token: token
+            }, {
                 credentials: 'include',
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'X-Requested-With': 'kiosk-bundle'
-                },
-                body: 'request_type=unban&attempt_id=' + encodeURIComponent(attId)
-                    + '&access_request_token=' + encodeURIComponent(token)
+                headers: { 'X-Requested-With': 'kiosk-bundle' }
             })
             .then(function (r) {
-                return r.json().catch(function () { return null; }).then(function (j) {
-                    return { status: r.status, body: j };
-                });
+                return { status: r.status, body: r.data };
             })
             .then(function (resp) {
                 var res = resp && resp.body;
@@ -159,62 +166,63 @@
                 if (res && res.status === 'already_resolved') {
                     st.style.background = '#dcfce7';
                     st.style.color = '#15803d';
-                    st.textContent = '✅ ' + res.message;
+                    st.textContent = res.message;
+                    window.isSubmitting = true;
                     setTimeout(function () { window.location.reload(); }, 1200);
                     return;
                 }
                 if (res && res.status === 'not_required') {
                     st.style.background = '#fef3c7';
                     st.style.color = '#92400e';
-                    st.textContent = 'ℹ️ ' + res.message;
+                    st.textContent = res.message;
                     btn.disabled = false;
-                    btn.textContent = '🔓 Ajukan Request Unban ke Pengawas';
+                    btn.textContent = 'Ajukan Request Unban ke Pengawas';
                     return;
                 }
                 if (res && res.status === 'success') {
                     st.style.background = '#eff6ff';
                     st.style.color = '#1e40af';
-                    st.textContent = '⏳ ' + res.message;
+                    st.textContent = res.message;
                     btn.textContent = 'Menunggu Persetujuan Pengawas…';
                     if (res.request && res.request.id && res.request.poll_token) {
                         if (ejectedPollTimer) clearInterval(ejectedPollTimer);
                         var reqPollToken = res.request.poll_token;
                         ejectedPollTimer = setInterval(function () {
-                            fetch(base + '/auth/access-request-status?request_id=' + encodeURIComponent(res.request.id) + '&poll_token=' + encodeURIComponent(reqPollToken), {
-                                credentials: 'include',
-                                headers: { 'Accept': 'application/json', 'X-Requested-With': 'kiosk-bundle' }
-                            })
+                            CbtProto.get(
+                                base + '/auth/access-request-status?request_id=' + encodeURIComponent(res.request.id) + '&poll_token=' + encodeURIComponent(reqPollToken),
+                                'AccessRequestStatusResponse',
+                                { credentials: 'include', headers: { 'X-Requested-With': 'kiosk-bundle' } }
+                            )
                             .then(function (r2) {
                                 if (r2.status === 403 || r2.status === 404) {
                                     clearInterval(ejectedPollTimer);
-                                    return null;
+                                    return;
                                 }
-                                return r2.json().catch(function () { return null; });
-                            })
-                            .then(function (d) {
+                                var d = r2.data;
                                 if (!d || d.status !== 'success') return;
                                 if (d.request_status === 'approved' || d.request_status === 'superseded') {
                                     clearInterval(ejectedPollTimer);
                                     st.style.background = '#dcfce7';
                                     st.style.color = '#15803d';
-                                    st.textContent = '✅ ' + (d.message || 'Disetujui! Memuat ulang ruang ujian…');
+                                    st.textContent = d.message || 'Disetujui! Memuat ulang ruang ujian…';
+                                    window.isSubmitting = true;
                                     setTimeout(function () { window.location.reload(); }, 1200);
                                 } else if (d.request_status === 'rejected') {
                                     clearInterval(ejectedPollTimer);
                                     st.style.background = '#fee2e2';
                                     st.style.color = '#b91c1c';
-                                    st.textContent = '❌ ' + (d.message || 'Permintaan ditolak oleh Pengawas.');
+                                    st.textContent = d.message || 'Permintaan ditolak oleh Pengawas.';
                                 }
                             })
                             .catch(function () {});
-                        }, 4000);
+                        }, 2500);
                     }
                 } else {
                     st.style.background = '#fee2e2';
                     st.style.color = '#b91c1c';
                     st.textContent = (res && res.message) || ('Gagal mengirim permintaan (HTTP ' + (resp ? resp.status : 'error') + ').');
                     btn.disabled = false;
-                    btn.textContent = '🔓 Ajukan Request Unban ke Pengawas';
+                    btn.textContent = 'Ajukan Request Unban ke Pengawas';
                 }
             })
             .catch(function () {
@@ -223,7 +231,7 @@
                 st.style.color = '#b91c1c';
                 st.textContent = 'Gagal terhubung ke server.';
                 btn.disabled = false;
-                btn.textContent = '🔓 Ajukan Request Unban ke Pengawas';
+                btn.textContent = 'Ajukan Request Unban ke Pengawas';
             });
         };
 
@@ -237,6 +245,9 @@
             }
             if (j.status !== 'success') { throw new Error(j.message || 'Gagal memuat soal'); }
             if (!j.test) { throw new Error('Respon init tidak valid.'); }
+            if (j.app_config && typeof j.app_config === 'object') {
+                window.APP_CONFIG = Object.assign(window.APP_CONFIG || {}, j.app_config);
+            }
             var antiCheatCfg = j.anti_cheat ? Object.assign({}, j.anti_cheat) : null;
             if (antiCheatCfg && antiCheatCfg.auto_submit_on_cheat === undefined && j.test) {
                 antiCheatCfg.auto_submit_on_cheat = !!(j.test.auto_submit_on_cheat);
@@ -329,12 +340,12 @@
             return '';
         };
 
-        var fetchJsonWithSimpleFallback = function (url, primaryOpts, fallbackOpts) {
+        var fetchProtoWithSimpleFallback = function (url, resSchema, primaryOpts, fallbackOpts) {
             return fetch(url, primaryOpts).catch(function (err) {
                 if (!fallbackOpts) throw err;
                 return fetch(url, fallbackOpts);
             }).then(function (r) {
-                return r.json().then(function (j) {
+                return CbtProto.decodeResponse(r, resSchema).then(function (j) {
                     if (r && r.status === 401 && j && typeof j === 'object' && !j.action) {
                         j.action = 'logout';
                     }
@@ -344,18 +355,20 @@
         };
 
         var startAttempt = function (password) {
-            var body = 'test_id=' + encodeURIComponent(testId);
-            if (password) body += '&password=' + encodeURIComponent(password);
             var devId = readKioskDeviceId();
-            if (devId) body += '&device_id=' + encodeURIComponent(devId);
+            var reqObj = { test_id: Number(testId) };
+            if (password) reqObj.password = password;
+            if (devId) reqObj.device_id = devId;
+            var body = CbtProto.encode('ExamStartRequest', reqObj);
             var startHeaders = {
-                'Accept': 'application/json',
-                'Content-Type': 'application/x-www-form-urlencoded',
+                'Accept': CbtProto.CONTENT_TYPE,
+                'Content-Type': CbtProto.CONTENT_TYPE,
                 'X-Requested-With': 'kiosk-bundle'
             };
             if (devId) startHeaders['X-Kiosk-Device-Id'] = devId;
-            return fetchJsonWithSimpleFallback(
+            return fetchProtoWithSimpleFallback(
                 base + '/api/exam/start',
+                'ExamStartResponse',
                 {
                     method: 'POST',
                     credentials: 'include',
@@ -366,8 +379,8 @@
                     method: 'POST',
                     credentials: 'include',
                     headers: {
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/x-www-form-urlencoded'
+                        'Accept': CbtProto.CONTENT_TYPE,
+                        'Content-Type': CbtProto.CONTENT_TYPE
                     },
                     body: body
                 }
@@ -471,17 +484,18 @@
             var devId = readKioskDeviceId();
             var initUrl = base + '/api/exam/init?test_id=' + encodeURIComponent(testId);
             var initHeaders = {
-                'Accept': 'application/json',
+                'Accept': CbtProto.CONTENT_TYPE,
                 'X-Requested-With': 'kiosk-bundle'
             };
             if (devId) {
                 initUrl += '&device_id=' + encodeURIComponent(devId);
                 initHeaders['X-Kiosk-Device-Id'] = devId;
             }
-            return fetchJsonWithSimpleFallback(
+            return fetchProtoWithSimpleFallback(
                 initUrl,
+                'ExamInitResponse',
                 { credentials: 'include', headers: initHeaders },
-                { credentials: 'include', headers: { 'Accept': 'application/json' } }
+                { credentials: 'include', headers: { 'Accept': CbtProto.CONTENT_TYPE } }
             )
                 .then(function (j) {
                     if (j && j.status === 'need_prepare') {
@@ -554,7 +568,9 @@
 <div id="examContent" style="display:none;" x-data="examApp()" x-show="ready">
     <div class="offline-overlay" x-show="storageDown" style="display:none;z-index:100000;" role="alert">
         <div class="k-state-card">
-            <div class="k-state-symbol" aria-hidden="true">!</div>
+            <div class="k-state-symbol k-state-symbol--danger" aria-hidden="true">
+                <svg class="k-svg-icon k-svg-icon--lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </div>
             <h3 class="fw-bold mb-3">Gagal Menyimpan Jawaban</h3>
             <p x-text="storageDownMsg"></p>
             <p>Pengiriman otomatis sudah berhenti. Jawaban tetap ada di perangkat ini. Jangan tutup atau muat ulang halaman; panggil pengawas.</p>
@@ -565,7 +581,9 @@
     <!-- Network state continues to be controlled by the shared exam renderer. -->
     <div class="offline-overlay" x-show="isOffline" style="display:none" role="alert">
         <div class="k-state-card">
-            <div class="k-state-symbol" aria-hidden="true">⌁</div>
+            <div class="k-state-symbol k-state-symbol--warn" aria-hidden="true">
+                <svg class="k-svg-icon k-svg-icon--lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/><path d="M10.71 5.05A16 16 0 0 1 22.58 9"/><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+            </div>
             <h3>Koneksi terputus</h3>
             <p>Ujian berhenti sementara. Sambungkan kembali perangkat ke jaringan sekolah untuk melanjutkan.</p>
             <div class="k-state-tip">
@@ -598,8 +616,8 @@
                         <span class="exam-timer-label">Sisa waktu</span><span x-text="formatTime(timeLeft)">--:--:--</span>
                     </div>
                 </template>
-                <button type="button" class="btn btn-sidebar-toggle" onclick="openQuestionGrid()" aria-label="Navigasi soal">
-                    <span style="font-size:1.5rem;line-height:1">☰</span>
+                <button type="button" class="btn btn-sidebar-toggle" x-show="showMenu" onclick="openQuestionGrid()" aria-label="Navigasi soal">
+                    <svg class="k-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
                 </button>
             </div>
         </div>
@@ -618,7 +636,8 @@
              satu-satunya penanda adalah chip "Tersimpan" selama 2 detik. -->
         <div class="k-savebar k-savebar--bad" x-show="saveState === 'failed'" style="display:none">
             <div class="k-savebar__title">
-                ⚠ <span x-text="unsavedCount + ' jawaban belum tersimpan'"></span>
+                <svg class="k-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <span x-text="unsavedCount + ' jawaban belum tersimpan'"></span>
             </div>
             <div class="k-savebar__msg" x-text="saveErrorMsg"></div>
             <div class="k-savebar__msg">Jangan selesaikan ujian dulu — beri tahu pengawas.</div>
@@ -631,13 +650,16 @@
 
         <!-- Autosave Indicator -->
         <div class="autosave-chip" x-show="showSavedToast" style="display: none;">
-            <span style="color:#198754;">✔</span> Tersimpan
+            <svg class="k-svg-icon k-svg-icon--sm" viewBox="0 0 20 20" fill="none" stroke="var(--kiosk-ok)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5l4 4 8-9"/></svg>
+            <span>Tersimpan</span>
         </div>
-        <div class="autosave-chip" x-show="showErrorToast" style="display: none; background-color: rgba(220, 53, 69, 0.9);">
-            <span style="color:#fff;">✖</span> <span style="color:#fff;">Koneksi Gagal (Offline)</span>
+        <div class="autosave-chip autosave-chip--error" x-show="showErrorToast" style="display: none;">
+            <svg class="k-svg-icon k-svg-icon--sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>
+            <span>Koneksi Gagal (Offline)</span>
         </div>
         <div class="autosave-chip" x-show="isSaving" style="display: none;">
-            <span class="spinner-border" role="status" style="color:var(--color-primary);"></span> Menyimpan...
+            <span class="spinner-border" role="status" style="color:var(--color-primary);"></span>
+            <span>Menyimpan...</span>
         </div>
 
         <!-- Main Content -->
@@ -685,7 +707,7 @@
             <!-- Type 4: Matching -->
             <template x-if="currentQuestion.question_type == 4">
                 <div>
-                    <div class="alert alert-info mb-4">ℹ️ Jodohkan Kiri (Premis) dengan Kanan (Jawaban) yang tepat.</div>
+                    <div class="alert alert-info mb-4">Jodohkan Kiri (Premis) dengan Kanan (Jawaban) yang tepat.</div>
                     <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
                         <div class="k-match-row">
                             <div class="fw-bold" x-html="pair.left"></div>
@@ -705,30 +727,23 @@
             <!-- Type 5: True/False -->
             <template x-if="currentQuestion.question_type == 5">
                 <div>
-                    <div class="alert alert-info mb-4">ℹ️ Pilih Benar atau Salah untuk setiap pernyataan di bawah ini.</div>
-                    <div style="overflow-x:auto;">
-                        <table class="table">
-                            <thead class="text-center" style="font-size:14px;opacity:0.8;">
-                                <tr>
-                                    <th style="text-align:left">Pernyataan</th>
-                                    <th style="width:80px;">Benar</th>
-                                    <th style="width:80px;">Salah</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
-                                    <tr>
-                                        <td x-html="pair.left" class="py-3"></td>
-                                        <td class="text-center py-3">
-                                            <input type="radio" :name="'tf_' + qKey(currentQuestion) + '_' + i" value="Benar" :checked="pair.selected === 'Benar'" class="form-check-input" style="transform:scale(1.5);" @change="updateMatching(i, 'Benar')">
-                                        </td>
-                                        <td class="text-center py-3">
-                                            <input type="radio" :name="'tf_' + qKey(currentQuestion) + '_' + i" value="Salah" :checked="pair.selected === 'Salah'" class="form-check-input" style="transform:scale(1.5);" @change="updateMatching(i, 'Salah')">
-                                        </td>
-                                    </tr>
-                                </template>
-                            </tbody>
-                        </table>
+                    <div class="alert alert-info mb-4">Pilih Benar atau Salah untuk setiap pernyataan di bawah ini.</div>
+                    <div class="k-tf-list">
+                        <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
+                            <div class="k-tf-item">
+                                <div class="k-tf-stmt" x-html="pair.left"></div>
+                                <div class="k-tf-choices" role="radiogroup">
+                                    <label class="k-tf-choice is-true" :class="{'is-selected': pair.selected === 'Benar'}" @click="updateMatching(i, 'Benar')">
+                                        <input type="radio" class="visually-hidden" :name="'tf_' + qKey(currentQuestion) + '_' + i" value="Benar" :checked="pair.selected === 'Benar'" @change="updateMatching(i, 'Benar')">
+                                        <span>Benar</span>
+                                    </label>
+                                    <label class="k-tf-choice is-false" :class="{'is-selected': pair.selected === 'Salah'}" @click="updateMatching(i, 'Salah')">
+                                        <input type="radio" class="visually-hidden" :name="'tf_' + qKey(currentQuestion) + '_' + i" value="Salah" :checked="pair.selected === 'Salah'" @change="updateMatching(i, 'Salah')">
+                                        <span>Salah</span>
+                                    </label>
+                                </div>
+                            </div>
+                        </template>
                     </div>
                 </div>
             </template>
@@ -743,22 +758,33 @@
         <!-- Bottom Navigation -->
         <div class="bottom-nav">
             <button class="btn-nav ghost" @click="prevQuestion()" :style="currentIndex === 0 ? 'visibility: hidden;' : ''">
-                <span class="k-nav-arrow" aria-hidden="true">←</span> <span>Sebelumnya</span>
+                <span class="k-nav-arrow" aria-hidden="true">
+                    <svg class="k-svg-icon k-svg-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                </span>
+                <span>Sebelumnya</span>
             </button>
             <button class="btn-flag" :class="{'active': currentQuestion.is_flagged}" @click="toggleFlag()">
-                <span aria-hidden="true">⚑</span> <span x-text="currentQuestion.is_flagged ? 'Ditandai' : 'Tandai'"></span>
+                <svg class="k-svg-icon k-svg-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+                <span x-text="currentQuestion.is_flagged ? 'Ditandai' : 'Tandai'"></span>
             </button>
             <button class="btn-nav filled" @click="nextQuestion()">
                 <span x-text="currentIndex === questions.length - 1 ? 'Selesai' : 'Selanjutnya'"></span>
-                <span class="k-nav-arrow" aria-hidden="true" x-show="currentIndex !== questions.length - 1">→</span>
-                <span class="k-nav-arrow" aria-hidden="true" x-show="currentIndex === questions.length - 1">✔</span>
+                <span class="k-nav-arrow" aria-hidden="true" x-show="currentIndex !== questions.length - 1">
+                    <svg class="k-svg-icon k-svg-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                </span>
+                <span class="k-nav-arrow" aria-hidden="true" x-show="currentIndex === questions.length - 1">
+                    <svg class="k-svg-icon k-svg-icon--sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l4 4 8-9"/></svg>
+                </span>
             </button>
         </div>
 
         <!-- Mobile Sidebar (panel kanan) -->
         <div class="offcanvas offcanvas-end" tabindex="-1" id="questionGridSheet">
             <div class="offcanvas-header border-bottom">
-                <h5 class="fw-bold" style="margin:0"><span class="me-2">☰</span>Navigasi Soal</h5>
+                <h5 class="fw-bold" style="margin:0">
+                    <svg class="k-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                    <span>Navigasi Soal</span>
+                </h5>
                 <button type="button" class="btn-close" onclick="closeQuestionGrid()" aria-label="Tutup">&times;</button>
             </div>
             <div class="offcanvas-body p-3">
@@ -774,22 +800,31 @@
                     <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(0,0,0,0.08); border:1px solid rgba(0,0,0,0.15);"></span> Belum: <strong x-text="questions.length - countAnswered()"></strong></div>
                 </div>
             </div>
+            <div class="k-offcanvas-foot">
+                <button type="button" class="btn-end-exam w-100" @click="closeMobileSidebar(); confirmFinish()">
+                    <svg class="k-svg-icon k-svg-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
+                    <span>Akhiri Ujian</span>
+                </button>
+            </div>
         </div>
         <div class="offcanvas-backdrop" id="questionGridBackdrop" onclick="closeQuestionGrid()"></div>
 
     </div><!-- /exam-main -->
 
     <!-- Desktop Sidebar -->
-    <div class="desktop-drawer-wrapper">
+    <div class="desktop-drawer-wrapper" x-show="showMenu">
         <div class="desktop-drawer-trigger">
-            <span style="font-size:1.2rem;color:var(--color-primary);margin-bottom:8px;display:block">☰</span>
+            <svg class="k-svg-icon" style="color:var(--color-primary);margin-bottom:8px;display:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
             <div style="writing-mode:vertical-rl;text-orientation:mixed;font-size:13px;font-weight:700;letter-spacing:2px;color:var(--color-text-muted);">
                 SOAL
             </div>
         </div>
 
         <div class="desktop-drawer">
-            <h5 class="fw-bold" style="margin:0 0 16px;color:var(--color-primary)"><span class="me-2">☰</span>Navigasi Soal</h5>
+            <h5 class="fw-bold" style="margin:0 0 16px;color:var(--color-primary)">
+                <svg class="k-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                <span>Navigasi Soal</span>
+            </h5>
 
             <div class="q-grid-container mb-4">
                 <template x-for="(q, idx) in questions" :key="q.log_id || q.question_id">
@@ -803,9 +838,10 @@
                 <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(0,0,0,0.04); border:1px solid rgba(0,0,0,0.1);"></span> Belum: <strong x-text="questions.length - countAnswered()"></strong></div>
             </div>
 
-            <div style="margin-top:auto;padding-top:12px;border-top:1px solid rgba(0,0,0,0.08);">
-                <button type="button" class="btn btn-danger w-100 shadow-lg" style="height:48px;border-radius:12px;" @click="confirmFinish()">
-                    <span class="me-2">⏹</span>Akhiri Ujian
+            <div class="desktop-drawer-footer">
+                <button type="button" class="btn btn-danger w-100" @click="confirmFinish()">
+                    <svg class="k-svg-icon k-svg-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
+                    <span>Akhiri Ujian</span>
                 </button>
             </div>
         </div>
@@ -817,12 +853,16 @@
         <div class="modal-dialog">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="fw-bold" style="margin:0"><span class="me-2">⚠</span>Konfirmasi Selesai</h5>
+                    <h5 class="fw-bold">
+                        <svg class="k-svg-icon" style="color:var(--kiosk-warn)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                        <span>Konfirmasi Selesai</span>
+                    </h5>
                     <button type="button" class="btn-close" onclick="closeBundleModal('finishModal')" aria-label="Tutup konfirmasi">&times;</button>
                 </div>
                 <div class="modal-body py-4">
-                    <div x-show="countAnswered() < questions.length" style="background:#fff3cd;color:#664d03;border-radius:10px;padding:12px;margin-bottom:14px;">
-                        <span>⚠</span> Masih ada <strong><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab!
+                    <div class="k-modal-alert" x-show="countAnswered() < questions.length">
+                        <svg class="k-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                        <span>Masih ada <strong class="k-tabular"><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab!</span>
                     </div>
                     <p style="margin:0;font-size:16px">Apakah Anda yakin ingin mengakhiri ujian ini?</p>
                     <p class="text-muted small mt-2">Anda tidak dapat mengubah jawaban lagi setelah ini.</p>
@@ -839,21 +879,27 @@
     <div class="modal" id="warningFinishModal" tabindex="-1" style="display:none;">
         <div class="modal-dialog">
             <div class="modal-content">
-                <div class="modal-header" style="background:var(--color-danger);color:#fff;">
-                    <h5 class="fw-bold" style="margin:0">⚠ Peringatan Nilai Minimum</h5>
+                <div class="modal-header k-modal-header--danger">
+                    <h5 class="fw-bold">
+                        <svg class="k-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+                        <span>Peringatan Nilai Minimum</span>
+                    </h5>
                     <button type="button" class="btn-close btn-close-white" onclick="closeBundleModal('warningFinishModal')" aria-label="Tutup peringatan">&times;</button>
                 </div>
                 <div class="modal-body py-4">
-                    <div style="font-size:3rem;color:var(--color-danger);">⚠</div>
-                    <h4 class="fw-bold mt-2" style="margin-top:12px;">Belum Memenuhi Syarat!</h4>
+                    <div class="k-modal-icon k-modal-icon--danger" aria-hidden="true">
+                        <svg class="k-svg-icon k-svg-icon--lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </div>
+                    <h4 class="fw-bold mt-2">Belum Memenuhi Syarat!</h4>
                     <p style="margin:0;font-size:16px">Nilai ujian Anda saat ini belum memenuhi kriteria batas kelulusan.</p>
-                    <p class="text-danger fw-bold mt-2" style="color:var(--color-danger);font-weight:700;margin-top:8px;">Anda diwajibkan untuk melanjutkan pengerjaan ujian!</p>
+                    <p class="text-danger fw-bold mt-2">Anda diwajibkan untuk melanjutkan pengerjaan ujian!</p>
                 </div>
                 <div class="modal-footer flex-column">
                     <button type="button" class="btn btn-primary w-100" onclick="closeBundleModal('warningFinishModal')">
-                        <span class="me-2">✎</span>Kembali Mengerjakan
+                        <svg class="k-svg-icon k-svg-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                        <span>Kembali Mengerjakan</span>
                     </button>
-                    <button type="button" class="btn btn-link" style="text-decoration:underline;color:var(--color-danger);" @click="forceSubmit()">
+                    <button type="button" class="btn btn-link" @click="forceSubmit()">
                         Akhiri sekarang juga (Nyerah)
                     </button>
                 </div>
@@ -865,19 +911,25 @@
     <div class="modal" id="unansweredRequiredModal" tabindex="-1" style="display:none;">
         <div class="modal-dialog">
             <div class="modal-content">
-                <div class="modal-header" style="background:var(--color-warning);">
-                    <h5 class="fw-bold text-dark" style="margin:0"><span class="me-2">⚠</span>Soal Belum Lengkap</h5>
+                <div class="modal-header k-modal-header--warn">
+                    <h5 class="fw-bold">
+                        <svg class="k-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                        <span>Soal Belum Lengkap</span>
+                    </h5>
                     <button type="button" class="btn-close" onclick="closeBundleModal('unansweredRequiredModal')" aria-label="Tutup peringatan">&times;</button>
                 </div>
                 <div class="modal-body py-4">
-                    <div style="font-size:3rem;color:var(--color-warning);">⚠</div>
-                    <h4 class="fw-bold mt-2" style="margin-top:12px;">Jawab Semua Soal!</h4>
-                    <p style="margin:0;font-size:16px">Anda masih memiliki <strong><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab.</p>
+                    <div class="k-modal-icon k-modal-icon--warn" aria-hidden="true">
+                        <svg class="k-svg-icon k-svg-icon--lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </div>
+                    <h4 class="fw-bold mt-2">Jawab Semua Soal!</h4>
+                    <p style="margin:0;font-size:16px">Anda masih memiliki <strong class="k-tabular"><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab.</p>
                     <p class="text-muted mt-2">Ujian ini mewajibkan semua soal dijawab sebelum dapat diselesaikan.</p>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-primary w-100" onclick="closeBundleModal('unansweredRequiredModal')">
-                        <span class="me-2">✎</span>Kembali Mengerjakan
+                        <svg class="k-svg-icon k-svg-icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                        <span>Kembali Mengerjakan</span>
                     </button>
                 </div>
             </div>
@@ -892,18 +944,28 @@
         Modal: function (el) {
             this.el = el;
             return {
-                show: function () { el.style.display = 'flex'; },
-                hide: function () { el.style.display = 'none'; }
+                show: function () {
+                    if (!el) return;
+                    el.style.display = 'flex';
+                    if (el.classList) el.classList.add('show');
+                },
+                hide: function () {
+                    if (!el) return;
+                    if (el.classList) el.classList.remove('show');
+                    el.style.display = 'none';
+                }
             };
         },
         Offcanvas: {
             getInstance: function (el) {
-                return el ? { hide: function () { el.style.display = 'none'; var b = document.getElementById('questionGridBackdrop'); if (b) b.style.display = 'none'; } } : null;
+                return el ? { hide: function () { if (el.classList) el.classList.remove('show'); el.style.display = 'none'; var b = document.getElementById('questionGridBackdrop'); if (b) b.style.display = 'none'; } } : null;
             }
         }
     };
     window.bootstrap.Modal.getInstance = function (el) {
-        return el && el.classList && el.classList.contains('show') ? { hide: function () { el.style.display = 'none'; } } : null;
+        return el && el.classList && el.classList.contains('show')
+            ? { hide: function () { el.classList.remove('show'); el.style.display = 'none'; } }
+            : null;
     };
 </script>
 <script defer src="assets/jquery-shim.js?v=<?= esc($assetVersion) ?>"></script>
@@ -913,5 +975,6 @@
      menyimpang dari urutan huruf di plan, tetapi ini yang benar;
      jangan ubah urutan tanpa mengecek registrasi komponen Alpine. -->
     <script src="assets/exam-app.js?v=<?= esc($assetVersion) ?>"></script>
+<script defer src="assets/cbt-custom-select.js?v=<?= esc($assetVersion) ?>"></script>
 <script defer src="assets/sweetalert2.min.js?v=<?= esc($assetVersion) ?>"></script>
 </body></html>

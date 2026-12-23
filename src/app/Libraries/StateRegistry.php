@@ -22,9 +22,10 @@ final class StateRegistry
                 'states' => [
                     'created' => [
                         'code'        => 0,
-                        'workable'    => true,
+                        'workable'    => false,
                         'terminal'    => false,
-                        'description' => 'Attempt initialized before first autosave or take interaction.',
+                        'retired'     => true,
+                        'description' => 'Retired legacy state (normalized to active=1; no longer written or queried).',
                     ],
                     'active' => [
                         'code'        => 1,
@@ -42,7 +43,7 @@ final class StateRegistry
                         'code'        => 3,
                         'workable'    => false,
                         'terminal'    => true,
-                        'description' => 'Submitted and scored attempt (manual_submit, auto_submit_cheat, or expiry_cron).',
+                        'description' => 'Submitted and scored attempt (manual_submit, auto_submit_cheat, expiry_cron, or force_finish).',
                     ],
                     'locked' => [
                         'code'        => 4,
@@ -54,24 +55,22 @@ final class StateRegistry
                 'pause_reasons'      => AttemptStatus::PAUSE_REASONS,
                 'completion_reasons' => AttemptStatus::COMPLETION_REASONS,
                 'transitions' => [
-                    ['from' => 'created', 'to' => 'active',    'trigger' => 'student_take_or_autosave', 'actor' => 'student'],
-                    ['from' => 'active',  'to' => 'paused',    'trigger' => 'proctor_eject_or_device_ban_eject', 'actor' => 'system_or_proctor'],
-                    ['from' => 'created', 'to' => 'paused',    'trigger' => 'proctor_eject_or_device_ban_eject', 'actor' => 'system_or_proctor'],
+                    ['from' => 'active',    'to' => 'paused',    'trigger' => 'proctor_eject_or_device_ban_eject', 'actor' => 'system_or_proctor'],
                     ['from' => 'paused',    'to' => 'active',    'trigger' => 'proctor_release_or_strikes_reset',    'actor' => 'admin_or_guru'],
                     ['from' => 'paused',    'to' => 'active',    'trigger' => 'kiosk_live_resume_kiosk',             'actor' => 'admin'],
                     ['from' => 'locked',    'to' => 'active',    'trigger' => 'proctor_release_or_strikes_reset',    'actor' => 'admin_or_guru'],
                     ['from' => 'completed', 'to' => 'active',    'trigger' => 'extend_time_reopen_expiry_cron_only', 'actor' => 'admin_or_guru'],
-                    ['from' => 'created', 'to' => 'completed', 'trigger' => 'manual_finish_or_cheat_autosubmit', 'actor' => 'student_or_system'],
-                    ['from' => 'active',  'to' => 'completed', 'trigger' => 'finish_autosubmit_or_expiry_finalize', 'actor' => 'student_or_cron'],
-                    ['from' => 'paused',  'to' => 'completed', 'trigger' => 'expiry_finalize_only', 'actor' => 'cron'],
-                    ['from' => 'locked',  'to' => 'completed', 'trigger' => 'expiry_finalize_only', 'actor' => 'cron'],
-                    ['from' => 'created', 'to' => 'locked',    'trigger' => 'cheat_ban_or_account_ban', 'actor' => 'system_or_admin'],
-                    ['from' => 'active',  'to' => 'locked',    'trigger' => 'cheat_ban_or_account_ban', 'actor' => 'system_or_admin'],
-                    ['from' => 'paused',  'to' => 'locked',    'trigger' => 'cheat_ban_or_account_ban', 'actor' => 'system_or_admin'],
+                    ['from' => 'completed', 'to' => 'active',    'trigger' => 'admin_undo_force_finish',             'actor' => 'admin'],
+                    ['from' => 'active',    'to' => 'completed', 'trigger' => 'finish_autosubmit_or_expiry_finalize', 'actor' => 'student_or_cron'],
+                    ['from' => 'active',    'to' => 'completed', 'trigger' => 'proctor_or_admin_force_finish',       'actor' => 'admin_guru_or_opt_in_proctor'],
+                    ['from' => 'paused',    'to' => 'completed', 'trigger' => 'expiry_finalize_or_force_finish',     'actor' => 'cron_or_staff'],
+                    ['from' => 'locked',    'to' => 'completed', 'trigger' => 'expiry_finalize_or_force_finish',     'actor' => 'cron_or_staff'],
+                    ['from' => 'active',    'to' => 'locked',    'trigger' => 'cheat_ban_or_account_ban', 'actor' => 'system_or_admin'],
+                    ['from' => 'paused',    'to' => 'locked',    'trigger' => 'cheat_ban_or_account_ban', 'actor' => 'system_or_admin'],
                 ],
                 'paused_semantics' => [
-                    'banned_locked'  => 'status=4 (or legacy status=2) AND users.is_active=0 (account_ban)',
-                    'cheat_paused'   => 'status=4 (or legacy status=2) AND users.is_active=1 AND cheat_strikes>0 (cheat_ban)',
+                    'banned_locked'  => 'status=4 AND users.is_active=0 (account_ban)',
+                    'cheat_paused'   => 'status=4 AND pause_reason=cheat_ban',
                     'proctor_paused' => 'status=2 AND users.is_active=1 AND pause_reason IN (proctor_eject, device_ban_eject)',
                 ],
             ],
@@ -238,7 +237,7 @@ final class StateRegistry
                 'states'          => [
                     'live_ws'          => ['description' => 'Student holds fresh WebSocket presence in ws_presence:{testId}.'],
                     'kiosk_only'       => ['description' => 'No WS presence, but native kiosk heartbeat kiosk_live is online/stale.'],
-                    'http_recent'      => ['description' => 'Neither WS nor Kiosk recent, but active_sessions / last_active_at within 300s.'],
+                    'http_recent'      => ['description' => 'Neither WS nor Kiosk recent, but active_sessions / last_active_at within ' . PresencePolicy::ONLINE_WINDOW_SECONDS . 's.'],
                     'offline'          => ['description' => 'Redis available and no active WS, kiosk, or HTTP signals.'],
                     'unknown_degraded' => ['description' => 'Redis unavailable; real-time presence cannot be verified reliably.'],
                 ],
@@ -279,8 +278,8 @@ final class StateRegistry
                 'degraded_policy' => 'explicit_redis_degraded_never_fake_offline',
                 'actions'         => \App\Controllers\Admin\KioskLiveController::KIOSK_LIVE_ACTIONS,
                 'states'          => [
-                    'online'         => ['description' => 'Redis Hash kiosk_live ts age <= 75s.'],
-                    'stale'          => ['description' => 'Redis Hash kiosk_live ts age > 75s (stale heartbeat).'],
+                    'online'         => ['description' => 'Redis Hash kiosk_live ts age <= ' . PresencePolicy::KIOSK_STALE_FRESH_SECONDS . 's.'],
+                    'stale'          => ['description' => 'Redis Hash kiosk_live ts age > ' . PresencePolicy::KIOSK_STALE_FRESH_SECONDS . 's (stale heartbeat).'],
                     'offline'        => ['description' => 'Redis healthy but no kiosk_live heartbeat recorded for participant.'],
                     'redis_degraded' => ['description' => 'Redis unavailable or threw while reading kiosk_live hash.'],
                 ],
@@ -304,7 +303,7 @@ final class StateRegistry
                     'iphone_safari_fallback' => ['description' => 'Explicitly allowed iPhone/iPad Safari fallback when enabled by admin.'],
                     'kiosk_startup_grace'    => ['description' => 'Within GRACE_SECONDS (120s) of attempt started_at.'],
                     'kiosk_entry_grace'      => ['description' => 'PHASE_ENTRY only: valid APK kiosk context or Redis entry grace window.'],
-                    'kiosk_native'           => ['description' => 'Fresh Redis kiosk_live hash heartbeat (<= 75s).'],
+                    'kiosk_native'           => ['description' => 'Fresh Redis kiosk_live hash heartbeat (<= ' . PresencePolicy::KIOSK_STALE_FRESH_SECONDS . 's).'],
                     'redis_unavailable'      => ['description' => 'Redis unreachable during check; fail-open with explicit reason.'],
                     'blocked'                => ['description' => 'Denied with explicit kiosk_reason (no_heartbeat, stale_heartbeat, no_attempt, seb_unverified, seb_config_mismatch, seb_required).'],
                 ],
@@ -339,6 +338,31 @@ final class StateRegistry
                     ['from' => 'seb_config_mismatch', 'to' => 'seb_verified',        'trigger' => 'redownload_seb_config_verify', 'actor' => 'student_seb'],
                     ['from' => 'seb_required',        'to' => 'iphone_safari_fallback', 'trigger' => 'admin_enable_safari_fallback', 'actor' => 'admin'],
                     ['from' => 'disabled',            'to' => 'seb_required',        'trigger' => 'admin_enable_seb',             'actor' => 'admin'],
+                ],
+            ],
+            'word_rich_content_state' => [
+                'table'           => 'env CBT_WORD_RICH_CONTENT + runtime ext-dom + per-document RichContentState',
+                'storage_truth'   => 'App\\Libraries\\WordImport\\RichContent\\RichContentState',
+                'degraded_policy' => 'fail_closed',
+                'states'          => [
+                    \App\Libraries\WordImport\RichContent\RichContentState::STATE_READY => [
+                        'description' => 'ext-dom available and CBT_WORD_RICH_CONTENT enabled; OMML equations convert to MathML Core and reference tables resolve colspan/rowspan.',
+                    ],
+                    \App\Libraries\WordImport\RichContent\RichContentState::STATE_DISABLED_BY_CONFIG => [
+                        'description' => 'Operator set CBT_WORD_RICH_CONTENT=0; emergency kill-switch reverts extraction to legacy plain text and flat tables.',
+                    ],
+                    \App\Libraries\WordImport\RichContent\RichContentState::STATE_UNAVAILABLE_MISSING_EXT => [
+                        'description' => 'ext-dom unavailable in PHP runtime; documents without <m:oMath> import normally while <m:oMath> fails closed via E011.',
+                    ],
+                    \App\Libraries\WordImport\RichContent\RichContentState::STATE_TRIPPED => [
+                        'description' => 'Per-document circuit breaker opened after >= 3 equation failures; remaining <m:oMath> skip AST traversal and fail closed via E011 without CPU/RAM cascade.',
+                    ],
+                ],
+                'transitions'     => [
+                    ['from' => 'ready',   'to' => 'tripped',            'trigger' => 'consecutive_omml_failures_reached_threshold', 'actor' => 'word_importer'],
+                    ['from' => 'tripped', 'to' => 'ready',              'trigger' => 'next_document_reset_circuit',                 'actor' => 'word_importer'],
+                    ['from' => 'ready',   'to' => 'disabled_by_config', 'trigger' => 'env_cbt_word_rich_content_0',                 'actor' => 'admin_cli'],
+                    ['from' => 'disabled_by_config', 'to' => 'ready',   'trigger' => 'env_cbt_word_rich_content_1',                 'actor' => 'admin_cli'],
                 ],
             ],
         ];
@@ -428,6 +452,10 @@ final class StateRegistry
 
         if (array_keys($defs['environment_installer_gate']['states']) !== EnvironmentGate::STATES) {
             $errors[] = 'environment_installer_gate keys diverge from EnvironmentGate::STATES';
+        }
+
+        if (array_keys($defs['word_rich_content_state']['states']) !== \App\Libraries\WordImport\RichContent\RichContentState::STATES) {
+            $errors[] = 'word_rich_content_state keys diverge from RichContentState::STATES';
         }
 
         foreach ($defs as $machineName => $machine) {

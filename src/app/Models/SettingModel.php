@@ -27,18 +27,58 @@ class SettingModel extends Model
      * ditentukan ulang oleh setiap pemanggil.
      */
     private const MISSING = '__cbt_setting_missing__';
+    public const CACHE_TTL = 86400; // 24 jam (di-invalidate otomatis saat mutasi)
+
+    /**
+     * Cache in-process per HTTP request (non-CLI) agar panggilan getValue()
+     * berulang dalam 1 request tidak melakukan round-trip Redis berkali-kali.
+     *
+     * @var array<string, mixed>
+     */
+    private static array $localCache = [];
+    private static ?bool $forceLocalCache = null;
+
+    public static function clearLocalCache(): void
+    {
+        self::$localCache = [];
+    }
+
+    /**
+     * Override khusus pengujian unit untuk menguji perilaku localCache di CLI.
+     */
+    public static function setLocalCacheOverride(?bool $enabled): void
+    {
+        self::$forceLocalCache = $enabled;
+        self::$localCache = [];
+    }
+
+    private static function useLocalCache(): bool
+    {
+        if (self::$forceLocalCache !== null) {
+            return self::$forceLocalCache;
+        }
+        return PHP_SAPI !== 'cli';
+    }
 
     /**
      * Get a setting value by key
      */
     public function getValue(string $key, $default = null)
     {
+        $useLocal = self::useLocalCache();
+        if ($useLocal && array_key_exists($key, self::$localCache)) {
+            $localVal = self::$localCache[$key];
+            return $localVal === self::MISSING ? $default : $localVal;
+        }
 
         $cache = service('cache');
         $cacheKey = "setting_{$key}";
         $value = $cache->get($cacheKey);
 
         if ($value === self::MISSING) {
+            if ($useLocal) {
+                self::$localCache[$key] = self::MISSING;
+            }
             return $default;
         }
 
@@ -46,8 +86,11 @@ class SettingModel extends Model
             $setting = $this->where('key', $key)->first();
             if (!$setting) {
                 try {
-                    $cache->save($cacheKey, self::MISSING, 3600);
+                    $cache->save($cacheKey, self::MISSING, self::CACHE_TTL);
                 } catch (\Exception $e) {}
+                if ($useLocal) {
+                    self::$localCache[$key] = self::MISSING;
+                }
                 return $default;
             }
 
@@ -55,6 +98,9 @@ class SettingModel extends Model
             switch ($setting['type']) {
                 case 'integer':
                     $value = (int) $setting['value'];
+                    break;
+                case 'float':
+                    $value = (float) $setting['value'];
                     break;
                 case 'boolean':
                     $value = filter_var($setting['value'], FILTER_VALIDATE_BOOLEAN);
@@ -68,8 +114,12 @@ class SettingModel extends Model
             }
 
             try {
-                $cache->save($cacheKey, $value, 3600);
+                $cache->save($cacheKey, $value, self::CACHE_TTL);
             } catch (\Exception $e) {}
+        }
+
+        if ($useLocal) {
+            self::$localCache[$key] = $value;
         }
 
         return $value;
@@ -147,6 +197,7 @@ class SettingModel extends Model
 
     private function clearCacheByKey(string $key)
     {
+        unset(self::$localCache[$key]);
         try {
             service('cache')->delete("setting_{$key}");
         } catch (\Exception $e) {

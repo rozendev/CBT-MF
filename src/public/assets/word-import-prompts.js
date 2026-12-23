@@ -181,8 +181,12 @@ Follow EVERY rule below with 100% machine discipline. Any violation causes the C
 2. PLAIN TEXT PARAGRAPHS ONLY: Write explicit "1. /", "\\", "A. ", "*B. ", "C. ", "D. " as plain Normal paragraphs. NEVER use Word auto-numbering or bullet list styles (List Bullet / List Number).
 3. SINGLE-LINE OPTIONS: Every multiple-choice option ("A. ", "B. ", "C. ", "D. ") must be a single paragraph with no extra lines or explanations after the last option. Mark the correct answer(s) by placing "*" directly before the letter (e.g., "*B. Correct answer"; 2+ "*" for Complex Multiple Choice).
 4. ESSAY / SHORT ANSWER: After the closing "\\" line, omit options A-D and write "Tipe: Esai" (manual grading) or "Jawaban: <exact short key>" (auto-graded short answer).
-5. MATCHING & TRUE/FALSE: After the closing "\\" line, write "Tipe: Menjodohkan" or "Tipe: Benar/Salah", followed immediately by a real 2-column Word table (row 1 = header, row 2+ = non-empty left & right cells; never use "|::|"; for Benar/Salah, column 2 must be strictly "Benar" or "Salah").
-6. ZERO EXTRA TEXT: Begin the document directly with "1. /" and end immediately after the last question's last option/key/table.
+5. MATCHING & TRUE/FALSE: After the closing "\\" line, write "Tipe: Menjodohkan" or "Tipe: Benar/Salah", followed immediately by a real 2-column Word table (row 1 = header, row 2+ = non-empty left & right cells; ZERO merged cells / no colspan or rowspan; never use "|::|"; for Benar/Salah, column 2 must be strictly "Benar" or "Salah"). Reference data tables inside "/ ... \\" stems MAY use merged header/group cells when needed.
+6. MATH & FORMULAS (CRITICAL — Zero Raw LaTeX):
+   - For simple expressions, powers, roots, units, and symbols, write clean Unicode directly (e.g., x², y³, √2, ≤, ≥, ≠, ±, ×, ÷, π, °, α, β, →).
+   - For complex multi-level formulas (stacked fractions, integrals, summations, nth roots, matrices, limits) inside a generated ".docx", use valid native Microsoft Word Equation objects (OMML <m:oMath>) — never leave empty or unsupported equation boxes.
+   - STRICTLY FORBIDDEN: NEVER output raw LaTeX delimiters or commands ($...$, $$...$$, \\frac, \\sqrt, \\sum, \\int, \\begin{...}) as literal text anywhere in questions, options, or "Jawaban:".
+7. ZERO EXTRA TEXT: Begin the document directly with "1. /" and end immediately after the last question's last option/key/table.
 </strict_cbt_format>
 
 <examples>
@@ -281,8 +285,12 @@ ${typePolicy}${customBlock}
 2. **Plain Normal Paragraphs Only:** NEVER use Word auto-numbering or bullet styles (\`List Bullet\` / \`List Number\`). Always write explicit plain text (\`1. /\`, \`\\\`, \`A. \`, \`*B. \`, \`C. \`, \`D. \`).
 3. **Single-Line Options:** Keep every option (\`A.\`-\`D.\`) on a single paragraph with zero trailing commentary after the last option. Place \`*\` directly before the correct letter (\`*B. Answer\`; 2+ \`*\` for Complex Multiple Choice).
 4. **Essay:** After \`\\\`, omit options A-D and write \`Tipe: Esai\` (manual grading) or \`Jawaban: <short exact key>\`.
-5. **Matching / True-False:** After \`\\\`, write \`Tipe: Menjodohkan\` or \`Tipe: Benar/Salah\`, followed immediately by a real 2-column Word table (row 1 = header; row 2+ = non-empty cells; never include \`|::|\`; column 2 for Benar/Salah must be strictly \`Benar\` or \`Salah\`).
-6. **Zero Extra Text:** Start the document immediately at \`1. /\` and end immediately after the last question's last option/key/table.
+5. **Matching / True-False:** After \`\\\`, write \`Tipe: Menjodohkan\` or \`Tipe: Benar/Salah\`, followed immediately by a real, strictly flat 2-column Word table (row 1 = header; row 2+ = non-empty cells; **ZERO merged cells**—never merge cells in Matching/True-False tables; never include \`|::|\`; column 2 for Benar/Salah must be strictly \`Benar\` or \`Salah\`). Reference tables embedded inside \`/ ... \\\` stems may use merged header/group cells when appropriate.
+6. **Math & Scientific Notation (Zero Raw LaTeX):**
+   - Use clean Unicode math characters by default (\`x²\`, \`y³\`, \`√2\`, \`≤\`, \`≥\`, \`≠\`, \`±\`, \`×\`, \`÷\`, \`π\`, \`°\`, \`→\`).
+   - In \`python-docx\`, prefer clean Unicode math unless your script explicitly constructs guaranteed-valid OOXML/OMML \`<m:oMath>\` elements (fractions, radicals, superscripts/subscripts, summations/integrals, matrices); never emit empty or malformed \`<m:oMath>\` nodes.
+   - **NEVER** leave raw LaTeX syntax (\`$...$\`, \`$$...$$\`, \`\\frac\`, \`\\sqrt\`, \`\\sum\`, \`\\int\`) as literal text anywhere in the document.
+7. **Zero Extra Text:** Start the document immediately at \`1. /\` and end immediately after the last question's last option/key/table.
 
 ### Few-Shot Examples
 \`\`\`text
@@ -363,8 +371,9 @@ ${typePolicy}${customBlock}
 2. Use plain Normal text paragraphs ONLY ("1. /", "\\", "A. ", "*B. ", "C. ", "D. "). NEVER use Word auto-numbering or bullet list styles.
 3. Keep every Multiple Choice option on a SINGLE paragraph with no trailing text after the last option. Prefix correct option letter(s) directly with "*" (e.g., "*B. Text"; 2+ "*" for Complex Multiple Choice).
 4. Essay: After "\\", omit options A-D and add "Tipe: Esai" (manual grading) or "Jawaban: <short exact key>".
-5. Matching / True-False: After "\\", put "Tipe: Menjodohkan" or "Tipe: Benar/Salah", immediately followed by a real 2-column table (row 1 = header, row 2+ = non-empty cells, no "|::|", column 2 = "Benar" or "Salah" for Benar/Salah).
-6. Start the document immediately with "1. /" and end immediately after the last question's last option/key/table.
+5. Matching / True-False: After "\\", put "Tipe: Menjodohkan" or "Tipe: Benar/Salah", immediately followed by a real 2-column table (row 1 = header, row 2+ = non-empty cells, ZERO merged cells, no "|::|", column 2 = "Benar" or "Salah" for Benar/Salah). Reference data tables inside "/ ... \\" stems may use merged cells if needed.
+6. Math & Equations (Zero Raw LaTeX): Use clean Unicode symbols (², ³, √, ≤, ≥, ≠, ±, ×, ÷, π, °) for simple inline expressions, and native Word Equation objects (OMML) only for valid complex multi-level formulas in ".docx". NEVER leave raw LaTeX ($...$, $$...$$, \\frac, \\sqrt, \\sum, \\int) as literal text.
+7. Start the document immediately with "1. /" and end immediately after the last question's last option/key/table.
 
 [Few-Shot Examples]
 1. /
@@ -447,8 +456,9 @@ STRICT CBT-MF FORMAT RULES (100% MANDATORY AI DISCIPLINE):
 2. Use plain text paragraphs ONLY ("1. /", "\\", "A. ", "*B. ", "C. ", "D. ") — NEVER use Word auto-numbering or bullet list styles.
 3. Keep every Multiple Choice option on a single paragraph. Mark correct answer(s) with "*" directly before the letter (e.g., "*B. Correct option").
 4. Essay: After "\\", omit options A-D and add "Tipe: Esai" (manual grading) or "Jawaban: <short exact key>".
-5. Matching / True-False: After "\\", write "Tipe: Menjodohkan" or "Tipe: Benar/Salah", immediately followed by a 2-column table (row 1 = header; row 2+ = non-empty cells; no "|::|"; column 2 strictly "Benar" or "Salah" for Benar/Salah).
-6. Start immediately at "1. /" and end immediately after the last question's last option/key/table. No intro/outro chatter, no markdown code fences, no blank options, no duplicate letters.
+5. Matching / True-False: After "\\", write "Tipe: Menjodohkan" or "Tipe: Benar/Salah", immediately followed by a flat 2-column table (row 1 = header; row 2+ = non-empty cells; ZERO merged cells; no "|::|"; column 2 strictly "Benar" or "Salah" for Benar/Salah). Reference tables inside "/ ... \\" stems may use merged cells when needed.
+6. Math & Symbols: Write clean Unicode symbols (², ³, √, ≤, ≥, ≠, ±, ×, ÷, π, °) for simple formulas and native Word Equation objects (OMML) for complex multi-level equations in ".docx". NEVER output raw LaTeX ($...$, $$...$$, \\frac, \\sqrt, \\sum, \\int) as literal text.
+7. Start immediately at "1. /" and end immediately after the last question's last option/key/table. No intro/outro chatter, no markdown code fences, no blank options, no duplicate letters.
 
 EXAMPLES:
 1. /

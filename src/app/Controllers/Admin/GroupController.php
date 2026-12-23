@@ -67,6 +67,55 @@ class GroupController extends BaseController
         return redirect()->back()->withInput()->with('error', 'Gagal menambahkan grup.');
     }
 
+    /**
+     * Quick-create grup via AJAX (untuk form Tambah/Edit User & modal cepat tanpa keluar halaman).
+     */
+    public function quickStore()
+    {
+        $rawName = (string) ($this->request->getPost('name') ?? '');
+        if ($rawName === '') {
+            $json = $this->request->getJSON(true);
+            if (is_array($json) && isset($json['name'])) {
+                $rawName = (string) $json['name'];
+            }
+        }
+
+        try {
+            $resolved = $this->groupModel->findOrCreateByName($rawName);
+        } catch (\InvalidArgumentException $e) {
+            return $this->response->setStatusCode(422)->setJSON([
+                'status'     => 'error',
+                'message'    => $e->getMessage(),
+                'csrf_token' => csrf_hash(),
+            ]);
+        } catch (\Throwable $e) {
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'     => 'error',
+                'message'    => 'Gagal membuat grup baru.',
+                'csrf_token' => csrf_hash(),
+            ]);
+        }
+
+        if ($resolved['created']) {
+            $this->activityLog->log('create', session('user_id'), 'group', $resolved['id'], "Membuat grup cepat: {$resolved['name']}");
+            $message = "Grup \"{$resolved['name']}\" berhasil dibuat.";
+        } elseif ($resolved['reactivated']) {
+            $this->activityLog->log('update', session('user_id'), 'group', $resolved['id'], "Mengaktifkan kembali grup: {$resolved['name']}");
+            $message = "Grup \"{$resolved['name']}\" diaktifkan kembali dan dipilih.";
+        } else {
+            $message = "Grup \"{$resolved['name']}\" sudah ada dan langsung dipilih.";
+        }
+
+        return $this->response->setJSON([
+            'status'      => 'success',
+            'group'       => ['id' => $resolved['id'], 'name' => $resolved['name']],
+            'created'     => $resolved['created'],
+            'reactivated' => $resolved['reactivated'],
+            'message'     => $message,
+            'csrf_token'  => csrf_hash(),
+        ]);
+    }
+
     public function edit($id)
     {
         $group = $this->groupModel->find($id);

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
+const { CbtProto, protoResponse, wsFrameEvent, decodeWsSent } = require('./_proto_helper.cjs');
 
 function buildHarness(options = {}) {
     const raw = readFileSync(resolve(__dirname, '../../app/Views/proctor/live.php'), 'utf8');
@@ -63,14 +64,16 @@ function buildHarness(options = {}) {
         }
         open() { this.readyState = 1; this.onopen?.(); }
         close() { this.readyState = 3; this.onclose?.({}); }
-        send(d) { this.sent.push(JSON.parse(d)); }
+        send(d) { this.sent.push(decodeWsSent(d)); }
     }
 
     const context = {
         window: {
+            CbtProto,
             APP_CONFIG: { status: { created: 0, active: 1, paused: 2, completed: 3, locked: 4, banned: 2, finished: 3 } },
             location: { href: '/proctor/live/' + testId, pathname: '/proctor/live/' + testId },
         },
+        CbtProto,
         document: {
             readyState: 'complete',
             body: { appendChild() {} },
@@ -98,12 +101,10 @@ function buildHarness(options = {}) {
         fetch: async (url, init) => {
             fetchCalls.push({ url, init });
             if (options.fetchImpl) return options.fetchImpl(url, init);
-            return {
-                ok: true,
-                status: 200,
-                headers: new Headers(),
-                json: async () => ({ status: 'success', access_requests: [], resolved_requests: [], reports: [] }),
-            };
+            if (String(url).includes('proctor-reports')) {
+                return protoResponse('ProctorReportsResponse', { status: 'success', access_requests: [], resolved_requests: [], reports: [] });
+            }
+            return protoResponse('ProctorSnapshotResponse', { status: 'success', attempts: [], access_requests: [], resolved_requests: [], reports: [] });
         },
         WebSocket: Socket,
         bootstrap: { Modal: class { show() {} hide() {} } },
@@ -151,12 +152,10 @@ test('proctor/live.php: pubsub_status degrades to polling and recovers to live_w
     const h = buildHarness();
     h.dashboard.initDashboard();
     h.sockets[0].open();
-    h.sockets[0].onmessage({ data: JSON.stringify({ event: 'connected', data: { pubsub_healthy: false } }) });
+    h.sockets[0].onmessage(wsFrameEvent({ event: 'connected', data: { pubsub_healthy: false } }));
     assert.equal(h.dashboard.connectionState, 'pubsub_degraded');
 
-    h.sockets[0].onmessage({
-        data: JSON.stringify({ event: 'proctor_alert', data: { event: 'pubsub_status', pubsub_healthy: true } }),
-    });
+    h.sockets[0].onmessage(wsFrameEvent({ event: 'proctor_alert', data: { event: 'pubsub_status', pubsub_healthy: true } }));
     assert.equal(h.dashboard.connectionState, 'live_ws');
 });
 
@@ -211,12 +210,11 @@ test('proctor/live.php: explicit status labels & realtime lifecycle updates', ()
 test('proctor/live.php: admin ejectStudent updates state cleanly on 200', async () => {
     const h = buildHarness({
         attempts: [{ attempt_id: 21, user_id: 201, firstname: 'Budi', lastname: 'X', username: 'budi201', status: 1, cheat_strikes: 0, is_online: true, presence_state: 'live_ws' }],
-        fetchImpl: async () => ({
-            ok: true,
-            status: 200,
-            headers: new Headers({ 'X-CSRF-TOKEN': 'csrf-rotated' }),
-            json: async () => ({ status: 'success', attempt_status: 2, pause_reason: 'proctor_eject', message: 'OK' }),
-        }),
+        fetchImpl: async () => protoResponse(
+            'ProctorActionResponse',
+            { status: 'success', attempt_status: 2, pause_reason: 'proctor_eject', message: 'OK' },
+            { status: 200, headers: { 'X-CSRF-TOKEN': 'csrf-rotated' } }
+        ),
     });
     h.dashboard.initDashboard();
     h.dashboard.ejectStudent(h.dashboard.students[0]);

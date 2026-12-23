@@ -78,4 +78,52 @@ final class StudentImporterTest extends TestCase
             $this->assertSame(['0007', '0009'], $names);
         } finally { unlink($path); unlink(substr($path, 0, -5)); $book->disconnectWorksheets(); }
     }
+
+    public function testGroupHeaderAliasesAndMultiGroupCellParsing(): void
+    {
+        $this->assertTrue(StudentImporter::isGroupHeader('GROUP'));
+        $this->assertTrue(StudentImporter::isGroupHeader('group'));
+        $this->assertTrue(StudentImporter::isGroupHeader('Grup / Kelas'));
+        $this->assertTrue(StudentImporter::isGroupHeader('KELAS'));
+        $this->assertTrue(StudentImporter::isGroupHeader('rombel'));
+        $this->assertTrue(StudentImporter::isGroupHeader('group_name'));
+        $this->assertFalse(StudentImporter::isGroupHeader(''));
+        $this->assertFalse(StudentImporter::isGroupHeader('7'));
+        $this->assertFalse(StudentImporter::isGroupHeader('Catatan'));
+
+        $this->assertSame(
+            ['KELAS X TKJ 1', 'Ekskul Robotik'],
+            StudentImporter::parseGroupNames(' "KELAS  X   TKJ 1" , Ekskul Robotik; kelas x tkj 1 ; - ')
+        );
+        $this->assertSame([], StudentImporter::parseGroupNames(' - '));
+
+        $path = tempnam(sys_get_temp_dir(), 'cbt-group-col-') . '.xlsx';
+        $book = new Spreadsheet();
+        $sheet = $book->getActiveSheet();
+        $sheet->fromArray([
+            ['Username', 'Password', 'Nama Depan', 'Nama Belakang', 'Email', 'Catatan', 'group'],
+            ['stu001', 'pw-001', 'Ani', '', '', 'catatan-1', 'XII TKJ 1, OSIS'],
+            ['stu002', 'pw-002', 'Budi', '', '', 'catatan-2', ''],
+        ]);
+        (new Xlsx($book))->save($path);
+
+        $captured = [];
+        try {
+            $importer = new StudentImporter(function (array $row, int $fallbackGroup, array $rowGroups) use (&$captured): string {
+                $captured[] = [$row['username'], $fallbackGroup, $rowGroups];
+                return 'success';
+            }, 0);
+            $result = $importer->process(['source' => $path, 'options' => ['group_id' => 9], 'progress' => []], static function () {});
+
+            $this->assertSame(2, $result['success']);
+            $this->assertSame([
+                ['stu001', 9, ['XII TKJ 1', 'OSIS']],
+                ['stu002', 9, []],
+            ], $captured);
+        } finally {
+            unlink($path);
+            unlink(substr($path, 0, -5));
+            $book->disconnectWorksheets();
+        }
+    }
 }

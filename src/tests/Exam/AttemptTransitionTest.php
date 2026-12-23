@@ -90,6 +90,6 @@ final class AttemptTransitionTest extends TestCase
 
         $completedAttempt = AttemptTransition::buildStrikeResetUpdate(AttemptStatus::COMPLETED->value, true, $now, true);
         $this->assertArrayNotHasKey('status', $completedAttempt);
-        $this->assertSame(0, $completedAttempt['cheat_strikes']);
+        $this->assertArrayNotHasKey('cheat_strikes', $completedAttempt);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
+use App\Libraries\QuestionSearchHelper;
 use App\Models\QuestionModel;
 use App\Models\AnswerModel;
 use App\Models\SubjectModel;
@@ -28,22 +29,35 @@ class QuestionController extends BaseController
     }
 
     /**
-     * Daftar subjek terkelompok per modul, dibatasi ke milik guru jika actor ber-role guru.
+     * Daftar subjek terkelompok per modul.
+     *
+     * @param ?int $ownerId              Filter pemilik untuk Admin (null = semua pembuat; guru selalu dipaksa actorUserId)
+     * @param bool $includeArchived      Apakah menyertakan modul terarsip (true untuk filter daftar, false untuk form tambah soal baru)
+     * @param ?int $alwaysIncludeSubject Subjek yang tetap disertakan saat edit soal lama yang modulnya sudah diarsipkan
      */
-    private function getGroupedSubjects(): array
+    private function getGroupedSubjects(?int $ownerId = null, bool $includeArchived = false, ?int $alwaysIncludeSubject = null): array
     {
-        $query = $this->subjectModel->select('subjects.*, modules.name as module_name')
-            ->join('modules', 'modules.id = subjects.module_id');
-        if ($this->isGuruRole()) {
-            $query->where('subjects.user_id', $this->actorUserId());
-        }
-        $dbSubjects = $query->orderBy('modules.name', 'ASC')
-            ->orderBy('subjects.name', 'ASC')
-            ->findAll();
+        $effectiveOwner = $this->isGuruRole() ? $this->actorUserId() : $ownerId;
+        $allSubjects    = $this->subjectModel->getAllWithModuleCached();
+
+        $dbSubjects = array_values(array_filter($allSubjects, static function ($sub) use ($effectiveOwner, $includeArchived, $alwaysIncludeSubject): bool {
+            if ($effectiveOwner !== null && (int) ($sub->user_id ?? 0) !== $effectiveOwner) {
+                return false;
+            }
+            if (!$includeArchived && !empty($sub->module_archived_at)) {
+                if ($alwaysIncludeSubject === null || (int) $sub->id !== $alwaysIncludeSubject) {
+                    return false;
+                }
+            }
+            return true;
+        }));
 
         $subjectsByModule = [];
         foreach ($dbSubjects as $sub) {
-            $subjectsByModule[$sub->module_name][] = $sub;
+            $groupLabel = !empty($sub->module_archived_at)
+                ? ($sub->module_name . ' (Arsip)')
+                : $sub->module_name;
+            $subjectsByModule[$groupLabel][] = $sub;
         }
 
         return $subjectsByModule;
@@ -51,9 +65,16 @@ class QuestionController extends BaseController
 
     public function index()
     {
-        $subjectId = $this->request->getGet('subject_id');
+        $scopeInfo   = $this->resolveOwnerScope();
+        $isGuru      = $scopeInfo['is_guru'];
+        $scope       = $scopeInfo['scope'];
+        $ownerFilter = $scopeInfo['owner_filter'];
+        $effectiveId = $scopeInfo['effective_owner_id'];
+        $search      = trim((string) ($this->request->getGet('q') ?? ''));
+
+        $subjectId    = $this->request->getGet('subject_id');
         $subjectIdInt = (int) $subjectId;
-        if ($this->isGuruRole() && $subjectIdInt > 0) {
+        if ($isGuru && $subjectIdInt > 0) {
             $subject = $this->subjectModel->find($subjectIdInt);
             if ($subject && !$this->canAccessOwnedResource($subject->user_id)) {
                 return $this->denyOwnershipRedirect('/admin/questions', 'Anda tidak memiliki akses ke subjek ini.');
@@ -61,17 +82,39 @@ class QuestionController extends BaseController
         }
 
         $query = $this->questionModel->getQuestionsWithDetails($subjectIdInt);
-        if ($this->isGuruRole()) {
-            $query->where('subjects.user_id', $this->actorUserId());
+        if ($effectiveId !== null) {
+            $query->where('subjects.user_id', $effectiveId);
         }
+
+        $db         = \Config\Database::connect();
+        $searchMode = QuestionSearchHelper::applyTextSearch($query, $db, $search, 'questions.description');
+
         $questions = $query->paginate(15);
         $pager     = $this->questionModel->pager;
+
+        $owners = [];
+        if (!$isGuru) {
+            $owners = $db->table('subjects')
+                ->select('users.id, users.firstname, users.lastname, users.username')
+                ->join('users', 'users.id = subjects.user_id', 'inner')
+                ->where('subjects.deleted_at IS NULL', null, false)
+                ->groupBy('users.id, users.firstname, users.lastname, users.username')
+                ->orderBy('users.firstname', 'ASC')
+                ->get()
+                ->getResult();
+        }
 
         return view('admin/questions/index', [
             'questions'        => $questions,
             'pager'            => $pager,
-            'subjectsByModule' => $this->getGroupedSubjects(),
+            'subjectsByModule' => $this->getGroupedSubjects($effectiveId, true),
             'subjectId'        => $subjectId,
+            'isGuru'           => $isGuru,
+            'scope'            => $scope,
+            'ownerFilter'      => $ownerFilter,
+            'owners'           => $owners,
+            'search'           => $search,
+            'searchMode'       => $searchMode,
         ]);
     }
 
@@ -88,7 +131,7 @@ class QuestionController extends BaseController
         return view('admin/questions/form', [
             'question'         => null,
             'answers'          => [],
-            'subjectsByModule' => $this->getGroupedSubjects(),
+            'subjectsByModule' => $this->getGroupedSubjects(null, false),
             'subjectId'        => $this->request->getGet('subject_id'),
             'topics'           => $reqSubjectId
                 ? (new TopicModel())->getTopicsBySubject($reqSubjectId)
@@ -142,6 +185,10 @@ class QuestionController extends BaseController
         if (!$this->canAccessOwnedResource($targetSubject->user_id)) {
             return $this->denyOwnershipRedirect('/admin/questions', 'Anda tidak memiliki akses untuk menambah soal ke subjek ini.');
         }
+        $targetModule = $this->moduleModel->find((int) $targetSubject->module_id);
+        if ($targetModule && !empty($targetModule->archived_at)) {
+            return redirect()->back()->withInput()->with('error', 'Modul dari subjek tujuan sedang diarsipkan. Pulihkan modul terlebih dahulu untuk menambahkan soal baru.');
+        }
 
         $topicId = $this->request->getPost('topic_id') ?: null;
         if ($topicId !== null) {
@@ -183,7 +230,8 @@ class QuestionController extends BaseController
             $this->_saveAnswers($questionId, $type);
 
             $this->activityLog->log('create', session('user_id'), 'question', $questionId, "Membuat soal ID: {$questionId}");
-            return redirect()->to('/admin/questions?subject_id=' . $data['subject_id'])->with('success', 'Soal berhasil ditambahkan.');
+            $scopeSuffix = (!$this->isGuruRole() && (int) $targetSubject->user_id !== $this->actorUserId()) ? '&scope=all' : '';
+            return redirect()->to('/admin/questions?subject_id=' . $data['subject_id'] . $scopeSuffix)->with('success', 'Soal berhasil ditambahkan.');
         }
 
         return redirect()->back()->withInput()->with('error', 'Gagal menyimpan soal.');
@@ -231,7 +279,7 @@ class QuestionController extends BaseController
         return view('admin/questions/form', [
             'question'         => $question,
             'answers'          => $answers,
-            'subjectsByModule' => $this->getGroupedSubjects(),
+            'subjectsByModule' => $this->getGroupedSubjects(null, false, (int) $question->subject_id),
             'subjectId'        => $question->subject_id,
             'topics'           => (new TopicModel())->getTopicsBySubject($question->subject_id)
         ]);
@@ -308,7 +356,8 @@ class QuestionController extends BaseController
             $this->_saveAnswers($id, $type);
 
             $this->activityLog->log('update', session('user_id'), 'question', $id, "Mengupdate soal ID: {$id}");
-            return redirect()->to('/admin/questions?subject_id=' . $data['subject_id'])->with('success', 'Soal berhasil diperbarui.');
+            $scopeSuffix = (!$this->isGuruRole() && (int) $targetSubject->user_id !== $this->actorUserId()) ? '&scope=all' : '';
+            return redirect()->to('/admin/questions?subject_id=' . $data['subject_id'] . $scopeSuffix)->with('success', 'Soal berhasil diperbarui.');
         }
 
         return redirect()->back()->withInput()->with('error', 'Gagal memperbarui soal.');
@@ -401,6 +450,7 @@ class QuestionController extends BaseController
         
         $file->move($uploadPath, $newName);
         $filePath = $uploadPath . '/' . $newName;
+        @chmod($filePath, 0644);
         
         // Auto-resize if image is too large (max 1920px width/height)
         $maxDimension = 1920;

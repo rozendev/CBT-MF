@@ -17,19 +17,25 @@ $textColor = $settingModel->getValue('text_color', '#212529');
 $appLogo = $settingModel->getValue('app_logo', '');
 $appFavicon = $settingModel->getValue('app_favicon', '');
 $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? base_url($appLogo) : base_url('favicon.ico'));
-$appName = $settingModel->getValue('app_name', 'Sistem Ujian');
+$appName = $settingModel->getValue('app_name', 'CBT-MF');
 ?>
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Ujian: <?= esc($test->name) ?> - <?= esc($appName) ?></title>
     <link rel="icon" href="<?= $faviconUrl ?>">
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
-    <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/outfit.css?v=2') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-theme.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-theme.css') ?: '1')) ?>" rel="stylesheet">
+    <script src="<?= base_url('assets/cbt-theme.js?v=' . (@filemtime(FCPATH . 'assets/cbt-theme.js') ?: '1')) ?>"></script>
+    <script src="<?= base_url('assets/cbt-proto.js?v=' . ($assetVersion['proto'] ?? 'dev')) ?>"></script>
     <link rel="preload" as="script" fetchpriority="high" href="<?= base_url('assets/exam-app.js?v=' . $assetVersion['app']) ?>">
     <link rel="preload" as="script" fetchpriority="high" href="<?= base_url('vendor/alpinejs/alpine.min.js?v=3.14.8') ?>">
     <link rel="preload" as="script" fetchpriority="high" href="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>">
@@ -52,23 +58,23 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                     });
                     csrfToken = csrfRes.headers.get('X-CSRF-TOKEN') || '';
 
-                    var body = new URLSearchParams();
-                    body.set('test_id', <?= (int) $test->id ?>);
-                    if (csrfToken) body.set(csrfName, csrfToken);
+                    var initBytes = CbtProto.encode('ExamInitRequest', { test_id: <?= (int) $test->id ?> });
 
                     var res = await fetch(API + '/api/exam/init', {
                         method: 'POST',
                         credentials: 'same-origin',
                         cache: 'no-store',
                         headers: {
-                            'Content-Type': 'application/x-www-form-urlencoded',
+                            'Accept': CbtProto.CONTENT_TYPE,
+                            'Content-Type': CbtProto.CONTENT_TYPE,
+                            'X-Requested-With': 'XMLHttpRequest',
                             'X-CSRF-TOKEN': csrfToken
                         },
-                        body: body.toString(),
+                        body: initBytes,
                         signal: AbortSignal.timeout(20000)
                     });
                     var data = null;
-                    try { data = await res.json(); } catch (parseErr) {}
+                    try { data = await CbtProto.decodeResponse(res, 'ExamInitResponse'); } catch (parseErr) {}
                     if (data && data.csrf_token) csrfToken = data.csrf_token;
                     if (res.status === 403 && data && (data.reason === 'kiosk_required' || data.reason === 'seb_required' || data.reason === 'seb_unverified')
                         && window.SafeExamBrowser && window.SafeExamBrowser.security) {
@@ -80,25 +86,16 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                                 clearTimeout(timer);
                                 var hash = (window.SafeExamBrowser.security && window.SafeExamBrowser.security.configKey) || '';
                                 if (!hash) { resolve(false); return; }
-                                var sebBody = new URLSearchParams();
-                                sebBody.set('url', window.location.href.split('#')[0]);
-                                sebBody.set('config_key_hash', hash);
-                                if (csrfToken) sebBody.set(csrfName, csrfToken);
-                                fetch(API + '/api/seb/verify', {
-                                    method: 'POST',
-                                    credentials: 'same-origin',
+                                CbtProto.post(API + '/api/seb/verify', 'SebVerifyRequest', 'SebVerifyResponse', {
+                                    url: window.location.href.split('#')[0],
+                                    config_key_hash: hash
+                                }, {
                                     headers: {
-                                        'Content-Type': 'application/x-www-form-urlencoded',
-                                        'X-Requested-With': 'XMLHttpRequest',
                                         'X-SafeExamBrowser-ConfigKeyHash': hash,
                                         'X-CSRF-TOKEN': csrfToken
-                                    },
-                                    body: sebBody.toString()
-                                }).then(async function (r) {
-                                    try {
-                                        var sebJson = await r.json();
-                                        if (sebJson && sebJson.csrf_token) csrfToken = sebJson.csrf_token;
-                                    } catch (e) {}
+                                    }
+                                }).then(function (r) {
+                                    if (r.data && r.data.csrf_token) csrfToken = r.data.csrf_token;
                                     resolve(r.ok);
                                 }).catch(function () { resolve(false); });
                             }
@@ -118,14 +115,16 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                                 credentials: 'same-origin',
                                 cache: 'no-store',
                                 headers: {
-                                    'Content-Type': 'application/x-www-form-urlencoded',
+                                    'Accept': CbtProto.CONTENT_TYPE,
+                                    'Content-Type': CbtProto.CONTENT_TYPE,
+                                    'X-Requested-With': 'XMLHttpRequest',
                                     'X-CSRF-TOKEN': csrfToken
                                 },
-                                body: body.toString(),
+                                body: initBytes,
                                 signal: AbortSignal.timeout(20000)
                             });
                             data = null;
-                            try { data = await res.json(); } catch (parseErr2) {}
+                            try { data = await CbtProto.decodeResponse(res, 'ExamInitResponse'); } catch (parseErr2) {}
                         }
                     }
                     if (!res.ok && !(data && data.status)) {
@@ -191,8 +190,11 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                 var container = document.querySelector('.question-container');
                 if (!container) return;
 
+                var txt = container.textContent || '';
                 var hasFormulas = container.querySelector('.ql-formula') !== null ||
-                                  (container.textContent || '').indexOf('$$') !== -1;
+                                  txt.indexOf('$$') !== -1 ||
+                                  txt.indexOf('\\(') !== -1 ||
+                                  txt.indexOf('\\[') !== -1;
                 if (!hasFormulas) return;
 
                 window.ensureKatex(function () {
@@ -223,7 +225,7 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             });
         })();
     </script>
-    <script defer src="<?= base_url('assets/activity-polling.js?v=' . filemtime(FCPATH . 'assets/activity-polling.js')) ?>" data-client="<?= (int) session('user_id') ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
+    <script defer src="<?= base_url('assets/activity-polling.js?v=' . filemtime(FCPATH . 'assets/activity-polling.js')) ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
     <script defer src="<?= base_url('assets/exam-app.js?v=' . $assetVersion['app']) ?>" onerror="window.__assetsFailed=true;window.__checkFallback&&window.__checkFallback()"></script>
     <script defer src="<?= base_url('vendor/alpinejs/alpine.min.js?v=3.14.8') ?>" onerror="window.__assetsFailed=true;window.__checkFallback&&window.__checkFallback()"></script>
     <script defer src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js') ?>" onerror="window.__assetsFailed=true;window.__checkFallback&&window.__checkFallback()"></script>
@@ -232,6 +234,8 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             --color-background: <?= $secondaryColor ?>;
             --color-primary: <?= $primaryColor ?>;
             --color-primary-rgb: <?= sscanf($primaryColor, "#%02x%02x%02x")[0] ?>, <?= sscanf($primaryColor, "#%02x%02x%02x")[1] ?>, <?= sscanf($primaryColor, "#%02x%02x%02x")[2] ?>;
+            --bs-primary: var(--color-primary);
+            --bs-primary-rgb: var(--color-primary-rgb);
             --color-primary-dark: color-mix(in srgb, var(--color-primary) 85%, black);
             --color-surface: #ffffff;
             --color-text: <?= $textColor ?>;
@@ -244,8 +248,7 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             color: var(--color-text);
             font-family: 'Outfit', sans-serif;
             -webkit-font-smoothing: antialiased;
-            text-rendering: optimizeLegibility;
-            padding-bottom: 80px; /* Space for bottom nav */
+            padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); /* Space for bottom nav + gesture bar */
         }
         .noselect { -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none; }
 
@@ -257,6 +260,335 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
         }
     </style>
     <link href="<?= base_url('assets/exam-app.css?v=' . $assetVersion['css']) ?>" rel="stylesheet" onerror="window.__assetsFailed=true;window.__checkFallback&&window.__checkFallback()">
+    <style>
+        /* Scoped design-engineering refinements for static exam pages */
+        :root {
+            --st-radius-surface: 16px;
+            --st-radius-ctrl: 10px;
+            --st-radius-sm: 8px;
+            --st-radius-micro: 4px;
+            --st-radius-pill: 9999px;
+            --st-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 12px 32px -20px rgba(15, 23, 42, 0.16);
+            --st-shadow-float: 0 4px 12px rgba(15, 23, 42, 0.12), 0 20px 48px -12px rgba(15, 23, 42, 0.24);
+        }
+        html, body { overflow-x: clip; }
+        .exam-timer-chip,
+        .question-label,
+        .q-grid-btn,
+        .sidebar-legend-item strong,
+        #suspendTimerDisplay,
+        #strikeCount,
+        #maxStrikes,
+        .st-tabular {
+            font-variant-numeric: tabular-nums;
+        }
+        .question-container,
+        .desktop-drawer,
+        .modal-content,
+        .st-overlay-card {
+            border-radius: var(--st-radius-surface) !important;
+            corner-shape: squircle;
+            overflow: clip;
+            box-shadow: var(--st-shadow-card);
+        }
+        .st-overlay-card {
+            background: var(--color-surface, #fff);
+            color: var(--color-text, #212529);
+            border: 1px solid rgba(15, 23, 42, 0.08);
+            box-shadow: var(--st-shadow-float);
+        }
+        .modal-content,
+        .st-modal-content {
+            border: 1px solid rgba(15, 23, 42, 0.08) !important;
+            box-shadow: var(--st-shadow-float) !important;
+        }
+        .question-label {
+            line-height: 1.3;
+            letter-spacing: 0.02em;
+        }
+        .question-text {
+            max-width: 68ch;
+            line-height: 1.65;
+        }
+        .question-text img { max-width: 100%; height: auto; border-radius: var(--st-radius-sm); }
+        .question-text .katex-display,
+        .answer-content .katex-display {
+            overflow-x: auto;
+            overflow-y: hidden;
+            max-width: 100%;
+            padding: 4px 0;
+            -webkit-overflow-scrolling: touch;
+        }
+        .question-text table {
+            display: block;
+            max-width: 100%;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+        .answer-content {
+            max-width: 65ch;
+            line-height: 1.55;
+            min-width: 0;
+        }
+        .answer-content img { max-width: 100%; height: auto; border-radius: var(--st-radius-micro); }
+        .answer-option,
+        .btn-nav,
+        .btn-flag,
+        .btn-end-exam,
+        .form-control,
+        .form-select,
+        .alert,
+        .st-match-row,
+        .modal-footer .btn,
+        #fullscreenConsentOverlay .btn,
+        #storageDownWrap .btn {
+            border-radius: var(--st-radius-ctrl) !important;
+        }
+        /* Override fixed 48px square width from exam-app.css so "Ragu" text never clips */
+        .btn-flag {
+            width: auto !important;
+            min-width: 76px;
+            padding: 0 14px;
+            gap: 6px;
+            white-space: nowrap;
+            font-size: 14px;
+            font-weight: 600;
+        }
+        /* Prevent iOS Safari / SEB WKWebView forced auto-zoom on form controls */
+        .question-container textarea.form-control,
+        .question-container select.form-select {
+            font-size: 16px;
+            line-height: 1.55;
+        }
+        .q-grid-btn,
+        .exam-timer-chip {
+            border-radius: var(--st-radius-sm) !important;
+        }
+        .autosave-chip {
+            border-radius: var(--st-radius-pill) !important;
+            padding: 6px 14px;
+            bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important;
+        }
+        .legend-dot,
+        .form-check-input[type="checkbox"] {
+            border-radius: var(--st-radius-micro) !important;
+        }
+        /* Topbar mobile grid button with live 1/N position */
+        .btn-grid-trigger {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            min-height: 38px;
+            padding: 6px 11px;
+            border-radius: var(--st-radius-ctrl);
+            border: 1px solid rgba(15, 23, 42, 0.14);
+            background: var(--color-surface, #fff);
+            color: var(--color-text, #212529);
+            font-size: 13px;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            line-height: 1;
+            cursor: pointer;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+        .btn-grid-trigger:hover {
+            background: rgba(var(--color-primary-rgb), 0.06);
+            border-color: rgba(var(--color-primary-rgb), 0.35);
+        }
+        /* Question meta row + A-/A/A+ font size switcher */
+        .question-meta-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 14px;
+        }
+        .question-meta-bar .question-label { margin-bottom: 0; }
+        .st-font-sizer {
+            display: inline-flex;
+            align-items: center;
+            background: rgba(15, 23, 42, 0.05);
+            border: 1px solid rgba(15, 23, 42, 0.08);
+            border-radius: var(--st-radius-sm);
+            padding: 2px;
+            gap: 2px;
+        }
+        .st-font-btn {
+            min-width: 30px;
+            height: 28px;
+            padding: 0 7px;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: var(--color-text-muted, #6c757d);
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+        .st-font-btn.active {
+            background: var(--color-surface, #fff);
+            color: var(--color-primary);
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+        }
+        .question-container[data-font-scale="sm"] .question-text { font-size: 15px; }
+        .question-container[data-font-scale="sm"] .answer-content { font-size: 14px; }
+        .question-container[data-font-scale="lg"] .question-text { font-size: 19px; line-height: 1.7; }
+        .question-container[data-font-scale="lg"] .answer-content { font-size: 17px; line-height: 1.6; }
+
+        /* Option letter badge for Type 1 (saves mobile horizontal width) */
+        .st-opt-badge {
+            width: 30px;
+            height: 30px;
+            flex: 0 0 30px;
+            border-radius: var(--st-radius-sm);
+            border: 1.5px solid rgba(15, 23, 42, 0.16);
+            background: #f8fafc;
+            color: var(--color-text, #212529);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 13px;
+            font-weight: 700;
+            line-height: 1;
+            transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+        .answer-option.selected .st-opt-badge {
+            background: var(--color-primary);
+            border-color: var(--color-primary);
+            color: #fff;
+        }
+        .st-match-row {
+            padding: 16px;
+            margin-bottom: 12px;
+            background: #f8fafc;
+            border: 1px solid rgba(15, 23, 42, 0.1);
+        }
+        /* Type 5 True/False responsive cards (mobile-friendly 44px buttons) */
+        .st-tf-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .st-tf-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            padding: 14px 16px;
+            border-radius: var(--st-radius-ctrl);
+            border: 1px solid rgba(15, 23, 42, 0.1);
+            background: #f8fafc;
+        }
+        .st-tf-stmt {
+            flex: 1 1 auto;
+            min-width: 0;
+            font-size: 15px;
+            line-height: 1.55;
+            color: var(--color-text, #212529);
+        }
+        .st-tf-choices {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(84px, 1fr));
+            gap: 8px;
+            flex: 0 0 auto;
+        }
+        .st-tf-choice {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            min-height: 44px;
+            padding: 8px 14px;
+            border-radius: var(--st-radius-sm);
+            border: 1.5px solid rgba(15, 23, 42, 0.15);
+            background: #fff;
+            color: var(--color-text, #212529);
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            margin: 0;
+            transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+        .st-tf-choice.is-true.is-selected {
+            background: #15803d;
+            border-color: #15803d;
+            color: #fff;
+        }
+        .st-tf-choice.is-false.is-selected {
+            background: #dc2626;
+            border-color: #dc2626;
+            color: #fff;
+        }
+        .st-offcanvas-foot {
+            flex: 0 0 auto;
+            padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+            border-top: 1px solid rgba(15, 23, 42, 0.08);
+            background: var(--color-surface, #fff);
+        }
+        .desktop-drawer .btn-danger,
+        .st-offcanvas-foot .btn-danger {
+            min-height: 46px;
+            height: auto !important;
+            border-radius: var(--st-radius-ctrl) !important;
+            background: #fef2f2 !important;
+            border: 1px solid #fecaca !important;
+            color: #b91c1c !important;
+            box-shadow: none !important;
+        }
+        .desktop-drawer .btn-danger:hover,
+        .st-offcanvas-foot .btn-danger:hover {
+            background: #fee2e2 !important;
+        }
+        @media (max-width: 576px) {
+            .exam-topbar {
+                padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px;
+                gap: 8px;
+            }
+            .exam-title-area { max-width: 46%; }
+            .exam-title-text { font-size: 14px; }
+            .exam-timer-chip { padding: 5px 10px; font-size: 13px; }
+            .question-container { margin: 10px !important; padding: 16px 14px !important; }
+            .st-tf-item {
+                flex-direction: column;
+                align-items: stretch;
+                padding: 12px;
+                gap: 10px;
+            }
+            .st-tf-choices { width: 100%; }
+            .bottom-nav {
+                padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+                gap: 8px;
+            }
+            .btn-nav {
+                flex: 1 1 0;
+                min-height: 44px;
+                height: auto;
+                padding: 10px 10px;
+                font-size: 13px;
+                gap: 4px;
+            }
+            .btn-flag {
+                flex: 0 0 auto;
+                min-height: 44px;
+                height: auto;
+                padding: 10px 12px;
+                font-size: 13px;
+                gap: 5px;
+            }
+            .st-overlay-card { padding: 24px 20px !important; }
+            .st-modal-foot {
+                flex-direction: column-reverse;
+                gap: 8px;
+            }
+            .st-modal-foot .btn {
+                width: 100%;
+                min-height: 44px;
+                margin: 0 !important;
+            }
+        }
+    </style>
 </head>
 <body class="noselect">
     <?php include __DIR__ . '/../../layouts/_frontend_config.php'; ?>
@@ -287,13 +619,17 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
         // and the client reorders DOM elements after receiving the response.
     </script>
 
-    <!-- Loading Screen -->
+    <!-- Loading Screen (Fast Skeleton) -->
     <div class="loading-screen" id="loadingScreen">
-        <div class="spinner-border text-primary mb-3" style="width:3rem;height:3rem;" role="status">
-            <span class="visually-hidden">Memuat...</span>
+        <div class="cbt-skel-card cbt-skel-stack" style="width:min(560px,92vw);text-align:left;" role="status" aria-label="Memuat ujian">
+            <span class="cbt-skel cbt-skel-line is-sm" style="width:34%;"></span>
+            <span class="cbt-skel cbt-skel-line is-lg" style="width:72%;"></span>
+            <span class="cbt-skel cbt-skel-block" style="height:92px;"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:90%;"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:82%;"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:86%;"></span>
+            <p class="text-muted small mb-0 mt-2" id="bootStatus">Menghubungi server…</p>
         </div>
-        <h5 class="text-muted">Memuat ujian...</h5>
-        <p class="text-muted small mt-2" id="bootStatus" style="margin-top:8px;">Menghubungi server…</p>
     </div>
 
     <!-- Image Lightbox Overlay -->
@@ -310,7 +646,7 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             <img src="" alt="Warning Logo" class="mb-4" id="antiCheatLogoImg" style="max-height: 120px; display: none;">
         <?php endif; ?>
         
-        <h2 class="fw-bold text-danger mb-3" id="antiCheatTitle"><?= esc($antiCheat['title']) ?></h2>
+        <h2 class="fw-bold text-danger mb-3" id="antiCheatTitle"><i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i><?= esc($antiCheat['title']) ?></h2>
         <p class="fs-5 px-4 mb-4" style="max-width:600px;" id="antiCheatMessage"><?= esc($antiCheat['message']) ?></p>
         
         <div class="mb-4">
@@ -321,8 +657,8 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
     </div>
 
     <!-- Fullscreen Consent Overlay (Web / iPhone) -->
-    <div id="fullscreenConsentOverlay" style="display:none; position:fixed; inset:0; z-index:99990; background:rgba(15, 23, 42, 0.88); backdrop-filter:blur(6px); align-items:center; justify-content:center; padding:1rem;">
-        <div class="bg-white rounded-4 shadow-lg p-4 p-md-5 text-center" style="max-width:480px; width:100%;">
+    <div id="fullscreenConsentOverlay" style="display:none; position:fixed; inset:0; z-index:99990; background:rgba(15, 23, 42, 0.88); align-items:center; justify-content:center; padding:16px;">
+        <div class="st-overlay-card p-4 p-md-5 text-center" style="max-width:480px; width:100%;">
             <div class="mb-3">
                 <span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-primary bg-opacity-10 text-primary" style="width:64px; height:64px;">
                     <i class="bi bi-arrows-fullscreen fs-2"></i>
@@ -332,10 +668,10 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             <p class="text-muted small mb-3" id="fsConsentMessage">Untuk menjaga ketertiban ujian, aktifkan mode layar penuh sebelum memulai atau melanjutkan soal.</p>
             <div class="alert alert-warning text-start small mb-3" id="fsConsentAlert" style="display:none;"></div>
             <div class="d-grid gap-2">
-                <button type="button" class="btn btn-primary btn-lg rounded-pill fw-bold" id="btnFsConsentEnter">
+                <button type="button" class="btn btn-primary btn-lg fw-bold" id="btnFsConsentEnter">
                     <i class="bi bi-fullscreen me-2"></i>Aktifkan Layar Penuh &amp; Lanjutkan
                 </button>
-                <button type="button" class="btn btn-outline-danger rounded-pill fw-semibold" id="btnFsConsentWaive" style="display:none;">
+                <button type="button" class="btn btn-outline-danger fw-semibold" id="btnFsConsentWaive" style="display:none;">
                     Lanjutkan Tanpa Layar Penuh (Dilaporkan ke Pengawas)
                 </button>
             </div>
@@ -345,16 +681,16 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
     <!-- EXAM CONTENT -->
     <div id="examContent" style="display:none;" x-data="examApp()">
         <!-- Offline Overlay -->
-        <div x-show="isOffline" style="display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; flex-direction: column;" :class="{'d-flex': isOffline}">
-            <div class="bg-white rounded-4 shadow-lg p-5 text-center" style="max-width: 450px; width: 90%;">
+        <div x-show="isOffline" style="display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(15, 23, 42, 0.95); align-items: center; justify-content: center; flex-direction: column; padding: 16px;" :class="{'d-flex': isOffline}">
+            <div class="st-overlay-card p-5 text-center" style="max-width: 450px; width: 100%;">
                 <div class="mb-4 d-flex justify-content-center">
-                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 80px; height: 80px; background: rgba(220, 53, 69, 0.1);">
-                        <i class="bi bi-wifi-off text-danger" style="font-size: 2.5rem;"></i>
+                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 72px; height: 72px; background: rgba(220, 53, 69, 0.1);">
+                        <i class="bi bi-wifi-off text-danger" style="font-size: 2.25rem;"></i>
                     </div>
                 </div>
                 <h3 class="fw-bold text-dark mb-3">Koneksi Terputus!</h3>
                 <p class="text-secondary mb-4">Sistem mendeteksi Anda sedang offline. Ujian dihentikan sementara hingga koneksi internet Anda kembali. Harap segera sambungkan ulang perangkat Anda ke jaringan.</p>
-                <div class="alert alert-success border-success-subtle py-3 text-start d-flex align-items-center">
+                <div class="alert alert-success border-success-subtle py-3 text-start d-flex align-items-center mb-0">
                     <i class="bi bi-shield-check text-success fs-3 me-3"></i>
                     <div>
                         <strong class="text-success d-block">Jangan Khawatir!</strong>
@@ -369,11 +705,11 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
              Redis yang tumbang siswa tidak akan bisa login kembali. Dengan
              bertahan di sini, jawaban di memori utuh dan menyusul sendiri
              begitu server pulih. -->
-        <div x-show="storageDown" style="display: none; position: fixed; inset: 0; z-index: 100000; background: rgba(15, 23, 42, 0.97); backdrop-filter: blur(8px); align-items: center; justify-content: center; flex-direction: column;" :class="{'d-flex': storageDown}">
-            <div class="bg-white rounded-4 shadow-lg p-5 text-center" style="max-width: 480px; width: 90%;">
+        <div id="storageDownWrap" x-show="storageDown" style="display: none; position: fixed; inset: 0; z-index: 100000; background: rgba(15, 23, 42, 0.97); align-items: center; justify-content: center; flex-direction: column; padding: 16px;" :class="{'d-flex': storageDown}">
+            <div class="st-overlay-card p-5 text-center" style="max-width: 480px; width: 100%;">
                 <div class="mb-4 d-flex justify-content-center">
-                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 80px; height: 80px; background: rgba(255, 193, 7, 0.15);">
-                        <i class="bi bi-database-exclamation text-warning" style="font-size: 2.5rem;"></i>
+                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 72px; height: 72px; background: rgba(255, 193, 7, 0.15);">
+                        <i class="bi bi-database-exclamation text-warning" style="font-size: 2.25rem;"></i>
                     </div>
                 </div>
                 <h3 class="fw-bold text-dark mb-3">Ujian Dihentikan Sementara</h3>
@@ -386,36 +722,39 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                         <span class="text-success small">Jawaban tetap ada di perangkat ini. Pengiriman otomatis sudah berhenti; coba simpan lagi setelah server pulih.</span>
                     </div>
                 </div>
-                <div class="d-flex align-items-center justify-content-center text-secondary small">
+                <div class="d-flex flex-column align-items-center justify-content-center gap-2 text-secondary small">
                     <span x-show="storageRetrying">Mencoba menyimpan kembali…</span>
-                    <button type="button" class="btn btn-primary" :disabled="storageRetrying" @click="retryStorage()">Coba Simpan Lagi</button>
+                    <button type="button" class="btn btn-primary w-100" :disabled="storageRetrying" @click="retryStorage()">Coba Simpan Lagi</button>
                 </div>
             </div>
         </div>
     <div class="exam-layout">
     <div class="exam-main">
         
-        <!-- Top Navigation -->
-        <div class="exam-topbar">
-            <div class="exam-title-area">
-                <div class="exam-title-text" x-text="testName"></div>
-                <div class="exam-student-text" x-text="studentName"></div>
+        <!-- Top Navigation + Progress (unified sticky header) -->
+        <div class="exam-stickyhead">
+            <div class="exam-topbar">
+                <div class="exam-title-area">
+                    <div class="exam-title-text" x-text="testName"></div>
+                    <div class="exam-student-text" x-text="studentName"></div>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <template x-if="durationMinutes > 0">
+                        <div class="exam-timer-chip" :class="{'danger': timeLeft <= ((window.APP_CONFIG||{}).warning_threshold_ms || 300000)}">
+                            <i class="bi bi-clock-history"></i> <span x-text="formatTime(timeLeft)">--:--:--</span>
+                        </div>
+                    </template>
+                    <button type="button" class="btn-grid-trigger btn-sidebar-toggle" x-show="showMenu" data-bs-toggle="offcanvas" data-bs-target="#questionGridSheet" aria-label="Buka navigasi soal">
+                        <i class="bi bi-grid-3x3-gap-fill text-primary" aria-hidden="true"></i>
+                        <span x-text="(currentIndex + 1) + '/' + (questions.length || 0)">1/0</span>
+                    </button>
+                </div>
             </div>
-            <div class="d-flex align-items-center gap-3">
-                <template x-if="durationMinutes > 0">
-                    <div class="exam-timer-chip" :class="{'danger': timeLeft <= ((window.APP_CONFIG||{}).warning_threshold_ms || 300000)}">
-                        <i class="bi bi-clock-history"></i> <span x-text="formatTime(timeLeft)">--:--:--</span>
-                    </div>
-                </template>
-                <button type="button" class="btn text-dark border-0 p-1 btn-sidebar-toggle" data-bs-toggle="offcanvas" data-bs-target="#questionGridSheet">
-                    <i class="bi bi-grid-fill fs-3"></i>
-                </button>
-            </div>
-        </div>
 
-        <!-- Progress Bar -->
-        <div class="progress-wrapper">
-            <div class="progress-fill" :style="'width: ' + ((questions && questions.length > 0) ? ((countAnswered() / questions.length) * 100) : 0) + '%'"></div>
+            <!-- Progress Bar -->
+            <div class="progress-wrapper">
+                <div class="progress-fill" :style="'width: ' + ((questions && questions.length > 0) ? ((countAnswered() / questions.length) * 100) : 0) + '%'"></div>
+            </div>
         </div>
 
         <!-- Autosave Indicator -->
@@ -431,8 +770,15 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
 
 
         <!-- Main Content -->
-        <div class="question-container">
-            <div class="question-label">Soal No. <span x-text="currentIndex + 1"></span> dari <span x-text="questions.length"></span></div>
+        <div class="question-container" id="questionContainer" data-font-scale="md">
+            <div class="question-meta-bar">
+                <div class="question-label">Soal No. <span x-text="currentIndex + 1"></span> dari <span x-text="questions.length"></span></div>
+                <div class="st-font-sizer" role="group" aria-label="Ukuran huruf soal">
+                    <button type="button" class="st-font-btn" data-scale="sm" onclick="window.__setExamFontScale('sm')" title="Perkecil huruf">A-</button>
+                    <button type="button" class="st-font-btn active" data-scale="md" onclick="window.__setExamFontScale('md')" title="Ukuran huruf normal">A</button>
+                    <button type="button" class="st-font-btn" data-scale="lg" onclick="window.__setExamFontScale('lg')" title="Perbesar huruf">A+</button>
+                </div>
+            </div>
             
             <div class="question-text" x-html="currentQuestion.question_text"></div>
             
@@ -441,7 +787,8 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                 <div>
                     <template x-for="(answer, i) in currentAnswers" :key="answer.answer_id">
                         <label class="answer-option" :class="{'selected': answer.is_selected == 1}" @click="selectRadio(answer.answer_id)">
-                            <input type="radio" :name="'q_' + currentQuestion.question_id" class="form-check-input flex-shrink-0" :checked="answer.is_selected == 1">
+                            <input type="radio" :name="'q_' + currentQuestion.question_id" class="visually-hidden" :checked="answer.is_selected == 1">
+                            <span class="st-opt-badge" aria-hidden="true" x-text="String.fromCharCode(65 + i)"></span>
                             <div class="answer-content" x-html="answer.answer_text"></div>
                         </label>
                     </template>
@@ -451,6 +798,9 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             <!-- Type 2: MCMA (Checkbox) -->
             <template x-if="currentQuestion.question_type == 2">
                 <div>
+                    <div class="alert alert-info border-0 mb-3 py-2 px-3" style="font-size:13.5px;">
+                        <i class="bi bi-check2-square me-1"></i> Pilih satu atau lebih jawaban yang benar.
+                    </div>
                     <template x-for="(answer, i) in currentAnswers" :key="answer.answer_id">
                         <label class="answer-option" :class="{'selected': answer.is_selected == 1}">
                             <input type="checkbox" class="form-check-input flex-shrink-0" :checked="answer.is_selected == 1" @change="toggleCheckbox(answer.answer_id, $event.target.checked)">
@@ -463,21 +813,21 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             <!-- Type 3: Essay -->
             <template x-if="currentQuestion.question_type == 3">
                 <div>
-                    <textarea class="form-control" rows="8" style="border-radius:12px;" x-model="currentQuestion.answer_text" @input="_typingQid = qKey(currentQuestion)" @input.debounce.500ms="saveAnswer(_typingQid)" placeholder="Tulis jawaban Anda di sini..."></textarea>
+                    <textarea class="form-control" rows="8" x-model="currentQuestion.answer_text" @input="_typingQid = qKey(currentQuestion)" @input.debounce.500ms="saveAnswer(_typingQid)" placeholder="Tulis jawaban Anda di sini..."></textarea>
                 </div>
             </template>
             
             <!-- Type 4: Matching -->
             <template x-if="currentQuestion.question_type == 4">
                 <div>
-                    <div class="alert alert-info border-0 rounded-3 mb-4" style="font-size:14px;">
+                    <div class="alert alert-info border-0 mb-3" style="font-size:14px;">
                         <i class="bi bi-info-circle me-1"></i> Jodohkan Kiri (Premis) dengan Kanan (Jawaban) yang tepat.
                     </div>
                     <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
-                        <div class="row align-items-center mb-3 p-3 rounded-3" style="background: rgba(0,0,0,0.03); border: 1px solid rgba(0,0,0,0.05);">
+                        <div class="row align-items-center st-match-row mx-0">
                             <div class="col-12 col-md-6 fw-bold mb-2 mb-md-0" x-html="pair.left"></div>
                             <div class="col-12 col-md-6">
-                                <select class="form-select border-primary" style="border-radius:8px;" :value="pair.selected" @change="updateMatching(i, $event.target.value)">
+                                <select class="form-select" :value="pair.selected" @change="updateMatching(i, $event.target.value)">
                                     <option value="" :selected="pair.selected === ''">-- Pilih Jawaban --</option>
                                     <template x-for="opt in currentQuestion.matchingOptions" :key="opt">
                                         <option :value="opt" x-text="opt" :selected="pair.selected === opt"></option>
@@ -492,55 +842,50 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             <!-- Type 5: True/False -->
             <template x-if="currentQuestion.question_type == 5">
                 <div>
-                    <div class="alert alert-info border-0 rounded-3 mb-4" style="font-size:14px;">
+                    <div class="alert alert-info border-0 mb-3" style="font-size:14px;">
                         <i class="bi bi-info-circle me-1"></i> Pilih Benar atau Salah untuk setiap pernyataan di bawah ini.
                     </div>
-                    <div class="table-responsive">
-                        <table class="table align-middle">
-                            <thead class="text-center" style="font-size:14px; opacity:0.8;">
-                                <tr>
-                                    <th class="text-start border-bottom">Pernyataan</th>
-                                    <th class="border-bottom" style="width: 80px;">Benar</th>
-                                    <th class="border-bottom" style="width: 80px;">Salah</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
-                                    <tr>
-                                        <td x-html="pair.left" class="fs-6 py-3 border-bottom"></td>
-                                        <td class="text-center py-3 border-bottom">
-                                            <input type="radio" :name="'tf_' + currentQuestion.question_id + '_' + i" value="Benar" :checked="pair.selected === 'Benar'" class="form-check-input" style="transform: scale(1.5);" @change="updateMatching(i, 'Benar')">
-                                        </td>
-                                        <td class="text-center py-3 border-bottom">
-                                            <input type="radio" :name="'tf_' + currentQuestion.question_id + '_' + i" value="Salah" :checked="pair.selected === 'Salah'" class="form-check-input" style="transform: scale(1.5);" @change="updateMatching(i, 'Salah')">
-                                        </td>
-                                    </tr>
-                                </template>
-                            </tbody>
-                        </table>
+                    <div class="st-tf-list">
+                        <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
+                            <div class="st-tf-item">
+                                <div class="st-tf-stmt" x-html="pair.left"></div>
+                                <div class="st-tf-choices" role="radiogroup">
+                                    <label class="st-tf-choice is-true" :class="{'is-selected': pair.selected === 'Benar'}">
+                                        <input type="radio" :name="'tf_' + currentQuestion.question_id + '_' + i" value="Benar" :checked="pair.selected === 'Benar'" class="visually-hidden" @change="updateMatching(i, 'Benar')">
+                                        <i class="bi bi-check2" aria-hidden="true"></i>
+                                        <span>Benar</span>
+                                    </label>
+                                    <label class="st-tf-choice is-false" :class="{'is-selected': pair.selected === 'Salah'}">
+                                        <input type="radio" :name="'tf_' + currentQuestion.question_id + '_' + i" value="Salah" :checked="pair.selected === 'Salah'" class="visually-hidden" @change="updateMatching(i, 'Salah')">
+                                        <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                        <span>Salah</span>
+                                    </label>
+                                </div>
+                            </div>
+                        </template>
                     </div>
                 </div>
             </template>
             
             <div class="end-exam-container" x-show="currentIndex === questions.length - 1">
                 <button type="button" class="btn-end-exam" @click="confirmFinish()">
-                    Akhiri Ujian
+                    <i class="bi bi-check2-circle me-1" aria-hidden="true"></i> Akhiri Ujian
                 </button>
             </div>
         </div>
 
         <!-- Bottom Navigation -->
         <div class="bottom-nav">
-            <button class="btn-nav ghost" @click="prevQuestion()" :style="currentIndex === 0 ? 'visibility: hidden;' : ''">
-                <i class="bi bi-chevron-left"></i> <span class="d-none d-sm-inline">Sebelumnya</span>
+            <button type="button" class="btn-nav ghost" @click="prevQuestion()" :style="currentIndex === 0 ? 'visibility: hidden;' : ''">
+                <i class="bi bi-chevron-left" aria-hidden="true"></i> <span>Sebelumnya</span>
             </button>
-            <button class="btn-flag" :class="{'active': currentQuestion.is_flagged}" @click="toggleFlag()">
-                <i class="bi bi-flag-fill"></i>
+            <button type="button" class="btn-flag" :class="{'active': currentQuestion.is_flagged}" @click="toggleFlag()" aria-label="Tandai ragu-ragu">
+                <i class="bi bi-flag-fill" aria-hidden="true"></i> <span>Ragu</span>
             </button>
-            <button class="btn-nav filled" @click="nextQuestion()">
-                <span class="d-none d-sm-inline" x-text="currentIndex === questions.length - 1 ? 'Selesai' : 'Selanjutnya'"></span>
-                <i class="bi bi-chevron-right" x-show="currentIndex !== questions.length - 1"></i>
-                <i class="bi bi-check-lg" x-show="currentIndex === questions.length - 1"></i>
+            <button type="button" class="btn-nav filled" @click="nextQuestion()">
+                <span x-text="currentIndex === questions.length - 1 ? 'Selesai' : 'Selanjutnya'"></span>
+                <i class="bi bi-chevron-right" x-show="currentIndex !== questions.length - 1" aria-hidden="true"></i>
+                <i class="bi bi-check-lg" x-show="currentIndex === questions.length - 1" aria-hidden="true"></i>
             </button>
         </div>
 
@@ -548,7 +893,7 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
         <div class="offcanvas offcanvas-end" tabindex="-1" id="questionGridSheet">
             <div class="offcanvas-header border-bottom">
                 <h5 class="offcanvas-title fw-bold"><i class="bi bi-grid-3x3-gap-fill me-2"></i>Navigasi Soal</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Tutup"></button>
             </div>
             <div class="offcanvas-body p-3">
                 <div class="q-grid-container">
@@ -563,12 +908,17 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                     <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(0,0,0,0.08); border: 1px solid rgba(0,0,0,0.15);"></span> Belum: <strong x-text="questions.length - countAnswered()"></strong></div>
                 </div>
             </div>
+            <div class="st-offcanvas-foot">
+                <button type="button" class="btn btn-danger w-100 fw-bold py-2" @click="closeMobileSidebar(); confirmFinish()">
+                    <i class="bi bi-check2-circle me-1" aria-hidden="true"></i> Akhiri Ujian
+                </button>
+            </div>
         </div>
 
     </div><!-- /exam-main -->
 
     <!-- Desktop Sidebar -->
-    <div class="desktop-drawer-wrapper d-none d-lg-block">
+    <div class="desktop-drawer-wrapper d-none d-lg-block" x-show="showMenu">
         <div class="desktop-drawer-trigger">
             <i class="bi bi-grid-3x3-gap-fill text-primary mb-2 fs-5"></i>
             <div style="writing-mode: vertical-rl; text-orientation: mixed; font-size: 13px; font-weight: 700; letter-spacing: 2px; color: var(--color-text-muted);">
@@ -583,18 +933,18 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             
             <div class="q-grid-container mb-4">
                 <template x-for="(q, idx) in questions" :key="q.log_id || q.question_id">
-                    <button class="q-grid-btn shadow-sm" :class="getGridButtonClass(idx)" @click="goToQuestion(idx)" x-text="idx + 1"></button>
+                    <button class="q-grid-btn" :class="getGridButtonClass(idx)" @click="goToQuestion(idx)" x-text="idx + 1"></button>
                 </template>
             </div>
             
             <div class="sidebar-legend mb-4">
-                <div class="sidebar-legend-item"><span class="legend-dot shadow-sm" style="background:var(--color-primary);"></span> Dijawab: <strong x-text="countAnswered()"></strong></div>
-                <div class="sidebar-legend-item"><span class="legend-dot shadow-sm" style="background:var(--color-warning);"></span> Ditandai: <strong x-text="countFlagged()"></strong></div>
-                <div class="sidebar-legend-item"><span class="legend-dot shadow-sm" style="background:rgba(0,0,0,0.04); border: 1px solid rgba(0,0,0,0.1);"></span> Belum: <strong x-text="questions.length - countAnswered()"></strong></div>
+                <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-primary);"></span> Dijawab: <strong x-text="countAnswered()"></strong></div>
+                <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-warning);"></span> Ditandai: <strong x-text="countFlagged()"></strong></div>
+                <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(0,0,0,0.04); border: 1px solid rgba(0,0,0,0.1);"></span> Belum: <strong x-text="questions.length - countAnswered()"></strong></div>
             </div>
             
             <div class="mt-auto pt-3 border-top">
-                <button type="button" class="btn btn-danger w-100 rounded-3 fw-bold py-2 shadow-sm" style="height: 48px;" @click="confirmFinish()">
+                <button type="button" class="btn btn-danger w-100 fw-bold py-2" @click="confirmFinish()">
                     <i class="bi bi-stop-circle-fill me-2"></i>Akhiri Ujian
                 </button>
             </div>
@@ -605,7 +955,7 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
         <!-- Finish Confirmation Modal -->
         <div class="modal fade" id="finishModal" tabindex="-1" data-bs-backdrop="static">
             <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content rounded-3 border-0 shadow">
+                <div class="modal-content st-modal-content border-0">
                     <div class="modal-header border-bottom-0 pb-0">
                         <h5 class="modal-title fw-bold"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Konfirmasi Selesai</h5>
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -613,12 +963,12 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                     <div class="modal-body py-4 text-center">
                         <div x-show="countAnswered() < questions.length" class="alert alert-warning border-0">
                             <i class="bi bi-exclamation-triangle-fill fs-4 d-block mb-2"></i>
-                            Masih ada <strong><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab!
+                            Masih ada <strong class="st-tabular"><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab!
                         </div>
                         <p class="mb-0 fs-5">Apakah Anda yakin ingin mengakhiri ujian ini?</p>
                         <p class="text-muted small mt-2">Anda tidak dapat mengubah jawaban lagi setelah ini.</p>
                     </div>
-                    <div class="modal-footer border-top-0 pt-0 justify-content-center">
+                    <div class="modal-footer st-modal-foot border-top-0 pt-0 justify-content-center">
                         <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Batal, Lanjut Kerjakan</button>
                         <button type="button" class="btn btn-success px-5 fw-bold" @click="submitFinish()">Ya, Selesai</button>
                     </div>
@@ -629,7 +979,7 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
         <!-- Warning Minimum Score Modal -->
         <div class="modal fade" id="warningFinishModal" tabindex="-1" data-bs-backdrop="static">
             <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content rounded-3 border-0 shadow">
+                <div class="modal-content st-modal-content border-0">
                     <div class="modal-header bg-danger text-white border-bottom-0 pb-3">
                         <h5 class="modal-title fw-bold"><i class="bi bi-x-octagon-fill me-2"></i>Peringatan Nilai Minimum</h5>
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
@@ -655,7 +1005,7 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
         <!-- Unanswered Required Modal (allow_noanswer = 0) -->
         <div class="modal fade" id="unansweredRequiredModal" tabindex="-1" data-bs-backdrop="static">
             <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content rounded-3 border-0 shadow">
+                <div class="modal-content st-modal-content border-0">
                     <div class="modal-header bg-warning border-bottom-0 pb-3">
                         <h5 class="modal-title fw-bold text-dark"><i class="bi bi-exclamation-circle-fill me-2"></i>Soal Belum Lengkap</h5>
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -663,7 +1013,7 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                     <div class="modal-body py-4 text-center">
                         <i class="bi bi-clipboard-x text-warning" style="font-size: 4rem;"></i>
                         <h4 class="fw-bold mt-3">Jawab Semua Soal!</h4>
-                        <p class="mb-0 fs-5">Anda masih memiliki <strong><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab.</p>
+                        <p class="mb-0 fs-5">Anda masih memiliki <strong class="st-tabular"><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab.</p>
                         <p class="text-muted mt-2">Ujian ini mewajibkan semua soal dijawab sebelum dapat diselesaikan.</p>
                     </div>
                     <div class="modal-footer border-top-0 pt-0">
@@ -677,6 +1027,8 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
     </div><!-- /examContent -->
 
     <script defer src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>" onerror="window.__assetsFailed=true;window.__checkFallback&&window.__checkFallback()"></script>
+    <script defer src="<?= base_url('vendor/select2/select2.min.js') ?>"></script>
+    <script defer src="<?= base_url('assets/cbt-select2.js?v=' . (@filemtime(FCPATH . 'assets/cbt-select2.js') ?: '1')) ?>"></script>
     <!-- jQuery defer — setup global dijalankan oleh <script defer> INLINE (dieksekusi
          setelah semua defer selesai, sebelum DOMContentLoaded) -->
     <script defer>
@@ -700,6 +1052,24 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
         }
     </script>
     <script defer src="<?= base_url('vendor/bootstrap/js/bootstrap.bundle.min.js') ?>" onerror="window.__assetsFailed=true;window.__checkFallback&&window.__checkFallback()"></script>
+    <script>
+        (function () {
+            window.__setExamFontScale = function (scale) {
+                var valid = (scale === 'sm' || scale === 'lg') ? scale : 'md';
+                var box = document.getElementById('questionContainer');
+                if (box) box.setAttribute('data-font-scale', valid);
+                document.querySelectorAll('.st-font-btn').forEach(function (btn) {
+                    btn.classList.toggle('active', btn.getAttribute('data-scale') === valid);
+                });
+                try { localStorage.setItem('cbt_exam_font_scale', valid); } catch (_) {}
+            };
+            document.addEventListener('DOMContentLoaded', function () {
+                var saved = 'md';
+                try { saved = localStorage.getItem('cbt_exam_font_scale') || 'md'; } catch (_) {}
+                window.__setExamFontScale(saved);
+            });
+        })();
+    </script>
     <script>
         window.CBT_EXAM_CONFIG = {
             examId: EXAM_CONFIG.testId || "0",
@@ -761,21 +1131,34 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             if (res.csrf_hash) state.csrfHash = res.csrf_hash;
         }
 
-        async function postJson(url, fields) {
+        async function postJson(url, fields, reqSchema, resSchema) {
             while (saveNotBefore > Date.now()) {
                 await new Promise(function (resolve) { setTimeout(resolve, saveNotBefore - Date.now()); });
             }
             if (window.CbtPolling) await window.CbtPolling.pace();
+            var schemaMap = {
+                '/api/exam/autosave': ['ExamAutosaveRequest', 'ExamAutosaveResponse'],
+                '/api/exam/auto-sync': ['ExamAutoSyncRequest', 'ExamAutoSyncResponse'],
+                '/api/exam/check-score': ['ExamCheckScoreRequest', 'ExamCheckScoreResponse'],
+                '/api/exam/finish': ['ExamFinishRequest', 'ExamFinishResponse']
+            };
+            var pair = schemaMap[url] || ['GenericEnvelope', 'GenericEnvelope'];
+            var headers = {
+                'Accept': CbtProto.CONTENT_TYPE,
+                'Content-Type': CbtProto.CONTENT_TYPE,
+                'X-Requested-With': 'XMLHttpRequest'
+            };
+            if (state && state.csrfHash) headers['X-CSRF-TOKEN'] = state.csrfHash;
             var res = await fetch(API_BASE + url, {
                 method: 'POST',
                 credentials: 'same-origin',
                 cache: 'no-store',
-                headers: (state && state.csrfHash) ? { 'X-CSRF-TOKEN': state.csrfHash } : {},
-                body: buildFd(fields),
+                headers: headers,
+                body: CbtProto.encode(reqSchema || pair[0], fields || {}),
                 signal: AbortSignal.timeout(20000)
             });
             var data = {};
-            try { data = await res.json(); } catch (e) {}
+            try { data = await CbtProto.decodeResponse(res, resSchema || pair[1]); } catch (e) {}
             updateCsrf(data);
             if (res.status === 401 || res.status === 403 || data.action === 'logout') {
                 finishing = true;
@@ -904,10 +1287,29 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                 if (!isNaN(parsed) && parsed >= 0 && parsed < mergedQuestions.length) state.idx = parsed;
             }
 
-            state.endTimeMs = (data.test && data.test.begin_time_ms) || Date.now();
+            if (data.app_config && typeof data.app_config === 'object') {
+                window.APP_CONFIG = Object.assign(window.APP_CONFIG || {}, data.app_config);
+            }
+            if (data.ws_url) EXAM_CFG.wsUrl = data.ws_url;
+            if (data.test) {
+                if (data.test.name !== undefined) EXAM_CFG.testName = data.test.name;
+                if (data.test.duration_minutes !== undefined) EXAM_CFG.durationMinutes = Number(data.test.duration_minutes) || 0;
+                if (data.test.passing_score !== undefined) {
+                    EXAM_CFG.passingScore = Number(data.test.passing_score) || 0;
+                    PASSING_SCORE = EXAM_CFG.passingScore;
+                }
+                if (data.test.show_menu !== undefined) EXAM_CFG.showMenu = Number(data.test.show_menu);
+                if (data.test.allow_noanswer !== undefined) EXAM_CFG.allowNoanswer = Number(data.test.allow_noanswer);
+            }
+
             state.timeOffset = ((data.test && data.test.server_now_ms) || Date.now()) - Date.now();
+            var startAnchor = (data.test && (data.test.started_at_ms || data.test.begin_time_ms)) || Date.now();
+            var explicitEnd = (data.test && data.test.end_time_ms) ? Number(data.test.end_time_ms) : 0;
             if (EXAM_CFG.durationMinutes > 0) {
-                state.endTimeMs += EXAM_CFG.durationMinutes * 60000;
+                var attemptCap = startAnchor + (EXAM_CFG.durationMinutes * 60000);
+                state.endTimeMs = explicitEnd > 0 ? Math.min(explicitEnd, attemptCap) : attemptCap;
+            } else if (explicitEnd > 0) {
+                state.endTimeMs = explicitEnd;
             } else {
                 state.endTimeMs = 0;
             }
@@ -927,35 +1329,40 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             setSaveStatus('Mode ringan — ' + mergedQuestions.length + ' soal dimuat — jawaban tersimpan otomatis', 'info');
         }
 
+        var ICON_FLAG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:4px;"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>';
+        var ICON_PREV = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:4px;"><polyline points="15 18 9 12 15 6"/></svg>';
+        var ICON_NEXT = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-left:4px;"><polyline points="9 18 15 12 9 6"/></svg>';
+        var ICON_CHECK = '<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-left:4px;"><path d="M4 10.5l4 4 8-9"/></svg>';
+
         function renderShell() {
             root = document.createElement('div');
             root.id = 'fallbackRoot';
             root.style.cssText = 'position:fixed;inset:0;z-index:20000;background:#f1f4f9;overflow:auto;font-family:system-ui,-apple-system,sans-serif;';
             root.innerHTML =
-                '<div id="fbStorageDown" role="alert" style="display:none;position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,.97);align-items:center;justify-content:center;padding:24px;">' +
-                    '<div style="max-width:450px;padding:24px;background:#fff;border-radius:14px;text-align:center;">' +
-                        '<h3>Gagal Menyimpan Jawaban</h3><p>Pengiriman otomatis sudah berhenti. Jawaban tetap ada di halaman ini. Jangan tutup atau muat ulang halaman; panggil pengawas.</p>' +
-                        '<button id="fbRetry" type="button">Coba Simpan Lagi</button>' +
+                '<div id="fbStorageDown" role="alert" style="display:none;position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,.95);align-items:center;justify-content:center;padding:16px;">' +
+                    '<div style="max-width:450px;width:100%;padding:24px;background:#fff;border-radius:16px;text-align:center;box-shadow:0 20px 48px rgba(0,0,0,0.28);">' +
+                        '<h3 style="margin:0 0 8px;font-size:20px;line-height:1.25;">Gagal Menyimpan Jawaban</h3><p style="margin:0 0 16px;font-size:14px;line-height:1.55;color:#475569;">Pengiriman otomatis sudah berhenti. Jawaban tetap ada di halaman ini. Jangan tutup atau muat ulang halaman; panggil pengawas.</p>' +
+                        '<button id="fbRetry" type="button" style="width:100%;min-height:44px;padding:10px 16px;border:none;border-radius:10px;background:var(--color-primary, #0d6efd);color:#fff;font-weight:600;cursor:pointer;">Coba Simpan Lagi</button>' +
                     '</div>' +
                 '</div>' +
-                '<div class="fb-header" style="position:sticky;top:0;background:#fff;border-bottom:1px solid #dee2e6;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">' +
+                '<div class="fb-header" style="position:sticky;top:0;background:#fff;border-bottom:1px solid #dee2e6;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;z-index:5;">' +
                     '<strong id="fbTestName" style="font-size:15px;color:#1f2937;"></strong>' +
                     '<span id="fbTimer" style="font-size:15px;font-weight:700;color:#dc3545;font-variant-numeric:tabular-nums;"></span>' +
                     '<span id="fbSaveStatus" style="font-size:13px;color:#6c757d;"></span>' +
                 '</div>' +
                 '<div class="fb-body" style="max-width:860px;margin:16px auto;padding:0 16px 120px;">' +
-                    '<div class="fb-card" style="background:#fff;border-radius:14px;box-shadow:0 2px 12px rgba(0,0,0,.07);margin-bottom:14px;border:2px solid transparent;" id="fbCard">' +
-                        '<div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid #f1f3f5;">' +
-                            '<span style="font-size:13px;font-weight:600;color:#495057;">Soal <span id="fbNo"></span> dari <span id="fbTotal"></span></span>' +
-                            '<button id="fbFlag" type="button" style="border:none;background:none;font-size:13px;color:#6c757d;padding:4px 8px;border-radius:6px;">⚑ Tandai</button>' +
+                    '<div class="fb-card" style="background:#fff;border-radius:16px;box-shadow:0 1px 2px rgba(15,23,42,0.05),0 12px 32px -20px rgba(15,23,42,0.16);margin-bottom:16px;border:2px solid transparent;overflow:clip;" id="fbCard">' +
+                        '<div style="display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid #f1f3f5;">' +
+                            '<span style="font-size:13px;font-weight:600;color:#495057;font-variant-numeric:tabular-nums;">Soal <span id="fbNo"></span> dari <span id="fbTotal"></span></span>' +
+                            '<button id="fbFlag" type="button" style="display:inline-flex;align-items:center;border:1px solid #e2e8f0;background:#fff;font-size:13px;color:#475569;padding:6px 12px;border-radius:8px;cursor:pointer;"></button>' +
                         '</div>' +
-                        '<div style="padding:18px;" id="fbBody"></div>' +
+                        '<div style="padding:20px;" id="fbBody"></div>' +
                     '</div>' +
-                    '<div id="fbGrid" style="display:flex;flex-wrap:wrap;gap:6px;"></div>' +
+                    '<div id="fbGrid" style="display:flex;flex-wrap:wrap;gap:8px;"></div>' +
                 '</div>' +
-                '<div class="fb-nav" style="position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #dee2e6;padding:10px 16px;display:flex;justify-content:space-between;align-items:center;z-index:5;">' +
-                    '<button id="fbPrev" type="button" style="padding:9px 18px;border-radius:10px;border:1px solid #dee2e6;background:#fff;color:#374151;font-weight:600;">← Sebelumnya</button>' +
-                    '<button id="fbNext" type="button" style="padding:9px 18px;border-radius:10px;border:none;background:#4f46e5;color:#fff;font-weight:600;">Selanjutnya →</button>' +
+                '<div class="fb-nav" style="position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #dee2e6;padding:12px 16px calc(12px + env(safe-area-inset-bottom, 0px));display:flex;justify-content:space-between;align-items:center;gap:12px;z-index:5;">' +
+                    '<button id="fbPrev" type="button" style="display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 18px;border-radius:10px;border:1px solid #dee2e6;background:#fff;color:#374151;font-weight:600;cursor:pointer;">' + ICON_PREV + '<span>Sebelumnya</span></button>' +
+                    '<button id="fbNext" type="button" style="display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 18px;border-radius:10px;border:none;background:var(--color-primary, #0d6efd);color:#fff;font-weight:600;cursor:pointer;"></button>' +
                 '</div>';
             document.body.appendChild(root);
             root.querySelector('#fbTestName').textContent = EXAM_CFG.testName || 'Ujian';
@@ -995,30 +1402,30 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
         function renderQuestionInner(q) {
             var card = root.querySelector('#fbCard');
             card.style.borderColor = flagged[q.question_id] ? '#e11d48' : 'transparent';
-            root.querySelector('#fbFlag').textContent = flagged[q.question_id] ? '⚑ Tandai (aktif)' : '⚑ Tandai';
+            root.querySelector('#fbFlag').innerHTML = ICON_FLAG + '<span>' + (flagged[q.question_id] ? 'Ditandai' : 'Tandai') + '</span>';
             root.querySelector('#fbNo').textContent = state.idx + 1;
             root.querySelector('#fbPrev').style.visibility = state.idx === 0 ? 'hidden' : 'visible';
             root.querySelector('#fbNext').innerHTML = (state.idx === state.questions.length - 1)
-                ? '<span>Selesai</span> ✓' : 'Selanjutnya →';
+                ? ('<span>Selesai</span>' + ICON_CHECK) : ('<span>Selanjutnya</span>' + ICON_NEXT);
 
-            var html = '<div style="font-size:15.5px;line-height:1.65;color:#111827;min-height:60px;">' + q.question_text + '</div>';
+            var html = '<div style="font-size:16px;line-height:1.65;max-width:68ch;color:#111827;min-height:60px;">' + q.question_text + '</div>';
             var ansList = state.answers[q.question_id] || [];
 
             if (q.question_type == 3) {
                 var val = escapeHtml(q.answer_text || '');
-                html += '<textarea data-qid="' + q.question_id + '" id="fbEssay" rows="8" style="width:100%;margin-top:16px;border:1px solid #d1d5db;border-radius:10px;padding:12px;font-size:14.5px;line-height:1.6;">' + val + '</textarea>';
+                html += '<textarea data-qid="' + q.question_id + '" id="fbEssay" rows="8" style="width:100%;margin-top:16px;border:1px solid #d1d5db;border-radius:10px;padding:12px;font-size:16px;line-height:1.6;">' + val + '</textarea>';
             } else if (q.question_type == 4 || q.question_type == 5) {
                 html += '<div style="margin-top:16px;">';
                 (q.matchingPairs || []).forEach(function (pair, i) {
-                    html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #f1f3f5;">';
-                    html += '<div style="flex:1;font-size:14.5px;color:#111827;">' + pair.left + '</div>';
+                    html += '<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-bottom:1px solid #f1f3f5;">';
+                    html += '<div style="flex:1 1 220px;font-size:15px;color:#111827;">' + pair.left + '</div>';
                     if (q.question_type == 5) {
-                        html += '<div style="display:flex;gap:16px;">' +
-                            '<label style="font-size:14px;"><input type="radio" name="fb_tf_' + i + '" value="Benar" data-qid="' + q.question_id + '" data-match="' + i + '"' + (pair.selected === 'Benar' ? ' checked' : '') + '> Benar</label>' +
-                            '<label style="font-size:14px;"><input type="radio" name="fb_tf_' + i + '" value="Salah" data-qid="' + q.question_id + '" data-match="' + i + '"' + (pair.selected === 'Salah' ? ' checked' : '') + '> Salah</label>' +
+                        html += '<div style="display:flex;gap:8px;flex:0 1 auto;">' +
+                            '<label style="display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;"><input type="radio" name="fb_tf_' + i + '" value="Benar" data-qid="' + q.question_id + '" data-match="' + i + '"' + (pair.selected === 'Benar' ? ' checked' : '') + '> Benar</label>' +
+                            '<label style="display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;"><input type="radio" name="fb_tf_' + i + '" value="Salah" data-qid="' + q.question_id + '" data-match="' + i + '"' + (pair.selected === 'Salah' ? ' checked' : '') + '> Salah</label>' +
                         '</div>';
                     } else {
-                        html += '<select data-qid="' + q.question_id + '" data-match="' + i + '" style="flex:1;max-width:280px;border:1px solid #d1d5db;border-radius:8px;padding:8px;font-size:14px;">' +
+                        html += '<select data-qid="' + q.question_id + '" data-match="' + i + '" style="flex:1 1 200px;max-width:100%;min-height:44px;border:1px solid #d1d5db;border-radius:8px;padding:8px;font-size:16px;">' +
                             '<option value="">-- Pilih Jawaban --</option>';
                         (q.matchingOptions || []).forEach(function (opt) {
                             html += '<option value="' + escapeHtml(opt) + '"' + (pair.selected === opt ? ' selected' : '') + '>' + escapeHtml(opt) + '</option>';
@@ -1043,6 +1450,11 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             }
 
             root.querySelector('#fbBody').innerHTML = html;
+            if (window.CbtSelect2 && window.jQuery && window.jQuery.fn && typeof window.jQuery.fn.select2 === 'function') {
+                window.CbtSelect2.enhanceAll(root.querySelector('#fbBody'));
+            } else {
+                enhanceFallbackSelects(root.querySelector('#fbBody'));
+            }
             renderGrid();
 
             var essay = document.getElementById('fbEssay');
@@ -1072,15 +1484,76 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             }
         }
 
+        function enhanceFallbackSelects(container) {
+            if (!container || typeof document === 'undefined') return;
+            container.querySelectorAll('select').forEach(function (sel) {
+                if (sel.dataset.fbEnhanced) return;
+                sel.dataset.fbEnhanced = '1';
+                sel.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);border:0;padding:0;';
+                var wrap = document.createElement('div');
+                wrap.style.cssText = 'position:relative;flex:1 1 200px;max-width:100%;';
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.style.cssText = 'width:100%;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:#fff;border:1px solid #d1d5db;border-radius:8px;font-size:15px;text-align:left;color:#111827;cursor:pointer;';
+                var lbl = document.createElement('span');
+                lbl.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;';
+                var curOpt = sel.options[sel.selectedIndex] || sel.options[0];
+                lbl.textContent = curOpt ? curOpt.textContent : '-- Pilih Jawaban --';
+                var arrow = document.createElement('span');
+                arrow.textContent = '▾';
+                arrow.style.opacity = '0.6';
+                btn.appendChild(lbl);
+                btn.appendChild(arrow);
+                var menu = document.createElement('div');
+                menu.style.cssText = 'display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:1200;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 12px 28px -8px rgba(15,23,42,0.22);max-height:220px;overflow-y:auto;padding:4px;';
+                Array.prototype.forEach.call(sel.options, function (opt) {
+                    var item = document.createElement('button');
+                    item.type = 'button';
+                    item.textContent = opt.textContent;
+                    item.style.cssText = 'display:block;width:100%;min-height:38px;padding:8px 10px;border:none;border-radius:6px;text-align:left;font-size:14.5px;cursor:pointer;background:' + (opt.value === sel.value ? 'var(--color-primary,#0d6efd)' : 'transparent') + ';color:' + (opt.value === sel.value ? '#fff' : '#111827') + ';';
+                    item.addEventListener('click', function (ev) {
+                        ev.stopPropagation();
+                        sel.value = opt.value;
+                        lbl.textContent = opt.textContent;
+                        menu.style.display = 'none';
+                        sel.dispatchEvent(new Event('change', { bubbles: true }));
+                    });
+                    menu.appendChild(item);
+                });
+                btn.addEventListener('click', function (ev) {
+                    ev.stopPropagation();
+                    var open = menu.style.display === 'block';
+                    root.querySelectorAll('.fb-cs-menu').forEach(function (m) { m.style.display = 'none'; });
+                    menu.style.display = open ? 'none' : 'block';
+                });
+                menu.className = 'fb-cs-menu';
+                wrap.appendChild(btn);
+                wrap.appendChild(menu);
+                sel.parentNode.insertBefore(wrap, sel.nextSibling);
+            });
+            if (!root.__fbSelectCloseBound) {
+                root.__fbSelectCloseBound = true;
+                document.addEventListener('click', function () {
+                    root.querySelectorAll('.fb-cs-menu').forEach(function (m) { m.style.display = 'none'; });
+                });
+            }
+        }
+
         function renderGrid() {
             var grid = root.querySelector('#fbGrid');
+            if (Number(EXAM_CFG.showMenu ?? 1) === 0) {
+                grid.style.display = 'none';
+                grid.innerHTML = '';
+                return;
+            }
+            grid.style.display = 'flex';
             var html = '';
             state.questions.forEach(function (q, i) {
                 var answered = isAnswered(q);
-                var cls = answered ? '#10b981' : '#d1d5db';
-                var txt = answered ? '#fff' : '#4b5563';
-                if (i === state.idx) cls = '#4f46e5';
-                html += '<button type="button" data-goto="' + i + '" style="width:42px;height:42px;border-radius:10px;border:none;background:' + cls + ';color:' + txt + ';font-weight:700;font-size:14px;' + (flagged[q.question_id] ? 'outline:3px solid #e11d48;' : '') + '">' + (i + 1) + '</button>';
+                var cls = answered ? '#10b981' : '#e2e8f0';
+                var txt = answered ? '#fff' : '#334155';
+                if (i === state.idx) { cls = 'var(--color-primary, #0d6efd)'; txt = '#fff'; }
+                html += '<button type="button" data-goto="' + i + '" style="width:44px;height:44px;border-radius:8px;border:none;background:' + cls + ';color:' + txt + ';font-weight:700;font-size:14px;font-variant-numeric:tabular-nums;cursor:pointer;' + (flagged[q.question_id] ? 'outline:2px solid #e11d48;outline-offset:2px;' : '') + '">' + (i + 1) + '</button>';
             });
             grid.innerHTML = html;
             grid.querySelectorAll('[data-goto]').forEach(function (btn) {
@@ -1182,7 +1655,14 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                 for (var retry = 0; retry <= 3; retry++) {
                     try {
                         var res = await postJson('/api/exam/autosave', payload);
-                        if (res.status === 'kicked') {
+                        if (res.status === 'kicked' || res.status === 'ejected' || res.status === 'ban') {
+                            finishing = true;
+                            await fbDialog({
+                                title: res.status === 'ban' ? 'Akun Di-Ban' : 'Ujian Dihentikan',
+                                message: res.message || 'Sesi Anda dihentikan oleh pengawas.',
+                                confirmText: 'Ke Halaman Login',
+                                danger: true
+                            });
                             window.location.href = API_BASE + '/login';
                             return;
                         }
@@ -1242,7 +1722,12 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                 fallbackSyncedRevision = revision;
             }
             async function status(signal) {
-                var options = { signal: signal, credentials: 'same-origin', cache: 'no-store' };
+                var options = {
+                    signal: signal,
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                    headers: { 'Accept': CbtProto.CONTENT_TYPE }
+                };
                 var response = await (window.CbtPolling ? window.CbtPolling.request : fetch)(API_BASE + '/api/exam/status/' + state.attemptId, options);
                 if (!response.ok) {
                     if (response.status === 401 || response.status === 403) {
@@ -1252,47 +1737,68 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                     }
                     throw Object.assign(new Error('Status unavailable'), { status: response.status, headers: response.headers });
                 }
-                var res = await response.json();
+                var res = await CbtProto.decodeResponse(response, 'ExamStatusResponse');
                 if (['ban', 'ejected', 'finished'].indexOf(res.status) !== -1) {
                     finishing = true;
+                    await fbDialog({
+                        title: res.status === 'finished' ? 'Ujian Selesai' : (res.status === 'ban' ? 'Akun Di-Ban' : 'Ujian Dihentikan'),
+                        message: res.message || (res.status === 'finished' ? 'Waktu ujian berakhir.' : 'Sesi Anda dihentikan oleh pengawas.'),
+                        confirmText: 'Lanjutkan',
+                        danger: res.status !== 'finished'
+                    });
                     window.location.href = API_BASE + (res.status === 'finished' ? '/student/dashboard' : '/login');
-                } else if (res.exam_mode !== undefined && (res.exam_mode !== 'static' || !res.static_page_path)) {
-                    window.location.href = API_BASE + '/student/exam/take/' + TEST_ID;
-                } else if (res.cred_grace_until_ms && res.cred_grace_until_ms !== credGraceNotified) {
-                    credGraceNotified = res.cred_grace_until_ms;
-                    var rem = Math.max(0, res.cred_grace_until_ms - (res.server_time_ms || Date.now()));
-                    setSaveStatus('Informasi akun diperbarui — sesi berakhir dalam ' + Math.max(1, Math.ceil(rem / 60000)) + ' menit', 'err');
-                    setTimeout(function () {
-                        if (finishing) return;
-                        if (fallbackSyncRevision > fallbackSyncedRevision) sync().catch(function () {});
-                    }, Math.max(0, rem - 5000));
-                    setTimeout(function () {
-                        if (finishing) return;
-                        finishing = true;
-                        window.location.href = API_BASE + '/login';
-                    }, rem);
+                } else {
+                    if (res.server_time_ms) state.timeOffset = Number(res.server_time_ms) - Date.now();
+                    if (res.end_time_ms) state.endTimeMs = Number(res.end_time_ms);
+                    if (res.exam_mode !== undefined && (res.exam_mode !== 'static' || !res.static_page_path)) {
+                        if (!finishing) {
+                            finishing = true;
+                            window.isSubmitting = true;
+                            setSaveStatus('Mode ujian diperbarui — mengalihkan ke halaman terbaru...', 'warn');
+                            setTimeout(function () {
+                                window.location.href = API_BASE + '/student/exam/take/' + TEST_ID;
+                            }, 800);
+                        }
+                    } else if (res.cred_grace_until_ms && res.cred_grace_until_ms !== credGraceNotified) {
+                        credGraceNotified = res.cred_grace_until_ms;
+                        var rem = Math.max(0, res.cred_grace_until_ms - (res.server_time_ms || (Date.now() + state.timeOffset)));
+                        setSaveStatus('Informasi akun diperbarui — sesi berakhir dalam ' + Math.max(1, Math.ceil(rem / 60000)) + ' menit', 'err');
+                        setTimeout(function () {
+                            if (finishing) return;
+                            if (fallbackSyncRevision > fallbackSyncedRevision) sync().catch(function () {});
+                        }, Math.max(0, rem - 5000));
+                        setTimeout(function () {
+                            if (finishing) return;
+                            finishing = true;
+                            window.location.href = API_BASE + '/login';
+                        }, rem);
+                    }
                 }
             }
             var active = function () { return engaged && !!state.attemptId && !saveFailed && !finishing; };
             var dirty = function () { return active() && fallbackSyncRevision > fallbackSyncedRevision; };
+            var pollCfg = function () { return (window.APP_CONFIG && window.APP_CONFIG.polling) || {}; };
+            var statusMs = function () { return Number(pollCfg().exam_fallback_status_ms) || 15000; };
+            var syncMs = function () { return Number(pollCfg().exam_fallback_sync_ms) || 60000; };
+            var hiddenMs = function () { return Number(pollCfg().hidden_ms) || 180000; };
             if (window.CbtPolling) {
-                window.CbtPolling.create({ key: 'fallback-status', task: 'exam-status', interval: 10000, when: active, run: status }).start();
-                fallbackSyncJob = window.CbtPolling.create({ key: 'fallback-sync', task: 'exam-sync', interval: 60000, when: dirty, run: sync }).start();
+                window.CbtPolling.create({ key: 'fallback-status', task: 'exam-status', interval: statusMs, when: active, run: status }).start();
+                fallbackSyncJob = window.CbtPolling.create({ key: 'fallback-sync', task: 'exam-sync', interval: syncMs, when: dirty, run: sync }).start();
             } else {
                 // Even if the small scheduler asset fails, never flush an idle exam.
                 var running = false, failures = 0, lastSync = 0, lastRead = 0, closed = false;
                 var timer = setInterval(async function () {
                     if (!active() || running || closed || navigator.onLine === false) return;
-                    var interval = document.visibilityState === 'hidden' ? 180000 : 10000;
+                    var interval = document.visibilityState === 'hidden' ? hiddenMs() : statusMs();
                     if (Date.now() - lastRead < interval) return;
                     running = true; lastRead = Date.now();
                     try {
                         await status(AbortSignal.timeout(15000));
-                        if (dirty() && Date.now() - lastSync >= 60000) { await sync(); lastSync = Date.now(); }
+                        if (dirty() && Date.now() - lastSync >= syncMs()) { await sync(); lastSync = Date.now(); }
                         failures = 0;
                     } catch (_) { if (++failures > 3) clearInterval(timer); }
                     finally { running = false; }
-                }, 10000);
+                }, statusMs());
                 window.addEventListener('pagehide', function () { closed = true; clearInterval(timer); });
             }
         }
@@ -1313,7 +1819,7 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                 (h < 10 ? '0' + h : h) + ':' + (m < 10 ? '0' + m : m) + ':' + (s < 10 ? '0' + s : s);
             if (distance <= 300000 && !warningShown) {
                 warningShown = true;
-                setSaveStatus('⚠ Waktu tersisa 5 menit!', 'warn');
+                setSaveStatus('Waktu tersisa 5 menit!', 'warn');
             }
         }
 
@@ -1325,10 +1831,79 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             }
         }
 
-        function finishExam(auto) {
+        function fbDialog(opts) {
+            return new Promise(function (resolve) {
+                var old = document.getElementById('fbModalConfirm');
+                if (old) old.remove();
+                var bd = document.createElement('div');
+                bd.id = 'fbModalConfirm';
+                bd.setAttribute('role', 'dialog');
+                bd.setAttribute('aria-modal', 'true');
+                bd.style.cssText = 'position:fixed;inset:0;z-index:100002;background:rgba(15,23,42,0.62);display:flex;align-items:center;justify-content:center;padding:16px;';
+
+                var box = document.createElement('div');
+                box.style.cssText = 'background:#fff;color:#111827;border-radius:16px;padding:24px;max-width:380px;width:100%;box-shadow:0 20px 48px rgba(15,23,42,0.28);text-align:center;font-family:system-ui,-apple-system,sans-serif;';
+
+                var ttl = document.createElement('div');
+                ttl.style.cssText = 'font-weight:700;font-size:18px;line-height:1.25;margin-bottom:8px;';
+                ttl.textContent = opts.title || 'Konfirmasi';
+
+                var msg = document.createElement('div');
+                msg.style.cssText = 'font-size:14px;line-height:1.55;color:#475569;margin-bottom:20px;font-variant-numeric:tabular-nums;';
+                msg.textContent = opts.message || '';
+
+                var row = document.createElement('div');
+                row.style.cssText = 'display:flex;gap:12px;';
+
+                function close(val) {
+                    document.removeEventListener('keydown', onKey);
+                    bd.remove();
+                    resolve(val);
+                }
+                function onKey(e) {
+                    if (e.key === 'Escape') close(false);
+                }
+                document.addEventListener('keydown', onKey);
+
+                if (opts.cancelText) {
+                    var btnCancel = document.createElement('button');
+                    btnCancel.type = 'button';
+                    btnCancel.style.cssText = 'flex:1;min-height:44px;padding:10px 14px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:600;font-size:14px;cursor:pointer;';
+                    btnCancel.textContent = opts.cancelText;
+                    btnCancel.onclick = function () { close(false); };
+                    row.appendChild(btnCancel);
+                }
+
+                var btnOk = document.createElement('button');
+                btnOk.type = 'button';
+                btnOk.style.cssText = 'flex:1;min-height:44px;padding:10px 14px;border-radius:10px;border:none;background:' + (opts.danger ? '#dc2626' : 'var(--color-primary, #0d6efd)') + ';color:#fff;font-weight:600;font-size:14px;cursor:pointer;';
+                btnOk.textContent = opts.confirmText || 'OK';
+                btnOk.onclick = function () { close(true); };
+                row.appendChild(btnOk);
+
+                box.appendChild(ttl);
+                box.appendChild(msg);
+                box.appendChild(row);
+                bd.appendChild(box);
+                document.body.appendChild(bd);
+                bd.onclick = function (e) { if (e.target === bd) close(false); };
+                btnOk.focus();
+            });
+        }
+
+        async function finishExam(auto) {
             if (finishing) return;
+            if (saveTimer) {
+                clearTimeout(saveTimer);
+                saveTimer = null;
+                await doSave(currentQ());
+            }
             if (saveFailed || savePending) {
-                alert('Jawaban belum tersimpan. Tunggu penyimpanan atau panggil pengawas.');
+                await fbDialog({
+                    title: 'Penyimpanan Berjalan',
+                    message: 'Jawaban belum tersimpan. Tunggu penyimpanan atau panggil pengawas.',
+                    confirmText: 'Mengerti'
+                });
                 return;
             }
             finishing = true;
@@ -1336,37 +1911,60 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
             if (!auto) {
                 var unanswered = state.questions.filter(function (q) { return !isAnswered(q); }).length;
                 if (EXAM_CFG.allowNoanswer === 0 && unanswered > 0) {
-                    alert('Masih ada ' + unanswered + ' soal yang belum dijawab.');
+                    await fbDialog({
+                        title: 'Soal Belum Lengkap',
+                        message: 'Masih ada ' + unanswered + ' soal yang belum dijawab.',
+                        confirmText: 'Kembali Mengerjakan'
+                    });
                     finishing = false;
                     return;
                 }
-                if (!confirm('Apakah Anda yakin ingin mengakhiri ujian?')) {
+                var okFinish = await fbDialog({
+                    title: 'Konfirmasi Selesai',
+                    message: 'Apakah Anda yakin ingin mengakhiri ujian?',
+                    cancelText: 'Batal',
+                    confirmText: 'Ya, Selesai'
+                });
+                if (!okFinish) {
                     finishing = false;
                     return;
                 }
             }
 
-            postJson('/api/exam/check-score', { attempt_id: state.attemptId })
-                .then(function (res) {
-                    var proceed = true;
-                    if (res.status === 'success' && res.score < PASSING_SCORE) {
-                        proceed = confirm('Nilai Anda ' + res.score + ' (di bawah nilai minimal ' + PASSING_SCORE + '). Apakah tetap ingin mengakhiri ujian?');
-                    }
-                    if (!proceed) {
-                        finishing = false;
-                        return;
-                    }
-                    return postJson('/api/exam/finish', { test_id: TEST_ID, attempt_id: state.attemptId })
-                        .then(function (res2) {
-                            if (window.CommsBridge) window.CommsBridge.requestExit('');
-                            if (res2.redirect) window.location.href = res2.redirect;
-                            else window.location.href = API_BASE + '/student/results/view/' + TEST_ID;
-                        });
-                })
-                .catch(function () {
+            try {
+                var res = await postJson('/api/exam/check-score', { attempt_id: state.attemptId });
+                var proceed = true;
+                if (res.status === 'success' && res.score < PASSING_SCORE) {
+                    proceed = await fbDialog({
+                        title: 'Peringatan Nilai Minimum',
+                        message: 'Nilai Anda ' + res.score + ' (di bawah nilai minimal ' + PASSING_SCORE + '). Apakah tetap ingin mengakhiri ujian?',
+                        cancelText: 'Kembali Mengerjakan',
+                        confirmText: 'Tetap Akhiri',
+                        danger: true
+                    });
+                }
+                if (!proceed) {
                     finishing = false;
-                    alert('Gagal menyelesaikan ujian. Periksa koneksi dan coba lagi.');
+                    return;
+                }
+                var res2 = await postJson('/api/exam/finish', { test_id: TEST_ID, attempt_id: state.attemptId });
+                try {
+                    if (state.attemptId) {
+                        localStorage.removeItem('cbt_backup_attempt_' + state.attemptId);
+                        localStorage.removeItem('current_question_index_' + state.attemptId);
+                    }
+                } catch (_) {}
+                if (window.CommsBridge) window.CommsBridge.requestExit('');
+                if (res2.redirect) window.location.href = res2.redirect;
+                else window.location.href = API_BASE + '/student/results/view/' + TEST_ID;
+            } catch (err) {
+                finishing = false;
+                await fbDialog({
+                    title: 'Gagal Menyelesaikan Ujian',
+                    message: 'Gagal menyelesaikan ujian. Periksa koneksi dan coba lagi.',
+                    confirmText: 'Tutup'
                 });
+            }
         }
 
         function setSaveStatus(msg, kind) {
@@ -1393,9 +1991,9 @@ $appName = $settingModel->getValue('app_name', 'Sistem Ujian');
                 if (loading) loading.style.display = 'none';
                 var el = document.createElement('div');
                 el.style.cssText = 'position:fixed;inset:0;z-index:20000;background:#fff;display:flex;align-items:center;justify-content:center;font-family:system-ui;padding:24px;text-align:center;';
-                el.innerHTML = '<div><h4 style="color:#dc3545;margin-bottom:12px;">Tidak dapat terhubung ke server</h4>' +
-                    '<p style="color:#6b7280;font-size:14px;">Periksa koneksi Anda, lalu muat ulang halaman.</p>' +
-                    '<button onclick="location.reload()" style="margin-top:8px;padding:9px 20px;border:none;border-radius:10px;background:#4f46e5;color:#fff;font-weight:600;">Muat Ulang</button></div>';
+                el.innerHTML = '<div style="max-width:360px;"><h4 style="color:#dc3545;margin:0 0 8px;font-size:18px;">Tidak dapat terhubung ke server</h4>' +
+                    '<p style="color:#64748b;font-size:14px;line-height:1.5;margin:0 0 16px;">Periksa koneksi Anda, lalu muat ulang halaman.</p>' +
+                    '<button type="button" onclick="location.reload()" style="min-height:44px;padding:10px 20px;border:none;border-radius:10px;background:var(--color-primary, #0d6efd);color:#fff;font-weight:600;cursor:pointer;">Muat Ulang</button></div>';
                 document.body.appendChild(el);
                 if (watchTimer) clearInterval(watchTimer);
             }

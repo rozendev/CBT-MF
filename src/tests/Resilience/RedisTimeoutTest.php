@@ -74,6 +74,9 @@ class RedisTimeoutTest extends TestCase
 
     public function testCommandAgainstFrozenRedisFailsFastInsteadOfHanging(): void
     {
+        if (! class_exists(Redis::class)) {
+            $this->markTestSkipped('Ekstensi phpredis tidak tersedia di PHP CLI ini.');
+        }
         $budget = RedisClient::READ_TIMEOUT_SECONDS + 5;
         $this->failIfItHangs($budget);
 
@@ -98,6 +101,9 @@ class RedisTimeoutTest extends TestCase
 
     public function testRedisClientAppliesTheReadTimeoutItself(): void
     {
+        if (! class_exists(Redis::class)) {
+            $this->markTestSkipped('Ekstensi phpredis tidak tersedia di PHP CLI ini.');
+        }
         // The constants above are useless if RedisClient never applies them.
         $budget = RedisClient::READ_TIMEOUT_SECONDS + 5;
         $this->failIfItHangs($budget);

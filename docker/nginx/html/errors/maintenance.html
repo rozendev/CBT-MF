@@ -125,6 +125,7 @@
 </style>
 </head>
 <body>
+<script src="/assets/cbt-proto.js"></script>
 <div class="card">
   <span class="badge" id="badge"><span class="dot"></span><span id="badgeText">Memeriksa status…</span></span>
   <h1>Layanan Tidak Tersedia Sementara</h1>
@@ -225,8 +226,11 @@ docker compose restart mariadb</pre>
   function checkNow(manual) {
     var line = document.getElementById('statusLine');
     if (manual) line.textContent = 'Memeriksa…';
-    fetch('/maintenance-check.php', { cache: 'no-store' })
-      .then(function (r) { return r.json(); })
+    fetch('/maintenance-check.php', {
+      cache: 'no-store',
+      headers: { 'Accept': window.CbtProto ? window.CbtProto.CONTENT_TYPE : 'application/x-protobuf' }
+    })
+      .then(function (r) { return window.CbtProto.decodeResponse(r, 'MaintenanceCheckResponse'); })
       .then(function (data) {
         render(data);
         if (!manual && mode === 'none') return;

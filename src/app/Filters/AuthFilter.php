@@ -13,7 +13,14 @@ class AuthFilter implements FilterInterface
         $session = session();
 
         if (!$session->get('logged_in')) {
-            if ($request->isAJAX() || strpos($request->getPath(), 'api/') === 0) {
+            if (\App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request) || strpos($request->getPath(), 'api/') === 0) {
+                return \App\Libraries\Protobuf\ProtoHttp::error(
+                    service('response'),
+                    ['status' => 'error', 'message' => 'Silakan login terlebih dahulu.'],
+                    401
+                );
+            }
+            if ($request->isAJAX()) {
                 return service('response')->setStatusCode(401)->setJSON(['status' => 'error', 'message' => 'Silakan login terlebih dahulu.']);
             }
             
@@ -27,30 +34,23 @@ class AuthFilter implements FilterInterface
         // Check if user account is still active
         if (!$session->get('is_active')) {
             $session->destroy();
-            if ($request->isAJAX() || strpos($request->getPath(), 'api/') === 0) {
+            if (\App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request) || strpos($request->getPath(), 'api/') === 0) {
+                return \App\Libraries\Protobuf\ProtoHttp::error(
+                    service('response'),
+                    ['status' => 'error', 'message' => 'Akun Anda telah dinonaktifkan.'],
+                    403
+                );
+            }
+            if ($request->isAJAX()) {
                 return service('response')->setStatusCode(403)->setJSON(['status' => 'error', 'message' => 'Akun Anda telah dinonaktifkan.']);
             }
             return redirect()->to('/login')
                 ->with('error', 'Akun Anda telah dinonaktifkan.');
         }
 
-        // Write-Through Active Session Tracking in Redis
-        $userId = $session->get('user_id');
-        if ($userId) {
-            try {
-                $redis = \App\Libraries\RedisClient::getInstance();
-                if ($redis) {
-                    // Update this user's last activity timestamp
-                    $redis->zAdd('active_sessions', time(), $userId);
-                    
-                    // Cleanup inactive sessions (idle > 5 minutes / 300 seconds)
-                    // This is extremely fast in Redis
-                    $redis->zRemRangeByScore('active_sessions', 0, time() - 300);
-                }
-            } catch (\Exception $e) {
-                log_message('error', 'Redis error in AuthFilter: ' . $e->getMessage());
-            }
-        }
+        // Pembaruan timestamp `active_sessions` ditangani secara ter-throttle (60 detik)
+        // di SessionGuardFilter, dan cleanup kedaluwarsa dipusatkan di SyncController::keepAlive()
+        // (serta pengecekan kapasitas login di AuthController & QueueController).
     }
 
     public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)

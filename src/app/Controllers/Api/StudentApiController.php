@@ -31,7 +31,7 @@ class StudentApiController extends BaseController
     {
         $userId = $this->requireUser();
         if (!$userId) {
-            return $this->response->setStatusCode(401)->setJSON(['status' => 'error', 'message' => 'Sesi berakhir. Silakan login kembali.']);
+            return $this->protoError(['status' => 'error', 'message' => 'Sesi berakhir. Silakan login kembali.'], 401);
         }
 
         $db = \Config\Database::connect();
@@ -103,8 +103,11 @@ class StudentApiController extends BaseController
             }
         }
 
-        return $this->response->setJSON([
+        $nowMs = (int) round(microtime(true) * 1000);
+
+        return $this->protoResponse('StudentExamsResponse', [
             'status' => 'success',
+            'server_time_ms' => $nowMs,
             // Identitas dikirim agar dashboard bisa menampilkan "login sebagai siapa":
             // siswa yang salah akun harus tahu SEBELUM ujian dimulai, karena
             // attempt yang terlanjur dibuat tidak bisa dibatalkan sendiri.
@@ -119,7 +122,7 @@ class StudentApiController extends BaseController
             'has_pending_attempts' => \App\Libraries\SebService::hasPendingAttempts($userId),
             // Jam server dikirim supaya hitung mundur di kiosk tidak memakai
             // jam perangkat, yang bisa meleset jauh atau sengaja diubah.
-            'server_now_ms' => (int) round(microtime(true) * 1000),
+            'server_now_ms' => $nowMs,
         ]);
     }
 
@@ -127,33 +130,38 @@ class StudentApiController extends BaseController
     {
         $userId = $this->requireUser();
         if (!$userId) {
-            return $this->response->setStatusCode(401)->setJSON(['status' => 'error']);
+            return $this->protoError(['status' => 'error'], 401);
         }
 
         $db = \Config\Database::connect();
         $rows = $db->query("
             SELECT ta.id as attempt_id, ta.test_id, t.name as test_name, ta.score, t.max_score,
-                   ta.status, ta.finished_at
+                   ta.status, ta.finished_at,
+                   t.show_score_after_exam, t.show_correct_answers, t.allow_review, t.results_visible
             FROM test_attempts ta
             JOIN tests t ON t.id = ta.test_id
             WHERE ta.user_id = ? AND ta.status = 3
             ORDER BY ta.finished_at DESC
         ", [$userId])->getResult();
 
+        $globals = ExamVisibility::globals();
         $results = [];
         foreach ($rows as $r) {
+            $vis = ExamVisibility::resolveTest($r, $globals);
+            $canShowScore = !empty($vis['show_score']);
             $results[] = [
                 'attempt_id' => (int) $r->attempt_id,
                 'test_id' => (int) $r->test_id,
                 'test_name' => $r->test_name,
-                'score' => $r->score !== null ? (float) $r->score : null,
-                'max_score' => $r->max_score !== null ? (float) $r->max_score : null,
+                'score' => $canShowScore && $r->score !== null ? (float) $r->score : null,
+                'max_score' => $canShowScore && $r->max_score !== null ? (float) $r->max_score : null,
+                'can_show_score' => $canShowScore,
                 'status' => (int) $r->status,
                 'finished_at' => $r->finished_at,
             ];
         }
 
-        return $this->response->setJSON(['status' => 'success', 'results' => $results]);
+        return $this->protoResponse('StudentResultsResponse', ['status' => 'success', 'results' => $results]);
     }
 
     /**
@@ -170,25 +178,25 @@ class StudentApiController extends BaseController
     {
         $userId = $this->requireUser();
         if (!$userId) {
-            return $this->response->setStatusCode(401)->setJSON(['status' => 'error']);
+            return $this->protoError(['status' => 'error'], 401);
         }
 
         $testId = (int) $this->request->getGet('test_id');
         if ($testId <= 0) {
-            return $this->response->setStatusCode(400)->setJSON(['status' => 'error', 'message' => 'test_id diperlukan.']);
+            return $this->protoError(['status' => 'error', 'message' => 'test_id diperlukan.'], 400);
         }
 
         $test = $this->testModel->find($testId);
         if (!$test) {
-            return $this->response->setStatusCode(404)->setJSON(['status' => 'error', 'message' => 'Ujian tidak ditemukan.']);
+            return $this->protoError(['status' => 'error', 'message' => 'Ujian tidak ditemukan.'], 404);
         }
 
         $attempt = $this->attemptModel->where('test_id', $testId)->where('user_id', $userId)->orderBy('id', 'DESC')->first();
         if (!$attempt) {
-            return $this->response->setStatusCode(404)->setJSON(['status' => 'error', 'message' => 'Anda belum mengerjakan ujian ini.']);
+            return $this->protoError(['status' => 'error', 'message' => 'Anda belum mengerjakan ujian ini.'], 404);
         }
         if (\App\Libraries\AttemptStatus::fromRaw($attempt->status) !== \App\Libraries\AttemptStatus::COMPLETED) {
-            return $this->response->setStatusCode(409)->setJSON(['status' => 'error', 'message' => 'Ujian ini belum selesai.']);
+            return $this->protoError(['status' => 'error', 'message' => 'Ujian ini belum selesai.'], 409);
         }
 
         $globals     = ExamVisibility::globals();
@@ -202,22 +210,28 @@ class StudentApiController extends BaseController
         // artinya seluruh isi jawaban sudah telanjur sampai ke pemanggil. Cocokkan
         // dengan ResultController::review() yang memang memblokir lebih dulu.
         if (!$allowReview) {
-            return $this->response->setStatusCode(403)->setJSON([
+            return $this->protoError([
                 'status'  => 'error',
                 'message' => 'Review tidak diizinkan untuk ujian ini.',
-            ]);
+            ], 403);
         }
 
         $db = \Config\Database::connect();
-        $logs = $db->table('test_logs')->where('test_attempt_id', $attempt->id)->orderBy('display_order', 'ASC')->get()->getResult();
+        $logs = \App\Libraries\SnapshotHydrator::hydrateTestLogs(
+            $db,
+            $db->table('test_logs')->where('test_attempt_id', $attempt->id)->orderBy('display_order', 'ASC')->get()->getResult()
+        );
 
         $answersByLogId = [];
         $logIds = array_map(static fn (object $row): int => (int) $row->id, $logs);
         if (!empty($logIds)) {
-            $rawAnswers = $db->table('test_log_answers')
-                ->whereIn('test_log_id', $logIds)
-                ->orderBy('display_order', 'ASC')
-                ->get()->getResult();
+            $rawAnswers = \App\Libraries\SnapshotHydrator::hydrateTestLogAnswers(
+                $db,
+                $db->table('test_log_answers')
+                    ->whereIn('test_log_id', $logIds)
+                    ->orderBy('display_order', 'ASC')
+                    ->get()->getResult()
+            );
             foreach ($rawAnswers as $ansRow) {
                 $answersByLogId[$ansRow->test_log_id][] = $ansRow;
             }
@@ -225,26 +239,32 @@ class StudentApiController extends BaseController
 
         $summary = [
             'total'      => count($logs),
-            'correct'    => 0,
-            'wrong'      => 0,
+            'correct'    => $showScore ? 0 : null,
+            'wrong'      => $showScore ? 0 : null,
             'pending'    => 0,
             'unanswered' => 0,
-            'score'      => (float) ($attempt->score ?? 0),
-            'max_score'  => (float) ($test->max_score ?? 0),
+            'score'      => $showScore ? (float) ($attempt->score ?? 0) : null,
+            'max_score'  => $showScore ? (float) ($test->max_score ?? 0) : null,
         ];
         $questions = [];
         foreach ($logs as $log) {
             $raw        = $answersByLogId[$log->id] ?? [];
             $scoreState = \App\Libraries\QuestionScoreState::classify($log, $raw);
-            $summary[$scoreState]++;
+            if ($showScore) {
+                $summary[$scoreState]++;
+            } elseif ($scoreState === 'pending' || $scoreState === 'unanswered') {
+                $summary[$scoreState]++;
+            }
 
             $q = [
                 'question_id'     => (int) $log->question_id,
                 'question_text'   => $log->question_text,
                 'question_type'   => (int) $log->question_type,
                 'is_unsure'       => (int) ($log->is_unsure ?? 0),
-                'score'           => (float) ($log->score ?? 0),
-                'score_state'     => $scoreState,
+                'score'           => $showScore ? ($log->score === null ? null : (float) $log->score) : null,
+                'score_state'     => $showScore
+                    ? $scoreState
+                    : ($scoreState === 'unanswered' ? 'unanswered' : 'answered'),
                 'user_answers'    => [],
                 'correct_answers' => [],
             ];
@@ -299,7 +319,7 @@ class StudentApiController extends BaseController
             $questions[] = $q;
         }
 
-        return $this->response->setJSON([
+        return $this->protoResponse('StudentReviewResponse', [
             'status' => 'success',
             'test' => ['id' => (int) $test->id, 'name' => $test->name, 'max_score' => (float) ($test->max_score ?? 0)],
             'show_score' => (bool) $showScore,

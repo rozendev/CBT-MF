@@ -104,13 +104,16 @@ class ItemAnalysisController extends BaseController
         $db     = \Config\Database::connect();
         $testId = (int) $test->id;
 
+        $hasSnapSchema = \App\Libraries\SnapshotHydrator::hasSnapshotSchema($db);
+        $qSnapCol      = $hasSnapSchema ? ', tl.question_snapshot_id' : '';
         $logs = $db->query("
             SELECT tl.test_attempt_id, tl.question_id, tl.score,
-                   tl.question_type, tl.question_text, tl.display_order, tl.answer_text
+                   tl.question_type, tl.question_text{$qSnapCol}, tl.display_order, tl.answer_text
             FROM test_logs tl
             JOIN test_attempts ta ON ta.id = tl.test_attempt_id
             WHERE ta.test_id = ? AND ta.status = 3
         ", [$testId])->getResult();
+        $logs = \App\Libraries\SnapshotHydrator::hydrateTestLogs($db, $logs);
 
         if (empty($logs)) {
             return (new ItemAnalysis((float) $test->score_right))->analyze([], []);
@@ -118,14 +121,16 @@ class ItemAnalysisController extends BaseController
 
         // Opsi hanya ditarik untuk tipe soal beropsi — memangkas jumlah baris,
         // dan tipe lain memang tidak punya pengecoh untuk dianalisis.
+        $ansSnapCol = $hasSnapSchema ? ', tla.answer_snapshot_id' : '';
         $opsiRows = $db->query("
             SELECT tl.test_attempt_id, tl.question_id, tla.answer_id,
-                   tla.answer_text, tla.is_correct, tla.is_selected
+                   tla.answer_text{$ansSnapCol}, tla.is_correct, tla.is_selected
             FROM test_log_answers tla
             JOIN test_logs tl ON tl.id = tla.test_log_id
             JOIN test_attempts ta ON ta.id = tl.test_attempt_id
             WHERE ta.test_id = ? AND ta.status = 3 AND tl.question_type IN (1, 2)
         ", [$testId])->getResult();
+        $opsiRows = \App\Libraries\SnapshotHydrator::hydrateTestLogAnswers($db, $opsiRows);
 
         $set = ItemAnalysisDataset::susun($logs, $opsiRows);
 

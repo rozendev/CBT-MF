@@ -4,6 +4,7 @@ const { resolve } = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { CbtProto, protoResponse } = require('./_proto_helper.cjs');
 
 const files = ['public/assets/exam-app.js', 'app/Views/student/exam/take.php'];
 
@@ -23,7 +24,9 @@ function fixture(file, responses, attemptId = 21) {
     const delays = [];
     let now = 0, nextTimer = 0;
     const context = {
-        window: { APP_CONFIG: {}, location: {} },
+        window: { CbtProto, APP_CONFIG: {}, location: {} },
+        CbtProto,
+        Headers,
         navigator: { onLine: true }, document: { fullscreenElement: null },
         ATTEMPT_ID: attemptId, API: '', EXAM_CONFIG: {}, FINISH_URL: '/finish',
         FormData, AbortSignal, console: { log() {}, warn() {}, error() {} },
@@ -43,10 +46,16 @@ function fixture(file, responses, attemptId = 21) {
         const value = responses[Math.min(calls.length - 1, responses.length - 1)];
         return { ...value, getResponseHeader: name => name === 'Retry-After' ? value.retryAfter || null : null };
     }
-    context.fetch = async () => {
+    context.fetch = async (url) => {
         const value = response();
         if (!value.status) throw new TypeError('Network error');
-        return { ok: value.status < 400, status: value.status, headers: { get: name => value.getResponseHeader(name) } };
+        const urlStr = String(url || '');
+        const schema = urlStr.includes('finish')
+            ? 'ExamFinishResponse'
+            : (urlStr.includes('auto-sync') ? 'ExamAutoSyncResponse' : 'ExamAutosaveResponse');
+        const body = value.body || (value.status >= 200 && value.status < 300 ? { status: 'success' } : { status: 'error' });
+        const headers = value.retryAfter ? { 'Retry-After': value.retryAfter } : {};
+        return protoResponse(schema, body, { status: value.status, headers });
     };
     context.$ = { ajax(options) {
         const callbacks = {};

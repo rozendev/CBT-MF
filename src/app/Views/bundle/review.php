@@ -7,7 +7,12 @@
         <p>Bandingkan jawaban Anda dengan kuncinya.</p>
     </div>
     <div id="review" class="k-review-list" aria-live="polite">
-        <div class="k-card k-loading" role="status"><span class="k-spinner" aria-hidden="true"></span>Memuat review…</div>
+        <div class="k-card cbt-skel-stack" role="status" aria-label="Memuat review">
+            <span class="cbt-skel cbt-skel-line is-sm" style="width:28%;"></span>
+            <span class="cbt-skel cbt-skel-block"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:76%;"></span>
+            <span class="cbt-skel cbt-skel-line" style="width:62%;"></span>
+        </div>
     </div>
     <button class="k-btn k-btn--ghost k-review-back" type="button"
             onclick="location.href='dashboard.html'">Kembali ke Beranda</button>
@@ -51,15 +56,14 @@
 
                 row.appendChild(el('div', 'k-muted', p.left));
 
-                var val = el('div', null, answered ? p.user : '(tidak dijawab)');
-                val.style.cssText = 'font-weight:600' + (answered ? '' : ';color:var(--kiosk-muted)');
+                var val = el('div', 'k-review-pair__value', answered ? p.user : '(tidak dijawab)');
+                if (!answered) val.style.color = 'var(--kiosk-muted)';
                 row.appendChild(val);
 
                 // Kunci hanya ditampilkan pada pasangan yang memang salah —
                 // membocorkan semuanya membuat blok ini sulit dibaca.
                 if (showCorrect && p.correct !== null && !p.is_correct) {
-                    var key = el('div', null, 'Seharusnya: ' + p.correct);
-                    key.style.cssText = 'font-size:15px;color:var(--kiosk-ok);margin-top:2px';
+                    var key = el('div', 'k-review-pair__key', 'Seharusnya: ' + p.correct);
                     row.appendChild(key);
                 }
                 box.appendChild(row);
@@ -67,10 +71,10 @@
             return box;
         }
 
-        fetch(base + '/api/student/review?test_id=' + encodeURIComponent(params.get('test_id') || ''), {
-            credentials: 'include', headers: { 'Accept': 'application/json' }
+        CbtProto.get(base + '/api/student/review?test_id=' + encodeURIComponent(params.get('test_id') || ''), 'StudentReviewResponse', {
+            credentials: 'include', headers: { 'X-Requested-With': 'kiosk-bundle' }
         })
-            .then(function (r) { return r.json(); })
+            .then(function (r) { return r.data || {}; })
             .then(function (j) {
                 if (j.status !== 'success') { note('k-error', j.message || 'Gagal memuat review.'); return; }
                 if (!j.allow_review) { note('k-error', 'Review jawaban tidak tersedia untuk ujian ini.'); return; }
@@ -114,8 +118,7 @@
                         var key = el('div', 'k-review-answer');
                         key.style.borderLeftColor = 'var(--kiosk-ok)';
                         key.appendChild(el('div', 'k-muted', 'Kunci jawaban'));
-                        var keyVal = el('div');
-                        keyVal.style.cssText = 'font-weight:600;color:var(--kiosk-ok)';
+                        var keyVal = el('div', 'k-review-answer__key');
                         keyVal.innerHTML = correct.join(', ');
                         key.appendChild(keyVal);
                         comparison.appendChild(key);

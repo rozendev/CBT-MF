@@ -92,11 +92,12 @@ object KioskAccessibility {
             " color: #e8f2f3 !important;" +
             " border-color: #2d464f !important;" +
         "}" +
-        " .k-btn--ghost, .btn-outline-secondary, .btn-light {" +
+        " .k-btn--ghost, .btn-outline-secondary, .btn-light, .swal2-cancel.swal2-styled {" +
             " background-color: #1d2e34 !important;" +
             " color: #e8f2f3 !important;" +
             " border-color: #34525c !important;" +
         "}" +
+        " .swal2-popup select.swal2-select + .select2-container { display: none !important; }" +
         " table, th, td { color: #e8f2f3 !important; border-color: #263b42 !important; }" +
         " img, svg, canvas, video { filter: none !important; }" +
         " .question-content img, .option-text img, .k-qbody img, .exam-question img, main img:not(.k-appbar__logo) {" +
@@ -115,6 +116,7 @@ object KioskAccessibility {
                 "var d=document,id='$DARK_STYLE_ELEMENT_ID',el=d.getElementById(id);" +
                 "if(!el){el=d.createElement('style');el.id=id;(d.head||d.documentElement).appendChild(el);}" +
                 "el.textContent='$escapedCss';" +
+                "d.documentElement.setAttribute('data-theme','dark');" +
                 "d.documentElement.setAttribute('data-kiosk-theme','dark');" +
                 "window.dispatchEvent(new CustomEvent('kiosk_theme_changed',{detail:{dark:true}}));" +
                 "}catch(e){}" +
@@ -124,6 +126,7 @@ object KioskAccessibility {
                 "try{" +
                 "var d=document,el=d.getElementById('$DARK_STYLE_ELEMENT_ID');" +
                 "if(el&&el.parentNode){el.parentNode.removeChild(el);}" +
+                "d.documentElement.setAttribute('data-theme','light');" +
                 "d.documentElement.setAttribute('data-kiosk-theme','light');" +
                 "window.dispatchEvent(new CustomEvent('kiosk_theme_changed',{detail:{dark:false}}));" +
                 "}catch(e){}" +

@@ -18,9 +18,13 @@
         for (const char of seed + ':' + key) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
         return (hash >>> 0) % (maximum + 1);
     }
+    const pollCfg = () => (window.APP_CONFIG && window.APP_CONFIG.polling) || {};
     function delay(task, key, base, initial = false) {
-        if (document.visibilityState === 'hidden') return 180000 + jitter(task + ':' + key, 30000);
-        if (Date.now() - lastActivity >= 120000) {
+        const cfg = pollCfg();
+        const hiddenMs = Number(cfg.hidden_ms) || 180000;
+        const idleAfterMs = Number(cfg.idle_after_ms) || 120000;
+        if (document.visibilityState === 'hidden') return hiddenMs + jitter(task + ':' + key, 30000);
+        if (Date.now() - lastActivity >= idleAfterMs) {
             const idle = task === 'exam-status' || task === 'live' ? 30000 : task === 'import' ? 15000 : 60000;
             base = Math.max(base, idle);
         }
@@ -58,6 +62,7 @@
         const lifecycle = AbortSignal.any([page.signal, ...(options.signal ? [options.signal] : [])]);
         await pace(lifecycle);
         const headers = new Headers(options.headers || {});
+        if (!headers.has('X-Requested-With')) headers.set('X-Requested-With', 'XMLHttpRequest');
         if (csrf && headers.has('X-CSRF-TOKEN')) headers.set('X-CSRF-TOKEN', csrf);
         const response = await fetch(url, { ...options, headers, signal: signal(options.timeout || 15000, lifecycle) });
         csrf = response.headers?.get('X-CSRF-TOKEN') || csrf;
@@ -116,7 +121,8 @@
     });
     window.addEventListener('focus', () => { lastActivity = Date.now(); refresh(); });
     for (const name of ['pointerdown', 'keydown', 'input']) document.addEventListener(name, () => {
-        const wasIdle = Date.now() - lastActivity >= 120000;
+        const idleAfterMs = Number(pollCfg().idle_after_ms) || 120000;
+        const wasIdle = Date.now() - lastActivity >= idleAfterMs;
         lastActivity = Date.now(); if (wasIdle) refresh();
     }, { passive: true });
     window.addEventListener('offline', () => { for (const job of jobs) job.pause(); });

@@ -1,0 +1,143 @@
+syntax = "proto3";
+
+package cbt.kiosk;
+
+import "cbt/common.proto";
+
+message KioskHeartbeatRequest {
+  optional string device_id = 1;
+  optional string kiosk_mode = 2;
+  optional bool is_lock_task = 3;
+  optional int32 battery_level = 4;
+  optional bool is_charging = 5;
+  optional string network_type = 6;
+  optional string app_version = 7;
+  optional string android_version = 8;
+  optional string device_model = 9;
+  optional string dnd_status = 10;
+  optional bool audio_muted = 11;
+  optional bool floating_detected = 12;
+  optional int64 attempt_id = 13;
+  optional int64 test_id = 14;
+  optional cbt.common.Struct extra = 15;
+  optional string current_url = 16;
+  optional bool screen_pinned = 17;
+  optional string session_id = 18;
+  optional string user_name = 19;
+  optional int64 user_id = 20;
+  optional int32 volume_media = 21;
+  optional bool headset_connected = 22;
+}
+
+message KioskHeartbeatResponse {
+  optional bool ok = 1;
+  optional string status = 2;
+  optional string command = 3;
+  optional string message = 4;
+  optional int64 server_time = 5;
+  optional int64 server_day = 6;
+  optional bool device_blocked = 7;
+  optional bool force_exit = 8;
+  optional int32 next_interval_ms = 9;
+  optional cbt.common.Struct extra = 15;
+}
+
+message KioskConfigResponse {
+  optional string status = 1;
+  optional bool ok = 2;
+  optional string message = 3;
+  optional string app_name = 4;
+  optional string min_app_version = 5;
+  optional string latest_app_version = 6;
+  optional string ui_bundle_url = 7;
+  optional string ui_bundle_sha256 = 8;
+  optional bool require_lock_task = 9;
+  optional bool enforce_dnd = 10;
+  optional bool allow_exit_pin = 11;
+  optional bool device_blocked = 12;
+  optional string block_reason = 13;
+  optional int64 server_time = 14;
+  optional cbt.common.Struct extra = 15;
+  optional int32 heartbeat_interval_ms = 16;
+}
+
+message KioskVerifyExitRequest {
+  optional string pin = 1;
+  optional string code = 2;
+  optional string device_id = 3;
+  optional string token = 4;
+  optional int64 timestamp = 5;
+  optional string signature = 6;
+  optional cbt.common.Struct extra = 15;
+}
+
+message KioskVerifyExitResponse {
+  optional bool ok = 1;
+  optional bool valid = 2;
+  optional string status = 3;
+  optional string message = 4;
+  optional cbt.common.Struct extra = 15;
+}
+
+message KioskLoginExitTokenRequest {
+  optional string device_id = 1;
+  optional cbt.common.Struct extra = 15;
+}
+
+message KioskLoginExitTokenResponse {
+  optional bool ok = 1;
+  optional string status = 2;
+  optional string token = 3;
+  optional int64 expires_at = 4;
+  optional string message = 5;
+  optional cbt.common.Struct extra = 15;
+}
+
+message KioskCanExitRequest {
+  optional string device_id = 1;
+  optional string exit_token = 2;
+  optional cbt.common.Struct extra = 15;
+}
+
+message KioskCanExitResponse {
+  optional bool ok = 1;
+  optional bool can_exit = 2;
+  optional bool allowed = 3;
+  optional string status = 4;
+  optional string message = 5;
+  optional string reason = 6;
+  optional cbt.common.Struct extra = 15;
+}
+
+message KioskOfflineExitLogRequest {
+  optional string device_id = 1;
+  optional string code_used = 2;
+  optional int64 exited_at = 3;
+  optional string reason = 4;
+  optional string app_version = 5;
+  optional cbt.common.Struct extra = 15;
+}
+
+message KioskOfflineExitLogResponse {
+  optional bool ok = 1;
+  optional string status = 2;
+  optional string message = 3;
+  optional cbt.common.Struct extra = 15;
+}
+
+message IntruderReportRequest {
+  optional string device_id = 1;
+  optional string event_type = 2;
+  optional string reason = 3;
+  optional string details = 4;
+  optional string app_version = 5;
+  optional string url = 6;
+  optional cbt.common.Struct extra = 15;
+}
+
+message IntruderReportResponse {
+  optional bool ok = 1;
+  optional string status = 2;
+  optional string message = 3;
+  optional cbt.common.Struct extra = 15;
+}

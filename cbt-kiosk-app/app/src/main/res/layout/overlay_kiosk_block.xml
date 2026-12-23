@@ -33,6 +33,7 @@
                 android:text="@string/overlay_title"
                 android:textColor="@color/text_on_dark"
                 android:textSize="34sp"
+                android:letterSpacing="-0.025"
                 android:accessibilityHeading="true" />
             <TextView
                 android:layout_width="match_parent"
@@ -41,7 +42,7 @@
                 android:gravity="center"
                 android:maxWidth="480dp"
                 android:text="@string/overlay_body"
-                android:lineSpacingExtra="5dp"
+                android:lineSpacingExtra="4dp"
                 android:textColor="@color/text_on_dark_muted"
                 android:textSize="16sp" />
             <Button
@@ -54,7 +55,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
+                android:layout_marginTop="24dp"
                 android:gravity="center"
                 android:text="@string/overlay_help"
                 android:textColor="@color/text_on_dark_muted"

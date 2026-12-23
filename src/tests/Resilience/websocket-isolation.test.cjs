@@ -3,6 +3,7 @@ const { resolve } = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { CbtProto, protoResponse, wsFrameEvent } = require('./_proto_helper.cjs');
 
 const examFiles = ['public/assets/exam-app.js', 'app/Views/student/exam/take.php'];
 
@@ -21,6 +22,7 @@ function createExamFixture(file, options = {}) {
 
     const names = [
         'modeDriftTarget',
+        'redirectForModeDrift',
         'startTimer',
         'initWebSocket',
         'connectWebSocket',
@@ -55,7 +57,7 @@ function createExamFixture(file, options = {}) {
         open() {
             this.readyState = 1;
             this.onopen();
-            this.onmessage({ data: JSON.stringify({ event: 'connected', data: { attempt_id: 21 } }) });
+            this.onmessage(wsFrameEvent({ event: 'connected', data: { attempt_id: 21 } }));
         }
         close() {
             this.readyState = 3;
@@ -66,6 +68,7 @@ function createExamFixture(file, options = {}) {
 
     const context = {
         window: {
+            CbtProto,
             APP_CONFIG: {},
             __KIOSK_BUNDLE__: !!options.kioskBundle,
             __examData: { wsToken: 'test-token', beginTimeMs: beginMs },
@@ -105,17 +108,13 @@ function createExamFixture(file, options = {}) {
         },
         updateCsrf() {},
         buildFormData: x => x,
-        fetch: async () => ({
-            ok: true,
-            status: 200,
-            headers: new Headers(),
-            json: async () => ({
-                status: 'success',
-                duration_minutes: 60,
-                end_time_ms: beginMs + 3_600_000,
-                server_time_ms: now,
-                exam_mode: 'normal',
-            }),
+        CbtProto,
+        fetch: async () => protoResponse('ExamStatusResponse', {
+            status: 'success',
+            duration_minutes: 60,
+            end_time_ms: beginMs + 3_600_000,
+            server_time_ms: now,
+            exam_mode: 'normal',
         }),
     };
 
@@ -135,7 +134,19 @@ function createExamFixture(file, options = {}) {
         app.startTimer(beginMs, 0);
     }
 
-    return { app, sockets, messages, redirects, context };
+    function advance(ms) {
+        const until = now + ms;
+        for (let i = 0; i < 100; i++) {
+            const next = [...timers].filter(([, t]) => t.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+            if (!next) break;
+            timers.delete(next[0]);
+            now = next[1].at;
+            next[1].callback();
+        }
+        now = until;
+    }
+
+    return { app, sockets, messages, redirects, context, advance };
 }
 
 function createProctorFixture(options = {}) {
@@ -214,14 +225,15 @@ function createProctorFixture(options = {}) {
 
     const storage = new Map();
     const context = {
-        window: { APP_CONFIG: { status: { banned: 2 } }, location: { href: '/proctor/live/' + testId, pathname: '/proctor/live/' + testId } },
+        window: { CbtProto, APP_CONFIG: { status: { banned: 2 } }, location: { href: '/proctor/live/' + testId, pathname: '/proctor/live/' + testId } },
+        CbtProto,
         document: { readyState: 'complete', body: { appendChild() {} }, getElementById: () => null, createElement: () => ({ style: {}, addEventListener() {} }), querySelector: () => null, querySelectorAll: () => [] },
         sessionStorage: {
             getItem: (k) => (storage.has(k) ? storage.get(k) : null),
             setItem: (k, v) => storage.set(k, String(v)),
         },
         URLSearchParams,
-        fetch: async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => ({ status: 'success' }) }),
+        fetch: async () => protoResponse('ProctorSnapshotResponse', { status: 'success', attempts: [], reports: [], access_requests: [], resolved_requests: [] }),
         WebSocket: Socket,
         bootstrap: { Modal: class { show() {} hide() {} } },
         Swal: {
@@ -271,42 +283,37 @@ for (const file of examFiles) {
         f.sockets[0].open();
 
         // Different test_id (e.g. test 99 generated static page while student is taking test 5)
-        f.sockets[0].onmessage({
-            data: JSON.stringify({
-                event: 'sync_mode',
-                data: {
-                    test_id: 99,
-                    exam_mode: 'static',
-                    static_page_path: 'static/2026-11-02/other-exam.html',
-                },
-            }),
-        });
+        f.sockets[0].onmessage(wsFrameEvent({
+            event: 'sync_mode',
+            data: {
+                test_id: 99,
+                exam_mode: 'static',
+                static_page_path: 'static/2026-11-02/other-exam.html',
+            },
+        }));
         assert.equal(f.context.window.location.href, '', 'sync_mode for another test_id must not redirect student');
         assert.ok(!f.context.window.isSubmitting);
 
         // Missing test_id must also be ignored
-        f.sockets[0].onmessage({
-            data: JSON.stringify({
-                event: 'sync_mode',
-                data: {
-                    exam_mode: 'static',
-                    static_page_path: 'static/2026-11-02/missing-id.html',
-                },
-            }),
-        });
+        f.sockets[0].onmessage(wsFrameEvent({
+            event: 'sync_mode',
+            data: {
+                exam_mode: 'static',
+                static_page_path: 'static/2026-11-02/missing-id.html',
+            },
+        }));
         assert.equal(f.context.window.location.href, '', 'sync_mode without test_id must not redirect student');
 
         // Matching test_id MUST redirect
-        f.sockets[0].onmessage({
-            data: JSON.stringify({
-                event: 'sync_mode',
-                data: {
-                    test_id: 5,
-                    exam_mode: 'static',
-                    static_page_path: 'static/2026-11-02/test-5.html',
-                },
-            }),
-        });
+        f.sockets[0].onmessage(wsFrameEvent({
+            event: 'sync_mode',
+            data: {
+                test_id: 5,
+                exam_mode: 'static',
+                static_page_path: 'static/2026-11-02/test-5.html',
+            },
+        }));
+        f.advance(900);
         assert.match(f.context.window.location.href, /static\/2026-11-02\/test-5\.html$/);
     });
 }
@@ -318,15 +325,13 @@ test('public/assets/exam-app.js: extend_time computes new deadline from beginTim
     f.app.connectWebSocket('ws://localhost');
     f.sockets[0].open();
 
-    f.sockets[0].onmessage({
-        data: JSON.stringify({
-            event: 'extend_time',
-            data: {
-                test_id: 5,
-                duration_minutes: 75,
-            },
-        }),
-    });
+    f.sockets[0].onmessage(wsFrameEvent({
+        event: 'extend_time',
+        data: {
+            test_id: 5,
+            duration_minutes: 75,
+        },
+    }));
 
     assert.equal(f.app.durationMinutes, 75);
     assert.equal(f.app.endTimeMs, 1_000_000 + (75 * 60 * 1000));
@@ -336,20 +341,18 @@ test('app/Views/proctor/live.php: handleProctorReport escapes HTML payloads agai
     const f = createProctorFixture({ role: 'admin' });
     f.dashboard.initDashboard();
     f.sockets[0].open();
-    f.sockets[0].onmessage({ data: JSON.stringify({ event: 'connected', data: { message: 'ok' } }) });
+    f.sockets[0].onmessage(wsFrameEvent({ event: 'connected', data: { message: 'ok' } }));
 
-    f.sockets[0].onmessage({
-        data: JSON.stringify({
-            event: 'proctor_alert',
-            data: {
-                event: 'proctor_report_alert',
-                proctor_name: '<img src=x onerror=alert(1)>',
-                suggested_action: '<script>evil()</script>',
-                student_username: 'siswa"onload="alert(2)',
-                reason: 'Alasan <svg onload=alert(3)> & "kutip"',
-            },
-        }),
-    });
+    f.sockets[0].onmessage(wsFrameEvent({
+        event: 'proctor_alert',
+        data: {
+            event: 'proctor_report_alert',
+            proctor_name: '<img src=x onerror=alert(1)>',
+            suggested_action: '<script>evil()</script>',
+            student_username: 'siswa"onload="alert(2)',
+            reason: 'Alasan <svg onload=alert(3)> & "kutip"',
+        },
+    }));
 
     assert.equal(f.swalCalls.length, 1);
     const html = f.swalCalls[0].html;
@@ -364,20 +367,18 @@ test('app/Views/proctor/live.php: proctor_alert handles flat and nested auto_sub
     const f = createProctorFixture({ role: 'admin' });
     f.dashboard.initDashboard();
     f.sockets[0].open();
-    f.sockets[0].onmessage({ data: JSON.stringify({ event: 'connected', data: { message: 'ok' } }) });
+    f.sockets[0].onmessage(wsFrameEvent({ event: 'connected', data: { message: 'ok' } }));
 
     // Flat unwrapped payload from hardened WebSocketServerHandler
-    f.sockets[0].onmessage({
-        data: JSON.stringify({
-            event: 'proctor_alert',
-            data: {
-                event: 'auto_submit',
-                user_id: '10',
-                test_id: 5,
-                reason: 'membuka tab lain',
-            },
-        }),
-    });
+    f.sockets[0].onmessage(wsFrameEvent({
+        event: 'proctor_alert',
+        data: {
+            event: 'auto_submit',
+            user_id: '10',
+            test_id: 5,
+            reason: 'membuka tab lain',
+        },
+    }));
 
     assert.equal(f.dashboard.students[0].status, 3);
     assert.equal(f.dashboard.students[0].strikes, 1);
@@ -388,20 +389,18 @@ test('app/Views/proctor/live.php: proctor_alert handles flat and nested auto_sub
     const fMod = createProctorFixture({ role: 'admin' });
     fMod.dashboard.initDashboard();
     fMod.sockets[0].open();
-    fMod.sockets[0].onmessage({ data: JSON.stringify({ event: 'connected', data: { message: 'ok' } }) });
-    fMod.sockets[0].onmessage({
-        data: JSON.stringify({
+    fMod.sockets[0].onmessage(wsFrameEvent({ event: 'connected', data: { message: 'ok' } }));
+    fMod.sockets[0].onmessage(wsFrameEvent({
+        event: 'proctor_alert',
+        data: {
             event: 'proctor_alert',
             data: {
-                event: 'proctor_alert',
-                data: {
-                    event: 'modified_browser',
-                    user_id: 10,
-                    test_id: 5,
-                },
+                event: 'modified_browser',
+                user_id: 10,
+                test_id: 5,
             },
-        }),
-    });
+        },
+    }));
     assert.equal(fMod.dashboard.students[0].banned, true);
     assert.equal(fMod.dashboard.students[0].strikes, 1);
 });
@@ -411,8 +410,8 @@ test('app/Views/proctor/live.php: kick event and repeated unauthenticated closes
     const fKick = createProctorFixture({ role: 'admin' });
     fKick.dashboard.initDashboard();
     fKick.sockets[0].open();
-    fKick.sockets[0].onmessage({ data: JSON.stringify({ event: 'connected', data: { message: 'ok' } }) });
-    fKick.sockets[0].onmessage({ data: JSON.stringify({ event: 'kick', data: { message: 'Sesi dicabut' } }) });
+    fKick.sockets[0].onmessage(wsFrameEvent({ event: 'connected', data: { message: 'ok' } }));
+    fKick.sockets[0].onmessage(wsFrameEvent({ event: 'kick', data: { message: 'Sesi dicabut' } }));
     fKick.advance(30_000);
 
     assert.equal(fKick.sockets.length, 1, 'Must not reconnect after kick');
@@ -502,21 +501,19 @@ test('app/Views/proctor/live.php: device_flag hydration, filters, badges, WebSoc
 
     // Simulasi event real-time device_flag masuk untuk Rudi -> menjadi denied (Tanpa Fullscreen)
     f.sockets[0].open();
-    f.sockets[0].onmessage({ data: JSON.stringify({ event: 'connected', data: { message: 'ok' } }) });
-    f.sockets[0].onmessage({
-        data: JSON.stringify({
-            event: 'proctor_alert',
-            data: {
-                event: 'device_flag',
-                user_id: 13,
-                test_id: 5,
-                device_class: 'desktop',
-                kiosk_bypass: false,
-                fullscreen_status: 'denied',
-                updated_at: 1700000100,
-            },
-        }),
-    });
+    f.sockets[0].onmessage(wsFrameEvent({ event: 'connected', data: { message: 'ok' } }));
+    f.sockets[0].onmessage(wsFrameEvent({
+        event: 'proctor_alert',
+        data: {
+            event: 'device_flag',
+            user_id: 13,
+            test_id: 5,
+            device_class: 'desktop',
+            kiosk_bypass: false,
+            fullscreen_status: 'denied',
+            updated_at: 1700000100,
+        },
+    }));
 
     assert.equal(f.dashboard.students[2].fullscreen_status, 'denied');
     assert.equal(f.dashboard.flaggedCount, 2);
@@ -524,19 +521,17 @@ test('app/Views/proctor/live.php: device_flag hydration, filters, badges, WebSoc
     assert.equal(f.swalCalls.length, 1);
 
     // XSS payload di nama siswa harus ter-escape pada toast device_flag
-    f.sockets[0].onmessage({
-        data: JSON.stringify({
-            event: 'proctor_alert',
-            data: {
-                event: 'device_flag',
-                user_id: 11,
-                test_id: 5,
-                device_class: 'iphone',
-                kiosk_bypass: true,
-                fullscreen_status: 'denied',
-            },
-        }),
-    });
+    f.sockets[0].onmessage(wsFrameEvent({
+        event: 'proctor_alert',
+        data: {
+            event: 'device_flag',
+            user_id: 11,
+            test_id: 5,
+            device_class: 'iphone',
+            kiosk_bypass: true,
+            fullscreen_status: 'denied',
+        },
+    }));
     assert.equal(f.swalCalls.length, 2);
     assert.ok(!f.swalCalls[1].html.includes('<script>'));
     assert.ok(f.swalCalls[1].html.includes('&lt;script&gt;'));

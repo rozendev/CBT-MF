@@ -2,8 +2,10 @@
 
 namespace App\Libraries;
 
+use App\Libraries\Protobuf\ProtoSchema;
 use Ratchet\ConnectionInterface;
 use Ratchet\MessageComponentInterface;
+use Ratchet\RFC6455\Messaging\Frame;
 
 use function React\Promise\resolve;
 
@@ -26,6 +28,9 @@ class WebSocketServerHandler implements MessageComponentInterface
     /** @var array<int, list<ConnectionInterface>> */
     protected $proctorUserConnections;
 
+    /** @var array<int, bool> */
+    protected array $activeWsPresenceTestIds = [];
+
     protected $asyncRedis;
 
     protected bool $pubSubHealthy = true;
@@ -42,6 +47,15 @@ class WebSocketServerHandler implements MessageComponentInterface
         $this->testConnections        = [];
         $this->proctorRooms           = [];
         $this->proctorUserConnections = [];
+    }
+
+    private function encodeWsFrame(array $payload): Frame
+    {
+        if (!isset($payload['type']) && isset($payload['event']) && is_string($payload['event'])) {
+            $payload['type'] = $payload['event'];
+        }
+        $bytes = ProtoSchema::encode('WsFrame', $payload);
+        return new Frame($bytes, true, Frame::OP_BINARY);
     }
 
     public function setPubSubHealthy(bool $healthy): void
@@ -112,9 +126,13 @@ class WebSocketServerHandler implements MessageComponentInterface
                     $this->proctorUserConnections[$userId] ??= [];
                     $this->proctorUserConnections[$userId][] = $conn;
 
-                    $conn->send(json_encode([
-                        'event' => 'connected',
-                        'data'  => [
+                    $conn->send($this->encodeWsFrame([
+                        'event'          => 'connected',
+                        'type'           => 'connected',
+                        'test_id'        => $testId,
+                        'pubsub_healthy' => $this->pubSubHealthy,
+                        'message'        => 'Proctor WebSocket connected to test ' . $testId,
+                        'data'           => [
                             'message'        => 'Proctor WebSocket connected to test ' . $testId,
                             'pubsub_healthy' => $this->pubSubHealthy,
                         ],
@@ -220,9 +238,12 @@ class WebSocketServerHandler implements MessageComponentInterface
                                         $this->testConnections[$testId] ??= [];
                                         $this->testConnections[$testId][] = $conn;
 
-                                        $conn->send(json_encode([
-                                            'event' => 'connected',
-                                            'data'  => [
+                                        $conn->send($this->encodeWsFrame([
+                                            'event'      => 'connected',
+                                            'type'       => 'connected',
+                                            'attempt_id' => $attemptId,
+                                            'message'    => 'WebSocket connected',
+                                            'data'       => [
                                                 'message'    => 'WebSocket connected',
                                                 'attempt_id' => $attemptId,
                                             ],
@@ -260,14 +281,18 @@ class WebSocketServerHandler implements MessageComponentInterface
             return;
         }
 
-        $data = json_decode($raw, true);
-        if (!is_array($data)) {
+        try {
+            $data = ProtoSchema::decode('WsFrame', $raw);
+        } catch (\Throwable $e) {
+            return;
+        }
+        if ($data === []) {
             return;
         }
 
         $now = $this->now();
 
-        if (($data['event'] ?? '') === 'pong') {
+        if (($data['event'] ?? $data['type'] ?? '') === 'pong') {
             $from->lastPong = $now;
             if (($from->role ?? '') === 'student') {
                 $this->touchWsPresence((int) ($from->testId ?? 0), (int) ($from->userId ?? 0), $now);
@@ -397,9 +422,13 @@ class WebSocketServerHandler implements MessageComponentInterface
         $attemptId = isset($eventData['attempt_id']) ? (int) $eventData['attempt_id'] : 0;
         $testId    = isset($eventData['test_id']) ? (int) $eventData['test_id'] : 0;
 
-        $message = json_encode([
-            'event' => $event,
-            'data'  => $eventData,
+        $message = $this->encodeWsFrame([
+            'event'      => $event,
+            'type'       => $event,
+            'user_id'    => $userId > 0 ? $userId : null,
+            'attempt_id' => $attemptId > 0 ? $attemptId : null,
+            'test_id'    => $testId > 0 ? $testId : null,
+            'data'       => $eventData,
         ]);
 
         $isTerminal = in_array($event, ['kick', 'ban', 'ejected'], true);
@@ -471,8 +500,9 @@ class WebSocketServerHandler implements MessageComponentInterface
 
     public function broadcastToProctors(array $eventData, $testId = null)
     {
-        $message = json_encode([
+        $message = $this->encodeWsFrame([
             'event' => 'proctor_alert',
+            'type'  => 'proctor_alert',
             'data'  => $eventData,
         ]);
 
@@ -497,9 +527,12 @@ class WebSocketServerHandler implements MessageComponentInterface
 
     public function broadcastHeartbeat()
     {
-        $message = json_encode([
-            'event' => 'heartbeat',
-            'data'  => [
+        $message = $this->encodeWsFrame([
+            'event'          => 'heartbeat',
+            'type'           => 'heartbeat',
+            'pubsub_healthy' => $this->pubSubHealthy,
+            'timestamp'      => $this->now(),
+            'data'           => [
                 'time'           => date('H:i:s', $this->now()),
                 'pubsub_healthy' => $this->pubSubHealthy,
             ],
@@ -571,7 +604,7 @@ class WebSocketServerHandler implements MessageComponentInterface
                             }
 
                             $idleState = StudentIdleSession::parseIdleStateJson($rawIdle);
-                            if ($idleState !== null && !StudentIdleSession::isWsConnectionAllowed($idleState, $loginToken, $loginToken, $now)) {
+                            if ($idleState !== null && $loginToken === null && !StudentIdleSession::isWsConnectionAllowed($idleState, null, null, $now)) {
                                 $this->closeAndDetach($conn);
                                 return;
                             }
@@ -751,6 +784,7 @@ class WebSocketServerHandler implements MessageComponentInterface
             return;
         }
 
+        $this->activeWsPresenceTestIds[$testId] = true;
         $key     = self::wsPresenceKey($testId);
         $promise = $this->asyncRedis->hset($key, (string) $userId, (string) $now);
         if (is_object($promise) && method_exists($promise, 'then')) {
@@ -779,6 +813,44 @@ class WebSocketServerHandler implements MessageComponentInterface
         if (is_object($promise) && method_exists($promise, 'then')) {
             $promise->then(null, static fn (\Throwable $e) => null);
         }
+    }
+
+    /**
+     * Bersihkan seluruh hash `ws_presence:{testId}` saat proses WebSocket server dimatikan
+     * agar daftar hadir real-time tidak tertinggal sampai TTL 120s habis.
+     */
+    public function clearAllWsPresenceSync(?object $syncRedis = null): int
+    {
+        $testIds = $this->activeWsPresenceTestIds;
+        foreach ($this->testConnections as $tid => $conns) {
+            if ((int) $tid > 0 && !empty($conns)) {
+                $testIds[(int) $tid] = true;
+            }
+        }
+        foreach ($this->clients as $conn) {
+            $tid = (int) ($conn->testId ?? 0);
+            if ($tid > 0 && empty($conn->isProctor)) {
+                $testIds[$tid] = true;
+            }
+        }
+
+        if (empty($testIds) || $syncRedis === null) {
+            $this->activeWsPresenceTestIds = [];
+            return 0;
+        }
+
+        $deleted = 0;
+        foreach (array_keys($testIds) as $tid) {
+            try {
+                $syncRedis->del(self::wsPresenceKey((int) $tid));
+                $deleted++;
+            } catch (\Throwable $e) {
+                log_message('warning', 'WebSocketServerHandler::clearAllWsPresenceSync gagal hapus test ' . $tid . ': ' . $e->getMessage());
+            }
+        }
+        $this->activeWsPresenceTestIds = [];
+
+        return $deleted;
     }
 
     /**

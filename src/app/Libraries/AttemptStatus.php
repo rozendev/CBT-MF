@@ -30,6 +30,7 @@ enum AttemptStatus: int
         'manual_submit',
         'auto_submit_cheat',
         'expiry_cron',
+        'force_finish',
     ];
 
     public static function normalizePauseReason(?string $reason): string
@@ -72,13 +73,14 @@ enum AttemptStatus: int
     }
 
     /**
-     * Statuses eligible for getActiveAttempt() lookups (uncompleted / paused / hard-locked).
+     * Statuses eligible for getActiveAttempt() lookups (active / paused / hard-locked).
+     * Retired CREATED (0) is excluded so all active queries use [1, 2, 4] uniformly.
      *
      * @return list<int>
      */
     public static function activeQueryValues(): array
     {
-        return [self::CREATED->value, self::ACTIVE->value, self::PAUSED->value, self::LOCKED->value];
+        return [self::ACTIVE->value, self::PAUSED->value, self::LOCKED->value];
     }
 
     /**
@@ -88,7 +90,7 @@ enum AttemptStatus: int
      */
     public static function workableRawValues(): array
     {
-        return [self::CREATED->value, self::ACTIVE->value];
+        return [self::ACTIVE->value];
     }
 
     /**
@@ -108,7 +110,7 @@ enum AttemptStatus: int
      */
     public static function scoringCompletableRawValues(): array
     {
-        return [self::CREATED->value, self::ACTIVE->value, self::PAUSED->value, self::LOCKED->value];
+        return [self::ACTIVE->value, self::PAUSED->value, self::LOCKED->value];
     }
 
     /**
@@ -144,12 +146,12 @@ enum AttemptStatus: int
 
     public function canAcceptWork(): bool
     {
-        return $this === self::CREATED || $this === self::ACTIVE;
+        return $this === self::ACTIVE;
     }
 
     public function canAutoSubmitOnCheat(): bool
     {
-        return $this === self::CREATED || $this === self::ACTIVE;
+        return $this === self::ACTIVE;
     }
 
     public function canFinalizeOnExpiry(): bool
@@ -159,7 +161,7 @@ enum AttemptStatus: int
 
     public function canCompleteViaScoring(): bool
     {
-        return $this === self::CREATED || $this === self::ACTIVE || $this === self::PAUSED || $this === self::LOCKED;
+        return $this === self::ACTIVE || $this === self::PAUSED || $this === self::LOCKED;
     }
 
     public function blocksResumption(): bool
@@ -167,9 +169,23 @@ enum AttemptStatus: int
         return $this === self::PAUSED || $this === self::LOCKED;
     }
 
+    public static function messageForPauseReason(string $pauseReason, self $status): string
+    {
+        return match (self::normalizePauseReason($pauseReason)) {
+            'proctor_eject'    => 'Ujian Anda dijeda sementara oleh pengawas. Hubungi pengawas.',
+            'device_ban_eject' => 'Perangkat ini diblokir sementara atau ujian dijeda oleh pengawas. Hubungi pengawas.',
+            'cheat_ban'        => 'Sesi ujian dikunci karena pelanggaran aturan ujian. Hubungi pengawas.',
+            'account_ban'      => 'Akun atau sesi ujian Anda sedang dikunci oleh pengawas/admin. Hubungi pengawas.',
+            default            => $status === self::LOCKED
+                ? 'Sesi ujian dikunci karena pelanggaran atau tindakan pengawas. Hubungi pengawas.'
+                : 'Ujian Anda dijeda sementara oleh pengawas. Hubungi pengawas.',
+        };
+    }
+
     /**
-     * Resolves explicit pause reason for PAUSED (2) or LOCKED (4), falling back
-     * deterministically for legacy rows where `pause_reason` is 'none'.
+     * Resolves explicit pause reason for PAUSED (2) or LOCKED (4).
+     * PAUSED (2) defaults to `proctor_eject` even if `cheat_strikes > 0`,
+     * avoiding misclassifying manual proctor ejects as cheat bans.
      */
     public static function resolveEffectivePauseReason(
         int|string|null $status,
@@ -187,16 +203,19 @@ enum AttemptStatus: int
             return $normalized;
         }
 
+        if ($resolved === self::PAUSED && $userIsActive) {
+            return 'proctor_eject';
+        }
+
         if ($resolved === self::LOCKED || !$userIsActive) {
             return $cheatStrikes > 0 ? 'cheat_ban' : 'account_ban';
         }
 
-        return $cheatStrikes > 0 ? 'cheat_ban' : 'proctor_eject';
+        return 'proctor_eject';
     }
 
     /**
-     * Disambiguates PAUSED (2) / LOCKED (4), preferring persisted `pause_reason`
-     * when available and falling back to legacy heuristics when absent.
+     * Disambiguates PAUSED (2) / LOCKED (4), preferring persisted `pause_reason`.
      */
     public static function classifyPausedSemantics(
         int|string|null $status,
@@ -206,8 +225,12 @@ enum AttemptStatus: int
     ): string {
         $resolved = self::fromRaw($status);
 
-        if ($resolved === self::CREATED || $resolved === self::ACTIVE) {
+        if ($resolved === self::ACTIVE) {
             return 'active';
+        }
+
+        if ($resolved === self::CREATED) {
+            return 'retired_created';
         }
 
         if ($resolved === self::PAUSED || $resolved === self::LOCKED) {
@@ -220,7 +243,7 @@ enum AttemptStatus: int
                 return 'banned_locked';
             }
 
-            return $cheatStrikes > 0 ? 'cheat_paused' : 'proctor_paused';
+            return 'proctor_paused';
         }
 
         return 'terminal';
@@ -239,16 +262,16 @@ enum AttemptStatus: int
     ): array {
         $resolved = self::fromRaw($attemptStatus);
 
-        if ($resolved === self::CREATED || $resolved === self::ACTIVE) {
+        if ($resolved === self::ACTIVE) {
             return ['status' => 'resume', 'message' => 'Anda punya pengerjaan yang belum selesai.'];
         }
 
         if ($resolved === self::PAUSED) {
-            return ['status' => 'locked', 'message' => 'Ujian dikunci karena pelanggaran. Hubungi pengawas.'];
+            return ['status' => 'locked', 'message' => 'Ujian dijeda sementara oleh pengawas. Hubungi pengawas.'];
         }
 
         if ($resolved === self::LOCKED) {
-            return ['status' => 'locked', 'message' => 'Sesi ujian dikunci oleh pengawas. Hubungi pengawas.'];
+            return ['status' => 'locked', 'message' => 'Sesi ujian dikunci karena pelanggaran atau tindakan pengawas. Hubungi pengawas.'];
         }
 
         if ($resolved === self::COMPLETED && empty($test->is_repeatable)) {

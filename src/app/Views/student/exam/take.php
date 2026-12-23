@@ -6,30 +6,80 @@ $textColor = $settingModel->getValue('text_color', '#212529');
 $appLogo = $settingModel->getValue('app_logo', '');
 $appFavicon = $settingModel->getValue('app_favicon', '');
 $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? base_url($appLogo) : base_url('favicon.ico'));
-$appName = $settingModel->getValue('app_name', 'Sistem Ujian');
-$antiCheatTitle = $settingModel->getValue('anti_cheat_title', '⚠️ Peringatan Kecurangan!');
+$appName = $settingModel->getValue('app_name', 'CBT-MF');
+$antiCheatTitle = $settingModel->getValue('anti_cheat_title', 'Peringatan Kecurangan!');
 $antiCheatMessage = $settingModel->getValue('anti_cheat_message', 'Sistem mendeteksi Anda meninggalkan halaman ujian.');
 $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
+
+/* ── Lighthouse/payload guard untuk perangkat entry-level ──
+   Select2 hanya diperlukan untuk soal menjodohkan (type 4); KaTeX hanya
+   bila ada indikasi rumus. Bila tidak ada, jangan kirim ~300KB CSS/JS. */
+$hasMatching = false;
+$hasMath = false;
+$mathNeedles = ['ql-formula', '$$', '\(', '\['];
+$scanForMath = static function ($text) use ($mathNeedles) {
+    if (!is_string($text) || $text === '') {
+        return false;
+    }
+    foreach ($mathNeedles as $needle) {
+        if (strpos($text, $needle) !== false) {
+            return true;
+        }
+    }
+    return false;
+};
+$questionList = is_array($questions ?? null) ? $questions : [];
+foreach ($questionList as $q) {
+    if ((int) ($q->question_type ?? 0) === 4) {
+        $hasMatching = true;
+    }
+    if (!$hasMath) {
+        if ($scanForMath($q->question_text ?? '') || $scanForMath($q->answer_text ?? '')) {
+            $hasMath = true;
+        }
+    }
+}
+if (!$hasMath && is_array($answers ?? null)) {
+    foreach ($answers as $answerGroup) {
+        foreach ((array) $answerGroup as $ans) {
+            if ($scanForMath($ans->answer_text ?? '')) {
+                $hasMath = true;
+                break 2;
+            }
+        }
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Ujian: <?= esc($test->name) ?> - <?= esc($appName) ?></title>
     <link rel="icon" href="<?= $faviconUrl ?>">
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
-    <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css') ?>" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-    <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+    <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/outfit.css?v=2') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-theme.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-theme.css') ?: '1')) ?>" rel="stylesheet">
+    <script src="<?= base_url('assets/cbt-theme.js?v=' . (@filemtime(FCPATH . 'assets/cbt-theme.js') ?: '1')) ?>"></script>
+    <?php if ($hasMatching): ?>
+    <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
+    <?php endif; ?>
+    <?php if ($hasMath): ?>
+    <link rel="stylesheet" href="<?= base_url('vendor/katex/katex.min.css') ?>">
+    <script defer src="<?= base_url('vendor/katex/katex.min.js') ?>"></script>
+    <script defer src="<?= base_url('vendor/katex/auto-render.min.js') ?>"></script>
+    <?php endif; ?>
     <script>
         window.renderMath = () => {
+            // No-op bila halaman tidak memuat KaTeX (tidak ada soal berumus).
+            if (typeof window.katex === 'undefined') return;
             const container = document.querySelector('.question-container');
             if (!container) return;
-            
+
             // 1. Render Quill Editor Formulas
             container.querySelectorAll('.ql-formula').forEach(function(el) {
                 if (!el.hasAttribute('data-rendered')) {
@@ -71,15 +121,29 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             --color-text-muted: #6c757d;
             --color-danger: #dc3545;
             --color-warning: #ffc107;
+            --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px;
+            --exam-r: 16px;
+            --exam-card-p: 24px;
+            --exam-opt-r: max(8px, calc(var(--exam-r) - 6px));
+            --exam-badge-r: max(4px, calc(var(--exam-opt-r) - 4px));
+            --exam-ctl-r: 10px;
+            --exam-line: rgba(16, 24, 40, 0.09);
+            --exam-line-strong: rgba(16, 24, 40, 0.16);
+            --exam-shadow: 0 0 0 1px var(--exam-line), 0 1px 2px rgba(16, 24, 40, 0.05), 0 12px 28px -20px rgba(16, 24, 40, 0.16);
         }
         body {
+            --q-font-size: 16px;
+            --a-font-size: 15px;
             background-color: var(--color-background); 
             color: var(--color-text);
             font-family: 'Outfit', sans-serif;
             -webkit-font-smoothing: antialiased;
-            text-rendering: optimizeLegibility;
-            padding-bottom: 80px; /* Space for bottom nav */
+            padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+            overflow-x: hidden;
         }
+        body[data-font-scale="sm"] { --q-font-size: 14.5px; --a-font-size: 14px; }
+        body[data-font-scale="lg"] { --q-font-size: 18px; --a-font-size: 16.5px; }
+        .num { font-variant-numeric: tabular-nums; }
 
         /* Sidebar Layout */
         .exam-layout {
@@ -91,14 +155,18 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             min-width: 0;
         }
         
-        /* Beautiful Desktop Drawer */
+        /* Desktop Drawer */
         .desktop-drawer-wrapper {
+            display: none;
             position: fixed;
             right: 0;
             top: 0;
             height: 100vh;
-            width: 40px; /* Trigger area */
+            width: 40px;
             z-index: 1040;
+        }
+        @media (min-width: 992px) {
+            .desktop-drawer-wrapper { display: block; }
         }
         .desktop-drawer-trigger {
             position: absolute;
@@ -106,16 +174,16 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             top: 50%;
             transform: translateY(-50%);
             background: var(--color-surface);
-            border: 1px solid rgba(0,0,0,0.08);
+            border: 1px solid var(--exam-line);
             border-right: none;
-            border-radius: 16px 0 0 16px;
+            border-radius: var(--exam-r) 0 0 var(--exam-r);
             padding: 20px 8px;
-            box-shadow: -4px 0 15px rgba(0,0,0,0.05);
+            box-shadow: -4px 0 16px rgba(16, 24, 40, 0.06);
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            transition: all 0.3s ease;
+            transition: transform 0.3s ease, opacity 0.3s ease;
             cursor: pointer;
         }
         .desktop-drawer-wrapper:hover .desktop-drawer-trigger {
@@ -124,24 +192,24 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         }
         .desktop-drawer {
             position: absolute;
-            right: -360px; /* Hidden */
+            right: -360px;
             top: 0;
             width: 360px;
             height: 100vh;
             background: var(--color-surface);
-            box-shadow: -10px 0 30px rgba(0,0,0,0.1);
+            box-shadow: -10px 0 30px rgba(16, 24, 40, 0.10);
             transition: right 0.4s cubic-bezier(0.16, 1, 0.3, 1);
             display: flex;
             flex-direction: column;
-            padding: 30px 24px;
+            padding: 24px;
             overflow-y: auto;
-            border-left: 1px solid rgba(0,0,0,0.05);
+            border-left: 1px solid var(--exam-line);
         }
         .desktop-drawer-wrapper:hover .desktop-drawer {
-            right: 0; /* Slide in on hover */
+            right: 0;
         }
         .desktop-drawer-wrapper:hover {
-            width: 360px; /* Expand hover area so drawer stays open */
+            width: 360px;
         }
         
         .noselect { -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none; }
@@ -149,32 +217,45 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         /* Anti Cheat Overlay */
         .suspend-overlay {
             position: fixed; inset: 0; z-index: 99998;
-            background: #000000;
+            background: #0f172a;
             display: flex; flex-direction: column; align-items: center; justify-content: center;
             color: white; text-align: center;
+            padding: 24px;
+        }
+        #suspendTimerDisplay,
+        #strikeCount,
+        #maxStrikes {
+            font-variant-numeric: tabular-nums;
         }
 
-        /* Top Navigation */
-        .exam-topbar {
+        /* Unified Sticky Top Header (Topbar + Progress) */
+        .exam-header-sticky {
             position: sticky;
             top: 0;
             z-index: 1020;
             background: var(--color-surface);
-            border-bottom: 1px solid rgba(0,0,0,0.08);
-            padding: 12px 16px;
+        }
+        .exam-topbar {
+            background: var(--color-surface);
+            border-bottom: 1px solid var(--exam-line);
+            padding: 10px 16px;
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 10px;
         }
         .exam-title-area {
             display: flex;
             flex-direction: column;
             overflow: hidden;
-            max-width: 60%;
+            min-width: 0;
+            flex: 1;
         }
         .exam-title-text {
             font-weight: 700;
-            font-size: 16px;
+            font-size: 15px;
+            line-height: 1.25;
+            letter-spacing: -0.015em;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -182,35 +263,56 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         }
         .exam-student-text {
             font-size: 12px;
+            line-height: 1.3;
             color: var(--color-text-muted);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
         .exam-timer-chip {
-            background: rgba(var(--color-primary-rgb), 0.1);
+            background: rgba(var(--color-primary-rgb), 0.10);
             color: var(--color-primary);
-            padding: 6px 12px;
+            height: 36px;
+            padding: 0 12px;
             border-radius: 9999px;
             font-weight: 700;
-            font-size: 14px;
-            display: flex;
+            font-size: 13.5px;
+            line-height: 1;
+            font-variant-numeric: tabular-nums;
+            display: inline-flex;
             align-items: center;
             gap: 6px;
+            white-space: nowrap;
+            flex-shrink: 0;
         }
         .exam-timer-chip.danger {
-            background: rgba(220,53,69,0.1);
+            background: rgba(220, 53, 69, 0.12);
             color: var(--color-danger);
         }
+        .btn-grid-trigger {
+            height: 36px;
+            padding: 0 10px;
+            border-radius: 8px;
+            border: 1px solid var(--exam-line-strong);
+            background: var(--color-surface);
+            color: var(--color-text);
+            font-size: 13px;
+            font-weight: 700;
+            line-height: 1;
+            font-variant-numeric: tabular-nums;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        .btn-grid-trigger:active { background: rgba(16, 24, 40, 0.05); }
         
         /* Progress Bar */
         .progress-wrapper {
             width: 100%;
-            height: 4px;
-            background: rgba(0,0,0,0.05);
-            position: sticky;
-            top: 61px; /* approximate height of topbar */
-            z-index: 1019;
+            height: 3px;
+            background: rgba(16, 24, 40, 0.06);
         }
         .progress-fill {
             height: 100%;
@@ -221,201 +323,430 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         /* Question Area */
         .question-container {
             padding: 24px 32px;
-            max-width: 900px;
+            max-width: 880px;
             margin: 0 auto;
         }
+        .question-card {
+            background: var(--color-surface);
+            border-radius: var(--exam-r);
+            padding: var(--exam-card-p);
+            box-shadow: var(--exam-shadow);
+            overflow: clip;
+        }
+        .question-card-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 16px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid var(--exam-line);
+        }
         .question-label {
-            font-size: 13px;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            line-height: 1.3;
             color: var(--color-text-muted);
-            font-weight: 600;
-            margin-bottom: 12px;
+            font-weight: 700;
+            margin: 0;
             text-transform: uppercase;
-            letter-spacing: 0.5px;
+            letter-spacing: 0.06em;
+            font-variant-numeric: tabular-nums;
+        }
+        .question-label span {
+            font-variant-numeric: tabular-nums;
+            color: var(--color-text);
+        }
+        .font-sizer {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+            padding: 2px;
+            border-radius: 8px;
+            background: rgba(16, 24, 40, 0.04);
+            border: 1px solid var(--exam-line);
+        }
+        .font-sizer button {
+            height: 26px;
+            min-width: 28px;
+            padding: 0 6px;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: var(--color-text-muted);
+            font-size: 11.5px;
+            font-weight: 700;
+            line-height: 1;
+            cursor: pointer;
+        }
+        .font-sizer button.is-active {
+            background: var(--color-surface);
+            color: var(--color-text);
+            box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
         }
         .question-text {
-            font-size: 16px;
-            line-height: 1.6;
-            margin-bottom: 16px;
+            font-size: var(--q-font-size, 16px);
+            line-height: 1.65;
+            margin-bottom: 20px;
             color: var(--color-text);
+            max-width: 68ch;
+            overflow-wrap: break-word;
         }
         .question-text img {
             max-width: 100%;
             height: auto;
+            border-radius: var(--exam-opt-r);
+        }
+        .question-text .katex-display,
+        .answer-content .katex-display {
+            overflow-x: auto;
+            overflow-y: hidden;
+            max-width: 100%;
+            padding-block: 4px;
+        }
+        .question-text table,
+        .answer-content table {
+            display: block;
+            max-width: 100%;
+            overflow-x: auto;
+        }
+        .question-type-hint {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--color-text-muted);
+            margin-bottom: 10px;
         }
         
-        /* Answer Options */
+        /* Answer Options — konsentris: kartu (16px) -> opsi (10px) -> badge huruf (6px) */
         .answer-option {
             display: flex;
             align-items: flex-start;
             gap: 12px;
             padding: 12px 14px;
             margin-bottom: 8px;
-            border: 2px solid rgba(0,0,0,0.08);
-            border-radius: 10px;
+            border: 1.5px solid var(--exam-line);
+            border-radius: var(--exam-opt-r);
             background: var(--color-surface);
             cursor: pointer;
-            transition: all 150ms ease;
+            transition: border-color 150ms ease, background-color 150ms ease;
             min-height: 48px;
+            -webkit-tap-highlight-color: transparent;
         }
+        .answer-option:last-child { margin-bottom: 0; }
         .answer-option:hover {
-            border-color: rgba(var(--color-primary-rgb), 0.3);
+            border-color: rgba(var(--color-primary-rgb), 0.35);
+            background: rgba(var(--color-primary-rgb), 0.02);
         }
         .answer-option.selected {
             border-color: var(--color-primary);
-            background: rgba(var(--color-primary-rgb), 0.05);
+            background: rgba(var(--color-primary-rgb), 0.06);
         }
         .answer-option .form-check-input {
-            margin-top: 3px;
-            transform: scale(1.2);
+            margin-top: 5px;
+            width: 18px;
+            height: 18px;
+            border-radius: 4px;
             cursor: pointer;
+            flex-shrink: 0;
+        }
+        .answer-letter-badge {
+            width: 30px;
+            height: 30px;
+            border-radius: var(--exam-badge-r);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 13px;
+            font-weight: 700;
+            line-height: 1;
+            font-variant-numeric: tabular-nums;
+            background: rgba(16, 24, 40, 0.05);
+            color: var(--color-text-muted);
+            border: 1px solid var(--exam-line);
+            flex-shrink: 0;
+            transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+        }
+        .answer-option.selected .answer-letter-badge {
+            background: var(--color-primary);
+            border-color: var(--color-primary);
+            color: #ffffff;
         }
         .answer-content {
-            font-size: 15px;
-            line-height: 1.5;
+            font-size: var(--a-font-size, 15px);
+            line-height: 1.55;
             color: var(--color-text);
             flex-grow: 1;
+            min-width: 0;
+            padding-top: 3px;
+            overflow-wrap: break-word;
         }
+        .answer-content p:last-child { margin-bottom: 0; }
         .answer-content img {
             max-width: 100%;
             height: auto;
+            border-radius: var(--exam-badge-r);
         }
 
-        /* Bottom Navigation */
+        /* 16px mencegah auto-zoom paksa di iOS Safari / SEB WKWebView */
+        .exam-essay-input {
+            border-radius: var(--exam-opt-r) !important;
+            border-color: var(--exam-line-strong);
+            font-size: 16px;
+            line-height: 1.6;
+            padding: 12px 14px;
+        }
+        .exam-essay-input:focus {
+            border-color: var(--color-primary);
+            box-shadow: 0 0 0 3px rgba(var(--color-primary-rgb), 0.18);
+        }
+
+        .exam-match-row {
+            border-radius: var(--exam-opt-r);
+            background: rgba(16, 24, 40, 0.025);
+            border: 1px solid var(--exam-line);
+            padding: 12px 14px;
+            margin-bottom: 10px;
+        }
+        .exam-match-row .form-select {
+            border-radius: var(--exam-badge-r);
+            min-height: 44px;
+            font-size: 16px;
+            border-color: var(--exam-line-strong);
+        }
+
+        /* Benar / Salah responsif: sebaris di desktop, tumpuk 2 tombol 44px penuh di mobile */
+        .exam-tf-list {
+            display: grid;
+            gap: 10px;
+        }
+        .exam-tf-item {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            align-items: center;
+            gap: 12px;
+            padding: 12px 14px;
+            border: 1px solid var(--exam-line);
+            border-radius: var(--exam-opt-r);
+            background: rgba(16, 24, 40, 0.02);
+        }
+        .exam-tf-stmt {
+            font-size: var(--a-font-size, 15px);
+            line-height: 1.5;
+            color: var(--color-text);
+            min-width: 0;
+            overflow-wrap: break-word;
+        }
+        .exam-tf-stmt p:last-child { margin-bottom: 0; }
+        .exam-tf-choices {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(88px, 1fr));
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .exam-tf-choice {
+            height: 42px;
+            padding: 0 12px;
+            border-radius: var(--exam-badge-r);
+            border: 1.5px solid var(--exam-line-strong);
+            background: var(--color-surface);
+            color: var(--color-text);
+            font-size: 14px;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            cursor: pointer;
+            user-select: none;
+            transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+        }
+        .exam-tf-choice.is-true.is-selected {
+            border-color: #15803d;
+            background: #15803d;
+            color: #ffffff;
+        }
+        .exam-tf-choice.is-false.is-selected {
+            border-color: #dc2626;
+            background: #dc2626;
+            color: #ffffff;
+        }
+
+        /* Bottom Navigation — ramah jempol di mobile + safe-area inset */
         .bottom-nav {
             position: fixed;
             bottom: 0;
             left: 0;
             right: 0;
             background: var(--color-surface);
-            border-top: 1px solid rgba(0,0,0,0.08);
-            padding: 12px 16px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
+            border-top: 1px solid var(--exam-line);
+            padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
             z-index: 1020;
-            box-shadow: 0 -4px 12px rgba(0,0,0,0.05);
+            box-shadow: 0 -4px 16px rgba(16, 24, 40, 0.05);
+        }
+        .bottom-nav-inner {
+            max-width: 880px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+            align-items: center;
+            gap: 8px;
         }
         .btn-nav {
-            height: 48px;
-            border-radius: 9999px;
+            height: 46px;
+            border-radius: var(--exam-ctl-r);
             font-weight: 600;
-            padding: 0 24px;
+            font-size: 14.5px;
+            padding: 0 16px;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            gap: 8px;
-            transition: all 150ms ease;
-            border: none;
+            gap: 6px;
+            transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease, transform 150ms ease;
+            border: 1px solid transparent;
             cursor: pointer;
+            white-space: nowrap;
+            -webkit-tap-highlight-color: transparent;
         }
+        .btn-nav.is-prev { justify-self: start; }
+        .btn-nav.is-next { justify-self: end; }
+        .btn-nav:disabled { opacity: 0.36; cursor: not-allowed; pointer-events: none; }
         .btn-nav.ghost {
             background: transparent;
-            color: var(--color-text-muted);
+            border-color: var(--exam-line-strong);
+            color: var(--color-text);
         }
-        .btn-nav.ghost:active { background: rgba(0,0,0,0.05); }
+        .btn-nav.ghost:hover { background: rgba(16, 24, 40, 0.04); }
+        .btn-nav.ghost:active { background: rgba(16, 24, 40, 0.08); }
         .btn-nav.filled {
             background: var(--color-primary);
-            color: #fff;
+            color: #ffffff;
         }
-        .btn-nav.filled:active { transform: scale(0.96); }
+        .btn-nav.filled:hover { background: var(--color-primary-dark); }
+        .btn-nav.filled:active { transform: scale(0.98); }
         
         .btn-flag {
-            width: 48px;
-            height: 48px;
-            border-radius: 50%;
-            border: 2px solid rgba(0,0,0,0.08);
+            height: 46px;
+            padding: 0 14px;
+            border-radius: var(--exam-ctl-r);
+            border: 1.5px solid var(--exam-line-strong);
             background: var(--color-surface);
             color: var(--color-text-muted);
-            display: flex;
+            display: inline-flex;
             align-items: center;
             justify-content: center;
-            font-size: 20px;
-            transition: all 150ms ease;
+            gap: 6px;
+            font-size: 13.5px;
+            font-weight: 600;
+            transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
             cursor: pointer;
+            flex-shrink: 0;
+            -webkit-tap-highlight-color: transparent;
         }
+        .btn-flag i { font-size: 15px; line-height: 1; }
         .btn-flag.active {
-            border-color: var(--color-warning);
-            color: var(--color-warning);
-            background: rgba(255,193,7,0.1);
+            border-color: #d97706;
+            color: #92400e;
+            background: rgba(245, 158, 11, 0.14);
         }
 
         /* End Exam Button */
         .end-exam-container {
-            margin-top: 48px;
-            padding-top: 32px;
-            border-top: 1px dashed rgba(0,0,0,0.1);
+            margin-top: 32px;
+            padding-top: 24px;
+            border-top: 1px dashed var(--exam-line-strong);
             text-align: center;
         }
         .btn-end-exam {
-            background: transparent;
-            border: 2px solid var(--color-text-muted);
-            color: var(--color-text-muted);
+            background: var(--color-surface);
+            border: 1.5px solid var(--exam-line-strong);
+            color: var(--color-text);
             height: 48px;
-            border-radius: 9999px;
-            padding: 0 32px;
+            border-radius: var(--exam-ctl-r);
+            padding: 0 28px;
             font-weight: 600;
-            transition: all 150ms ease;
+            transition: border-color 150ms ease, color 150ms ease;
+            cursor: pointer;
         }
         .btn-end-exam:hover {
             border-color: var(--color-danger);
             color: var(--color-danger);
+            background: rgba(220, 53, 69, 0.05);
         }
 
         /* Sidebar Offcanvas (Mobile) */
         .offcanvas-end {
-            width: 300px;
+            width: min(336px, 88vw) !important;
+        }
+        .offcanvas-foot {
+            padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+            border-top: 1px solid var(--exam-line);
+            background: var(--color-surface);
         }
         .q-grid-container {
             display: grid;
-            grid-template-columns: repeat(5, 1fr);
+            grid-template-columns: repeat(5, minmax(0, 1fr));
             gap: 8px;
         }
         .q-grid-btn {
             width: 100%;
-            height: 48px;
+            height: 44px;
             padding: 0;
             display: flex;
             align-items: center;
             justify-content: center;
             font-weight: 700;
-            border-radius: 12px;
-            border: 2px solid transparent;
+            font-variant-numeric: tabular-nums;
+            border-radius: 8px;
+            border: 1.5px solid transparent;
             font-size: 14px;
-            transition: all 150ms ease;
+            transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
             cursor: pointer;
         }
         .q-grid-btn.answered {
             background-color: var(--color-primary);
-            color: white;
+            color: #ffffff;
         }
         .q-grid-btn.flagged {
-            background-color: var(--color-warning);
-            color: #000;
+            background-color: #fef3c7;
+            border-color: #f59e0b;
+            color: #92400e;
         }
         .q-grid-btn.unanswered {
-            background-color: rgba(0,0,0,0.04);
-            border-color: rgba(0,0,0,0.12);
+            background-color: rgba(16, 24, 40, 0.04);
+            border-color: var(--exam-line-strong);
             color: var(--color-text-muted);
         }
         .q-grid-btn.current {
             border-color: var(--color-text) !important;
+            box-shadow: 0 0 0 2px rgba(var(--color-primary-rgb), 0.25);
         }
         /* Sidebar legend */
         .sidebar-legend {
             display: flex;
             flex-direction: column;
             gap: 8px;
-            font-size: 12px;
+            font-size: 13px;
             margin-top: 16px;
             padding: 12px;
-            background: rgba(0,0,0,0.03);
-            border-radius: 12px;
+            background: rgba(16, 24, 40, 0.025);
+            border: 1px solid var(--exam-line);
+            border-radius: var(--exam-ctl-r);
         }
         .sidebar-legend-item {
             display: flex;
             align-items: center;
             gap: 8px;
             color: var(--color-text-muted);
+        }
+        .sidebar-legend-item strong {
+            font-variant-numeric: tabular-nums;
+            color: var(--color-text);
+            margin-left: auto;
         }
         .legend-dot {
             width: 12px;
@@ -427,19 +758,46 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         /* Auto-save chip */
         .autosave-chip {
             position: fixed;
-            bottom: 80px;
+            bottom: calc(80px + env(safe-area-inset-bottom, 0px));
             left: 16px;
             background: var(--color-surface);
             color: var(--color-text);
+            border: 1px solid var(--exam-line);
             padding: 6px 12px;
             border-radius: 9999px;
             font-size: 12px;
             font-weight: 600;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            box-shadow: 0 4px 12px rgba(16, 24, 40, 0.10);
             display: flex;
             align-items: center;
             gap: 6px;
             z-index: 1010;
+        }
+
+        /* Overlays & Modals konsentris */
+        .exam-overlay-card {
+            background: var(--color-surface);
+            border-radius: var(--exam-r);
+            box-shadow: 0 24px 48px -12px rgba(16, 24, 40, 0.28);
+            padding: 28px 24px;
+            width: 100%;
+            text-align: center;
+        }
+        .exam-overlay-btn {
+            height: 48px;
+            border-radius: var(--exam-ctl-r) !important;
+            font-weight: 600;
+        }
+        .exam-modal-content {
+            border-radius: var(--exam-r) !important;
+            border: 0;
+            overflow: clip;
+            box-shadow: 0 24px 48px -12px rgba(16, 24, 40, 0.25);
+        }
+        .exam-modal-btn {
+            height: 48px;
+            border-radius: var(--exam-ctl-r) !important;
+            font-weight: 600;
         }
         
         /* Hide sidebar toggle on desktop */
@@ -448,28 +806,47 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 display: none !important;
             }
         }
+        @media (max-width: 575.98px) {
+            .exam-topbar { padding: 8px 12px; }
+            .exam-student-text { display: none; }
+            .question-container { padding: 12px; }
+            .question-card { padding: 16px; --exam-card-p: 16px; }
+            .answer-option { padding: 11px 12px; gap: 10px; }
+            .exam-tf-item { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+            .exam-tf-choices { width: 100%; }
+            .exam-tf-choice { height: 44px; }
+            .bottom-nav-inner { grid-template-columns: 1fr auto 1fr; gap: 6px; }
+            .btn-nav { width: 100%; padding: 0 10px; font-size: 13.5px; }
+            .btn-flag { padding: 0 10px; font-size: 12.5px; }
+            #finishModal .modal-footer { flex-direction: column-reverse; }
+            #finishModal .modal-footer .btn { width: 100%; margin: 0; }
+        }
+        @media (max-width: 359.98px) {
+            .btn-flag .flag-label { display: none; }
+        }
 
         /* Image Lightbox Overlay */
         .image-lightbox {
             position: fixed; inset: 0; z-index: 1050;
             background: rgba(0,0,0,0.9);
             display: none; flex-direction: column; align-items: center; justify-content: center;
-            backdrop-filter: blur(5px);
         }
         .image-lightbox.active { display: flex; }
         .image-lightbox img {
-            max-width: 90vw; max-height: 90vh;
+            max-width: 92vw; max-height: 88vh;
             border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
             object-fit: contain;
         }
         .image-lightbox-close {
-            position: absolute; top: 20px; right: 20px;
-            color: white; font-size: 40px; line-height: 1; cursor: pointer;
-            text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+            position: absolute; top: 16px; right: 16px;
+            width: 44px; height: 44px;
+            border-radius: 10px;
+            background: rgba(255,255,255,0.14);
+            display: inline-flex; align-items: center; justify-content: center;
+            color: white; font-size: 28px; line-height: 1; cursor: pointer;
         }
         .question-container img { cursor: zoom-in; }
     </style>
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <?php include __DIR__ . '/../../layouts/_frontend_config.php'; ?>
 </head>
 <body class="noselect">
@@ -486,33 +863,33 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             <img src="<?= base_url($antiCheatLogo) ?>" alt="Warning Logo" class="mb-4" style="max-height: 120px;">
         <?php endif; ?>
         
-        <h2 class="fw-bold text-danger mb-3"><?= esc($antiCheatTitle) ?></h2>
-        <p class="fs-5 px-4 mb-4" style="max-width: 600px;"><?= esc($antiCheatMessage) ?></p>
+        <h2 class="fw-bold text-danger mb-3"><i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i><?= esc(trim(str_replace(["\u{26A0}\u{FE0F}", "\u{26A0}"], '', $antiCheatTitle))) ?></h2>
+        <p class="fs-5 px-4 mb-4" style="max-width: 60ch; line-height: 1.55;"><?= esc($antiCheatMessage) ?></p>
         
         <div class="mb-4">
-            <span class="fs-1 fw-bold text-white" id="suspendTimerDisplay" style="font-size: 5rem !important;">30</span>
+            <span class="fs-1 fw-bold text-white num" id="suspendTimerDisplay" style="font-size: 5rem !important;">30</span>
         </div>
         
-        <p class="mb-2 text-warning">Pelanggaran: <span id="strikeCount" class="fw-bold fs-5">1</span> / <span id="maxStrikes" class="fw-bold fs-5">2</span></p>
+        <p class="mb-2 text-warning">Pelanggaran: <span id="strikeCount" class="fw-bold fs-5 num">1</span> / <span id="maxStrikes" class="fw-bold fs-5 num">2</span></p>
     </div>
     <!-- /suspendOverlay -->
 
     <!-- ▼ FULLSCREEN CONSENT OVERLAY (Web / iPhone) ▼ -->
-    <div id="fullscreenConsentOverlay" style="display:none; position:fixed; inset:0; z-index:99990; background:rgba(15, 23, 42, 0.88); backdrop-filter:blur(6px); align-items:center; justify-content:center; padding:1rem;">
-        <div class="bg-white rounded-4 shadow-lg p-4 p-md-5 text-center" style="max-width:480px; width:100%;">
+    <div id="fullscreenConsentOverlay" style="display:none; position:fixed; inset:0; z-index:99990; background:rgba(15, 23, 42, 0.92); align-items:center; justify-content:center; padding:1rem;">
+        <div class="exam-overlay-card" style="max-width:480px;">
             <div class="mb-3">
                 <span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-primary bg-opacity-10 text-primary" style="width:64px; height:64px;">
-                    <i class="bi bi-arrows-fullscreen fs-2"></i>
+                    <i class="bi bi-arrows-fullscreen fs-2" aria-hidden="true"></i>
                 </span>
             </div>
-            <h4 class="fw-bold text-dark mb-2" id="fsConsentTitle">Aktifkan Mode Layar Penuh</h4>
-            <p class="text-muted small mb-3" id="fsConsentMessage">Untuk menjaga ketertiban ujian, aktifkan mode layar penuh sebelum memulai atau melanjutkan soal.</p>
-            <div class="alert alert-warning text-start small mb-3" id="fsConsentAlert" style="display:none;"></div>
+            <h4 class="fw-bold mb-2" style="color: var(--color-text);" id="fsConsentTitle">Aktifkan Mode Layar Penuh</h4>
+            <p class="small mb-3" style="color: var(--color-text-muted); line-height: 1.55;" id="fsConsentMessage">Untuk menjaga ketertiban ujian, aktifkan mode layar penuh sebelum memulai atau melanjutkan soal.</p>
+            <div class="alert alert-warning text-start small mb-3" id="fsConsentAlert" style="display:none; border-radius: var(--exam-opt-r);"></div>
             <div class="d-grid gap-2">
-                <button type="button" class="btn btn-primary btn-lg rounded-pill fw-bold" id="btnFsConsentEnter">
-                    <i class="bi bi-fullscreen me-2"></i>Aktifkan Layar Penuh &amp; Lanjutkan
+                <button type="button" class="btn btn-primary exam-overlay-btn" id="btnFsConsentEnter">
+                    <i class="bi bi-fullscreen me-2" aria-hidden="true"></i>Aktifkan Layar Penuh &amp; Lanjutkan
                 </button>
-                <button type="button" class="btn btn-outline-danger rounded-pill fw-semibold" id="btnFsConsentWaive" style="display:none;">
+                <button type="button" class="btn btn-outline-danger exam-overlay-btn" id="btnFsConsentWaive" style="display:none;">
                     Lanjutkan Tanpa Layar Penuh (Dilaporkan ke Pengawas)
                 </button>
             </div>
@@ -523,20 +900,20 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
     <!-- ▼ EXAM CONTENT ▼ -->
     <div id="examContent" style="display:block;" x-data="examApp()">
         <!-- Offline Overlay -->
-        <div x-show="isOffline" style="display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(8px); align-items: center; justify-content: center; flex-direction: column;" :class="{'d-flex': isOffline}">
-            <div class="bg-white rounded-4 shadow-lg p-5 text-center" style="max-width: 450px; width: 90%;">
+        <div x-show="isOffline" style="display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(15, 23, 42, 0.96); align-items: center; justify-content: center; flex-direction: column; padding: 1rem;" :class="{'d-flex': isOffline}">
+            <div class="exam-overlay-card" style="max-width: 450px;">
                 <div class="mb-4 d-flex justify-content-center">
-                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 80px; height: 80px; background: rgba(220, 53, 69, 0.1);">
-                        <i class="bi bi-wifi-off text-danger" style="font-size: 2.5rem;"></i>
+                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 72px; height: 72px; background: rgba(220, 53, 69, 0.1);">
+                        <i class="bi bi-wifi-off text-danger" style="font-size: 2.25rem;" aria-hidden="true"></i>
                     </div>
                 </div>
-                <h3 class="fw-bold text-dark mb-3">Koneksi Terputus!</h3>
-                <p class="text-secondary mb-4">Sistem mendeteksi Anda sedang offline. Ujian dihentikan sementara hingga koneksi internet Anda kembali. Harap segera sambungkan ulang perangkat Anda ke jaringan.</p>
-                <div class="alert alert-success border-success-subtle py-3 text-start d-flex align-items-center">
-                    <i class="bi bi-shield-check text-success fs-3 me-3"></i>
+                <h3 class="fw-bold mb-2" style="color: var(--color-text);">Koneksi Terputus!</h3>
+                <p class="mb-4" style="color: var(--color-text-muted); line-height: 1.55;">Sistem mendeteksi Anda sedang offline. Ujian dihentikan sementara hingga koneksi internet Anda kembali. Harap segera sambungkan ulang perangkat Anda ke jaringan.</p>
+                <div class="alert alert-success border-success-subtle py-3 text-start d-flex align-items-center mb-0" style="border-radius: var(--exam-opt-r);">
+                    <i class="bi bi-shield-check text-success fs-3 me-3" aria-hidden="true"></i>
                     <div>
                         <strong class="text-success d-block">Jangan Khawatir!</strong>
-                        <span class="text-success small">Jawaban Anda sebelumnya sudah tersimpan dengan aman di dalam perangkat.</span>
+                        <span class="text-success small">Jawaban Anda sebelumnya sudah tersimpan di dalam perangkat.</span>
                     </div>
                 </div>
             </div>
@@ -547,250 +924,281 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
              Redis yang tumbang siswa tidak akan bisa login kembali. Dengan
              bertahan di sini, jawaban di memori utuh dan menyusul sendiri
              begitu server pulih. -->
-        <div x-show="storageDown" style="display: none; position: fixed; inset: 0; z-index: 100000; background: rgba(15, 23, 42, 0.97); backdrop-filter: blur(8px); align-items: center; justify-content: center; flex-direction: column;" :class="{'d-flex': storageDown}">
-            <div class="bg-white rounded-4 shadow-lg p-5 text-center" style="max-width: 480px; width: 90%;">
+        <div x-show="storageDown" style="display: none; position: fixed; inset: 0; z-index: 100000; background: rgba(15, 23, 42, 0.97); align-items: center; justify-content: center; flex-direction: column; padding: 1rem;" :class="{'d-flex': storageDown}">
+            <div class="exam-overlay-card" style="max-width: 480px;">
                 <div class="mb-4 d-flex justify-content-center">
-                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 80px; height: 80px; background: rgba(255, 193, 7, 0.15);">
-                        <i class="bi bi-database-exclamation text-warning" style="font-size: 2.5rem;"></i>
+                    <div class="rounded-circle d-flex align-items-center justify-content-center" style="width: 72px; height: 72px; background: rgba(255, 193, 7, 0.15);">
+                        <i class="bi bi-database-exclamation text-warning" style="font-size: 2.25rem;" aria-hidden="true"></i>
                     </div>
                 </div>
-                <h3 class="fw-bold text-dark mb-3">Ujian Dihentikan Sementara</h3>
-                <p class="text-secondary mb-2" x-text="storageDownMsg"></p>
-                <p class="text-secondary mb-4"><strong>Jangan tutup atau muat ulang halaman ini.</strong> Segera panggil pengawas.</p>
-                <div class="alert alert-success border-success-subtle py-3 text-start d-flex align-items-center mb-3">
-                    <i class="bi bi-shield-check text-success fs-3 me-3"></i>
+                <h3 class="fw-bold mb-2" style="color: var(--color-text);">Ujian Dihentikan Sementara</h3>
+                <p class="mb-2" style="color: var(--color-text-muted); line-height: 1.55;" x-text="storageDownMsg"></p>
+                <p class="mb-4" style="color: var(--color-text-muted); line-height: 1.55;"><strong>Jangan tutup atau muat ulang halaman ini.</strong> Segera panggil pengawas.</p>
+                <div class="alert alert-success border-success-subtle py-3 text-start d-flex align-items-center mb-3" style="border-radius: var(--exam-opt-r);">
+                    <i class="bi bi-shield-check text-success fs-3 me-3" aria-hidden="true"></i>
                     <div>
                         <strong class="text-success d-block">Jawaban Anda tidak hilang</strong>
                         <span class="text-success small">Jawaban tetap ada di perangkat ini. Pengiriman otomatis sudah berhenti; coba simpan lagi setelah server pulih.</span>
                     </div>
                 </div>
-                <div class="d-flex align-items-center justify-content-center text-secondary small">
+                <div class="d-flex flex-column align-items-center justify-content-center gap-2 small" style="color: var(--color-text-muted);">
                     <span x-show="storageRetrying">Mencoba menyimpan kembali…</span>
-                    <button type="button" class="btn btn-primary" :disabled="storageRetrying" @click="retryStorage()">Coba Simpan Lagi</button>
+                    <button type="button" class="btn btn-primary w-100 exam-overlay-btn" :disabled="storageRetrying" @click="retryStorage()">Coba Simpan Lagi</button>
                 </div>
             </div>
         </div>
     <div class="exam-layout">
     <div class="exam-main">
         
-        <!-- Top Navigation -->
-        <div class="exam-topbar">
-            <div class="exam-title-area">
-                <div class="exam-title-text"><?= esc($test->name) ?></div>
-                <div class="exam-student-text"><?= esc(session('firstname') . ' ' . session('lastname')) ?></div>
+        <!-- Unified Sticky Top Header (Topbar + Progress) -->
+        <header class="exam-header-sticky">
+            <div class="exam-topbar">
+                <div class="exam-title-area">
+                    <div class="exam-title-text"><?= esc($test->name) ?></div>
+                    <div class="exam-student-text"><?= esc(session('firstname') . ' ' . session('lastname')) ?></div>
+                </div>
+                <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                    <?php if ($test->duration_minutes > 0): ?>
+                        <div class="exam-timer-chip num" :class="{'danger': timeLeft <= ((window.APP_CONFIG||{}).warning_threshold_ms || 300000)}">
+                            <i class="bi bi-clock-history" aria-hidden="true"></i> <span x-text="formatTime(timeLeft)">--:--:--</span>
+                        </div>
+                    <?php endif; ?>
+                    <button type="button" class="btn-grid-trigger btn-sidebar-toggle" x-show="showMenu" data-bs-toggle="offcanvas" data-bs-target="#questionGridSheet" aria-label="Buka navigasi soal">
+                        <i class="bi bi-grid-3x3-gap-fill text-primary" aria-hidden="true"></i>
+                        <span class="num" x-text="(currentIndex + 1) + '/' + questions.length"></span>
+                    </button>
+                </div>
             </div>
-            <div class="d-flex align-items-center gap-3">
-                <?php if ($test->duration_minutes > 0): ?>
-                    <div class="exam-timer-chip" :class="{'danger': timeLeft <= ((window.APP_CONFIG||{}).warning_threshold_ms || 300000)}">
-                        <i class="bi bi-clock-history"></i> <span x-text="formatTime(timeLeft)">--:--:--</span>
-                    </div>
-                <?php endif; ?>
-                <button type="button" class="btn text-dark border-0 p-1 btn-sidebar-toggle" data-bs-toggle="offcanvas" data-bs-target="#questionGridSheet">
-                    <i class="bi bi-grid-fill fs-3"></i>
-                </button>
-            </div>
-        </div>
 
-        <!-- Progress Bar -->
-        <div class="progress-wrapper">
-            <div class="progress-fill" :style="'width: ' + ((questions && questions.length > 0) ? ((countAnswered() / questions.length) * 100) : 0) + '%'"></div>
-        </div>
+            <div class="progress-wrapper">
+                <div class="progress-fill" :style="'width: ' + ((questions && questions.length > 0) ? ((answeredCount / questions.length) * 100) : 0) + '%'"></div>
+            </div>
+        </header>
 
         <!-- Autosave Indicator -->
         <div class="autosave-chip" x-show="showSavedToast" x-transition.opacity.duration.300ms style="display: none;">
-            <i class="bi bi-check-circle-fill" style="color: #198754;"></i> Tersimpan
+            <i class="bi bi-check-circle-fill" style="color: #15803d;" aria-hidden="true"></i> Tersimpan
         </div>
-        <div class="autosave-chip" x-show="showErrorToast" x-transition.opacity.duration.300ms style="display: none; background-color: rgba(220, 53, 69, 0.9);">
-            <i class="bi bi-x-circle-fill" style="color: #fff;"></i> <span style="color: #fff;">Koneksi Gagal (Offline)</span>
+        <div class="autosave-chip" x-show="showErrorToast" x-transition.opacity.duration.300ms style="display: none; background-color: #b91c1c; border-color: #b91c1c;">
+            <i class="bi bi-x-circle-fill" style="color: #fff;" aria-hidden="true"></i> <span style="color: #fff;">Koneksi Gagal (Offline)</span>
         </div>
         <div class="autosave-chip" x-show="isSaving" x-transition.opacity.duration.150ms style="display: none;">
             <span class="spinner-border spinner-border-sm text-primary" role="status" style="width: 1rem; height: 1rem;"></span> Menyimpan...
         </div>
 
+        <!-- Banner Peringatan Simpan Menetap (x-show di wrapper luar agar tidak ditimpa .d-flex !important Bootstrap) -->
+        <div x-show="saveState === 'failed' || Boolean(saveErrorMsg)" style="display: none;">
+            <div class="alert alert-danger d-flex align-items-center justify-content-between gap-2 mx-3 mt-2 mb-0" style="max-width:920px; margin-left:auto !important; margin-right:auto !important;" role="alert">
+                <div>
+                    <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+                    <strong>Gagal menyimpan jawaban:</strong> <span x-text="saveErrorMsg || 'Koneksi terputus. Jangan tutup halaman ini.'"></span>
+                </div>
+                <button type="button" class="btn btn-sm btn-danger flex-shrink-0" @click="retryStorage()" :disabled="storageRetrying">Coba Simpan Lagi</button>
+            </div>
+        </div>
+
         <!-- Main Content -->
         <div class="question-container">
-            <div class="question-label">Soal No. <span x-text="currentIndex + 1"></span> dari <?= count($questions) ?></div>
-            
-            <div class="question-text" x-html="currentQuestion.question_text"></div>
-            
-            <template x-if="currentQuestion.question_type == 1">
-                <div>
-                    <template x-for="(answer, i) in currentAnswers" :key="answer.answer_id">
-                        <label class="answer-option" :class="{'selected': answer.is_selected == 1}" @click="selectRadio(answer.answer_id)">
-                            <input type="radio" :name="'q_' + currentQuestion.log_id" class="form-check-input flex-shrink-0" :checked="answer.is_selected == 1">
-                            <div class="answer-content" x-html="answer.answer_text"></div>
-                        </label>
-                    </template>
-                </div>
-            </template>
-            
-            <template x-if="currentQuestion.question_type == 2">
-                <div>
-                    <template x-for="(answer, i) in currentAnswers" :key="answer.answer_id">
-                        <label class="answer-option" :class="{'selected': answer.is_selected == 1}">
-                            <input type="checkbox" class="form-check-input flex-shrink-0" :checked="answer.is_selected == 1" @change="toggleCheckbox(answer.answer_id, $event.target.checked)">
-                            <div class="answer-content" x-html="answer.answer_text"></div>
-                        </label>
-                    </template>
-                </div>
-            </template>
-            
-            <template x-if="currentQuestion.question_type == 3">
-                <div>
-                    <textarea class="form-control" rows="8" style="border-radius:12px;" x-model="currentQuestion.answer_text" @input="_typingQid = currentQuestion.log_id" @input.debounce.500ms="saveAnswer(_typingQid)" placeholder="Tulis jawaban Anda di sini..."></textarea>
-                </div>
-            </template>
-            
-            <template x-if="currentQuestion.question_type == 4">
-                <div>
-                    <div class="alert alert-info border-0 rounded-3 mb-4" style="font-size:14px;">
-                        <i class="bi bi-info-circle me-1"></i> Jodohkan Kiri (Premis) dengan Kanan (Jawaban) yang tepat.
+            <div class="question-card">
+                <div class="question-card-head">
+                    <div class="question-label">Soal No. <span class="num" x-text="currentIndex + 1"></span> dari <span class="num"><?= count($questions) ?></span></div>
+                    <div class="font-sizer" role="group" aria-label="Ukuran teks soal">
+                        <button type="button" :class="{'is-active': fontScale === 'sm'}" @click="setFontScale('sm')" aria-label="Teks kecil">A-</button>
+                        <button type="button" :class="{'is-active': fontScale === 'md'}" @click="setFontScale('md')" aria-label="Teks normal">A</button>
+                        <button type="button" :class="{'is-active': fontScale === 'lg'}" @click="setFontScale('lg')" aria-label="Teks besar">A+</button>
                     </div>
-                    <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
-                        <div class="row align-items-center mb-3 p-3 rounded-3" style="background: rgba(0,0,0,0.03); border: 1px solid rgba(0,0,0,0.05);">
-                            <div class="col-12 col-md-6 fw-bold mb-2 mb-md-0" x-html="pair.left"></div>
-                            <div class="col-12 col-md-6">
-                                <select class="form-select border-primary" style="border-radius:8px;" :value="pair.selected" @change="updateMatching(i, $event.target.value)">
-                                    <option value="" :selected="pair.selected === ''">-- Pilih Jawaban --</option>
-                                    <template x-for="opt in currentQuestion.matchingOptions" :key="opt">
-                                        <option :value="opt" x-text="opt" :selected="pair.selected === opt"></option>
-                                    </template>
-                                </select>
-                            </div>
+                </div>
+                
+                <div class="question-text" x-html="currentQuestion.question_text"></div>
+                
+                <template x-if="currentQuestion.question_type == 1">
+                    <div>
+                        <template x-for="(answer, i) in currentAnswers" :key="answer.answer_id">
+                            <label class="answer-option" :class="{'selected': answer.is_selected == 1}" @click="selectRadio(answer.answer_id)">
+                                <input type="radio" :name="'q_' + currentQuestion.log_id" class="visually-hidden" :checked="answer.is_selected == 1" @change="selectRadio(answer.answer_id)">
+                                <span class="answer-letter-badge" aria-hidden="true" x-text="i < 26 ? String.fromCharCode(65 + i) : (i + 1)"></span>
+                                <div class="answer-content" x-html="answer.answer_text"></div>
+                            </label>
+                        </template>
+                    </div>
+                </template>
+                
+                <template x-if="currentQuestion.question_type == 2">
+                    <div>
+                        <div class="question-type-hint">
+                            <i class="bi bi-check2-square" aria-hidden="true"></i> Pilih satu atau lebih jawaban yang tepat
                         </div>
-                    </template>
-                </div>
-            </template>
-            
-            <template x-if="currentQuestion.question_type == 5">
-                <div>
-                    <div class="alert alert-info border-0 rounded-3 mb-4" style="font-size:14px;">
-                        <i class="bi bi-info-circle me-1"></i> Pilih Benar atau Salah untuk setiap pernyataan di bawah ini.
+                        <template x-for="(answer, i) in currentAnswers" :key="answer.answer_id">
+                            <label class="answer-option" :class="{'selected': answer.is_selected == 1}">
+                                <input type="checkbox" class="form-check-input flex-shrink-0" :checked="answer.is_selected == 1" @change="toggleCheckbox(answer.answer_id, $event.target.checked)">
+                                <span class="answer-letter-badge" aria-hidden="true" x-text="i < 26 ? String.fromCharCode(65 + i) : (i + 1)"></span>
+                                <div class="answer-content" x-html="answer.answer_text"></div>
+                            </label>
+                        </template>
                     </div>
-                    <div class="table-responsive">
-                        <table class="table align-middle">
-                            <thead class="text-center" style="font-size:14px; opacity:0.8;">
-                                <tr>
-                                    <th class="text-start border-bottom">Pernyataan</th>
-                                    <th class="border-bottom" style="width: 80px;">Benar</th>
-                                    <th class="border-bottom" style="width: 80px;">Salah</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
-                                    <tr>
-                                        <td x-html="pair.left" class="fs-6 py-3 border-bottom"></td>
-                                        <td class="text-center py-3 border-bottom">
-                                            <input type="radio" :name="'tf_' + currentQuestion.log_id + '_' + i" value="Benar" :checked="pair.selected === 'Benar'" class="form-check-input" style="transform: scale(1.5);" @change="updateMatching(i, 'Benar')">
-                                        </td>
-                                        <td class="text-center py-3 border-bottom">
-                                            <input type="radio" :name="'tf_' + currentQuestion.log_id + '_' + i" value="Salah" :checked="pair.selected === 'Salah'" class="form-check-input" style="transform: scale(1.5);" @change="updateMatching(i, 'Salah')">
-                                        </td>
-                                    </tr>
-                                </template>
-                            </tbody>
-                        </table>
+                </template>
+                
+                <template x-if="currentQuestion.question_type == 3">
+                    <div>
+                        <textarea class="form-control exam-essay-input" rows="7" x-model="currentQuestion.answer_text" @input="scheduleEssaySave(currentQuestion.log_id)" placeholder="Tulis jawaban Anda di sini..."></textarea>
                     </div>
-                </div>
-            </template>
+                </template>
+                
+                <template x-if="currentQuestion.question_type == 4">
+                    <div>
+                        <div class="alert alert-info border-0 mb-3" style="font-size:13.5px; border-radius: var(--exam-opt-r);">
+                            <i class="bi bi-info-circle me-1" aria-hidden="true"></i> Jodohkan Kiri (Premis) dengan Kanan (Jawaban) yang tepat.
+                        </div>
+                        <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
+                            <div class="row align-items-center mx-0 exam-match-row">
+                                <div class="col-12 col-md-6 fw-bold mb-2 mb-md-0 ps-0" x-html="pair.left"></div>
+                                <div class="col-12 col-md-6 px-0">
+                                    <select class="form-select" :value="pair.selected" @change="updateMatching(i, $event.target.value)">
+                                        <option value="" :selected="pair.selected === ''">-- Pilih Jawaban --</option>
+                                        <template x-for="opt in currentQuestion.matchingOptions" :key="opt">
+                                            <option :value="opt" x-text="opt" :selected="pair.selected === opt"></option>
+                                        </template>
+                                    </select>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+                
+                <template x-if="currentQuestion.question_type == 5">
+                    <div>
+                        <div class="alert alert-info border-0 mb-3" style="font-size:13.5px; border-radius: var(--exam-opt-r);">
+                            <i class="bi bi-info-circle me-1" aria-hidden="true"></i> Pilih Benar atau Salah untuk setiap pernyataan di bawah ini.
+                        </div>
+                        <div class="exam-tf-list">
+                            <template x-for="(pair, i) in currentQuestion.matchingPairs" :key="i">
+                                <div class="exam-tf-item">
+                                    <div class="exam-tf-stmt" x-html="pair.left"></div>
+                                    <div class="exam-tf-choices" role="radiogroup">
+                                        <label class="exam-tf-choice is-true" :class="{'is-selected': pair.selected === 'Benar'}" @click="updateMatching(i, 'Benar')">
+                                            <input type="radio" class="visually-hidden" :name="'tf_' + currentQuestion.log_id + '_' + i" value="Benar" :checked="pair.selected === 'Benar'" @change="updateMatching(i, 'Benar')">
+                                            <i class="bi bi-check2" aria-hidden="true"></i> Benar
+                                        </label>
+                                        <label class="exam-tf-choice is-false" :class="{'is-selected': pair.selected === 'Salah'}" @click="updateMatching(i, 'Salah')">
+                                            <input type="radio" class="visually-hidden" :name="'tf_' + currentQuestion.log_id + '_' + i" value="Salah" :checked="pair.selected === 'Salah'" @change="updateMatching(i, 'Salah')">
+                                            <i class="bi bi-x-lg" aria-hidden="true"></i> Salah
+                                        </label>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+            </div>
             
             <div class="end-exam-container" x-show="currentIndex === questions.length - 1">
                 <button type="button" class="btn-end-exam" @click="confirmFinish()">
-                    Akhiri Ujian
+                    <i class="bi bi-check2-circle me-1" aria-hidden="true"></i> Akhiri Ujian
                 </button>
             </div>
         </div>
 
         <!-- Bottom Navigation -->
         <div class="bottom-nav">
-            <button class="btn-nav ghost" @click="prevQuestion()" :style="currentIndex === 0 ? 'visibility: hidden;' : ''">
-                <i class="bi bi-chevron-left"></i> <span class="d-none d-sm-inline">Sebelumnya</span>
-            </button>
-            <button class="btn-flag" :class="{'active': currentQuestion.is_flagged}" @click="toggleFlag()">
-                <i class="bi bi-flag-fill"></i>
-            </button>
-            <button class="btn-nav filled" @click="nextQuestion()">
-                <span class="d-none d-sm-inline" x-text="currentIndex === questions.length - 1 ? 'Selesai' : 'Selanjutnya'"></span>
-                <i class="bi bi-chevron-right" x-show="currentIndex !== questions.length - 1"></i>
-                <i class="bi bi-check-lg" x-show="currentIndex === questions.length - 1"></i>
-            </button>
-        </div>
-
-        <!-- Mobile Offcanvas Sidebar (only visible on small screens) -->
-        <div class="offcanvas offcanvas-end" tabindex="-1" id="questionGridSheet" aria-labelledby="questionGridSheetLabel">
-            <div class="offcanvas-header border-bottom">
-                <h5 class="offcanvas-title fw-bold" id="questionGridSheetLabel">Navigasi Soal</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button>
-            </div>
-            <div class="offcanvas-body">
-                <div class="q-grid-container">
-                    <template x-for="(q, idx) in questions" :key="q.log_id">
-                        <button class="q-grid-btn" :class="getGridButtonClass(idx)" @click="goToQuestion(idx); closeMobileSidebar()" x-text="idx + 1"></button>
-                    </template>
-                </div>
-                <div class="sidebar-legend">
-                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-primary);"></span> Dijawab: <strong x-text="countAnswered()"></strong></div>
-                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-warning);"></span> Ditandai: <strong x-text="countFlagged()"></strong></div>
-                    <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(0,0,0,0.08); border: 1px solid rgba(0,0,0,0.15);"></span> Belum: <strong x-text="questions.length - countAnswered()"></strong></div>
-                </div>
+            <div class="bottom-nav-inner">
+                <button type="button" class="btn-nav ghost is-prev" @click="prevQuestion()" :disabled="currentIndex === 0">
+                    <i class="bi bi-chevron-left" aria-hidden="true"></i> <span>Sebelumnya</span>
+                </button>
+                <button type="button" class="btn-flag" :class="{'active': currentQuestion.is_flagged}" :aria-pressed="currentQuestion.is_flagged ? 'true' : 'false'" @click="toggleFlag()" aria-label="Tandai ragu-ragu">
+                    <i class="bi bi-flag-fill" aria-hidden="true"></i> <span class="flag-label">Ragu</span>
+                </button>
+                <button type="button" class="btn-nav filled is-next" @click="nextQuestion()">
+                    <span x-text="currentIndex === questions.length - 1 ? 'Selesai' : 'Selanjutnya'"></span>
+                    <i class="bi bi-chevron-right" x-show="currentIndex !== questions.length - 1" aria-hidden="true"></i>
+                    <i class="bi bi-check-lg" x-show="currentIndex === questions.length - 1" aria-hidden="true"></i>
+                </button>
             </div>
         </div>
 
-        <!-- Desktop Sidebar (always visible on lg+, opens on hover) -->
-        </div><!-- /exam-main -->
-        <div class="desktop-drawer-wrapper d-none d-lg-block">
-            <div class="desktop-drawer-trigger">
-                <i class="bi bi-grid-3x3-gap-fill text-primary mb-2 fs-5"></i>
-                <div style="writing-mode: vertical-rl; text-orientation: mixed; font-size: 13px; font-weight: 700; letter-spacing: 2px; color: var(--color-text-muted);">
-                    SOAL
+        <!-- Mobile Offcanvas Sidebar (dirender hanya di layar < 992px) -->
+        <template x-if="!isDesktop">
+            <div class="offcanvas offcanvas-end" tabindex="-1" id="questionGridSheet" aria-labelledby="questionGridSheetLabel">
+                <div class="offcanvas-header border-bottom">
+                    <h5 class="offcanvas-title fw-bold" id="questionGridSheetLabel">Navigasi Soal</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Tutup"></button>
                 </div>
-            </div>
-            
-            <div class="desktop-drawer">
-                <div class="drawer-header border-bottom pb-3 mb-4">
-                    <h5 class="fw-bold mb-0 text-primary"><i class="bi bi-grid-3x3-gap-fill me-2"></i>Navigasi Soal</h5>
+                <div class="offcanvas-body">
+                    <div class="q-grid-container">
+                        <template x-for="(q, idx) in questions" :key="q.log_id">
+                            <button type="button" class="q-grid-btn num" :class="getGridButtonClass(idx)" @click="goToQuestion(idx); closeMobileSidebar()" x-text="idx + 1"></button>
+                        </template>
+                    </div>
+                    <div class="sidebar-legend">
+                        <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-primary);"></span> Dijawab <strong class="num" x-text="answeredCount"></strong></div>
+                        <div class="sidebar-legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> Ditandai <strong class="num" x-text="flaggedCount"></strong></div>
+                        <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(16,24,40,0.06); border: 1px solid rgba(16,24,40,0.16);"></span> Belum <strong class="num" x-text="questions.length - answeredCount"></strong></div>
+                    </div>
                 </div>
-                
-                <div class="q-grid-container mb-4">
-                    <template x-for="(q, idx) in questions" :key="q.log_id">
-                        <button class="q-grid-btn shadow-sm" :class="getGridButtonClass(idx)" @click="goToQuestion(idx)" x-text="idx + 1"></button>
-                    </template>
-                </div>
-                
-                <div class="sidebar-legend mb-4">
-                    <div class="sidebar-legend-item"><span class="legend-dot shadow-sm" style="background:var(--color-primary);"></span> Dijawab: <strong x-text="countAnswered()"></strong></div>
-                    <div class="sidebar-legend-item"><span class="legend-dot shadow-sm" style="background:var(--color-warning);"></span> Ditandai: <strong x-text="countFlagged()"></strong></div>
-                    <div class="sidebar-legend-item"><span class="legend-dot shadow-sm" style="background:rgba(0,0,0,0.04); border: 1px solid rgba(0,0,0,0.1);"></span> Belum: <strong x-text="questions.length - countAnswered()"></strong></div>
-                </div>
-                
-                <div class="mt-auto pt-3 border-top">
-                    <button type="button" class="btn btn-danger w-100 rounded-3 fw-bold py-2 shadow-sm" style="height: 48px;" @click="confirmFinish()">
-                        <i class="bi bi-stop-circle-fill me-2"></i>Akhiri Ujian
+                <div class="offcanvas-foot">
+                    <button type="button" class="btn-end-exam w-100" @click="closeMobileSidebar(); confirmFinish()">
+                        <i class="bi bi-check2-circle me-1" aria-hidden="true"></i> Akhiri Ujian
                     </button>
                 </div>
             </div>
-        </div>
+        </template>
+
+        <!-- Desktop Sidebar (dirender hanya di layar >= 992px) -->
+        </div><!-- /exam-main -->
+        <template x-if="isDesktop">
+            <div class="desktop-drawer-wrapper" x-show="showMenu">
+                <div class="desktop-drawer-trigger">
+                    <i class="bi bi-grid-3x3-gap-fill text-primary mb-2 fs-5" aria-hidden="true"></i>
+                    <div style="writing-mode: vertical-rl; text-orientation: mixed; font-size: 13px; font-weight: 700; letter-spacing: 2px; color: var(--color-text-muted);">
+                        SOAL
+                    </div>
+                </div>
+
+                <div class="desktop-drawer">
+                    <div class="drawer-header border-bottom pb-3 mb-4">
+                        <h5 class="fw-bold mb-0 text-primary"><i class="bi bi-grid-3x3-gap-fill me-2" aria-hidden="true"></i>Navigasi Soal</h5>
+                    </div>
+
+                    <div class="q-grid-container mb-4">
+                        <template x-for="(q, idx) in questions" :key="q.log_id">
+                            <button class="q-grid-btn num" :class="getGridButtonClass(idx)" @click="goToQuestion(idx)" x-text="idx + 1"></button>
+                        </template>
+                    </div>
+
+                    <div class="sidebar-legend mb-4">
+                        <div class="sidebar-legend-item"><span class="legend-dot" style="background:var(--color-primary);"></span> Dijawab <strong class="num" x-text="answeredCount"></strong></div>
+                        <div class="sidebar-legend-item"><span class="legend-dot" style="background:#f59e0b;"></span> Ditandai <strong class="num" x-text="flaggedCount"></strong></div>
+                        <div class="sidebar-legend-item"><span class="legend-dot" style="background:rgba(16,24,40,0.06); border: 1px solid rgba(16,24,40,0.16);"></span> Belum <strong class="num" x-text="questions.length - answeredCount"></strong></div>
+                    </div>
+
+                    <div class="mt-auto pt-3 border-top">
+                        <button type="button" class="btn btn-danger w-100 exam-modal-btn" @click="confirmFinish()">
+                            <i class="bi bi-stop-circle-fill me-2" aria-hidden="true"></i>Akhiri Ujian
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </template>
         </div><!-- /exam-layout -->
 
         <!-- Finish Confirmation Modal -->
         <div class="modal fade" id="finishModal" tabindex="-1" data-bs-backdrop="static">
             <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content rounded-3 border-0 shadow">
+                <div class="modal-content exam-modal-content">
                     <div class="modal-header border-bottom-0 pb-0">
-                        <h5 class="modal-title fw-bold"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Konfirmasi Selesai</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        <h5 class="modal-title fw-bold"><i class="bi bi-exclamation-triangle-fill text-warning me-2" aria-hidden="true"></i>Konfirmasi Selesai</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
                     </div>
                     <div class="modal-body py-4 text-center">
-                        <div x-show="countAnswered() < questions.length" class="alert alert-warning border-0">
-                            <i class="bi bi-exclamation-triangle-fill fs-4 d-block mb-2"></i>
-                            Masih ada <strong><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab!
+                        <div x-show="answeredCount < questions.length" class="alert alert-warning border-0" style="border-radius: var(--exam-opt-r);">
+                            <i class="bi bi-exclamation-triangle-fill fs-4 d-block mb-2" aria-hidden="true"></i>
+                            Masih ada <strong class="num"><span x-text="questions.length - answeredCount"></span> soal</strong> yang belum dijawab!
                         </div>
                         <p class="mb-0 fs-5">Apakah Anda yakin ingin mengakhiri ujian ini?</p>
                         <p class="text-muted small mt-2">Anda tidak dapat mengubah jawaban lagi setelah ini.</p>
                     </div>
-                    <div class="modal-footer border-top-0 pt-0 justify-content-center">
-                        <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Batal, Lanjut Kerjakan</button>
-                        <button type="button" class="btn btn-success px-5 fw-bold" @click="submitFinish()">Ya, Selesai</button>
+                    <div class="modal-footer border-top-0 pt-0 justify-content-center gap-2">
+                        <button type="button" class="btn btn-outline-secondary px-4 exam-modal-btn" data-bs-dismiss="modal">Batal, Lanjut Kerjakan</button>
+                        <button type="button" class="btn btn-success px-4 exam-modal-btn" @click="submitFinish()">Ya, Selesai</button>
                     </div>
                 </div>
             </div>
@@ -799,20 +1207,20 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         <!-- Warning Minimum Score Modal -->
         <div class="modal fade" id="warningFinishModal" tabindex="-1" data-bs-backdrop="static">
             <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content rounded-3 border-0 shadow">
+                <div class="modal-content exam-modal-content">
                     <div class="modal-header bg-danger text-white border-bottom-0 pb-3">
-                        <h5 class="modal-title fw-bold"><i class="bi bi-x-octagon-fill me-2"></i>Peringatan Nilai Minimum</h5>
-                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                        <h5 class="modal-title fw-bold"><i class="bi bi-x-octagon-fill me-2" aria-hidden="true"></i>Peringatan Nilai Minimum</h5>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
                     </div>
                     <div class="modal-body py-4 text-center">
-                        <i class="bi bi-exclamation-triangle text-danger" style="font-size: 4rem;"></i>
+                        <i class="bi bi-exclamation-triangle text-danger" style="font-size: 3.5rem;" aria-hidden="true"></i>
                         <h4 class="fw-bold mt-3">Belum Memenuhi Syarat!</h4>
-                        <p class="mb-0 fs-5">Nilai ujian Anda saat ini belum memenuhi kriteria batas kelulusan.</p>
-                        <p class="text-danger fw-bold mt-2">Anda diwajibkan untuk melanjutkan pengerjaan ujian!</p>
+                        <p class="mb-0 fs-6" style="line-height: 1.55;">Nilai ujian Anda saat ini belum memenuhi kriteria batas kelulusan.</p>
+                        <p class="text-danger fw-bold mt-2 mb-0">Anda diwajibkan untuk melanjutkan pengerjaan ujian!</p>
                     </div>
-                    <div class="modal-footer border-top-0 pt-0 flex-column">
-                        <button type="button" class="btn btn-primary w-100 py-2 fw-bold mb-2" data-bs-dismiss="modal">
-                            <i class="bi bi-pencil-square me-2"></i>Kembali Mengerjakan
+                    <div class="modal-footer border-top-0 pt-0 flex-column gap-2">
+                        <button type="button" class="btn btn-primary w-100 exam-modal-btn" data-bs-dismiss="modal">
+                            <i class="bi bi-pencil-square me-2" aria-hidden="true"></i>Kembali Mengerjakan
                         </button>
                         <button type="button" class="btn btn-link text-danger w-100 text-decoration-none" @click="forceSubmit()">
                             Akhiri sekarang juga (Nyerah)
@@ -825,20 +1233,20 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         <!-- Unanswered Required Modal (allow_noanswer = 0) -->
         <div class="modal fade" id="unansweredRequiredModal" tabindex="-1" data-bs-backdrop="static">
             <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content rounded-3 border-0 shadow">
+                <div class="modal-content exam-modal-content">
                     <div class="modal-header bg-warning border-bottom-0 pb-3">
-                        <h5 class="modal-title fw-bold text-dark"><i class="bi bi-exclamation-circle-fill me-2"></i>Soal Belum Lengkap</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        <h5 class="modal-title fw-bold text-dark"><i class="bi bi-exclamation-circle-fill me-2" aria-hidden="true"></i>Soal Belum Lengkap</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
                     </div>
                     <div class="modal-body py-4 text-center">
-                        <i class="bi bi-clipboard-x text-warning" style="font-size: 4rem;"></i>
+                        <i class="bi bi-clipboard-x text-warning" style="font-size: 3.5rem;" aria-hidden="true"></i>
                         <h4 class="fw-bold mt-3">Jawab Semua Soal!</h4>
-                        <p class="mb-0 fs-5">Anda masih memiliki <strong><span x-text="questions.length - countAnswered()"></span> soal</strong> yang belum dijawab.</p>
-                        <p class="text-muted mt-2">Ujian ini mewajibkan semua soal dijawab sebelum dapat diselesaikan.</p>
+                        <p class="mb-0 fs-6">Anda masih memiliki <strong class="num"><span x-text="questions.length - answeredCount"></span> soal</strong> yang belum dijawab.</p>
+                        <p class="text-muted small mt-2 mb-0">Ujian ini mewajibkan semua soal dijawab sebelum dapat diselesaikan.</p>
                     </div>
                     <div class="modal-footer border-top-0 pt-0">
-                        <button type="button" class="btn btn-primary w-100 py-2 fw-bold" data-bs-dismiss="modal">
-                            <i class="bi bi-pencil-square me-2"></i>Kembali Mengerjakan
+                        <button type="button" class="btn btn-primary w-100 exam-modal-btn" data-bs-dismiss="modal">
+                            <i class="bi bi-pencil-square me-2" aria-hidden="true"></i>Kembali Mengerjakan
                         </button>
                     </div>
                 </div>
@@ -846,8 +1254,14 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         </div>
     </div><!-- /examContent -->
 
+    <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
+    <script src="<?= base_url('assets/cbt-proto.js?v=' . (@filemtime(FCPATH . 'assets/cbt-proto.js') ?: '1')) ?>"></script>
     <script src="<?= base_url('assets/activity-polling.js?v=' . filemtime(FCPATH . 'assets/activity-polling.js')) ?>" data-client="<?= (int) session('user_id') ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
     <script src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>"></script>
+    <?php if ($hasMatching): ?>
+    <script src="<?= base_url('vendor/select2/select2.min.js') ?>"></script>
+    <script src="<?= base_url('assets/cbt-select2.js?v=' . (@filemtime(FCPATH . 'assets/cbt-select2.js') ?: '1')) ?>"></script>
+    <?php endif; ?>
     <script src="<?= base_url('vendor/bootstrap/js/bootstrap.bundle.min.js') ?>"></script>
     <script>
         const RAW_QUESTIONS = <?= json_encode(!empty($questions) ? $questions : []) ?>;
@@ -861,6 +1275,8 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
         const ATTEMPT_ID = <?= (int) $attempt->id ?>;
         const STUDENT_NAME = <?= json_encode(session('firstname') . ' ' . session('lastname')) ?>;
         const ALLOW_NOANSWER = <?= (int) $test->allow_noanswer ?>;
+        const SHOW_MENU = <?= (int) ($test->show_menu ?? 1) ?>;
+        const serverNowMs = <?= time() * 1000 ?>;
         
         let durationMin = <?= (int) $test->duration_minutes ?>;
         const beginTimeMs = <?= !empty($test->begin_time) ? (strtotime($test->begin_time) * 1000) : 0 ?>;
@@ -906,25 +1322,13 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     clearTimeout(timer);
                     const hash = (window.SafeExamBrowser.security && window.SafeExamBrowser.security.configKey) || '';
                     if (!hash) { resolve(false); return; }
-                    const sebBody = new URLSearchParams();
-                    sebBody.set('url', window.location.href.split('#')[0]);
-                    sebBody.set('config_key_hash', hash);
-                    if (CSRF_TOKEN_NAME && currentCsrfToken) sebBody.set(CSRF_TOKEN_NAME, currentCsrfToken);
-                    const headers = {
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                        'X-Requested-With': 'XMLHttpRequest',
+                    protoPost(SEB_VERIFY_URL, 'SebVerifyRequest', 'SebVerifyResponse', {
+                        url: window.location.href.split('#')[0],
+                        config_key_hash: hash,
+                    }, FETCH_TIMEOUT_MS, {
                         'X-SafeExamBrowser-ConfigKeyHash': hash,
-                    };
-                    if (currentCsrfToken) headers['X-CSRF-TOKEN'] = currentCsrfToken;
-                    fetch(SEB_VERIFY_URL, {
-                        method: 'POST',
-                        credentials: 'same-origin',
-                        headers: headers,
-                        body: sebBody.toString(),
-                    }).then(async (r) => {
-                        let json = null;
-                        try { json = await r.json(); } catch (e) {}
-                        applyCsrfToken(null, json);
+                    }).then((r) => {
+                        applyCsrfToken(null, r.data);
                         resolve(r.ok);
                     }).catch(() => {
                         resolve(false);
@@ -1018,11 +1422,46 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             throw lastError;
         }
 
+        async function protoPost(url, reqSchema, resSchema, payload, timeoutMs = FETCH_TIMEOUT_MS, extraHeaders = null) {
+            const headers = Object.assign({
+                'Accept': window.CbtProto.CONTENT_TYPE,
+                'Content-Type': window.CbtProto.CONTENT_TYPE,
+                'X-Requested-With': 'XMLHttpRequest',
+            }, extraHeaders || {});
+            if (currentCsrfToken && !headers['X-CSRF-TOKEN']) {
+                headers['X-CSRF-TOKEN'] = currentCsrfToken;
+            }
+            const res = await fetchWithTimeout(url, {
+                method: 'POST',
+                headers: headers,
+                body: window.CbtProto.encode(reqSchema, payload || {}),
+            }, timeoutMs);
+            const hdrToken = res.headers ? res.headers.get('X-CSRF-TOKEN') : '';
+            if (hdrToken) applyCsrfToken(hdrToken);
+            let data = null;
+            try { data = await window.CbtProto.decodeResponse(res, res.ok ? resSchema : 'ErrorResponse'); } catch (e) { data = null; }
+            if (data) applyCsrfToken(null, data);
+            return {
+                ok: res.ok,
+                status: res.status,
+                data: data,
+                responseJSON: data,
+                headers: res.headers,
+                getResponseHeader: (name) => (res.headers ? res.headers.get(name) : null),
+            };
+        }
+
         async function logoutAndRedirect(loginUrl) {
             try {
                 await fetchWithRetry('<?= base_url('/logout') ?>', {
                     method: 'POST',
-                    headers: { 'X-CSRF-TOKEN': '<?= csrf_hash() ?>' },
+                    headers: {
+                        'Accept': window.CbtProto.CONTENT_TYPE,
+                        'Content-Type': window.CbtProto.CONTENT_TYPE,
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-CSRF-TOKEN': currentCsrfToken || '<?= csrf_hash() ?>',
+                    },
+                    body: window.CbtProto.encode('LogoutRequest', {}),
                 });
             } catch (e) {
                 console.warn('Logout request failed, redirecting anyway:', e);
@@ -1034,10 +1473,11 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             let pollTimer = null;
             if (accessToken) window.__lastAccessRequestToken = accessToken;
             const safeMsg = String(message || 'Ujian Anda dihentikan.').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const unbanBtnHtml = `<i class="bi bi-unlock me-1"></i> Ajukan Request Unban ke Pengawas/Admin`;
             return Swal.fire({
                 title: title,
                 html: `<div style="margin-bottom:14px;">${safeMsg}</div>` +
-                      `<button type="button" id="swalBtnReqUnban" style="width:100%;padding:10px 14px;border:none;border-radius:8px;background:#b91c1c;color:#fff;font-weight:700;font-size:13.5px;cursor:pointer;">🔓 Ajukan Request Unban ke Pengawas/Admin</button>` +
+                      `<button type="button" id="swalBtnReqUnban" style="width:100%;padding:10px 14px;border:none;border-radius:8px;background:#b91c1c;color:#fff;font-weight:700;font-size:13.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;">${unbanBtnHtml}</button>` +
                       `<div id="swalReqUnbanStatus" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;font-size:13px;font-weight:600;"></div>`,
                 icon: 'error',
                 allowOutsideClick: false,
@@ -1051,77 +1491,86 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         btn.disabled = true;
                         btn.textContent = 'Mengirim permintaan...';
                         const token = accessToken || window.__lastAccessRequestToken || '';
-                        $.ajax({
-                            url: '<?= base_url('/auth/access-request') ?>',
-                            type: 'POST',
-                            data: { request_type: 'unban', attempt_id: ATTEMPT_ID || 0, access_request_token: token },
-                            dataType: 'json'
-                        }).done((res) => {
+                        protoPost('<?= base_url('/auth/access-request') ?>', 'AccessRequestSubmitRequest', 'AccessRequestSubmitResponse', {
+                            request_type: 'unban',
+                            attempt_id: ATTEMPT_ID || 0,
+                            access_request_token: token,
+                        }).then((r) => {
+                            if (!r.ok) {
+                                st.style.display = 'block';
+                                st.style.background = '#fee2e2';
+                                st.style.color = '#b91c1c';
+                                st.textContent = (r.data && r.data.message) || 'Gagal mengirim permintaan.';
+                                btn.disabled = false;
+                                btn.innerHTML = unbanBtnHtml;
+                                return;
+                            }
+                            const res = r.data;
                             st.style.display = 'block';
                             if (res && res.status === 'already_resolved') {
                                 st.style.background = '#dcfce7';
                                 st.style.color = '#15803d';
-                                st.textContent = '✅ ' + res.message;
-                                setTimeout(() => window.location.reload(), 1000);
+                                st.textContent = res.message;
+                                window.isSubmitting = true;
+                                setTimeout(() => window.location.reload(), 1200);
                                 return;
                             }
                             if (res && res.status === 'not_required') {
                                 st.style.background = '#fef3c7';
                                 st.style.color = '#92400e';
-                                st.textContent = 'ℹ️ ' + res.message;
+                                st.textContent = res.message;
                                 btn.disabled = false;
-                                btn.textContent = '🔓 Ajukan Request Unban ke Pengawas/Admin';
+                                btn.innerHTML = unbanBtnHtml;
                                 return;
                             }
                             if (res && res.status === 'success') {
                                 st.style.background = '#eff6ff';
                                 st.style.color = '#1e40af';
-                                st.textContent = '⏳ ' + res.message;
+                                st.textContent = res.message;
                                 btn.textContent = 'Menunggu Persetujuan Pengawas...';
                                 if (res.request && res.request.id && res.request.poll_token) {
+                                    const pollMs = (window.APP_CONFIG && window.APP_CONFIG.polling && Number(window.APP_CONFIG.polling.access_request_poll_ms)) || 2500;
                                     pollTimer = setInterval(() => {
-                                        $.getJSON('<?= base_url('/auth/access-request-status') ?>', {
-                                            request_id: res.request.id,
-                                            poll_token: res.request.poll_token
-                                        }).done((d) => {
+                                        window.CbtProto.get(
+                                            '<?= base_url('/auth/access-request-status') ?>?request_id=' + encodeURIComponent(res.request.id) + '&poll_token=' + encodeURIComponent(res.request.poll_token),
+                                            'AccessRequestStatusResponse'
+                                        ).then((r2) => {
+                                            if (r2.status === 403 || r2.status === 404) {
+                                                clearInterval(pollTimer);
+                                                return;
+                                            }
+                                            const d = r2.data;
                                             if (!d || d.status !== 'success') return;
                                             if (d.request_status === 'approved' || d.request_status === 'superseded') {
                                                 clearInterval(pollTimer);
                                                 st.style.background = '#dcfce7';
                                                 st.style.color = '#15803d';
-                                                st.textContent = '✅ ' + (d.message || 'Disetujui! Memuat ulang ujian...');
+                                                st.textContent = d.message || 'Disetujui! Memuat ulang ujian...';
+                                                window.isSubmitting = true;
                                                 setTimeout(() => window.location.reload(), 1200);
                                             } else if (d.request_status === 'rejected') {
                                                 clearInterval(pollTimer);
                                                 st.style.background = '#fee2e2';
                                                 st.style.color = '#b91c1c';
-                                                st.textContent = '❌ ' + (d.message || 'Permintaan ditolak oleh Pengawas.');
+                                                st.textContent = d.message || 'Permintaan ditolak oleh Pengawas.';
                                             }
-                                        }).fail((xhr2) => {
-                                            if (xhr2 && (xhr2.status === 403 || xhr2.status === 404)) {
-                                                clearInterval(pollTimer);
-                                            }
-                                        });
-                                    }, 4000);
+                                        }).catch(() => {});
+                                    }, pollMs);
                                 }
                             } else {
                                 st.style.background = '#fee2e2';
                                 st.style.color = '#b91c1c';
                                 st.textContent = (res && res.message) || 'Gagal mengirim permintaan.';
                                 btn.disabled = false;
-                                btn.textContent = '🔓 Ajukan Request Unban ke Pengawas/Admin';
+                                btn.innerHTML = unbanBtnHtml;
                             }
-                        }).fail((xhr) => {
-                            let parsed = xhr && xhr.responseJSON ? xhr.responseJSON : null;
-                            if (!parsed && xhr && typeof xhr.responseText === 'string') {
-                                try { parsed = JSON.parse(xhr.responseText); } catch (e) { parsed = null; }
-                            }
+                        }).catch(() => {
                             st.style.display = 'block';
                             st.style.background = '#fee2e2';
                             st.style.color = '#b91c1c';
-                            st.textContent = (parsed && parsed.message) || 'Gagal terhubung ke server.';
+                            st.textContent = 'Gagal terhubung ke server.';
                             btn.disabled = false;
-                            btn.textContent = '🔓 Ajukan Request Unban ke Pengawas/Admin';
+                            btn.innerHTML = unbanBtnHtml;
                         });
                     });
                 },
@@ -1175,6 +1624,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 questions: Array.isArray(RAW_QUESTIONS) ? RAW_QUESTIONS : [],
                 allAnswers: (RAW_ANSWERS && typeof RAW_ANSWERS === 'object') ? RAW_ANSWERS : {},
                 currentIndex: 0,
+                fontScale: 'md',
                 isSaving: false,
                 showSavedToast: false,
                 showErrorToast: false,
@@ -1196,7 +1646,25 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 storageDownMsg: '',
                 storageRetrying: false,
                 saveState: 'idle',
+                saveErrorMsg: '',
+                saveTimers: {},
+                showMenu: SHOW_MENU !== 0,
+                serverTimeOffsetMs: (serverNowMs ? (serverNowMs - Date.now()) : 0),
                 storagePending: {},
+
+                /* Satu grid soal dirender saja: desktop (drawer) atau mobile
+                   (offcanvas). matchMedia dipakai alih-alih dua x-for ganda agar
+                   DOM di perangkat entry-level tidak dua kali lipat. */
+                isDesktop: (typeof window !== 'undefined' && typeof window.matchMedia === 'function')
+                    ? window.matchMedia('(min-width: 992px)').matches
+                    : false,
+                _desktopMedia: null,
+                /* Cache hitungan progres: filter() atas seluruh daftar soal tiap
+                   render mahal di HP kelas bawah, jadi hasilnya disimpan dan
+                   dihitung ulang hanya saat jawaban/flag benar-benar berubah. */
+                answeredCount: 0,
+                flaggedCount: 0,
+                _answeredState: {},
 
                 activeQueue: Promise.resolve(),
                 syncTimeout: null,
@@ -1219,8 +1687,35 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 pausedSaves: {},
 
                 init() {
+                    try {
+                        const savedScale = localStorage.getItem('cbt_exam_font_scale');
+                        if (savedScale === 'sm' || savedScale === 'md' || savedScale === 'lg') {
+                            this.setFontScale(savedScale);
+                        }
+                    } catch (_) {}
                     window.addEventListener('offline', () => this.isOffline = true);
                     window.addEventListener('online', () => this.isOffline = false);
+
+                    if (typeof window.matchMedia === 'function') {
+                        this._desktopMedia = window.matchMedia('(min-width: 992px)');
+                        this.isDesktop = this._desktopMedia.matches;
+                        const onViewportChange = (e) => {
+                            // Saat beralih ke desktop, tutup offcanvas mobile SEBELUM
+                            // x-if melepas #questionGridSheet agar backdrop Bootstrap tidak tertinggal.
+                            if (e.matches) {
+                                this.closeMobileSidebar();
+                                document.querySelectorAll('.offcanvas-backdrop').forEach((bd) => bd.remove());
+                                document.body.style.overflow = '';
+                                document.body.style.paddingRight = '';
+                            }
+                            this.isDesktop = e.matches;
+                        };
+                        if (typeof this._desktopMedia.addEventListener === 'function') {
+                            this._desktopMedia.addEventListener('change', onViewportChange);
+                        } else if (typeof this._desktopMedia.addListener === 'function') {
+                            this._desktopMedia.addListener(onViewportChange);
+                        }
+                    }
                     
                     this.$watch('currentIndex', (val) => {
                         setTimeout(() => { if (typeof window.renderMath === 'function') window.renderMath(); }, 50);
@@ -1261,6 +1756,9 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     // Restore offline progress from localStorage if any
                     this.restoreLocalBackup();
 
+                    // Hitungan progres awal (setelah parsing matching & restore backup)
+                    this.recalcCounts();
+
                     // Restore saved question index from localStorage if any
                     if (ATTEMPT_ID) {
                         const savedIndex = localStorage.getItem('current_question_index_' + ATTEMPT_ID);
@@ -1282,10 +1780,21 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                             e.returnValue = ''; // Memicu konfirmasi penutupan pada browser modern
                         }
                         if (ATTEMPT_ID && this.syncRevision > this.syncedRevision) {
-                            // Kirim satu last-gasp sync request menggunakan sendBeacon agar tidak terpotong
-                            const fd = new FormData();
-                            fd.append('attempt_id', ATTEMPT_ID);
-                            navigator.sendBeacon('<?= base_url('/student/exam/auto-sync') ?>', fd);
+                            // Kirim satu last-gasp sync request menggunakan fetch keepalive Protobuf + CSRF header
+                            try {
+                                fetch('<?= base_url('/student/exam/auto-sync') ?>', {
+                                    method: 'POST',
+                                    credentials: 'same-origin',
+                                    keepalive: true,
+                                    headers: {
+                                        'Accept': window.CbtProto.CONTENT_TYPE,
+                                        'Content-Type': window.CbtProto.CONTENT_TYPE,
+                                        'X-Requested-With': 'XMLHttpRequest',
+                                        'X-CSRF-TOKEN': currentCsrfToken || ''
+                                    },
+                                    body: window.CbtProto.encode('ExamAutoSyncRequest', { attempt_id: ATTEMPT_ID, client_ts: Date.now() })
+                                }).catch(() => {});
+                            } catch (err) {}
                         }
                     });
 
@@ -1299,7 +1808,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                             ? Math.min(endTimeMs, attemptDeadline)
                             : attemptDeadline;
                         this.timerInterval = setInterval(() => {
-                            const now = new Date().getTime();
+                            const now = Date.now() + this.serverTimeOffsetMs;
                             const distance = this.endTimeMs - now;
 
                             if (distance <= 0) {
@@ -1381,7 +1890,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     if (this.realtimeStopped || window.isSubmitting) return;
                     if (this.ws && this.ws.readyState < 2) return;
                     let socket;
-                    try { socket = new WebSocket(wsUrl); }
+                    try { socket = new WebSocket(wsUrl); socket.binaryType = 'arraybuffer'; }
                     catch (error) { this.startStatusPolling(); this.reconnectWebSocket(wsUrl); return; }
                     this.ws = socket;
                     this.wsAuthenticated = false;
@@ -1395,10 +1904,10 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     };
 
                     this.ws.onmessage = (e) => {
+                        window.CbtProto.wsDispatch(e.data, (payload) => {
                         if (this.ws !== socket || this.realtimeStopped) return;
-                        const payload = JSON.parse(e.data);
-                        const eventName = payload.event;
-                        const data = payload.data || {};
+                        const eventName = payload.event || payload.type;
+                        const data = payload.data || payload || {};
                         if (eventName === 'connected' && String(data.attempt_id) === String(ATTEMPT_ID)) {
                             this.wsAuthenticated = true;
                             clearTimeout(this.wsReconnectTimeout);
@@ -1417,7 +1926,12 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         } 
                         else if (eventName === 'kick') {
                             this.stopRealtime();
-                            Swal.fire('Sesi Dihentikan', data.message, 'error').then(() => logoutAndRedirect(LOGIN_URL));
+                            if (data && (data.reason === 'locked' || data.access_request_token)) {
+                                if (data.access_request_token) window.__lastAccessRequestToken = data.access_request_token;
+                                promptUnbanOrRedirect('Ujian Dihentikan', data.message, LOGIN_URL, data.access_request_token);
+                            } else {
+                                Swal.fire('Sesi Dihentikan', data.message, 'error').then(() => logoutAndRedirect(LOGIN_URL));
+                            }
                         }
                         else if (eventName === 'cred_updated') {
                             this.handleCredentialGrace?.(Number(data.grace_until_ms), Number(data.server_time_ms), data.message);
@@ -1431,10 +1945,18 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         else if (eventName === 'extend_time') {
                             if (data.test_id == <?= (int) $test->id ?>) {
                                 durationMin = Number(data.duration_minutes) || 0;
-                                if (Number.isFinite(Number(data.end_time_ms)) && Number(data.end_time_ms) > 0) {
-                                    this.endTimeMs = Number(data.end_time_ms);
-                                } else {
-                                    this.endTimeMs = (startTime || beginTimeMs || Date.now()) + (durationMin * 60 * 1000);
+                                const explicitEnd = Number.isFinite(Number(data.end_time_ms)) && Number(data.end_time_ms) > 0
+                                    ? Number(data.end_time_ms)
+                                    : 0;
+                                const attemptCap = durationMin > 0
+                                    ? ((startTime || beginTimeMs || Date.now()) + (durationMin * 60 * 1000))
+                                    : 0;
+                                if (explicitEnd > 0 && attemptCap > 0) {
+                                    this.endTimeMs = Math.min(explicitEnd, attemptCap);
+                                } else if (explicitEnd > 0) {
+                                    this.endTimeMs = explicitEnd;
+                                } else if (attemptCap > 0) {
+                                    this.endTimeMs = attemptCap;
                                 }
                                 this.warningShown = false;
                                 
@@ -1452,15 +1974,15 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         }
                         else if (eventName === 'sync_mode') {
                             if (data.test_id !== null && data.test_id !== undefined && Number(data.test_id) > 0 && Number(data.test_id) === <?= (int) $test->id ?> && data.exam_mode === 'static' && data.static_page_path) {
-                                window.isSubmitting = true;
-                                window.location.href = '<?= base_url() ?>' + data.static_page_path;
+                                this.redirectForModeDrift('<?= base_url() ?>' + data.static_page_path);
                             }
                         }
                         else if (eventName === 'heartbeat') {
                             if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-                                this.ws.send(JSON.stringify({event: 'pong'}));
+                                this.ws.send(window.CbtProto.wsEncode({ type: 'pong', event: 'pong' }));
                             }
                         }
+                        });
                     };
 
                     this.ws.onclose = (e) => {
@@ -1526,13 +2048,14 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     if (window.CbtPolling?.suspended() || !this.statusPolling || this.statusPollInFlight || this.realtimeStopped || window.isSubmitting) return;
                     this.statusPollInFlight = true;
                     const generation = this.statusPollGeneration;
-                    let delay = window.CbtPolling?.delay('exam-status', ATTEMPT_ID, 10000) ?? 10000 + (retryDelay('ws-status-interval', 3) - 4000);
+                    const fallbackStatusBase = Number(APP_CFG.polling?.exam_fallback_status_ms) || 4000;
+                    let delay = window.CbtPolling?.delay('exam-status', ATTEMPT_ID, fallbackStatusBase) ?? fallbackStatusBase;
                     try {
                         const response = await (window.CbtPolling?.request || fetchWithTimeout)('<?= base_url('/api/exam/status') ?>/' + ATTEMPT_ID, {
-                            method: 'GET', credentials: 'include', headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, cache: 'no-store',
+                            method: 'GET', credentials: 'include', headers: { 'Accept': window.CbtProto.CONTENT_TYPE, 'X-Requested-With': 'XMLHttpRequest' }, cache: 'no-store',
                         });
                         if (!response.ok) throw Object.assign(new Error('HTTP ' + response.status), { status: response.status, headers: response.headers });
-                        const status = await response.json();
+                        const status = await window.CbtProto.decodeResponse(response, 'ExamStatusResponse');
                         if (!status || !['success', 'ban', 'ejected', 'finished'].includes(status.status)) {
                             throw Object.assign(new Error('Invalid exam status response'), { status: 400 });
                         }
@@ -1570,15 +2093,39 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         return;
                     }
                     if (status.status !== 'success') return;
-                    if (Number.isFinite(status.end_time_ms) && Number.isFinite(status.server_time_ms) && status.end_time_ms > 0) {
-                        this.endTimeMs = Date.now() + status.end_time_ms - status.server_time_ms;
+                    if (Number.isFinite(status.server_time_ms) && status.server_time_ms > 0) {
+                        this.serverTimeOffsetMs = status.server_time_ms - Date.now();
+                    }
+                    if (Number.isFinite(status.end_time_ms) && status.end_time_ms > 0) {
+                        this.endTimeMs = Number(status.end_time_ms);
                     }
                     if (Number.isFinite(status.cred_grace_until_ms) && status.cred_grace_until_ms > 0) {
                         this.handleCredentialGrace?.(status.cred_grace_until_ms, status.server_time_ms);
                     }
                     if (status.duration_minutes > durationMin) this.warningShown = false;
                     durationMin = status.duration_minutes;
-                    if (status.exam_mode === 'static' && status.static_page_path) { this.stopRealtime(); window.isSubmitting = true; window.location.href = '<?= base_url() ?>' + status.static_page_path; }
+                    if (status.exam_mode === 'static' && status.static_page_path) {
+                        this.redirectForModeDrift('<?= base_url() ?>' + status.static_page_path);
+                    }
+                },
+
+                redirectForModeDrift(targetUrl) {
+                    if (!targetUrl || this.modeDriftRedirecting) return;
+                    this.modeDriftRedirecting = true;
+                    this.stopRealtime();
+                    window.isSubmitting = true;
+                    if (typeof Swal !== 'undefined') {
+                        Swal.fire({
+                            title: 'Mode Ujian Diperbarui',
+                            text: 'Mengalihkan ke halaman ujian terbaru...',
+                            icon: 'info',
+                            toast: true,
+                            position: 'top-end',
+                            showConfirmButton: false,
+                            timer: 800
+                        });
+                    }
+                    setTimeout(() => { window.location.href = targetUrl; }, 800);
                 },
 
                 handleCredentialGrace(graceUntilMs, serverTimeMs, message) {
@@ -1665,6 +2212,13 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         localStorage.setItem('current_question_index_' + ATTEMPT_ID, idx);
                     }
                 },
+                setFontScale(scale) {
+                    const next = (scale === 'sm' || scale === 'lg') ? scale : 'md';
+                    this.fontScale = next;
+                    document.body.setAttribute('data-font-scale', next);
+                    try { localStorage.setItem('cbt_exam_font_scale', next); } catch (_) {}
+                },
+
                 closeMobileSidebar() {
                     const el = document.getElementById('questionGridSheet');
                     if (el) {
@@ -1724,6 +2278,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
 
                     this.storageDown = true;
                     this.saveState = 'failed';
+                    this.saveErrorMsg = this.storageDownMsg || 'Gagal menyimpan ke server. Periksa koneksi Anda.';
                     if (this.syncTimeout) clearTimeout(this.syncTimeout);
                 },
 
@@ -1759,6 +2314,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     }
                     if (Object.keys(this.storagePending).length > 0) return;
                     this.saveState = 'saved';
+                    this.saveErrorMsg = '';
                     if (!this.storageDown) return;
 
                     this.storageDown = false;
@@ -1771,7 +2327,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     clearTimeout(this.syncTimeout);
                     if (this.storageDown || this.syncQueued || this.syncRetryStopped || this.realtimeStopped || window.CbtPolling?.suspended()) return;
                     if (!(this.syncRevision > this.syncedRevision)) return;
-                    const base = Math.max(0, (APP_CFG.auto_sync_debounce_ms || 60000) - (Date.now() - this.lastSyncTime));
+                    const base = Math.max(0, (APP_CFG.auto_sync_debounce_ms || 12000) - (Date.now() - this.lastSyncTime));
                     const delay = window.CbtPolling?.delay('exam-sync', ATTEMPT_ID, base) ?? base;
                     this.syncTimeout = setTimeout(() => {
                         this.syncQueued = true;
@@ -1813,8 +2369,11 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         if (action === 'sync') {
                             if (!ATTEMPT_ID || !(this.syncRevision > this.syncedRevision)) return resolve();
                             const revision = this.syncRevision;
-                            $.ajax({ url: '<?= base_url('/student/exam/auto-sync') ?>', type: 'POST', data: { attempt_id: ATTEMPT_ID }, timeout: FETCH_TIMEOUT_MS })
-                             .always(async (res) => {
+                            protoPost('<?= base_url('/student/exam/auto-sync') ?>', 'ExamAutoSyncRequest', 'ExamAutoSyncResponse', {
+                                attempt_id: ATTEMPT_ID,
+                                client_ts: Date.now(),
+                            }, FETCH_TIMEOUT_MS).then(async (r) => {
+                                 const res = r.ok ? r.data : r;
                                  if (!res || res.status !== 'success') {
                                      if (res && res.status === 'kicked' && res.reason === 'locked') {
                                          this.syncRetryStopped = true;
@@ -1856,6 +2415,12 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                                  this.lastSyncTime = Date.now();
                                  this.scheduleAutoSync();
                                  resolve();
+                             }).catch(() => {
+                                 const retry = params.retryAttempt || 0;
+                                 if (retry < MAX_RETRIES) {
+                                     const delay = retryDelay('sync', retry + 1, { status: 0 });
+                                     setTimeout(() => this.performNetworkRequest('sync', { retryAttempt: retry + 1 }).then(resolve), delay);
+                                 } else { this.syncRetryStopped = true; resolve(); }
                              });
                         } else if (action === 'autosave') {
                             const { logId } = params;
@@ -1894,17 +2459,30 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                                 resolve();
                             };
 
-                            /* $.ajax, bukan $.post: hanya bentuk ini yang menerima
-                               timeout. Tanpa batas waktu, jQuery menunggu selamanya —
-                               done/fail tidak pernah terpanggil, isSaving tetap true,
-                               dan spinner autosave berputar tanpa akhir. */
-                            $.ajax({
-                                url: '<?= base_url('/student/exam/autosave') ?>',
-                                type: 'POST',
-                                data: passedData,
-                                timeout: FETCH_TIMEOUT_MS
-                            })
-                             .done((res) => {
+                            protoPost('<?= base_url('/student/exam/autosave') ?>', 'ExamAutosaveRequest', 'ExamAutosaveResponse', passedData, FETCH_TIMEOUT_MS)
+                             .then(async (r) => {
+                                 if (!r.ok) {
+                                     const err = r;
+                                     const errPayload = (err && err.responseJSON) || err;
+                                     if (err.status === 403 && !params.sebRetried && isSebRetryableReason(errPayload) && await trySebSelfHeal(errPayload)) {
+                                         this.performNetworkRequest('autosave', { ...params, sebRetried: true }).then(resolve);
+                                         return;
+                                     }
+                                     if (err.status === 401 || err.status === 403) {
+                                         window.__antiCheat?.stop();
+                                         this.isSaving = false;
+                                         window.__fullscreenConsent?.exit?.();
+                                         const msg = (errPayload && errPayload.message) || 'Sesi Anda telah habis atau dihentikan.';
+                                         Swal.fire('Sesi Berakhir', msg, 'error').then(() => {
+                                             redirectReplace(LOGIN_URL);
+                                         });
+                                         resolve();
+                                     } else {
+                                         failed(err);
+                                     }
+                                     return;
+                                 }
+                                 const res = r.data;
                                  this.isSaving = false;
                                  if (res && res.status === 'kicked') {
                                      window.__antiCheat?.stop();
@@ -1933,28 +2511,35 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                                  setTimeout(() => { this.showSavedToast = false; }, 2000);
                                  resolve();
                              })
-                             .fail(async (err) => {
-                                 const errPayload = (err && err.responseJSON) || err;
-                                 if (err.status === 403 && !params.sebRetried && isSebRetryableReason(errPayload) && await trySebSelfHeal(errPayload)) {
-                                     this.performNetworkRequest('autosave', { ...params, sebRetried: true }).then(resolve);
-                                     return;
-                                 }
-                                 if (err.status === 401 || err.status === 403) {
-                                     window.__antiCheat?.stop();
-                                     this.isSaving = false;
-                                     window.__fullscreenConsent?.exit?.();
-                                     const msg = (errPayload && errPayload.message) || 'Sesi Anda telah habis atau dihentikan.';
-                                     Swal.fire('Sesi Berakhir', msg, 'error').then(() => {
-                                         redirectReplace(LOGIN_URL);
-                                     });
-                                     resolve();
-                                 } else {
-                                     failed(err);
-                                 }
+                             .catch(() => {
+                                 failed({ status: 0, responseJSON: null });
                              });
                         } else {
                             resolve(); // unknown action
                         }
+                    });
+                },
+
+                scheduleEssaySave(logId) {
+                    if (!logId) return;
+                    this._typingQid = logId;
+                    this.syncAnsweredCount(logId);
+                    if (this.saveTimers && this.saveTimers[logId]) {
+                        clearTimeout(this.saveTimers[logId]);
+                    }
+                    this.saveTimers[logId] = setTimeout(() => {
+                        delete this.saveTimers[logId];
+                        this.saveAnswer(logId);
+                    }, 500);
+                },
+
+                flushPendingSaves() {
+                    if (!this.saveTimers) return;
+                    Object.keys(this.saveTimers).forEach((logId) => {
+                        clearTimeout(this.saveTimers[logId]);
+                        delete this.saveTimers[logId];
+                        this.syncAnsweredCount(logId);
+                        this.enqueueRequest('autosave', { logId: isNaN(logId) ? logId : Number(logId), retries: 3 });
                     });
                 },
 
@@ -1964,6 +2549,12 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         logId = this.currentQuestion.log_id;
                     }
                     if (!logId) return;
+                    // Jawaban berubah → update cache progres dengan delta, bukan filter penuh.
+                    this.syncAnsweredCount(logId);
+                    if (this.saveTimers && this.saveTimers[logId]) {
+                        clearTimeout(this.saveTimers[logId]);
+                        delete this.saveTimers[logId];
+                    }
 
                     // Meng-update jadwal sync setiap ada interaksi user
                     this.scheduleAutoSync();
@@ -1990,11 +2581,50 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 },
 
                 countFlagged() {
+                    if (!Array.isArray(this.questions)) return 0;
                     return this.questions.filter(q => q.is_flagged).length;
                 },
 
+                recalcCounts() {
+                    // Full pass hanya saat init/restore. Perubahan jawaban memakai delta.
+                    if (!Array.isArray(this.questions)) {
+                        this._answeredState = {};
+                        this.answeredCount = 0;
+                        this.flaggedCount = 0;
+                        return;
+                    }
+                    const answeredState = {};
+                    let answered = 0;
+                    let flagged = 0;
+                    this.questions.forEach((q) => {
+                        const key = String(q.log_id);
+                        const isAnswered = this.isQuestionAnswered(q);
+                        answeredState[key] = isAnswered;
+                        if (isAnswered) answered++;
+                        if (q.is_flagged) flagged++;
+                    });
+                    this._answeredState = answeredState;
+                    this.answeredCount = answered;
+                    this.flaggedCount = flagged;
+                },
+
+                syncAnsweredCount(logId) {
+                    if (logId === undefined || logId === null || !Array.isArray(this.questions)) return;
+                    const key = String(logId);
+                    const q = this.questions.find((item) => String(item.log_id) === key);
+                    if (!q) return;
+                    const nowAnswered = this.isQuestionAnswered(q);
+                    const wasAnswered = !!this._answeredState[key];
+                    if (nowAnswered === wasAnswered) return;
+                    this._answeredState[key] = nowAnswered;
+                    this.answeredCount = Math.max(0, this.answeredCount + (nowAnswered ? 1 : -1));
+                },
+
                 toggleFlag() {
-                    this.currentQuestion.is_flagged = !this.currentQuestion.is_flagged;
+                    if (!this.currentQuestion) return;
+                    const next = !this.currentQuestion.is_flagged;
+                    this.currentQuestion.is_flagged = next;
+                    this.flaggedCount = Math.max(0, this.flaggedCount + (next ? 1 : -1));
                 },
 
                 getGridButtonClass(idx) {
@@ -2010,7 +2640,10 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                 },
 
                 async confirmFinish() {
-                    if (ALLOW_NOANSWER === 0 && this.countAnswered() < this.questions.length) {
+                    // Hitung ulang dari sumber (bukan cache) sebagai gerbang final
+                    // agar siswa tidak bisa lolos lewat cache yang basi.
+                    const answered = this.countAnswered();
+                    if (ALLOW_NOANSWER === 0 && answered < this.questions.length) {
                         new bootstrap.Modal(document.getElementById('unansweredRequiredModal')).show();
                         return;
                     }
@@ -2020,10 +2653,11 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     }
 
                     this.isSaving = true;
-                    $.ajax({ url: '<?= base_url('/student/exam/check-score') ?>', type: 'POST', data: { attempt_id: ATTEMPT_ID }, timeout: FETCH_TIMEOUT_MS })
-                     .done((res) => {
+                    protoPost('<?= base_url('/student/exam/check-score') ?>', 'ExamCheckScoreRequest', 'ExamCheckScoreResponse', { attempt_id: ATTEMPT_ID }, FETCH_TIMEOUT_MS)
+                     .then((r) => {
                          this.isSaving = false;
-                         if (res.status === 'success') {
+                         const res = r.data || {};
+                         if (r.ok && res.status === 'success') {
                              if (res.score < <?= $test->passing_score ?>) {
                                  new bootstrap.Modal(document.getElementById('warningFinishModal')).show();
                              } else {
@@ -2033,7 +2667,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                              new bootstrap.Modal(document.getElementById('finishModal')).show();
                          }
                      })
-                     .fail((err) => {
+                     .catch(() => {
                          this.isSaving = false;
                          new bootstrap.Modal(document.getElementById('finishModal')).show();
                      });
@@ -2081,6 +2715,8 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     window.isSubmitting = true;
                     window.__fullscreenConsent?.exit?.();
 
+                    this.flushPendingSaves();
+
                     if (this.activeQueue) {
                         try { await this.activeQueue; } catch(e) {}
                     }
@@ -2092,14 +2728,22 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     }
                     await waitForRetryCooldown();
 
-                    $.ajax({ url: FINISH_URL, type: 'POST', data: { attempt_id: ATTEMPT_ID }, dataType: 'json', timeout: FINISH_TIMEOUT_MS })
-                     .done((res) => {
+                    protoPost(FINISH_URL, 'ExamFinishRequest', 'ExamFinishResponse', { attempt_id: ATTEMPT_ID }, FINISH_TIMEOUT_MS)
+                     .then((r) => {
+                         if (!r.ok) throw r;
+                         const res = r.data;
                          if (!res || typeof res !== 'object' || res.status !== 'success') {
                              window.isSubmitting = false;
                              const errMsg = (res && res.message) ? res.message : 'Gagal menyelesaikan ujian. Silakan coba lagi.';
                              Swal.fire('Error', errMsg, 'error');
                              return;
                          }
+                         try {
+                             if (ATTEMPT_ID) {
+                                 localStorage.removeItem('cbt_backup_attempt_' + ATTEMPT_ID);
+                                 localStorage.removeItem('current_question_index_' + ATTEMPT_ID);
+                             }
+                         } catch (_) {}
                          if (window.CommsBridge) {
                              window.CommsBridge.requestExit("<?= esc($wsToken) ?>");
                          }
@@ -2109,7 +2753,7 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                              window.location.href = "<?= base_url('/student/results/view/' . $test->id) ?>";
                          }
                      })
-                     .fail(async (err) => {
+                     .catch(async (err) => {
                          const errPayload = (err && err.responseJSON) || err;
                          if (err && err.status === 403 && !sebRetried && isSebRetryableReason(errPayload) && await trySebSelfHeal(errPayload)) {
                              return this.submitFinish(true);
@@ -2146,8 +2790,15 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                         if (backup && backup.questions && backup.answers) {
                             let needsSaveIds = [];
 
+                            const keyOf = (x) => {
+                                if (!x) return '';
+                                return (x.log_id !== undefined && x.log_id !== null)
+                                    ? String(x.log_id)
+                                    : String(x.question_id || x.id || '');
+                            };
                             this.questions.forEach((q, idx) => {
-                                const bq = backup.questions.find(x => (x.log_id || x.question_id) === (q.log_id || q.question_id || q.id));
+                                const qKeyStr = keyOf(q);
+                                const bq = qKeyStr ? backup.questions.find(x => keyOf(x) === qKeyStr) : null;
                                 if (!bq) return;
 
                                 q.is_flagged = bq.is_flagged || q.is_flagged;
@@ -2280,25 +2931,12 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
                     ? TEST_ID
                     : ((typeof EXAM_CONFIG !== 'undefined' && EXAM_CONFIG.testId) || 0);
                 try {
-                    if (typeof $ !== 'undefined' && typeof $.ajax === 'function') {
-                        return await new Promise((resolve) => {
-                            $.ajax({
-                                url: endpoint,
-                                type: 'POST',
-                                data: { attempt_id: ATTEMPT_ID, test_id: testIdVal, fullscreen_status: fullscreenStatus },
-                                dataType: 'json',
-                                timeout: 3000,
-                                success: (data) => {
-                                    if (typeof updateCsrf === 'function') updateCsrf(data);
-                                    if (data && data.csrf_token && typeof $.ajaxSetup === 'function') {
-                                        $.ajaxSetup({ headers: { 'X-CSRF-TOKEN': data.csrf_token } });
-                                    }
-                                    resolve(data || null);
-                                },
-                                error: () => resolve(null)
-                            });
-                        });
-                    }
+                    const r = await protoPost(endpoint, 'ExamDeviceStatusRequest', 'ExamDeviceStatusResponse', {
+                        attempt_id: ATTEMPT_ID,
+                        test_id: testIdVal,
+                        fullscreen_status: fullscreenStatus,
+                    }, 3000);
+                    return r.data || null;
                 } catch (err) {
                     console.warn('Device status update failed:', err);
                 }
@@ -2475,20 +3113,15 @@ $antiCheatLogo = $settingModel->getValue('anti_cheat_logo', '');
             }
 
             async function sendReport(type, detail) {
-                return new Promise((resolve, reject) => {
-                    $.ajax({ url: REPORT_CHEAT_URL, type: 'POST',
-                        data: { attempt_id: ATTEMPT_ID, type, detail: detail || '' },
-                        dataType: 'json', timeout: FETCH_TIMEOUT_MS,
-                        success: resolve,
-                        error: err => {
-                            let parsed = err && err.responseJSON ? err.responseJSON : null;
-                            if (!parsed && err && typeof err.responseText === 'string') {
-                                try { parsed = JSON.parse(err.responseText); } catch (e) { parsed = null; }
-                            }
-                            reject(new Error((parsed && parsed.message) || 'Laporan pelanggaran belum dapat disimpan. Hubungi pengawas.'));
-                        }
-                    });
-                });
+                const r = await protoPost(REPORT_CHEAT_URL, 'ExamReportCheatRequest', 'ExamReportCheatResponse', {
+                    attempt_id: ATTEMPT_ID,
+                    type: type,
+                    detail: detail || '',
+                }, FETCH_TIMEOUT_MS);
+                if (!r.ok) {
+                    throw new Error((r.data && r.data.message) || 'Laporan pelanggaran belum dapat disimpan. Hubungi pengawas.');
+                }
+                return r.data;
             }
 
             async function reportCheat(type, detail) {

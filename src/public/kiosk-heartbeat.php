@@ -16,14 +16,28 @@
  *   503 {"status":"maintenance","mode":"redis"}
  */
 
-header('Content-Type: application/json');
+require_once dirname(__DIR__) . '/app/Libraries/Protobuf/ProtoWire.php';
+require_once dirname(__DIR__) . '/app/Libraries/Protobuf/ProtoSchema.php';
+
+use App\Libraries\Protobuf\ProtoSchema;
+
+header('Content-Type: application/x-protobuf');
+header('X-Proto-Schema: KioskHeartbeatResponse');
 header('Cache-Control: no-store, max-age=0');
 
-const HEARTBEAT_LIVE_TTL_SECONDS = 180; // > KioskPrune::STALE_SECONDS (90) agar audit offline sempat berjalan
+const HEARTBEAT_LIVE_TTL_SECONDS = 240; // > KioskPresence::PRUNE_SECONDS (120) agar audit offline sempat berjalan
 const HEARTBEAT_RATE_WINDOW      = 60;
-const HEARTBEAT_RATE_MAX_DEV     = 20;
-const HEARTBEAT_RATE_MAX_IP      = 600;
+const HEARTBEAT_RATE_MAX_DEV     = 30;
+const HEARTBEAT_RATE_MAX_IP      = 1200;
 const HEARTBEAT_CONTEXT_TTL      = 30;
+const HEARTBEAT_NEXT_INTERVAL_MS = 5000;
+
+function emitHeartbeatProto(int $statusCode, array $payload): never
+{
+    http_response_code($statusCode);
+    echo ProtoSchema::encode('KioskHeartbeatResponse', $payload);
+    exit;
+}
 
 /**
  * Resolusi IP klien berbasis proxy tepercaya (selaras Config\App::$proxyIPs).
@@ -95,10 +109,18 @@ function heartbeatClientIp(): string
 }
 
 try {
-    $raw = file_get_contents('php://input');
-    $req = json_decode($raw !== false ? $raw : '', true);
-    if (!is_array($req)) {
-        $req = [];
+    $contentType = strtolower((string) ($_SERVER['CONTENT_TYPE'] ?? ''));
+    $raw         = file_get_contents('php://input');
+    $req         = [];
+    if ($raw !== false && $raw !== '') {
+        if (!str_contains($contentType, 'application/x-protobuf')) {
+            emitHeartbeatProto(415, ['status' => 'error', 'ok' => false, 'message' => 'Content-Type application/x-protobuf diperlukan.']);
+        }
+        try {
+            $req = ProtoSchema::decode('KioskHeartbeatRequest', $raw);
+        } catch (Throwable $e) {
+            emitHeartbeatProto(400, ['status' => 'error', 'ok' => false, 'message' => 'Invalid Protobuf payload.']);
+        }
     }
 
     $token       = trim((string) ($req['token'] ?? ''));
@@ -106,15 +128,11 @@ try {
 
     $redis = new Redis();
     if (!$redis->connect(getenv('REDIS_HOST') ?: 'redis', (int) (getenv('REDIS_PORT') ?: 6379), 1.5)) {
-        http_response_code(503);
-        echo json_encode(['status' => 'maintenance', 'mode' => 'redis']);
-        exit;
+        emitHeartbeatProto(503, ['status' => 'maintenance', 'ok' => false, 'mode' => 'redis']);
     }
     $password = (string) getenv('REDIS_PASSWORD');
     if ($password !== '' && !$redis->auth($password)) {
-        http_response_code(503);
-        echo json_encode(['status' => 'maintenance', 'mode' => 'redis']);
-        exit;
+        emitHeartbeatProto(503, ['status' => 'maintenance', 'ok' => false, 'mode' => 'redis']);
     }
 
     // Wajib, dan wajib sebelum perintah pertama. Redis yang beku tetap
@@ -146,16 +164,12 @@ LUA;
         1
     );
     if ($devCount > HEARTBEAT_RATE_MAX_DEV || $ipCount > HEARTBEAT_RATE_MAX_IP) {
-        http_response_code(429);
         header('Retry-After: ' . HEARTBEAT_RATE_WINDOW);
-        echo json_encode(['status' => 'rate_limited']);
-        exit;
+        emitHeartbeatProto(429, ['status' => 'rate_limited', 'ok' => false]);
     }
 
     if ($token === '') {
-        http_response_code(401);
-        echo json_encode(['status' => 'invalid_token']);
-        exit;
+        emitHeartbeatProto(401, ['status' => 'invalid_token', 'ok' => false]);
     }
 
     $ejectedGraceStop = false;
@@ -177,9 +191,7 @@ LUA;
             $session          = $ejected;
             $ejectedGraceStop = true;
         } else {
-            http_response_code(401);
-            echo json_encode(['status' => 'invalid_token']);
-            exit;
+            emitHeartbeatProto(401, ['status' => 'invalid_token', 'ok' => false]);
         }
     }
 
@@ -188,9 +200,7 @@ LUA;
     $attemptId = (int) $session['attempt_id'];
     $tokenAuth = max(1, (int) ($session['auth_version'] ?? 1));
     if ($testId <= 0 || $userId <= 0 || $attemptId <= 0) {
-        http_response_code(401);
-        echo json_encode(['status' => 'invalid_token']);
-        exit;
+        emitHeartbeatProto(401, ['status' => 'invalid_token', 'ok' => false]);
     }
 
     // Validasi status sesi/autentikasi di Redis sebelum lanjut ke DB atau menulis kiosk_live.
@@ -203,20 +213,21 @@ LUA;
             || ((int) ($authState['is_active'] ?? 0)) !== 1
             || $tokenAuth < max(1, (int) ($authState['auth_version'] ?? 1))
         ) {
-            http_response_code(401);
-            echo json_encode(['status' => 'invalid_token']);
-            exit;
+            emitHeartbeatProto(401, ['status' => 'invalid_token', 'ok' => false]);
         }
         $hasValidRedisAuth = true;
+    }
+
+    $boundHbDeviceId = isset($session['device_id']) && is_string($session['device_id']) ? trim($session['device_id']) : '';
+    if ($boundHbDeviceId !== '' && ($rawDeviceId === '' || !hash_equals($boundHbDeviceId, $rawDeviceId))) {
+        emitHeartbeatProto(401, ['status' => 'invalid_token', 'ok' => false]);
     }
 
     $loginToken = isset($session['login_token']) && is_string($session['login_token']) ? $session['login_token'] : '';
     if ($loginToken !== '') {
         $storedLoginToken = $redis->get("user_login_token:{$userId}");
         if (!is_string($storedLoginToken) || !hash_equals($storedLoginToken, $loginToken)) {
-            http_response_code(401);
-            echo json_encode(['status' => 'invalid_token']);
-            exit;
+            emitHeartbeatProto(401, ['status' => 'invalid_token', 'ok' => false]);
         }
     }
 
@@ -303,20 +314,18 @@ LUA;
     }
 
     if (!$ctxOk) {
-        http_response_code(401);
-        echo json_encode(['status' => 'invalid_token']);
-        exit;
+        emitHeartbeatProto(401, ['status' => 'invalid_token', 'ok' => false]);
     }
 
     $key     = "kiosk_live:{$testId}:{$userId}";
     $now     = time();
 
-    $battery = (int) ($req['battery'] ?? -1);
+    $battery = (int) ($req['battery'] ?? $req['battery_level'] ?? -1);
     if ($battery < 0 || $battery > 100) {
         $battery = -1;
     }
 
-    $pinnedRaw = $req['pinned'] ?? null;
+    $pinnedRaw = $req['pinned'] ?? $req['screen_pinned'] ?? null;
     if ($pinnedRaw === true || $pinnedRaw === 1 || $pinnedRaw === '1' || $pinnedRaw === 'yes') {
         $pinned = '1';
     } elseif ($pinnedRaw === false || $pinnedRaw === 0 || $pinnedRaw === '0' || $pinnedRaw === 'no') {
@@ -325,20 +334,17 @@ LUA;
         $pinned = 'unknown';
     }
 
-    // Tri-state dari perangkat: "on" = benar-benar senyap, "waived" = kebijakan
-    // menuntut senyap tapi perangkat ini tidak, "off" = kebijakan dimatikan.
-    // Nilai asing dari klien versi lain diperlakukan sebagai tidak diketahui,
-    // BUKAN sebagai "off" — "off" adalah pernyataan yang tidak boleh dikarang.
-    $dndRaw = $req['dnd'] ?? null;
+    $dndRaw = $req['dnd'] ?? $req['dnd_status'] ?? null;
     $dnd = in_array($dndRaw, ['on', 'off', 'waived'], true) ? $dndRaw : 'unknown';
 
+    $netRaw = $req['network'] ?? $req['network_type'] ?? '';
     $fields = [
         'battery'      => (string) $battery,
-        'charging'     => !empty($req['charging']) ? '1' : '0',
-        'network'      => in_array(($req['network'] ?? ''), ['wifi', 'mobile', 'none'], true) ? $req['network'] : 'unknown',
+        'charging'     => (!empty($req['charging']) || !empty($req['is_charging'])) ? '1' : '0',
+        'network'      => in_array($netRaw, ['wifi', 'mobile', 'none'], true) ? $netRaw : 'unknown',
         'app_version'  => substr((string) ($req['app_version'] ?? ''), 0, 32),
         'device_id'    => $rawDeviceId,
-        'overlay_guard'=> ($req['overlay_guard'] ?? null) === true ? '1' : '0',
+        'overlay_guard'=> (($req['overlay_guard'] ?? null) === true) ? '1' : '0',
         'pinned'       => $pinned,
         'dnd'          => $dnd,
         'ts'           => (string) $now,
@@ -440,17 +446,19 @@ LUA;
                 }
             }
 
-            http_response_code(403);
-            echo json_encode(['status' => 'device_banned', 'reason' => $banReason]);
-            exit;
+            emitHeartbeatProto(403, ['status' => 'device_banned', 'ok' => false, 'device_blocked' => true, 'reason' => $banReason]);
         }
     }
 
     if ($ctxPhase === 'post_submit_review' || $ctxPhase === 'paused') {
         $redis->del($key);
-        http_response_code(200);
-        echo json_encode(['status' => 'ok', 'phase' => $ctxPhase]);
-        exit;
+        emitHeartbeatProto(200, [
+            'status'           => 'ok',
+            'ok'               => true,
+            'phase'            => $ctxPhase,
+            'server_time'      => $now,
+            'next_interval_ms' => HEARTBEAT_NEXT_INTERVAL_MS,
+        ]);
     }
 
     // Race-free audit of first heartbeat of a session:
@@ -487,10 +495,14 @@ LUA;
         }
     }
 
-    http_response_code(200);
-    echo json_encode(['status' => 'ok', 'phase' => 'in_exam']);
+    emitHeartbeatProto(200, [
+        'status'           => 'ok',
+        'ok'               => true,
+        'phase'            => 'in_exam',
+        'server_time'      => $now,
+        'next_interval_ms' => HEARTBEAT_NEXT_INTERVAL_MS,
+    ]);
 } catch (Throwable $e) {
     error_log('[kiosk-heartbeat] error: ' . $e->getMessage());
-    http_response_code(503);
-    echo json_encode(['status' => 'maintenance', 'mode' => 'redis']);
+    emitHeartbeatProto(503, ['status' => 'maintenance', 'ok' => false, 'mode' => 'redis']);
 }

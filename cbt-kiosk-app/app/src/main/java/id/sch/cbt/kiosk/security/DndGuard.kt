@@ -123,11 +123,12 @@ object DndGuard {
         return setFilter(context, FILTER_ALARMS)
     }
 
-    /** Kembalikan perangkat ke filter aslinya dan lupakan catatannya. */
+    /** Kembalikan perangkat ke filter aslinya dan lupakan catatannya hanya bila berhasil. */
     fun restore(context: Context, prefs: SharedPreferences) {
         val saved = staleFilterToRestore(prefs.getInt(PREF_SAVED_FILTER, NO_SAVED_FILTER)) ?: return
-        setFilter(context, saved)
-        prefs.edit().remove(PREF_SAVED_FILTER).apply()
+        if (setFilter(context, saved)) {
+            prefs.edit().remove(PREF_SAVED_FILTER).apply()
+        }
     }
 
     private fun setFilter(context: Context, filter: Int): Boolean = try {

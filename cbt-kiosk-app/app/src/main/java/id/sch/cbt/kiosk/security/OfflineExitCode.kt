@@ -106,6 +106,11 @@ object OfflineExitCode {
         return diff == 0
     }
 
+    fun looksLikeOfflineCode(input: String): Boolean {
+        val cleaned = input.trim()
+        return cleaned.length == 8 && cleaned.all { it in '0'..'9' }
+    }
+
     /**
      * Mengembalikan tanggal yang cocok, atau null. Gerbang "8 digit" di depan
      * bukan sekadar validasi: ia yang membuat percobaan password normal tidak
@@ -115,7 +120,7 @@ object OfflineExitCode {
         if (!envelope.enabled || envelope.iterations <= 0) return null
 
         val cleaned = input.trim()
-        if (cleaned.length != 8 || !cleaned.all { it in '0'..'9' }) return null
+        if (!looksLikeOfflineCode(cleaned)) return null
 
         for (day in days) {
             val entry = envelope.entries.firstOrNull { it.day == day } ?: continue

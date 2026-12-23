@@ -10,11 +10,23 @@ class RoleFilter implements FilterInterface
 {
     public function before(RequestInterface $request, $arguments = null)
     {
-        $session   = session();
-        $wantsJson = $request->isAJAX()
+        $session    = session();
+        $wantsProto = \App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request);
+        $wantsJson  = $request->isAJAX()
             || str_contains($request->getHeaderLine('Accept'), 'application/json');
 
         if (!$session->get('logged_in')) {
+            if ($wantsProto) {
+                return \App\Libraries\Protobuf\ProtoHttp::error(
+                    service('response'),
+                    [
+                        'status'  => 'error',
+                        'action'  => 'logout',
+                        'message' => 'Silakan login terlebih dahulu.',
+                    ],
+                    401
+                );
+            }
             if ($wantsJson) {
                 return service('response')
                     ->setStatusCode(401)
@@ -36,8 +48,23 @@ class RoleFilter implements FilterInterface
 
         $userRole = $session->get('role');
 
+        // Jalankan migrasi forward satu-kali pasca-restore begitu Admin masuk pasca-pemulihan
+        if ($userRole === \App\Libraries\RolePolicy::ROLE_ADMIN && is_file(\App\Libraries\PostRestoreMigrator::flagPath())) {
+            \App\Libraries\PostRestoreMigrator::runIfPending();
+        }
+
         // Check if user's role is in the allowed list
         if (!in_array($userRole, $arguments, true)) {
+            if ($wantsProto) {
+                return \App\Libraries\Protobuf\ProtoHttp::error(
+                    service('response'),
+                    [
+                        'status'  => 'error',
+                        'message' => 'Anda tidak memiliki akses ke halaman ini.',
+                    ],
+                    403
+                );
+            }
             if ($wantsJson) {
                 return service('response')
                     ->setStatusCode(403)

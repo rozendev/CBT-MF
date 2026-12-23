@@ -1,12 +1,14 @@
-name: cbt-mf
+# Nama project (COMPOSE_PROJECT_NAME) dan publikasi port host (docker-compose.host-port.yml)
+# diatur oleh installer/cbt.sh via .env agar multi-instance terisolasi penuh dan
+# port host tertutup total (fail-closed) saat Cloudflare Tunnel aktif.
 services:
   # ─── Nginx ──────────────────────────────────────────────────
   nginx:
     image: docker.io/library/nginx:alpine
     container_name: ${CONTAINER_NGINX}
     restart: unless-stopped
-    ports:
-      - "8080:80"
+    expose:
+      - "80"
     ulimits:
       nofile:
         soft: 65536
@@ -47,6 +49,7 @@ services:
       - app_config_data:/var/www/cbt-config
       - ./docker/php-fpm/security.ini:/usr/local/etc/php/conf.d/security.ini:ro,z
       - ./docker/php-fpm/opcache.ini:/usr/local/etc/php/conf.d/opcache.ini:ro,z
+      - ./docker/demo:/demo:ro,z
     healthcheck:
       test: ["CMD-SHELL", "php -r '$$s=@fsockopen(\"127.0.0.1\",9000,$$e,$$m,1); if(!$$s){exit(1);} fclose($$s);'"]
       interval: 2s
@@ -77,6 +80,12 @@ services:
       - REDIS_HOST=${REDIS_HOST}
       - REDIS_PORT=${REDIS_PORT}
       - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - BACKUP_SERVICE_URL=http://backup:8090
+      - BACKUP_SERVICE_SECRET=${BACKUP_SERVICE_SECRET:-}
+      - APK_BUILDER_URL=http://apk_builder:8091
+      - APK_BUILDER_SECRET=${APK_BUILDER_SECRET:-}
+      - DEMO_INSTANCE=${DEMO_INSTANCE:-false}
+      - DEMO_RESET_HOURS=${DEMO_RESET_HOURS:-3}
 
   # Admin import work is isolated from PHP-FPM/exam requests. No schema changes.
   import-worker:
@@ -121,6 +130,10 @@ services:
       - REDIS_HOST=${REDIS_HOST}
       - REDIS_PORT=${REDIS_PORT}
       - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - BACKUP_SERVICE_URL=http://backup:8090
+      - BACKUP_SERVICE_SECRET=${BACKUP_SERVICE_SECRET:-}
+      - APK_BUILDER_URL=http://apk_builder:8091
+      - APK_BUILDER_SECRET=${APK_BUILDER_SECRET:-}
 
   # ─── WebSocket Daemon ───────────────────────────────────────
   websocket:
@@ -167,6 +180,10 @@ services:
       - REDIS_HOST=${REDIS_HOST}
       - REDIS_PORT=${REDIS_PORT}
       - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - BACKUP_SERVICE_URL=http://backup:8090
+      - BACKUP_SERVICE_SECRET=${BACKUP_SERVICE_SECRET:-}
+      - APK_BUILDER_URL=http://apk_builder:8091
+      - APK_BUILDER_SECRET=${APK_BUILDER_SECRET:-}
 
   # ─── Exam Auto-Finalizer (Cron) ──────────────────────────────
   cron:
@@ -177,7 +194,13 @@ services:
     restart: unless-stopped
     entrypoint: []
     user: "33:33"
-    command: sh -c "echo '[cron] Auto-finalizer started'; while true; do php /var/www/html/spark finalize:expired 2>&1; sleep 60; done & while true; do php /var/www/html/spark deps:probe 2>&1; sleep 10; done & while true; do php /var/www/html/spark kiosk:prune 2>&1; sleep 60; done & wait"
+    command: sh -c "echo '[cron] Auto-finalizer started'; while true; do php /var/www/html/spark finalize:expired 2>&1; sleep 60; done & while true; do php /var/www/html/spark deps:probe 2>&1; touch /tmp/cron_heartbeat; sleep 10; done & while true; do php /var/www/html/spark kiosk:prune 2>&1; sleep 60; done & while true; do php /var/www/html/spark logs:consolidate 2>&1; sleep 900; done & sh /demo/reset-loop.sh 2>&1 & wait"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/cron_heartbeat && find /tmp/cron_heartbeat -mmin -2 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     volumes:
       - ./src:/var/www/html:z
       - vendor_data:/var/www/html/vendor
@@ -187,6 +210,7 @@ services:
       - ui_bundle_data:/var/www/html/public/ui-bundle
       - app_config_data:/var/www/cbt-config
       - ./docker/php-fpm/security.ini:/usr/local/etc/php/conf.d/security.ini:ro,z
+      - ./docker/demo:/demo:ro,z
     depends_on:
       php:
         condition: service_healthy
@@ -205,6 +229,91 @@ services:
       - REDIS_HOST=${REDIS_HOST}
       - REDIS_PORT=${REDIS_PORT}
       - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - BACKUP_SERVICE_URL=http://backup:8090
+      - BACKUP_SERVICE_SECRET=${BACKUP_SERVICE_SECRET:-}
+      - APK_BUILDER_URL=http://apk_builder:8091
+      - APK_BUILDER_SECRET=${APK_BUILDER_SECRET:-}
+      - DEMO_INSTANCE=${DEMO_INSTANCE:-false}
+      - DEMO_RESET_HOURS=${DEMO_RESET_HOURS:-3}
+
+  # ─── Isolated Backup & Restore Sidecar (Python, non-PHP) ────
+  backup:
+    build:
+      context: .
+      dockerfile: docker/backup-service/Dockerfile
+    container_name: ${CONTAINER_PHP}_backup
+    restart: unless-stopped
+    cpus: "${BACKUP_WORKER_CPUS:-0.75}"
+    mem_limit: ${BACKUP_WORKER_MEMORY:-384m}
+    memswap_limit: ${BACKUP_WORKER_MEMORY:-384m}
+    pids_limit: 64
+    volumes:
+      - writable_data:/var/www/html/writable
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/internal-docker-health', timeout=3).read()"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+      start_period: 5s
+    networks:
+      - ujian_network
+    environment:
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT}
+      - DB_DATABASE=${DB_DATABASE}
+      - DB_ADMIN_USER=root
+      - DB_ADMIN_PASSWORD=${MYSQL_ROOT_PASSWORD}
+      - REDIS_HOST=${REDIS_HOST}
+      - REDIS_PORT=${REDIS_PORT}
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - BACKUP_SERVICE_SECRET=${BACKUP_SERVICE_SECRET:-}
+
+  # ─── Isolated Android APK Builder Sidecar (Python, non-PHP) ─
+  # Holds zero DB/Redis credentials and zero Docker socket access.
+  apk_builder:
+    build:
+      context: .
+      dockerfile: docker/apk-builder/Dockerfile
+    container_name: ${CONTAINER_PHP}_apk_builder
+    restart: unless-stopped
+    cpus: "${APK_BUILDER_CPUS:-1.5}"
+    mem_limit: ${APK_BUILDER_MEMORY:-2048m}
+    memswap_limit: ${APK_BUILDER_MEMSWAP:-3072m}
+    pids_limit: 512
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
+      - CHOWN
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./cbt-kiosk-app:/work/cbt-kiosk-app:ro,z
+      - ./scripts/android_build.py:/work/scripts/android_build.py:ro,z
+      - android_build_data:/work/.android-build
+      - writable_data:/var/www/html/writable
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/internal-docker-health', timeout=3).read()"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+      start_period: 5s
+    networks:
+      - ujian_network
+    environment:
+      - CBT_WORK_ROOT=/work
+      - CBT_ANDROID_STATE_DIR=/work/.android-build
+      - CBT_APK_ROOT=/var/www/html/writable/apk
+      - KIOSK_APP_SECRET=${KIOSK_APP_SECRET:-}
+      - APK_BUILDER_SECRET=${APK_BUILDER_SECRET:-}
 
   # ─── Cloudflare Tunnel ──────────────────────────────────────
   cloudflared:
@@ -280,6 +389,7 @@ volumes:
   static_data:
   ui_bundle_data:
   app_config_data:
+  android_build_data:
 
 networks:
   ujian_network:

@@ -124,7 +124,8 @@ final class WebSocketToken
         int $authVersion = 1,
         ?object $redis = null,
         bool $resolveRedis = true,
-        ?string $loginToken = null
+        ?string $loginToken = null,
+        ?string $deviceId = null
     ): string {
         $token  = bin2hex(random_bytes(16));
         $client = $redis ?? ($resolveRedis ? RedisClient::getInstance() : null);
@@ -153,6 +154,10 @@ final class WebSocketToken
             ];
             if (is_string($loginToken) && $loginToken !== '') {
                 $payloadArr['login_token'] = $loginToken;
+            }
+            $trimmedDevice = is_string($deviceId) ? trim($deviceId) : '';
+            if ($trimmedDevice !== '' && DeviceBan::isValidDeviceId($trimmedDevice)) {
+                $payloadArr['device_id'] = $trimmedDevice;
             }
             $payload = json_encode($payloadArr, JSON_UNESCAPED_UNICODE);
 

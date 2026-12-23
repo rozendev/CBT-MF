@@ -10,9 +10,104 @@ class StaticExamController extends BaseController
 {
     protected TestModel $testModel;
 
+    /** @var array{latest_mtime:int, app_hash:string, css_hash:string}|null */
+    private static ?array $assetSignatureCache = null;
+
     public function __construct()
     {
         $this->testModel = new TestModel();
+    }
+
+    /**
+     * Tanda tangan versi template & aset Sector-2 untuk mendeteksi ujian statis
+     * lama yang di-generate sebelum pembaruan aplikasi terbaru.
+     *
+     * @return array{latest_mtime:int, app_hash:string, css_hash:string}
+     */
+    public static function currentAssetSignature(): array
+    {
+        if (self::$assetSignatureCache !== null) {
+            return self::$assetSignatureCache;
+        }
+
+        $protoPath = FCPATH . 'assets/cbt-proto.js';
+        $appPath   = FCPATH . 'assets/exam-app.js';
+        $cssPath   = FCPATH . 'assets/exam-app.css';
+        $watched   = [
+            APPPATH . 'Views/admin/static/static_exam_template.php',
+            $protoPath,
+            $appPath,
+            $cssPath,
+            FCPATH . 'assets/css/outfit.css',
+        ];
+
+        $latestMtime = 0;
+        foreach ($watched as $path) {
+            if (is_file($path)) {
+                $mt = (int) (@filemtime($path) ?: 0);
+                if ($mt > $latestMtime) {
+                    $latestMtime = $mt;
+                }
+            }
+        }
+
+        self::$assetSignatureCache = [
+            'latest_mtime' => $latestMtime,
+            'proto_hash'   => is_file($protoPath) ? substr((string) hash_file('sha256', $protoPath), 0, 12) : 'dev',
+            'app_hash'     => is_file($appPath) ? substr((string) hash_file('sha256', $appPath), 0, 12) : 'dev',
+            'css_hash'     => is_file($cssPath) ? substr((string) hash_file('sha256', $cssPath), 0, 12) : 'dev',
+        ];
+
+        return self::$assetSignatureCache;
+    }
+
+    /**
+     * Apakah ujian Mode Statis ini masih memakai berkas HTML yang dibuat sebelum
+     * pembaruan template/aset terbaru (sehingga perlu Update HTML / Regenerate).
+     */
+    public static function isStaticExamOutdated(object $test): bool
+    {
+        if (($test->exam_mode ?? 'normal') !== 'static') {
+            return false;
+        }
+
+        $relPath = trim((string) ($test->static_page_path ?? ''));
+        $genAt   = trim((string) ($test->static_generated_at ?? ''));
+        if ($relPath === '' || $genAt === '') {
+            return true;
+        }
+
+        $staticRoot = realpath(FCPATH . 'static');
+        $fullPath   = realpath(FCPATH . ltrim($relPath, '/'));
+        if ($staticRoot === false || $fullPath === false || !str_starts_with($fullPath, $staticRoot . DIRECTORY_SEPARATOR) || !is_file($fullPath)) {
+            return true;
+        }
+
+        $sig   = self::currentAssetSignature();
+        $genTs = strtotime($genAt);
+        if ($genTs === false || ($sig['latest_mtime'] > 0 && $genTs < $sig['latest_mtime'])) {
+            return true;
+        }
+
+        $html = @file_get_contents($fullPath);
+        if (!is_string($html) || $html === '') {
+            return true;
+        }
+
+        if ($sig['proto_hash'] !== 'dev' && !str_contains($html, 'cbt-proto.js?v=' . $sig['proto_hash'])) {
+            return true;
+        }
+        if ($sig['app_hash'] !== 'dev' && !str_contains($html, 'exam-app.js?v=' . $sig['app_hash'])) {
+            return true;
+        }
+        if ($sig['css_hash'] !== 'dev' && !str_contains($html, 'exam-app.css?v=' . $sig['css_hash'])) {
+            return true;
+        }
+        if (!str_contains($html, 'outfit.css?v=2')) {
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -52,7 +147,7 @@ class StaticExamController extends BaseController
         // Sector 2 assets (exam-app.js/css): versi = content hash, sehingga
         // cache immutable 1 tahun aman — URL berubah hanya saat isi berubah.
         $assetVersion = [];
-        foreach (['app' => 'assets/exam-app.js', 'css' => 'assets/exam-app.css'] as $key => $relPath) {
+        foreach (['proto' => 'assets/cbt-proto.js', 'app' => 'assets/exam-app.js', 'css' => 'assets/exam-app.css'] as $key => $relPath) {
             $absPath = FCPATH . $relPath;
             $assetVersion[$key] = file_exists($absPath) ? substr(hash_file('sha256', $absPath), 0, 12) : 'dev';
         }

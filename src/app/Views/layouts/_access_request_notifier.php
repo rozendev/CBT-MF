@@ -224,7 +224,7 @@ if (!in_array($currentRole, $notifierRoles, true) || !\App\Libraries\RolePolicy:
 
         activePopupRequestId = null;
         Swal.fire({
-            title: '❌ Permintaan Tidak Valid',
+            title: 'Permintaan Sudah Ditangani',
             html: `<div style="padding:12px 14px;border-radius:12px;background:#FEF2F2;border:1px solid #FCA5A5;color:#991B1B;font-size:14px;line-height:1.5;">` +
                   `<strong>SUDAH DITANGANI</strong><br>${msg}` +
                   `</div>`,
@@ -273,26 +273,24 @@ if (!in_array($currentRole, $notifierRoles, true) || !\App\Libraries\RolePolicy:
 
         const token = readLatestCsrf();
 
-        const body = new URLSearchParams();
-        body.append('request_id', String(reqId));
-        body.append('decision', decision);
-        body.append(csrfTokenName, token);
-
         fetch(RESOLVE_URL, {
             method: 'POST',
             credentials: 'include',
             headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
+                'Content-Type': window.CbtProto.CONTENT_TYPE,
                 'X-Requested-With': 'XMLHttpRequest',
-                'Accept': 'application/json',
+                'Accept': window.CbtProto.CONTENT_TYPE,
                 'X-CSRF-TOKEN': token
             },
-            body: body.toString()
+            body: window.CbtProto.encode('ResolveAccessRequestRequest', {
+                request_id: Number(reqId),
+                decision: decision
+            })
         })
         .then(r => {
             const hdrCsrf = r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
             if (hdrCsrf) writeLatestCsrf(hdrCsrf);
-            return r.json().catch(() => null).then(j => ({ statusHttp: r.status, body: j }));
+            return window.CbtProto.decodeResponse(r, 'ResolveAccessRequestResponse').catch(() => null).then(j => ({ statusHttp: r.status, body: j }));
         })
         .then(({ statusHttp, body: res }) => {
             if (res && res.csrf_hash) {
@@ -380,8 +378,8 @@ if (!in_array($currentRole, $notifierRoles, true) || !\App\Libraries\RolePolicy:
 
         const isResetSession = req.request_type === 'reset_session';
         const badgeHtml = isResetSession
-            ? `<span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#DBEAFE;color:#1D4ED8;font-weight:700;font-size:12px;">🔄 PERMINTAAN RESET SESI LOGIN</span>`
-            : `<span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#FEE2E2;color:#B91C1C;font-weight:700;font-size:12px;">🔓 PERMINTAAN UNBAN / BUKA BLOKIR</span>`;
+            ? `<span style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:#ECFDF5;color:#0B7259;font-weight:700;font-size:12px;"><i class="bi bi-arrow-repeat"></i> PERMINTAAN RESET SESI LOGIN</span>`
+            : `<span style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:#FEE2E2;color:#B91C1C;font-weight:700;font-size:12px;"><i class="bi bi-unlock"></i> PERMINTAAN UNBAN / BUKA BLOKIR</span>`;
 
         const studentLabel = `${escapeHtml(req.student_name || req.student_username)} <span class="text-muted">(${escapeHtml(req.student_username)})</span>`;
         const testLabel    = escapeHtml(req.test_name || '-');
@@ -547,12 +545,12 @@ if (!in_array($currentRole, $notifierRoles, true) || !\App\Libraries\RolePolicy:
             ? (u, opts) => window.CbtPolling.request(u, opts)
             : (u, opts) => fetch(u, opts);
 
-        return reqFn(url, { signal, credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
+        return reqFn(url, { signal, credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': window.CbtProto.CONTENT_TYPE } })
             .then(r => {
                 const hdrCsrf = r && r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-CSRF-TOKEN') : '';
                 if (hdrCsrf) writeLatestCsrf(hdrCsrf);
                 if (!r || !r.ok) return null;
-                return r.json().catch(() => null);
+                return window.CbtProto.decodeResponse(r, 'ProctorReportsResponse').catch(() => null);
             })
             .then(res => {
                 if (!res || res.status !== 'success') return;
@@ -605,18 +603,22 @@ if (!in_array($currentRole, $notifierRoles, true) || !\App\Libraries\RolePolicy:
         renderPendingBadge();
     }
 
+    const POLL_CFG = (window.APP_CONFIG && window.APP_CONFIG.polling) || {};
     const dashboardPath = /(?:^|\/)(?:admin|proctor)(?:\/dashboard)?\/?$/.test(window.location.pathname);
+    const accessReqInterval = dashboardPath
+        ? (Number(POLL_CFG.access_request_dashboard_ms) || 4000)
+        : (Number(POLL_CFG.access_request_default_ms) || 8000);
     if (window.CbtPolling && typeof window.CbtPolling.create === 'function') {
         window.CbtPolling.create({
             key: 'reports',
             task: 'reports',
-            interval: dashboardPath ? 8000 : 15000,
+            interval: accessReqInterval,
             immediate: true,
             run: pollNotifications
         }).start();
     } else {
         setTimeout(() => pollNotifications(), 800);
-        setInterval(() => pollNotifications(), 10000);
+        setInterval(() => pollNotifications(), accessReqInterval);
     }
 })();
 </script>

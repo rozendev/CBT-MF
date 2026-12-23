@@ -196,6 +196,10 @@ test('WordImportPrompts generates model-optimized English prompts with strict fo
         assert.match(text, /SHUFFLED/i, `${provider} tells AI questions are shuffled / standalone`);
         assert.match(text, /1\. \/\n/, `${provider} demonstrates mandatory uniform N. / ... \\ discipline`);
         assert.match(text, /List Bullet|bullet list styles|auto-numbering/i, `${provider} forbids Word auto-list/bullet styles`);
+        assert.match(text, /Unicode/i, `${provider} instructs clean Unicode math for simple formulas`);
+        assert.match(text, /OMML/i, `${provider} references native Word OMML equations for complex math`);
+        assert.match(text, /LaTeX/i, `${provider} explicitly forbids raw LaTeX text`);
+        assert.match(text, /merged cells/i, `${provider} enforces flat 2-column pair tables vs reference tables`);
     }
 
     // Model-specific structural signatures

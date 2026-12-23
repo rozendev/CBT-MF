@@ -13,7 +13,11 @@ WHITE='\033[0;37m'; DIM='\033[2m'; BOLD='\033[1m'; NC='\033[0m'
 
 # Output non-interaktif (redirect, cron, CI) harus tetap bersih dan mudah
 # diparsing. NO_COLOR mengikuti konvensi https://no-color.org/.
-if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ]; then
+# warn/die menulis ke stderr sementara info/ok ke stdout, jadi cukup SATU
+# aliran yang bukan tty untuk mematikan semua warna; begitu ANSI tidak
+# pernah bocor ke berkas log di salah satu aliran. Trade-off: menyalurkan
+# stdout ke less/pager membuat warna di stderr ikut hilang.
+if [ ! -t 1 ] || [ ! -t 2 ] || [ -n "${NO_COLOR:-}" ]; then
     CYAN=''; GREEN=''; YELLOW=''; RED=''; BLUE=''; MAGENTA=''
     WHITE=''; DIM=''; BOLD=''; NC=''
 fi
@@ -23,6 +27,11 @@ fi
 # Sinyal ke $$ (PID skrip, tetap sama di dalam subshell) yang membuat
 # induknya benar-benar berhenti; trap-nya menjaga agar berhenti rapi
 # dengan status 1, bukan 143 plus "Terminated".
+#
+# Batasan bash yang jujur: TERM yang tiba ketika sebuah perintah foreground
+# (mis. 'docker compose up') sedang berjalan baru dieksekusi SETELAH perintah
+# itu selesai — bash tidak menyela anak yang sedang jalan. Trap ini menjamin
+# status keluar rapi, bukan interupsi seketika.
 trap 'exit 1' TERM
 die() {
     printf '%b\n' "${RED}Error: $*${NC}" >&2
@@ -33,10 +42,39 @@ warn() { printf '%b\n' "${YELLOW}$*${NC}" >&2; }
 info() { printf '%b\n' "${CYAN}$*${NC}"; }
 ok()   { printf '%b\n' "${GREEN}$*${NC}"; }
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Resolusi $0 termasuk bila skrip dipanggil lewat symlink (mis. tautan di
+# /usr/local/bin). 'readlink -f' dipakai bila tersedia; tanpa itu (mis.
+# readlink bawaan macOS) jatuh ke loop cd -P + readlink per-tautan.
+# Catatan: hasilnya selalu jalur fisik (pwd -P), bukan jalur logis.
+resolve_script_dir() {
+    local source="$0" target dir
+    if target=$(readlink -f "$source" 2>/dev/null) && [ -n "$target" ]; then
+        printf '%s\n' "$(cd "$(dirname "$target")" && pwd)"
+        return 0
+    fi
+    while [ -L "$source" ]; do
+        dir=$(cd -P "$(dirname "$source")" && pwd)
+        target=$(readlink "$source") || return 1
+        case "$target" in
+            /*) source="$target" ;;
+            *)  source="$dir/$target" ;;
+        esac
+    done
+    printf '%s\n' "$(cd -P "$(dirname "$source")" && pwd)"
+}
+SCRIPT_DIR="$(resolve_script_dir)" || SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
 # Android is a native developer command: do not read server .env or require root.
+case "${1:-}" in
+    android|build-app)
+        # Tanpa cek ini, 'exec bash' pada berkas yang hilang baru error
+        # setelah skrip asli ditimpa; cek dulu supaya pesannya ramah.
+        [ -f "$SCRIPT_DIR/cbt-android.sh" ] \
+            || die "Skrip '$SCRIPT_DIR/cbt-android.sh' tidak ditemukan.
+Perintah 'android'/'build-app' memerlukannya; pastikan repositori lengkap."
+        ;;
+esac
 case "${1:-}" in
     android)   shift; exec bash "$SCRIPT_DIR/cbt-android.sh" "$@" ;;
     build-app) shift; exec bash "$SCRIPT_DIR/cbt-android.sh" build "$@" ;;
@@ -66,6 +104,18 @@ detect_container_runtime() {
     fi
 }
 
+# Cek daemon ringan untuk pemanggil yang memang akan menjalankan kontainer.
+# Sengaja fungsi terpisah, bukan bagian dari detect_container_runtime: beberapa
+# pemanggil (mis. config show, cbt_check_env_sync_drift) hanya menampilkan
+# status dan harus tetap jalan meski daemon mati.
+container_daemon_ok() {
+    case "$CONTAINER_CLI" in
+        docker) docker info >/dev/null 2>&1 ;;
+        podman) podman info >/dev/null 2>&1 ;;
+        *)      return 1 ;;
+    esac
+}
+
 podman_socket_path() {
     local user_sock="${XDG_RUNTIME_DIR:-/run/user/${UID}}/podman/podman.sock"
     if [ -S "$user_sock" ] && [ -r "$user_sock" ] && [ -w "$user_sock" ]; then
@@ -77,10 +127,16 @@ podman_socket_path() {
 
 detect_compose_cmd() {
     [ "${#COMPOSE_ARR[@]}" -gt 0 ] && return 0
-    if [ -n "${CBT_COMPOSE_CMD:-}" ]; then
-        read -r -a COMPOSE_ARR <<< "$CBT_COMPOSE_CMD"
-        return 0
-    fi
+    # CBT_COMPOSE_CMD boleh berisi multi-kata (mis. 'podman compose'), tapi
+    # nilai kosong atau berisi spasi saja menghasilkan COMPOSE_ARR=() dan
+    # "${COMPOSE_ARR[0]}" melempar "unbound variable" pada pemanggil.
+    # Pola *[![:space:]]* = minimal satu karakter non-spasi.
+    case "${CBT_COMPOSE_CMD:-}" in
+        *[![:space:]]*)
+            read -r -a COMPOSE_ARR <<< "$CBT_COMPOSE_CMD"
+            return 0
+            ;;
+    esac
     detect_container_runtime
     if [ "$CONTAINER_CLI" = "podman" ]; then
         if podman compose version >/dev/null 2>&1; then
@@ -107,6 +163,8 @@ require_compose_provider() {
     detect_container_runtime
     command -v "$CONTAINER_CLI" >/dev/null 2>&1 \
         || die "Runtime container ('$CONTAINER_CLI') tidak ditemukan. Pasang Docker atau Podman terlebih dahulu."
+    container_daemon_ok \
+        || die "Daemon $CONTAINER_CLI tidak terjangkau untuk user saat ini (cek service docker, grup 'docker', rootless socket, atau gunakan Podman)."
     if ! detect_compose_cmd || ! command -v "${COMPOSE_ARR[0]}" >/dev/null 2>&1; then
         if [ "$CONTAINER_CLI" = "podman" ]; then
             die "Provider Compose untuk Podman belum terpasang ('docker-compose' maupun 'podman-compose' tidak ditemukan).
@@ -141,26 +199,78 @@ cbt_ctl() {
     "$CONTAINER_CLI" "$@"
 }
 
+cf_tunnel_is_active() {
+    local token paused
+    token="${CF_TUNNEL_TOKEN:-}"
+    if [ -z "$token" ] && [ -f "$PROJECT_DIR/.env" ]; then
+        token=$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_TOKEN)
+    fi
+    [ -n "$token" ] || return 1
+    paused="${CF_TUNNEL_PAUSED:-}"
+    if [ -z "$paused" ] && [ -f "$PROJECT_DIR/.env" ]; then
+        paused=$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_PAUSED)
+    fi
+    case "$paused" in
+        true|TRUE|1|yes|YES) return 1 ;;
+    esac
+    return 0
+}
+
+compose_project_name() {
+    local proj="${COMPOSE_PROJECT_NAME:-}"
+    if [ -z "$proj" ] && [ -f "$PROJECT_DIR/.env" ]; then
+        proj=$(env_get "$PROJECT_DIR/.env" COMPOSE_PROJECT_NAME)
+    fi
+    if [ -n "$proj" ]; then
+        printf '%s' "$proj"
+        return 0
+    fi
+    # Kompatibilitas upgrade: .env lama pra-multi-instance tetap memakai 'cbt-mf'
+    # agar 8 named volume produksi lama tidak terputus saat pembaruan.
+    if [ -f "$PROJECT_DIR/.env" ]; then
+        printf '%s' "cbt-mf"
+    fi
+}
+
 cbt_compose() {
     require_compose_provider
+    local proj host_port_file="$PROJECT_DIR/docker-compose.host-port.yml"
+    local -a compose_flags=()
+    proj=$(compose_project_name)
+    if [ -n "$proj" ]; then
+        compose_flags+=(-p "$proj")
+    fi
+    compose_flags+=(-f "$PROJECT_DIR/docker-compose.yml")
+    if ! cf_tunnel_is_active && [ -f "$host_port_file" ]; then
+        compose_flags+=(-f "$host_port_file")
+        if [ -z "${APP_PORT:-}" ]; then
+            local env_port=""
+            [ -f "$PROJECT_DIR/.env" ] && env_port=$(env_get "$PROJECT_DIR/.env" APP_PORT)
+            export APP_PORT="${env_port:-8080}"
+        fi
+    fi
     if [ "$CONTAINER_CLI" = "podman" ] && [ "${COMPOSE_ARR[0]}" = "docker-compose" ] && [ -z "${DOCKER_HOST:-}" ]; then
         local sock
         sock=$(podman_socket_path)
         if [ -n "$sock" ]; then
-            DOCKER_HOST="unix://$sock" "${COMPOSE_ARR[@]}" "$@"
+            DOCKER_HOST="unix://$sock" "${COMPOSE_ARR[@]}" "${compose_flags[@]}" "$@"
             return $?
         fi
     fi
-    "${COMPOSE_ARR[@]}" "$@"
+    "${COMPOSE_ARR[@]}" "${compose_flags[@]}" "$@"
 }
 
 ensure_host_mountpoints() {
+    # 'mkdir -p' bisa gagal karena izin atau berkas non-direktori dengan nama
+    # sama; tanpa penanganan ini compose up melaporkan error bind-mount yang
+    # jauh lebih sulit dilacak.
     mkdir -p \
         "$PROJECT_DIR/src/vendor" \
         "$PROJECT_DIR/src/public/static" \
         "$PROJECT_DIR/src/public/ui-bundle" \
         "$PROJECT_DIR/.runtime/nginx/html" \
-        "$PROJECT_DIR/docker/mariadb/init"
+        "$PROJECT_DIR/docker/mariadb/init" \
+        || die "Gagal membuat direktori mount-point di bawah $PROJECT_DIR (cek izin tulis / kepemilikan user)."
 }
 
 cbt_sync_app_env() {
@@ -237,6 +347,17 @@ cbt_migrate_legacy_bindmounts() {
 # backtick di dalam .env sebagai perintah; ini hanya membaca pasangan
 # key=value, melepas kutip pembungkus, dan melewati kunci yang bukan
 # identifier shell (mis. 'app.baseURL' di src/.env).
+#
+# Batasan parser (disengaja, jangan anggap ini bug):
+#   * Parser ini FLAT per baris. Nilai multi-baris (kutip yang dibuka dan
+#     ditutup di baris berbeda) terpotong di baris pertama; sisa barisnya
+#     dibuang. .env proyek ini tidak memakai nilai multi-baris.
+#   * Komentar inline ('KEY=value # catatan') ikut menjadi bagian nilai
+#     kecuali kuncinya dikutip. Kunci .env proyek ini tanpa kutip, jadi
+#     tulis komentar di baris tersendiri.
+#   * Kunci duplikat: yang TERAKHIR menang (semantik sama dengan
+#     docker-compose), tanpa peringatan. Perilaku ini dijaga agar cocok
+#     dengan cara docker-compose membaca berkas yang sama.
 load_env() {
     local file="$1" line key value
     [ -f "$file" ] || return 1
@@ -285,13 +406,16 @@ env_get() {
     return 0
 }
 
-# Instalasi baru yang bersih belum punya .env sama sekali; itu tugas
-# installer. Jadi ketiadaannya memperingatkan, bukan menghentikan.
+# Tidak ada default environment: jangan pernah memuat nilai contoh dari .env.example.
+# Perintah 'install' dan 'help' tetap berjalan pada klon segar tanpa .env.
 if ! load_env "$PROJECT_DIR/.env"; then
-    if ! load_env "$PROJECT_DIR/.env.example"; then
-        warn "Peringatan: .env maupun .env.example tidak ditemukan di $PROJECT_DIR."
-        warn "Sebagian besar perintah akan menolak jalan sampai installer dijalankan."
-    fi
+    case "${1:-}" in
+        install|help|-h|--help|'') ;;
+        *)
+            warn "Peringatan: .env tidak ditemukan di $PROJECT_DIR (tidak ada konfigurasi default)."
+            warn "Jalankan installer terlebih dahulu:  ./install.sh  (atau ./scripts/cbt.sh install)"
+            ;;
+    esac
 fi
 
 # Resolusi container sengaja MALAS. Kalau ini gagal-keras saat berkas
@@ -321,6 +445,8 @@ require_container() {
     detect_container_runtime
     command -v "$CONTAINER_CLI" >/dev/null 2>&1 \
         || die "Runtime container '$CONTAINER_CLI' tidak ditemukan. Pasang Docker atau Podman terlebih dahulu."
+    container_daemon_ok \
+        || die "Daemon $CONTAINER_CLI tidak terjangkau untuk user saat ini (cek service docker, grup 'docker', rootless socket, atau gunakan Podman)."
     container_is_running "$name" \
         || die "Container '$name' tidak berjalan.
 Nyalakan dulu:  ./scripts/cbt.sh docker up"
@@ -422,6 +548,7 @@ reg db      export      do_db_export        0 "Ekspor database ke berkas .sql"
 reg db      import      do_db_import        1 "Impor berkas .sql (menimpa data)"
 reg db      reset-password do_db_reset_pw   0 "Setel ulang password admin"
 reg db      unban-admin do_db_unban_admin   0 "Buka ban atau kunci akun admin"
+reg db      rename-admin do_db_rename_admin 0 "Ubah username superadmin default (hanya admin utama)"
 
 reg redis   shell       do_redis_shell      0 "Buka redis-cli"
 reg redis   flush       do_redis_flush      1 "Hapus seluruh isi Redis"
@@ -451,7 +578,7 @@ reg ""      backup      run_backup          0 "Backup database dan Redis"
 reg ""      log-rotate  run_log_rotate      0 "Rotasi log aplikasi"
 reg ""      reset-install run_reset         1 "Reset instalasi (hapus semua data)"
 reg ""      test-k6     do_test_k6          0 "Uji beban k6"
-reg ""      install     run_install         0 "Installer interaktif"
+reg ""      install     run_install         0 "Installer cepat/otomatis (--auto, --custom, --help)"
 reg ""      help        do_help             0 "Tampilkan bantuan"
 
 find_cmd() {
@@ -472,6 +599,10 @@ groups() {
         g=${entry%%|*}
         [ -n "$g" ] && printf '%s\n' "$g"
     done | awk '!seen[$0]++'
+    # Entry grup kosong terakhir membuat pipeline berstatus 1 di bawah
+    # 'set -o pipefail'; normalkan agar pemanggil mendatang di bawah 'set -e'
+    # tidak mati tanpa pesan.
+    return 0
 }
 
 confirm_typed() {
@@ -508,92 +639,198 @@ do_android_build() {
 # Sesudah up/restart, tunnel tanpa token segera dihentikan supaya tidak masuk
 # restart-loop dan memenuhi kontrak README: aktif hanya ketika token diisi.
 ensure_cloudflare_state() {
-    local token container
-    token=$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_TOKEN)
-    [ -z "$token" ] || return 0
+    local container
+    if cf_tunnel_is_active; then
+        return 0
+    fi
     container="${CONTAINER_CLOUDFLARED:-}"
     [ -n "$container" ] || return 0
+    container_is_running "$container" || return 0
+    # Coba lewat compose dulu; bila layanan sudah di-rename/dihapus dari
+    # compose (atau provider bermasalah), hentikan langsung per nama
+    # container. Dulu kegagalan 'compose stop cloudflared' membuat
+    # 'docker up' dilaporkan gagal padahal semua layanan lain nyala.
+    (cd "$PROJECT_DIR" && cbt_compose stop cloudflared >/dev/null) 2>/dev/null || true
+    container_is_running "$container" && cbt_ctl stop "$container" >/dev/null 2>&1 || true
     if container_is_running "$container"; then
-        if ! (cd "$PROJECT_DIR" && cbt_compose stop cloudflared >/dev/null); then
-            warn "Cloudflare Tunnel tidak memiliki token, tetapi gagal dihentikan."
-            return 1
-        fi
-        info "Cloudflare Tunnel tidak diaktifkan (token kosong)."
+        warn "Cloudflare Tunnel nonaktif/dijeda, tetapi container gagal dihentikan."
+        return 1
     fi
+    info "Cloudflare Tunnel tidak diaktifkan (port host dibuka pada ${APP_PORT:-8080})."
+}
+
+# Health gate sederhana: tunggu sampai tidak ada lagi layanan berstatus
+# '(health: starting)' atau '(unhealthy)' menurut 'compose ps'. Layanan tanpa
+# healthcheck diabaikan; tujuannya supaya MariaDB boot pertama tidak
+# dilaporkan siap sebelum benar-benar menerima koneksi.
+wait_services_healthy() {
+    local timeout="${CBT_HEALTH_TIMEOUT:-120}"
+    local deadline=$(( $(date +%s) + timeout )) out
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+        out=$(cd "$PROJECT_DIR" && cbt_compose ps 2>/dev/null || true)
+        case "$out" in
+            *"health: starting"*|*"unhealthy"*) sleep 2 ;;
+            *) return 0 ;;
+        esac
+    done
+    return 1
 }
 
 do_docker_up() {
     local base
     ensure_host_mountpoints
     cd "$PROJECT_DIR" && cbt_compose up -d --build
+    if ! wait_services_healthy; then
+        warn "Beberapa layanan belum sehat setelah menunggu; periksa './scripts/cbt.sh docker status'."
+    fi
     cbt_sync_app_env 2>/dev/null || true
     cbt_migrate_legacy_bindmounts
     ensure_cloudflare_state
     base=$(app_base_url || true)
-    ok "Layanan siap: ${base:-http://localhost:8080}"
+    if cf_tunnel_is_active; then
+        ok "Layanan siap (Cloudflare Tunnel aktif; port host tertutup): ${base:-(via Cloudflare Tunnel)}"
+    else
+        ok "Layanan siap: ${base:-http://localhost:${APP_PORT:-8080}}"
+    fi
 }
 do_docker_down()    { cd "$PROJECT_DIR" && cbt_compose down; }
 do_docker_restart() {
     # 'compose restart' hanya menyalakan ulang container yang sudah ada. Server hasil
     # upgrade belum punya import-worker, padahal tanpanya impor selalu antre selamanya.
     ensure_host_mountpoints
-    cd "$PROJECT_DIR" && cbt_compose restart && cbt_compose up -d --no-recreate import-worker
+    cd "$PROJECT_DIR" && cbt_compose restart
+    # Nama layanan hardcode membuat compose lama tanpa layanan itu membatalkan
+    # sync/migrasi di bawah; cek dulu layanannya ada di compose.
+    if cbt_compose config --services 2>/dev/null | grep -Fxq import-worker; then
+        cbt_compose up -d --no-recreate import-worker
+    else
+        info "Layanan import-worker tidak ada di compose; lewati."
+    fi
+    if ! wait_services_healthy; then
+        warn "Beberapa layanan belum sehat setelah menunggu; periksa './scripts/cbt.sh docker status'."
+    fi
     cbt_sync_app_env 2>/dev/null || true
     cbt_migrate_legacy_bindmounts
     ensure_cloudflare_state
 }
 do_docker_logs()    { cd "$PROJECT_DIR" && cbt_compose logs -f; }
-do_docker_status()  { cd "$PROJECT_DIR" && cbt_compose ps; }
+do_docker_status() {
+    cd "$PROJECT_DIR" && cbt_compose ps
+    cbt_check_env_sync_drift
+}
+
+cbt_check_env_sync_drift() {
+    local c host_hash cont_hash
+    c=$(php_container 2>/dev/null || true)
+    container_is_running "$c" || return 0
+    if [ -f "$PROJECT_DIR/src/.env" ]; then
+        # sha256sum tidak selalu ada di host non-GNU; jalankan hash di dalam
+        # container (pasti ada) agar 'docker status' tidak mati di tengah.
+        host_hash=$(sed -E 's/^[[:space:]]*INSTALLER_LOCKED[[:space:]]*=[[:space:]]*(['\''"]?)([Tt][Rr][Uu][Ee]|1)(['\''"]?)[[:space:]]*(#.*)?$/INSTALLER_LOCKED=true/' "$PROJECT_DIR/src/.env" \
+            | cbt_ctl exec -i --user 33:33 "$c" sh -c 'sha256sum >/dev/null 2>&1 && sha256sum || md5sum' 2>/dev/null | awk '{print $1}') || host_hash=""
+        cont_hash=$(cbt_ctl exec --user 33:33 "$c" sh -c '[ -r /var/www/cbt-config/.env ] && sha256sum /var/www/cbt-config/.env | cut -d" " -f1' 2>/dev/null || true)
+        if [ -z "$cont_hash" ]; then
+            warn "PERINGATAN: /var/www/cbt-config/.env belum ada di container '$c'. Jalankan './scripts/cbt.sh config sync'."
+        elif [ "$host_hash" != "$cont_hash" ]; then
+            warn "PERINGATAN: src/.env berbeda dengan /var/www/cbt-config/.env di container '$c'. Jalankan './scripts/cbt.sh config sync'."
+        fi
+    fi
+}
+
+# exec -it selalu gagal di cron/CI ("the input device is not a TTY") padahal
+# perintah semantiknya non-interaktif. Tambahkan -t hanya bila stdin adalah
+# TTY; interaktif di terminal, tetap jalan di cron/CI.
+cbt_exec_tty() {
+    local tty_flags=""
+    [ -t 0 ] && tty_flags="-t"
+    cbt_ctl exec $tty_flags "$@"
+}
 
 # 2. App Services (PHP/Composer)
-do_app_shell()    { local c; c=$(php_container); require_container "$c"; cbt_ctl exec -it "$c" bash; }
-do_app_php()      { local c; c=$(php_container); require_container "$c"; cbt_ctl exec --user 33:33 -it "$c" php "$@"; }
-do_app_composer() { local c; c=$(php_container); require_container "$c"; cbt_ctl exec --user 33:33 -e COMPOSER_HOME=/tmp/.composer -it "$c" composer "$@"; }
+do_app_shell()    { local c; c=$(php_container); require_container "$c"; cbt_exec_tty "$c" bash; }
+do_app_php()      { local c; c=$(php_container); require_container "$c"; cbt_exec_tty --user 33:33 "$c" php "$@"; }
+do_app_composer() { local c; c=$(php_container); require_container "$c"; cbt_exec_tty --user 33:33 -e COMPOSER_HOME=/tmp/.composer "$c" composer "$@"; }
 
 # 3. Database Operations
 # Password TIDAK PERNAH lewat argumen: -p"$pass" terbaca siapa pun di
 # 'ps'. MYSQL_PWD adalah pola yang sudah dipakai run_backup di berkas ini.
 # Helper umum: "$@" sengaja disiapkan untuk pemanggil mendatang meski
 # do_db_reset_pw belum memakainya.
+# Kredensial kosong/placeholder membuat MariaDB menjawab "Access denied"
+# yang menyesatkan; gagal lebih awal dengan pesan yang jelas.
+require_db_creds() {
+    [ -n "${DB_USERNAME:-}" ] && [ -n "${DB_PASSWORD:-}" ] && [ -n "${DB_DATABASE:-}" ] \
+        || die "DB_USERNAME/DB_PASSWORD/DB_DATABASE kosong di .env. Lengkapi kredensial (jangan placeholder .env.example) lalu jalankan './scripts/cbt.sh config sync'."
+}
+
+require_db_root_creds() {
+    [ -n "${MYSQL_ROOT_PASSWORD:-}" ] \
+        || die "MYSQL_ROOT_PASSWORD kosong di .env. Lengkapi kredensial root (jangan placeholder .env.example) lalu jalankan './scripts/cbt.sh config sync'."
+}
+
 # shellcheck disable=SC2119,SC2120
 db_exec() {
     local c; c=$(db_container); require_container "$c"
-    cbt_ctl exec -i -e MYSQL_PWD="${DB_PASSWORD:-}" "$c" \
-        mariadb -u"${DB_USERNAME:-}" "${DB_DATABASE:-}" "$@"
+    require_db_creds
+    cbt_ctl exec -i -e MYSQL_PWD="$DB_PASSWORD" "$c" \
+        mariadb -u"$DB_USERNAME" "$DB_DATABASE" "$@"
 }
 
 db_exec_root() {
     local c; c=$(db_container); require_container "$c"
-    cbt_ctl exec -i -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-}" "$c" mariadb -uroot "$@"
+    require_db_root_creds
+    cbt_ctl exec -i -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" "$c" mariadb -uroot "$@"
 }
 
 do_db_shell() {
     local c; c=$(db_container); require_container "$c"
-    cbt_ctl exec -it -e MYSQL_PWD="${DB_PASSWORD:-}" "$c" \
-        mariadb -u"${DB_USERNAME:-}" "${DB_DATABASE:-}"
+    require_db_creds
+    cbt_exec_tty -e MYSQL_PWD="$DB_PASSWORD" "$c" \
+        mariadb -u"$DB_USERNAME" "$DB_DATABASE"
 }
 
 do_db_root() {
     local c; c=$(db_container); require_container "$c"
-    cbt_ctl exec -it -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-}" "$c" mariadb -uroot
+    require_db_root_creds
+    cbt_exec_tty -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" "$c" mariadb -uroot
 }
 
 do_db_export() {
-    local c file
+    local c file dest tmp
     c=$(db_container); require_container "$c"
+    require_db_root_creds
     file="${1:-backup_$(date +%Y%m%d_%H%M%S).sql}"
-    cbt_ctl exec -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-}" "$c" \
-        mariadb-dump -uroot --single-transaction "${DB_DATABASE:-}" > "$PROJECT_DIR/$file"
-    ok "Diekspor ke $PROJECT_DIR/$file"
+    # Path absolut dipakai apa adanya; relatif ditujukan ke PROJECT_DIR.
+    # Dulu path absolut menjadi "$PROJECT_DIR//tmp/...".
+    case "$file" in
+        /*) dest="$file" ;;
+        *)  dest="$PROJECT_DIR/$file" ;;
+    esac
+    # Redirect langsung men-truncate backup lama SEBELUM status dump
+    # diketahui; tulis ke tempfile lalu rename atomik seperti env_set.
+    tmp=$(mktemp "$dest.tmp.XXXXXX") || die "Gagal membuat temporary file ekspor."
+    if cbt_ctl exec -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" "$c" \
+        mariadb-dump -uroot --single-transaction "$DB_DATABASE" > "$tmp" && [ -s "$tmp" ]; then
+        mv -f "$tmp" "$dest" || { rm -f "$tmp"; die "Gagal memasang berkas ekspor ke $dest."; }
+        ok "Diekspor ke $dest"
+    else
+        rm -f "$tmp"
+        die "Dump database gagal; berkas lama di $dest tidak diubah."
+    fi
 }
 
 do_db_import() {
-    local c file="${1:-}"
+    local c file="${1:-}" dest
     [ -n "$file" ] || die "Berkas SQL belum disebut. Contoh: ./scripts/cbt.sh db import dump.sql"
-    [ -f "$PROJECT_DIR/$file" ] || die "Berkas tidak ditemukan: $PROJECT_DIR/$file"
+    case "$file" in
+        /*) dest="$file" ;;
+        *)  dest="$PROJECT_DIR/$file" ;;
+    esac
+    [ -f "$dest" ] || die "Berkas tidak ditemukan: $dest"
     c=$(db_container); require_container "$c"
-    cbt_ctl exec -i -e MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-}" "$c" \
-        mariadb -uroot "${DB_DATABASE:-}" < "$PROJECT_DIR/$file"
+    require_db_root_creds
+    cbt_ctl exec -i -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" "$c" \
+        mariadb -uroot "$DB_DATABASE" < "$dest"
     ok "Impor $file selesai."
 }
 
@@ -602,6 +839,28 @@ do_db_import() {
 # jadi menggandakan kutip saja belum cukup: nama berakhiran "\\" membuat
 # kutip penutupnya ikut ter-escape dan kuerinya rusak.
 sql_quote() { printf "'%s'" "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/''/g")"; }
+
+# chown/chmod --reference hanya ada di GNU coreutils; BSD/macOS tidak
+# memilikinya. Baca owner/mode dengan stat (portabel cukup di Linux/macOS),
+# lalu jatuh ke bentuk chown/chmod biasa.
+stat_owner() { stat -c '%u:%g' "$1" 2>/dev/null || stat -f '%u:%g' "$1" 2>/dev/null || printf ''; }
+stat_mode()  { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null || printf ''; }
+copy_file_owner() {
+    local o
+    if chown --reference="$1" "$2" >/dev/null 2>&1; then
+        return 0
+    fi
+    o=$(stat_owner "$1")
+    [ -n "$o" ] && chown "$o" "$2" >/dev/null 2>&1
+}
+copy_file_mode() {
+    local m
+    if chmod --reference="$1" "$2" >/dev/null 2>&1; then
+        return 0
+    fi
+    m=$(stat_mode "$1")
+    [ -n "$m" ] && chmod "$m" "$2" >/dev/null 2>&1
+}
 
 # Penulis key=value yang tidak memakai sed. Temporary file dibuat pada
 # filesystem yang sama, lalu di-rename secara atomik agar .env tidak pernah
@@ -617,7 +876,7 @@ env_set() {
         || die "Gagal membuat temporary file konfigurasi."
     if [ -f "$file" ]; then
         if [ "$EUID" -eq 0 ]; then
-            chown --reference="$file" "$tmp" \
+            copy_file_owner "$file" "$tmp" \
                 || { rm -f "$tmp"; die "Gagal mempertahankan owner $file."; }
         fi
         while IFS= read -r line || [ -n "$line" ]; do
@@ -657,14 +916,14 @@ Jalankan installer lebih dulu."
     tmp=$(mktemp "${file}.tmp.XXXXXX") \
         || die "Gagal membuat temporary file konfigurasi."
     if [ "$EUID" -eq 0 ]; then
-        chown --reference="$file" "$tmp" \
+        copy_file_owner "$file" "$tmp" \
             || { rm -f "$tmp"; die "Gagal mempertahankan owner $file."; }
     fi
     if [ "$file" = "$PROJECT_DIR/src/.env" ]; then
         chmod 600 "$tmp" \
             || { rm -f "$tmp"; die "Gagal mengamankan izin $file ke mode 0600."; }
     else
-        chmod --reference="$file" "$tmp" \
+        copy_file_mode "$file" "$tmp" \
             || { rm -f "$tmp"; die "Gagal mempertahankan izin $file."; }
     fi
     while IFS= read -r line || [ -n "$line" ]; do
@@ -691,7 +950,15 @@ config_require_installed() {
 ask_yes_no() {
     local prompt="$1" default="${2:-y}" answer suffix
     [ "$default" = "y" ] && suffix="[Y/n]" || suffix="[y/N]"
-    read -r -p "$prompt $suffix " answer
+    # stdin tertutup: read gagal dan answer kosong — dulu default diam-diam
+    # dipilih (berbahaya untuk default 'y' di cron/CI). Gagal keras di sini
+    # supaya konteks non-interaktif tidak pernah menjawab atas nama user.
+    if ! read -r -p "$prompt $suffix " answer || [ -z "$answer" ]; then
+        if [ ! -t 0 ]; then
+            warn "Tidak ada stdin interaktif untuk pertanyaan: $prompt"
+            return 1
+        fi
+    fi
     answer=${answer:-$default}
     case "$answer" in y|Y|yes|YES|Ya|ya) return 0 ;; *) return 1 ;; esac
 }
@@ -701,11 +968,27 @@ config_row() {
     printf '  %b%-20s%b %b%s%b\n' "$DIM" "$label" "$NC" "$color" "$value" "$NC"
 }
 
+print_cloudflare_origin_guide() {
+    local nginx_c="${1:-${CONTAINER_NGINX:-}}" proj="${2:-$(compose_project_name)}"
+    [ -n "$nginx_c" ] || return 0
+    local net_name="${proj:+${proj}_}ujian_network"
+    printf '\n%b\n' "${BOLD}=== ☁️ PANDUAN ENDPOINT CLOUDFLARE TUNNEL ===${NC}"
+    printf 'Atur di Cloudflare Zero Trust → Tunnels → Public Hostname → Service:\n'
+    printf '  Type : %bHTTP%b\n' "$BOLD" "$NC"
+    printf '  URL  : %bhttp://%s:80%b  %b(siap copy — unik untuk instance ini)%b\n' "$CYAN$BOLD" "$nginx_c" "$NC" "$DIM" "$NC"
+    printf '  %bDocker Network : %s  (alias internal: http://nginx:80)%b\n' "$DIM" "$net_name" "$NC"
+    printf '  %bPENTING: JANGAN arahkan ke localhost:8080 / IP host karena port host ditutup saat Cloudflare aktif.%b\n' "$YELLOW" "$NC"
+}
+
 do_config_show() {
     config_require_installed
-    local base token cors secret tunnel_state tunnel_color container
+    local base token paused cors secret tunnel_state tunnel_color host_port_state host_port_color container proj app_port nginx_c
     base=$(app_base_url || true)
     token=$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_TOKEN)
+    paused=$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_PAUSED)
+    proj=$(compose_project_name)
+    app_port=$(env_get "$PROJECT_DIR/.env" APP_PORT)
+    nginx_c="${CONTAINER_NGINX:-$(env_get "$PROJECT_DIR/.env" CONTAINER_NGINX)}"
     cors=$(env_get "$PROJECT_DIR/src/.env" CORS_ALLOWED_ORIGINS)
     secret=$(env_get "$PROJECT_DIR/src/.env" KIOSK_APP_SECRET)
     container="${CONTAINER_CLOUDFLARED:-}"
@@ -713,18 +996,34 @@ do_config_show() {
     if [ -z "$token" ]; then
         tunnel_state="Nonaktif — token belum diisi"
         tunnel_color="$DIM"
+        host_port_state="${app_port:-8080} (terbuka ke host)"
+        host_port_color="$YELLOW"
+    elif [ "$paused" = "true" ] || [ "$paused" = "1" ]; then
+        tunnel_state="Dijeda sementara — token tersimpan"
+        tunnel_color="$YELLOW"
+        host_port_state="${app_port:-8080} (terbuka sementara ke host)"
+        host_port_color="$YELLOW"
     elif [ -n "$container" ] && container_is_running "$container"; then
         tunnel_state="Aktif — container berjalan"
         tunnel_color="$GREEN"
+        host_port_state="Tertutup (0 port host; via Cloudflare Tunnel)"
+        host_port_color="$GREEN"
     else
         tunnel_state="Dikonfigurasi — container tidak berjalan"
         tunnel_color="$YELLOW"
+        host_port_state="Tertutup (via Cloudflare Tunnel)"
+        host_port_color="$GREEN"
     fi
 
     printf '\n%b\n' "${BOLD}  RINGKASAN DEPLOYMENT${NC}"
     print_rule
+    config_row "Instance / Project" "${proj:-(belum diatur)}" "$CYAN"
     config_row "Base URL" "${base:-(belum diatur)}" "$CYAN"
+    config_row "Port Host" "$host_port_state" "$host_port_color"
     config_row "Cloudflare Tunnel" "$tunnel_state" "$tunnel_color"
+    if [ -n "$token" ] && [ -n "$nginx_c" ]; then
+        config_row "CF Origin URL" "http://${nginx_c}:80 (net: ${proj:-cbt-mf}_ujian_network)" "$CYAN"
+    fi
     config_row "CORS tambahan" "${cors:-(tidak ada)}"
     config_row "Secret kiosk" "$([ -n "$secret" ] && printf 'terpasang' || printf 'tidak terpasang')" "$([ -n "$secret" ] && printf '%s' "$GREEN" || printf '%s' "$DIM")"
     config_row "PHP-FPM worker" "${PHP_FPM_MAX_CHILDREN:-(otomatis, 4x core)}"
@@ -734,38 +1033,58 @@ do_config_show() {
 
 do_config_cloudflare() {
     config_require_installed
-    local value="" apply=1 interactive=0 arg token_state
+    local action="" value="" apply=1 interactive=0 arg token_state existing_token existing_paused
+    existing_token=$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_TOKEN)
+    existing_paused=$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_PAUSED)
 
     if [ $# -eq 0 ]; then
         interactive=1
-        if [ -n "$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_TOKEN)" ]; then
-            token_state="sudah terpasang"
+        if [ -n "$existing_token" ] && { [ "$existing_paused" = "true" ] || [ "$existing_paused" = "1" ]; }; then
+            token_state="tersimpan (sedang dijeda sementara)"
+        elif [ -n "$existing_token" ]; then
+            token_state="sudah terpasang & aktif"
         else
             token_state="belum diisi"
         fi
         printf '%b\n' "${BOLD}Cloudflare Tunnel${NC} — token $token_state."
         printf '%b\n' "${DIM}Token tidak akan ditampilkan atau dicatat ke layar.${NC}"
-        read -r -s -p "Token baru, 'off' untuk menonaktifkan, kosong untuk batal: " value
+        read -r -s -p "Token baru, 'pause' (jeda sementara), 'resume', 'off' (hapus), kosong untuk batal: " value
         printf '\n'
         if [ -z "$value" ]; then
             info "Tidak ada perubahan."
             return 0
         fi
+        case "$(lc "$value")" in
+            off|disable|disabled|none) action="off"; value="" ;;
+            pause|temp-off)            action="pause"; value="" ;;
+            resume|on|enable)          action="resume"; value="" ;;
+            *)                         action="set" ;;
+        esac
         apply=1
     else
         case "$1" in
             off|disable|disabled|none)
-                value="off"
+                action="off"
+                shift
+                ;;
+            pause|temp-off)
+                action="pause"
+                shift
+                ;;
+            resume|on|enable)
+                action="resume"
                 shift
                 ;;
             --token-stdin)
+                action="set"
                 shift
                 IFS= read -r value || die "Token tidak terbaca dari stdin."
                 [ -n "$value" ] || die "Token dari stdin tidak boleh kosong."
                 ;;
             *)
                 die "Demi keamanan, token tidak boleh dikirim sebagai argumen proses.
-Jalankan tanpa argumen untuk prompt tersembunyi, atau gunakan --token-stdin." ;;
+Jalankan tanpa argumen untuk prompt tersembunyi, atau gunakan:
+  --token-stdin | pause | resume | off" ;;
         esac
         for arg in "$@"; do
             case "$arg" in
@@ -777,26 +1096,71 @@ Pilihan yang didukung: --apply, --no-apply" ;;
         done
     fi
 
-    case "${value,,}" in off|disable|disabled|none) value="" ;; esac
-    if [ -n "$value" ]; then
-        [ "${#value}" -ge 20 ] || die "Token Cloudflare tampak terlalu pendek. Periksa kembali token Anda."
-        case "$value" in
-            *[!A-Za-z0-9._=+/-]*) die "Token Cloudflare memuat karakter yang tidak valid." ;;
-        esac
+    local new_token="$existing_token" new_paused="false" new_compose_file="docker-compose.yml"
+    local active_port=""
+    case "$action" in
+        set)
+            [ "${#value}" -ge 20 ] || die "Token Cloudflare tampak terlalu pendek. Periksa kembali token Anda."
+            case "$value" in
+                *[!A-Za-z0-9._=+/-]*) die "Token Cloudflare memuat karakter yang tidak valid." ;;
+            esac
+            new_token="$value"
+            new_paused="false"
+            new_compose_file="docker-compose.yml"
+            ;;
+        resume)
+            [ -n "$existing_token" ] || die "Tidak ada token Cloudflare tersimpan untuk dilanjutkan. Pasang token dulu."
+            new_token="$existing_token"
+            new_paused="false"
+            new_compose_file="docker-compose.yml"
+            ;;
+        pause)
+            [ -n "$existing_token" ] || die "Cloudflare Tunnel belum memiliki token (gunakan 'off' atau pasang token dulu)."
+            new_token="$existing_token"
+            new_paused="true"
+            new_compose_file="docker-compose.yml:docker-compose.host-port.yml"
+            ;;
+        off)
+            new_token=""
+            new_paused="false"
+            new_compose_file="docker-compose.yml:docker-compose.host-port.yml"
+            ;;
+    esac
+
+    if [ "$new_compose_file" = "docker-compose.yml:docker-compose.host-port.yml" ]; then
+        active_port=$(env_get "$PROJECT_DIR/.env" APP_PORT)
+        if [ -z "$active_port" ] || is_host_port_in_use "$active_port" "${CONTAINER_NGINX:-}"; then
+            active_port=$(allocate_free_port "${active_port:-8080}" 8999)
+        fi
+        env_set APP_PORT "$active_port"
+        export APP_PORT="$active_port"
     fi
 
-    env_set CF_TUNNEL_TOKEN "$value"
+    env_set CF_TUNNEL_TOKEN "$new_token"
+    env_set CF_TUNNEL_PAUSED "$new_paused"
+    env_set COMPOSE_FILE "$new_compose_file"
     chmod 600 "$PROJECT_DIR/.env" \
-        || die "Token tersimpan, tetapi izin .env gagal diamankan ke mode 0600."
-    export CF_TUNNEL_TOKEN="$value"
-    if [ -n "$value" ]; then
-        ok "Token Cloudflare Tunnel disimpan; izin .env disetel ke 0600."
-    else
-        ok "Cloudflare Tunnel dinonaktifkan."
-    fi
+        || die "Konfigurasi tersimpan, tetapi izin .env gagal diamankan ke mode 0600."
+    export CF_TUNNEL_TOKEN="$new_token"
+    export CF_TUNNEL_PAUSED="$new_paused"
+    export COMPOSE_FILE="$new_compose_file"
+
+    case "$action" in
+        set)    ok "Token Cloudflare Tunnel disimpan; port host akan ditutup (mode 0600)." ;;
+        resume) ok "Cloudflare Tunnel diaktifkan kembali; port host akan ditutup." ;;
+        pause)  ok "Cloudflare Tunnel dijeda sementara; port host dialokasikan ke ${active_port}." ;;
+        off)    ok "Cloudflare Tunnel dinonaktifkan; port host dialokasikan ke ${active_port}." ;;
+    esac
 
     if [ "$interactive" = "1" ] && [ "$apply" = "1" ]; then
-        ask_yes_no "Terapkan perubahan sekarang?" y || apply=0
+        # Bila stdin bukan TTY, jangan biarkan default 'y' menjawab atas
+        # nama user dan langsung me-recreate tunnel; minta --apply eksplisit.
+        if [ -t 0 ]; then
+            ask_yes_no "Terapkan perubahan sekarang?" y || apply=0
+        else
+            info "Stdin non-interaktif; konfigurasi disimpan tanpa diterapkan. Jalankan ulang dengan --apply bila ingin langsung diterapkan."
+            apply=0
+        fi
     fi
     if [ "$apply" != "1" ]; then
         info "Konfigurasi disimpan tanpa diterapkan (--no-apply)."
@@ -810,26 +1174,40 @@ Pilihan yang didukung: --apply, --no-apply" ;;
     fi
 
     cd "$PROJECT_DIR"
-    if [ -n "$value" ]; then
-        cbt_compose up -d --no-deps --force-recreate cloudflared
-        ok "Cloudflare Tunnel dijalankan ulang dengan token baru."
+    if cf_tunnel_is_active; then
+        cbt_compose up -d --no-deps --force-recreate nginx cloudflared
+        ok "Cloudflare Tunnel aktif dan Nginx di-recreate tanpa port host (0 port terbuka ke host)."
+        print_cloudflare_origin_guide "${CONTAINER_NGINX:-$(env_get "$PROJECT_DIR/.env" CONTAINER_NGINX)}" "$(compose_project_name)"
     else
         if ! cbt_compose stop cloudflared >/dev/null 2>&1; then
-            die "Konfigurasi tersimpan, tetapi container tunnel gagal dihentikan."
+            warn "Container tunnel tidak berjalan atau gagal dihentikan."
         fi
-        if ! cbt_compose rm -sf cloudflared >/dev/null 2>&1; then
-            die "Tunnel sudah dihentikan, tetapi containernya gagal dihapus."
-        fi
-        ok "Container Cloudflare Tunnel telah dihentikan dan dihapus."
+        cbt_compose rm -sf cloudflared >/dev/null 2>&1 || true
+        cbt_compose up -d --no-deps --force-recreate nginx
+        ok "Cloudflare Tunnel dihentikan; Nginx dibuka kembali pada port host ${active_port}."
     fi
 }
 
+# ${var,,} butuh bash 4; macOS masih memakai bash 3.2. Turunkan huruf besar
+# dengan tr agar kompatibel bash 3.2+.
+lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
 validate_url_authority() {
-    local authority="$1" port="" host label
-    local -a labels=()
     if [[ "$authority" =~ ^\[([0-9A-Fa-f:.]+)\](:([0-9]{1,5}))?$ ]]; then
         port="${BASH_REMATCH[3]:-}"
-        [[ "${BASH_REMATCH[1]}" == *:* ]] || return 1
+        # Dulu regex menerima apa pun berisi hex/titik/dvikoma; IPv6 asli
+        # membutuhkan minimal satu ':' DAN satu digit (menolak "[]" kosong
+        # maupun kumpulan titik saja).
+        local addr="${BASH_REMATCH[1]}"
+        case "$addr" in
+            *:*) ;;
+            *) return 1 ;;
+        esac
+        case "$addr" in
+            *[0-9A-Fa-f]*) ;;
+            *) return 1 ;;
+        esac
+        [ "$(printf '%s' "$addr" | awk -F: '{print NF}')" -ge 3 ] || return 1
     elif [[ "$authority" =~ ^[A-Za-z0-9.-]+(:([0-9]{1,5}))?$ ]]; then
         port="${BASH_REMATCH[2]:-}"
         host=${authority%%:*}
@@ -868,7 +1246,10 @@ do_config_base_url() {
         [ -n "$value" ] || { info "Tidak ada perubahan."; return 0; }
     fi
     validate_base_url "$value" || die "Base URL harus berupa URL http:// atau https:// yang valid tanpa spasi."
-    value="${value%/}/"
+    # Dulu hanya SATU slash yang dihapus ("https://x.com//" jadi "...///").
+    # Hapus semua trailing slash, lalu tambahkan tepat satu.
+    while [ "${value%/}" != "$value" ]; do value=${value%/}; done
+    value="$value/"
     env_file_set "$PROJECT_DIR/src/.env" app.baseURL "$value" quoted
     ok "Base URL diubah menjadi $value"
     if cbt_sync_app_env 2>/dev/null; then
@@ -906,16 +1287,15 @@ do_config_cors() {
         read -r -p "Origin tambahan (pisahkan dengan koma, 'off' untuk kosong): " value
         [ -n "$value" ] || { info "Tidak ada perubahan."; return 0; }
     fi
-    case "${value,,}" in off|none|default) normalized="" ;;
+    case "$(lc "$value")" in off|none|default) normalized="" ;;
         *) normalized=$(normalize_cors_origins "$value") \
             || die "Setiap origin harus berbentuk http(s)://host[:port], tanpa path, query, atau wildcard." ;;
     esac
     env_file_set "$PROJECT_DIR/src/.env" CORS_ALLOWED_ORIGINS "$normalized" plain
-    cbt_sync_app_env 2>/dev/null || true
-    if [ -n "$normalized" ]; then
+    if cbt_sync_app_env 2>/dev/null; then
         ok "Origin CORS tambahan diperbarui: $normalized"
     else
-        ok "Origin CORS tambahan dikosongkan. Base URL dan WebView tetap diizinkan."
+        warn "Origin CORS tersimpan di src/.env, tetapi sinkronisasi ke volume container gagal; berlaku setelah './scripts/cbt.sh config sync' atau layanan dinyalakan."
     fi
 }
 
@@ -931,7 +1311,7 @@ do_config_kiosk_secret() {
         [ -n "$value" ] || { info "Tidak ada perubahan."; return 0; }
     fi
 
-    case "${value,,}" in
+    case "$(lc "$value")" in
         off|none|disable|disabled)
             normalized=""
             ;;
@@ -953,12 +1333,11 @@ do_config_kiosk_secret() {
     esac
 
     env_file_set "$PROJECT_DIR/src/.env" KIOSK_APP_SECRET "$normalized" plain
-    cbt_sync_app_env 2>/dev/null || true
-    if [ -n "$normalized" ]; then
+    if cbt_sync_app_env 2>/dev/null; then
         ok "KIOSK_APP_SECRET diperbarui di src/.env (nilai tidak ditampilkan; baca src/.env jika perlu salin)."
         warn "Langkah wajib berikutnya: jalankan './scripts/cbt.sh android build' dan distribusikan APK baru sebelum mengaktifkan penolakan pada perangkat lama."
     else
-        ok "KIOSK_APP_SECRET dikosongkan di src/.env (pengecekan app_secret dinonaktifkan sementara)."
+        warn "KIOSK_APP_SECRET tersimpan di src/.env, tetapi sinkronisasi ke volume container gagal; jalankan './scripts/cbt.sh config sync'."
     fi
 }
 
@@ -971,10 +1350,24 @@ do_config_sync() {
 }
 
 do_db_reset_pw() {
-    local user pass hash c
-    read -r -p "Username admin [admin]: " user
-    user=${user:-admin}
-    read -r -s -p "Password baru: " pass; echo ""
+    local user pass hash c default_admin
+    # db_exec mengirim nama database dari .env; tanpa validasi ini, .env
+    # setengah terisi membuat mariadb menerima nama database kosong lalu
+    # mati dengan pesan SQL yang membingungkan.
+    [ -n "${DB_DATABASE:-}" ] || die "DB_DATABASE belum ada di .env — jalankan installer dulu."
+    default_admin=$(printf "SELECT username FROM users WHERE role = 'admin' AND deleted_at IS NULL ORDER BY id ASC LIMIT 1;\n" \
+        | db_exec -N -B 2>/dev/null | head -n 1 || true)
+    # read dilindungi: bila stdin EOF/pipetan (cron, echo | cbt.sh), set -e
+    # tak boleh mematikan skrip sebelum pesan ramah di bawah sempat tampil.
+    if [ -n "$default_admin" ]; then
+        read -r -p "Username admin [$default_admin]: " user || true
+        user=${user:-$default_admin}
+    else
+        read -r -p "Username admin: " user || true
+    fi
+    [ -n "$user" ] || die "Username admin tidak boleh kosong."
+    read -r -s -p "Password baru: " pass || true
+    echo ""
     [ -n "$pass" ] || die "Password tidak boleh kosong."
 
     c=$(php_container); require_container "$c"
@@ -987,6 +1380,72 @@ do_db_reset_pw() {
     # merusak kuerinya.
     printf "SET @u := %s; SET @h := %s;\nUPDATE users SET password = @h WHERE username = @u AND role = 'admin';\nSELECT ROW_COUNT() AS diubah;\n" \
         "$(sql_quote "$user")" "$(sql_quote "$hash")" | db_exec
+}
+
+do_db_rename_admin() {
+    case "${1:-}" in
+        -h|--help)
+            cat <<'EOF'
+Pemakaian: ./scripts/cbt.sh db rename-admin [username_baru]
+
+Mengubah username HANYA untuk akun superadmin default (admin utama dengan ID terkecil),
+BUKAN untuk semua akun admin lainnya.
+EOF
+            return 0
+            ;;
+    esac
+    [ $# -le 1 ] || die "Pemakaian: ./scripts/cbt.sh db rename-admin [username_baru]"
+    [ -n "${DB_DATABASE:-}" ] || die "DB_DATABASE belum ada di .env — jalankan installer dulu."
+
+    local row admin_id old_user new_user="${1:-}" conflict changed r
+    row=$(printf "SELECT id, username FROM users WHERE role = 'admin' AND deleted_at IS NULL ORDER BY id ASC LIMIT 1;\n" \
+        | db_exec -N -B 2>/dev/null | head -n 1 || true)
+    [ -n "$row" ] || die "Akun superadmin default tidak ditemukan di database."
+    admin_id=$(printf '%s' "$row" | awk -F'\t' '{print $1}')
+    old_user=$(printf '%s' "$row" | awk -F'\t' '{print $2}')
+    case "$admin_id" in
+        ''|*[!0-9]*) die "Gagal membaca ID superadmin default dari database." ;;
+    esac
+
+    info "Superadmin default saat ini: ${BOLD}${old_user}${NC} (ID #${admin_id})"
+    printf '%b\n' "${DIM}Catatan: perintah ini HANYA mengubah username superadmin default (#${admin_id}), bukan admin lain.${NC}"
+
+    if [ -z "$new_user" ]; then
+        read -r -p "Username superadmin baru: " new_user || true
+    fi
+    new_user=$(printf '%s' "$new_user" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    [ -n "$new_user" ] || die "Username baru tidak boleh kosong."
+    [ "${#new_user}" -ge 3 ] || die "Username minimal 3 karakter."
+    [ "${#new_user}" -le 100 ] || die "Username maksimal 100 karakter."
+    case "$new_user" in
+        [!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*)
+            die "Username harus diawali huruf/angka dan hanya memuat huruf, angka, _, . atau -." ;;
+    esac
+    if [ "$new_user" = "$old_user" ]; then
+        info "Username baru sama dengan username saat ini ($old_user). Tidak ada perubahan."
+        return 0
+    fi
+
+    conflict=$(printf "SET @new_u := %s;\nSELECT id FROM users WHERE username = @new_u AND id <> %s LIMIT 1;\n" \
+        "$(sql_quote "$new_user")" "$admin_id" | db_exec -N -B 2>/dev/null | head -n 1 || true)
+    [ -z "$conflict" ] || die "Username '$new_user' sudah digunakan oleh pengguna lain (ID #$conflict)."
+
+    changed=$(printf "SET @new_u := %s;\nUPDATE users SET username = @new_u, auth_version = COALESCE(auth_version, 1) + 1 WHERE id = %s AND role = 'admin' LIMIT 1;\nSELECT ROW_COUNT();\n" \
+        "$(sql_quote "$new_user")" "$admin_id" | db_exec -N -B 2>/dev/null | tail -n 1 || true)
+    [ "$changed" = "1" ] || die "Gagal mengubah username superadmin default (ID #$admin_id)."
+
+    # Bersihkan cache auth Redis milik superadmin default agar sesi lama segera diperbarui
+    r="${CONTAINER_REDIS:-}"
+    if [ -n "$r" ] && container_is_running "$r"; then
+        local -a rcli_del=("$CONTAINER_CLI" exec)
+        if [ -n "${REDIS_PASSWORD:-}" ]; then
+            rcli_del+=(-e "REDISCLI_AUTH=$REDIS_PASSWORD")
+        fi
+        "${rcli_del[@]}" "$r" redis-cli DEL "user_auth_state:${admin_id}" "user_login_token:${admin_id}" >/dev/null 2>&1 || true
+    fi
+
+    ok "Username superadmin default (ID #${admin_id}) berhasil diubah: ${old_user} → ${new_user}"
+    info "Silakan login ulang menggunakan username baru: ${new_user}"
 }
 
 do_db_unban_admin() {
@@ -1051,9 +1510,9 @@ Pilihan yang didukung: --user <username>, --all, --list"
 do_redis_shell() {
     local c; c=$(redis_container); require_container "$c"
     if [ -n "${REDIS_PASSWORD:-}" ]; then
-        cbt_ctl exec -it -e "REDISCLI_AUTH=$REDIS_PASSWORD" "$c" redis-cli
+        cbt_exec_tty -e "REDISCLI_AUTH=$REDIS_PASSWORD" "$c" redis-cli
     else
-        cbt_ctl exec -it "$c" redis-cli
+        cbt_exec_tty "$c" redis-cli
     fi
 }
 
@@ -1081,7 +1540,9 @@ do_redis_flush() {
 app_base_url() {
     local f="$PROJECT_DIR/src/.env" line
     [ -f "$f" ] || return 1
-    line=$(grep -E "^[# ]*app\.baseURL" "$f" | grep -v '^#' | head -1) || return 1
+    # Batas akhir kunci wajib: tanpa '[[:space:]]=', baris app.baseURLX = ...
+    # juga terbaca sebagai baseURL (pencocokan prefiks diam-diam).
+    line=$(grep -E "^[# ]*app\.baseURL[[:space:]]*=" "$f" | grep -v '^[[:space:]]*#' | head -1) || return 1
     printf '%s' "$line" | sed -E "s/^[^=]*=[[:space:]]*['\"]?([^'\"]*)['\"]?.*/\1/" | sed 's:/*$::'
 }
 
@@ -1104,19 +1565,30 @@ do_bundle_build() {
     # Path yang diketik ada di host; spark jalan di container dan menulis ke
     # named volume uploads_data (/var/www/html/public/uploads).
     [ -f "$logo" ] || die "Berkas logo tidak ditemukan: $logo"
+    # Alat host tidak boleh diasumsikan ada; kegagalannya juga tidak boleh
+    # tertelan 2>/dev/null lalu diperlakukan sebagai bukan-gambar.
+    command -v file >/dev/null 2>&1 || die "'file' tidak ditemukan di host. Pasang paket 'file'."
+    command -v sha256sum >/dev/null 2>&1 || die "'sha256sum' tidak ditemukan di host."
     local mime ext hash dest bytes
-    mime=$(file -b --mime-type "$logo")
-    case "$mime" in
-        image/png)  ext=png ;;
-        image/jpeg) ext=jpg ;;
-        image/webp) ext=webp ;;
-        image/gif)  ext=gif ;;
-        *) die "Bukan gambar yang didukung (terbaca: $mime). Pakai PNG, JPG, WebP, atau GIF." ;;
-    esac
-    bytes=$(stat -c%s "$logo")
+    if mime=$(file -b --mime-type "$logo" 2>&1); then
+        case "$mime" in
+            image/png)  ext=png ;;
+            image/jpeg) ext=jpg ;;
+            image/webp) ext=webp ;;
+            image/gif)  ext=gif ;;
+            *) die "Bukan gambar yang didukung (terbaca: $mime). Pakai PNG, JPG, WebP, atau GIF." ;;
+        esac
+    else
+        die "Gagal membaca tipe berkas dengan 'file': $mime"
+    fi
+    # 'stat -c' adalah ekstensi GNU (stat BSD/macOS tidak punya); jatuh ke wc.
+    bytes=$(stat -c%s "$logo" 2>/dev/null) \
+        || bytes=$(wc -c < "$logo" | tr -d '[:space:]') \
+        || die "Gagal membaca ukuran berkas."
+    [ -n "$bytes" ] || die "Gagal membaca ukuran berkas."
     [ "$bytes" -le 5242880 ] || die "Logo lebih dari 5 MB ($bytes byte)."
 
-    hash=$(sha256sum "$logo" | cut -c1-32)
+    hash=$(sha256sum "$logo" | cut -c1-32) || die "Gagal menghitung sha256 logo."
     dest="uploads/kiosk/logo_${hash}.${ext}"
     cbt_ctl exec --user 33:33 "$c" mkdir -p /var/www/html/public/uploads/kiosk \
         || die "Gagal menyiapkan direktori logo di container."
@@ -1142,22 +1614,33 @@ do_bundle_status() {
     fi
 
     local cfg
+    command -v curl >/dev/null 2>&1 \
+        || die "'curl' tidak ditemukan di host. Pasang curl, lalu jalankan ulang bundle status."
     if ! cfg=$(curl -fsS --max-time 15 "$base/api/kiosk/config" 2>/dev/null); then
         warn "Server publik tidak terjangkau ($base) — dua pemeriksaan berikutnya dilewati."
         return 0
     fi
-    serverVer=$(printf '%s' "$cfg" | grep -o '"version":"[a-f0-9]*"' | head -1 | cut -d'"' -f4)
-    zipUrl=$(printf '%s' "$cfg" | grep -o '"url":"[^"]*"' | head -1 | cut -d'"' -f4)
+    # API tidak dijamin rapat tanpa spasi; pola dibuat toleran. grep yang tak
+    # cocok tidak boleh memicu pipefail dan mematikan perintah ini diam-diam.
+    serverVer=$(printf '%s' "$cfg" | grep -o '"version"[[:space:]]*:[[:space:]]*"[a-f0-9]*"' | head -1 | cut -d'"' -f4 || true)
+    zipUrl=$(printf '%s' "$cfg" | grep -o '"url"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | cut -d'"' -f4 || true)
     printf 'Dilaporkan config      : %s\n' "${serverVer:-(kosong)}"
 
     if ! command -v unzip >/dev/null 2>&1; then
         warn "unzip tidak terpasang — isi zip publik tidak diperiksa."
         return 0
     fi
+    [ -n "$zipUrl" ] || { warn "URL zip tidak ada di config — isi zip publik dilewati."; return 0; }
     tmp=$(mktemp -d)
     if curl -fsS --max-time 60 "$zipUrl" -o "$tmp/b.zip" 2>/dev/null; then
+        # Zip lama/korup bisa gagal diekstrak (unzip exit 1); '|| true' mencegah
+        # pipefail mematikan skrip diam-diam, kegagalannya terlihat dari
+        # zipVer kosong yang dilaporkan di baris berikutnya.
         zipVer=$(unzip -p "$tmp/b.zip" manifest.json 2>/dev/null \
-            | grep -o '"version": *"[a-f0-9]*"' | head -1 | cut -d'"' -f4)
+            | grep -o '"version"[[:space:]]*:[[:space:]]*"[a-f0-9]*"' | head -1 | cut -d'"' -f4 || true)
+        if [ -z "$zipVer" ]; then
+            warn "manifest.json tidak terbaca dari zip publik (zip korup, versi lama, atau berbeda format)."
+        fi
         printf 'Isi zip yang diunduh   : %s\n' "${zipVer:-(gagal dibaca)}"
     else
         warn "Zip publik tidak dapat diunduh."
@@ -1187,8 +1670,13 @@ do_data_images() {
 }
 
 do_data_optimize() {
+    # Instalasi baru sebelum 'migrate' belum memiliki tabelnya; tanpa
+    # validasi ini, SQL error yang membingungkan muncul lalu set -e mematikan
+    # perintah ini.
+    local db="${DB_DATABASE:-}"
+    [ -n "$db" ] || die "DB_DATABASE belum ada di .env — jalankan installer dulu."
     warn "OPTIMIZE mengunci tabel selama berjalan. Jangan lakukan saat ujian berlangsung."
-    db_exec_root "${DB_DATABASE:-}" -e \
+    db_exec_root "$db" -e \
         "OPTIMIZE TABLE test_logs, test_log_answers, questions, answers"
 }
 
@@ -1291,16 +1779,29 @@ Contoh: ./scripts/cbt.sh tune set DB_BUFFER_POOL 1G" ;;
 
 # 5. Maintenance (Backup, Log rotate, Reset)
 run_backup() {
+    # Jalur cron dengan set -u: kunci .env yang hilang tidak boleh mematikan
+    # backup dengan "unbound variable" yang membingungkan — divalidasi
+    # eksplisit agar pesannya jelas.
+    local db="${DB_DATABASE:-}" dbpass="${DB_PASSWORD:-}" dbuser="${DB_USERNAME:-}"
+    local cont_db="${CONTAINER_DB:-}" cont_redis="${CONTAINER_REDIS:-}"
+    if [ -z "$db" ] || [ -z "$dbpass" ] || [ -z "$dbuser" ]; then
+        echo -e "${RED}[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: DB_DATABASE/DB_USERNAME/DB_PASSWORD belum lengkap di .env — backup database dilewati.${NC}" >&2
+        return 1
+    fi
+    if [ -z "$cont_db" ] || [ -z "$cont_redis" ]; then
+        echo -e "${RED}[$(date '+%Y-%m-%d %H:%M:%S')] ERROR: CONTAINER_DB/CONTAINER_REDIS belum ada di .env — jalankan installer dulu.${NC}" >&2
+        return 1
+    fi
     BACKUP_DIR="$PROJECT_DIR/backups"
     TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-    DB_BACKUP="$BACKUP_DIR/db_${DB_DATABASE}_${TIMESTAMP}.sql.gz"
+    DB_BACKUP="$BACKUP_DIR/db_${db}_${TIMESTAMP}.sql.gz"
     KEEP_DAYS=7
 
     mkdir -p "$BACKUP_DIR"
     echo -e "${YELLOW}[$(date '+%Y-%m-%d %H:%M:%S')] Starting automated backup...${NC}"
 
-    if cbt_ctl exec -e MYSQL_PWD="$DB_PASSWORD" "$CONTAINER_DB" \
-        mariadb-dump -u"$DB_USERNAME" --single-transaction --routines --triggers --databases "$DB_DATABASE" \
+    if cbt_ctl exec -e MYSQL_PWD="$dbpass" "$cont_db" \
+        mariadb-dump -u"$dbuser" --single-transaction --routines --triggers --databases "$db" \
         | gzip > "$DB_BACKUP" && [ -s "$DB_BACKUP" ]; then
         size=$(du -h "$DB_BACKUP" | cut -f1)
         echo -e "${GREEN}[$(date '+%Y-%m-%d %H:%M:%S')] Database backup complete: $DB_BACKUP ($size)${NC}"
@@ -1315,7 +1816,7 @@ run_backup() {
     if [ -n "${REDIS_PASSWORD:-}" ]; then
         rcli_cmd+=(-e "REDISCLI_AUTH=$REDIS_PASSWORD")
     fi
-    rcli_cmd+=("$CONTAINER_REDIS" redis-cli)
+    rcli_cmd+=("$cont_redis" redis-cli)
 
     local last_before="" last_after="" elapsed=0 bgsave_ok=0
     last_before=$("${rcli_cmd[@]}" LASTSAVE 2>/dev/null | tr -dc '0-9')
@@ -1331,14 +1832,14 @@ run_backup() {
         done
     fi
 
-    if [ "$bgsave_ok" -eq 1 ] && cbt_ctl cp "$CONTAINER_REDIS:/data/dump.rdb" "$REDIS_BACKUP" 2>/dev/null; then
+    if [ "$bgsave_ok" -eq 1 ] && cbt_ctl cp "$cont_redis:/data/dump.rdb" "$REDIS_BACKUP" 2>/dev/null; then
         echo -e "${GREEN}[$(date '+%Y-%m-%d %H:%M:%S')] Redis backup complete: $REDIS_BACKUP${NC}"
     else
         rm -f "$REDIS_BACKUP"
         echo -e "${YELLOW}[$(date '+%Y-%m-%d %H:%M:%S')] Redis backup skipped (BGSAVE/LASTSAVE timed out or dump.rdb inaccessible)${NC}"
     fi
 
-    deleted=$(find "$BACKUP_DIR" -name "db_*.sql.gz" -mtime +$KEEP_DAYS -print -delete 2>/dev/null | wc -l)
+    deleted=$(find "$BACKUP_DIR" -name "db_*.sql.gz" -mtime +$KEEP_DAYS -print -delete 2>/dev/null | wc -l || true)
     find "$BACKUP_DIR" -name "redis_*.rdb" -mtime +$KEEP_DAYS -delete 2>/dev/null || true
 
     if [ -n "$deleted" ] && [ "$deleted" -gt 0 ]; then
@@ -1396,18 +1897,28 @@ run_reset() {
     db="${DB_DATABASE:-}"
     [ -n "$db" ] || die "DB_DATABASE belum ada di .env; menolak menebak nama database."
     case "$db" in
-        [!A-Za-z]*|*[!A-Za-z0-9_-]*)
-            die "DB_DATABASE tidak aman untuk reset. Perbaiki identifier di .env terlebih dahulu." ;;
+        [!A-Za-z]*|*[!A-Za-z0-9_+@^-]*)
+            die "DB_DATABASE tidak valid untuk reset. Perbaiki identifier di .env terlebih dahulu." ;;
     esac
+    [ "${#db}" -le 54 ] || die "DB_DATABASE melebihi batas 54 karakter."
 
     info "Memulai proses reset..."
+    # Uji kelayakan kredensial root SEBELUM penghapusan pertama: tanpa ini
+    # kegagalan db_exec_root meninggalkan reset setengah jadi (src/.env sudah
+    # terhapus, database masih utuh).
+    if ! db_exec_root -e "SELECT 1;" >/dev/null 2>&1; then
+        die "Kredensial MYSQL_ROOT_PASSWORD gagal dipakai ke container '$d'. Reset dibatalkan sebelum ada yang dihapus."
+    fi
     if [ -f "$PROJECT_DIR/src/.env" ]; then
         echo "Menghapus src/.env..."
         rm -f "$PROJECT_DIR/src/.env"
     fi
 
     local p
-    p=$(php_container 2>/dev/null || true)
+    # need_env memanggil die() yang mengirim TERM ke skrip induk; dengan
+    # 2>/dev/null pesannya hilang dan skrip mati tanpa sebab. Nilainya diambil
+    # manual agar kegagalannya bisa dijelaskan.
+    p="${CONTAINER_PHP:-}"
     if [ -n "$p" ] && container_is_running "$p"; then
         cbt_ctl exec "$p" rm -f /var/www/cbt-config/.env
     fi
@@ -1430,11 +1941,363 @@ run_reset() {
     ok "RESET SELESAI. Sistem kembali ke kondisi belum diinstall."
 }
 
+rand_chars() {
+    local charset="$1" count="$2" out="" chunk
+    while [ "${#out}" -lt "$count" ]; do
+        chunk=$(dd if=/dev/urandom bs=64 count=4 2>/dev/null | LC_ALL=C tr -dc "$charset" || true)
+        out="${out}${chunk}"
+    done
+    printf '%s' "${out:0:$count}"
+}
+
+generate_strong_secret() {
+    local bytes="${1:-24}"
+    if command -v openssl >/dev/null 2>&1; then
+        openssl rand -hex "$bytes"
+    else
+        rand_chars 'a-f0-9' $((bytes * 2))
+    fi
+}
+
+generate_instance_id() {
+    generate_strong_secret 5
+}
+
+generate_random_db_name() {
+    # 22 karakter acak (<= 54 agar <DB>__staging di backup-service <= 64 batas MariaDB).
+    # Diawali huruf [A-Za-z] (tidak pernah dianggap flag CLI) dan dijamin memuat:
+    # huruf besar, huruf kecil, angka, serta simbol lintas-layer aman (- _ + @ ^).
+    # Mengecualikan $, ', ", \, `, #, /, ., %, spasi, dan glob shell.
+    local first upper lower digit sym rest body
+    first=$(rand_chars 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz' 1)
+    upper=$(rand_chars 'ABCDEFGHJKLMNPQRSTUVWXYZ' 3)
+    lower=$(rand_chars 'abcdefghijkmnopqrstuvwxyz' 3)
+    digit=$(rand_chars '23456789' 3)
+    sym=$(rand_chars '_+@^-_' 4)
+    rest=$(rand_chars 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789_+@^-' 8)
+    body="${upper}${lower}${digit}${sym}${rest}"
+    if command -v shuf >/dev/null 2>&1; then
+        body=$(printf '%s' "$body" | fold -w1 | shuf | tr -d '\n')
+    fi
+    printf '%s%s' "$first" "$body"
+}
+
+generate_random_db_user() {
+    printf 'u_%s' "$(rand_chars 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789' 14)"
+}
+
+generate_random_admin_user() {
+    printf 'adm_%s' "$(rand_chars 'abcdefghijkmnopqrstuvwxyz23456789' 8)"
+}
+
+generate_human_password() {
+    # 16 karakter acak kriptografis tanpa karakter ambigu (0/O/1/l/I) dan tanpa kutip/spasi/$,
+    # dijamin memuat huruf besar, huruf kecil, angka, dan simbol aman (- _ + @ ^).
+    local upper lower digit sym rest raw
+    upper=$(rand_chars 'ABCDEFGHJKLMNPQRSTUVWXYZ' 3)
+    lower=$(rand_chars 'abcdefghijkmnopqrstuvwxyz' 3)
+    digit=$(rand_chars '23456789' 3)
+    sym=$(rand_chars '_+@^-_' 2)
+    rest=$(rand_chars 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789_+@^-' 5)
+    raw="${upper}${lower}${digit}${sym}${rest}"
+    if command -v shuf >/dev/null 2>&1; then
+        printf '%s' "$raw" | fold -w1 | shuf | tr -d '\n'
+    else
+        printf '%s' "$raw"
+    fi
+}
+
+validate_port_number() {
+    local port="$1"
+    case "$port" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$port" -ge 1 ] && [ "$port" -le 65535 ]
+}
+
+is_host_port_in_use() {
+    local port="$1" ignore_container="${2:-}" hex_port line cname cports
+
+    # Hook deterministik opsional untuk pengujian otomatis
+    if [ -n "${CBT_PORT_BUSY_LIST:-}" ]; then
+        case ",${CBT_PORT_BUSY_LIST}," in
+            *,"${port}",*) return 0 ;;
+        esac
+    fi
+
+    # Cek publikasi port container yang sedang berjalan
+    detect_container_runtime
+    if command -v "$CONTAINER_CLI" >/dev/null 2>&1 && container_daemon_ok; then
+        local ps_out
+        ps_out=$("$CONTAINER_CLI" ps --format '{{.Names}}|{{.Ports}}' 2>/dev/null || true)
+        if [ -n "$ps_out" ]; then
+            while IFS='|' read -r cname cports; do
+                [ -n "$cports" ] || continue
+                if printf '%s' "$cports" | grep -Eq "(:|^)${port}->"; then
+                    if [ -n "$ignore_container" ] && [ "$cname" = "$ignore_container" ]; then
+                        # Port memang sedang dipakai container Nginx milik instance ini sendiri
+                        return 1
+                    fi
+                    return 0
+                fi
+            done <<< "$ps_out"
+        fi
+    fi
+
+    # Cek soket LISTEN via ss
+    if command -v ss >/dev/null 2>&1; then
+        if ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "(:|\\])${port}$"; then
+            return 0
+        fi
+    fi
+
+    # Cek tabel kernel Linux (/proc/net/tcp & tcp6, state 0A = LISTEN)
+    hex_port=$(printf '%04X' "$port")
+    for proc_net in /proc/net/tcp /proc/net/tcp6; do
+        if [ -r "$proc_net" ]; then
+            if awk -v hp=":$hex_port" 'NR>1 && $4=="0A" && index($2, hp) > 0 { found=1; exit } END { exit !found }' "$proc_net" 2>/dev/null; then
+                return 0
+            fi
+        fi
+    done
+
+    # Uji bind TCP langsung via python3 bila tersedia
+    if command -v python3 >/dev/null 2>&1; then
+        if ! python3 -c "import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+try:
+    s.bind(('0.0.0.0', int(sys.argv[1])))
+except OSError:
+    sys.exit(1)
+finally:
+    s.close()
+" "$port" 2>/dev/null; then
+            return 0
+        fi
+    fi
+
+    return 1
+}
+
+allocate_free_port() {
+    local start_port="${1:-8080}" max_port="${2:-8999}" ignore_container="${3:-}" p
+    validate_port_number "$start_port" || start_port=8080
+    validate_port_number "$max_port" || max_port=8999
+    p="$start_port"
+    while [ "$p" -le "$max_port" ]; do
+        if ! is_host_port_in_use "$p" "$ignore_container"; then
+            printf '%s' "$p"
+            return 0
+        fi
+        p=$((p + 1))
+    done
+    die "Tidak ditemukan port TCP host kosong pada rentang ${start_port}-${max_port}."
+}
+
+validate_admin_password_strength() {
+    local pass="$1" user="$2" lower_pass lower_user
+    if [ -z "$pass" ]; then
+        printf 'Password Admin tidak boleh kosong.'
+        return 1
+    fi
+    if [ "${#pass}" -lt 8 ]; then
+        printf 'Password Admin minimal 8 karakter (agar tidak mudah ditebak).'
+        return 1
+    fi
+    lower_pass=$(printf '%s' "$pass" | tr '[:upper:]' '[:lower:]')
+    lower_user=$(printf '%s' "$user" | tr '[:upper:]' '[:lower:]')
+    if [ "$lower_pass" = "$lower_user" ]; then
+        printf 'Password Admin tidak boleh sama dengan username.'
+        return 1
+    fi
+    case "$lower_pass" in
+        admin|admin123|admin1234|administrator|password|password123|12345678|123456789|1234567890|qwerty123|cbt12345|cbtmf123|ujian123|sekolah123)
+            printf 'Password Admin terlalu umum/lemah. Gunakan kombinasi yang lebih unik atau tekan Enter untuk generate otomatis.'
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+detect_default_base_url() {
+    local port="${1:-8080}" existing_url ip_addr
+    existing_url=$(env_get "$PROJECT_DIR/src/.env" app.baseURL)
+    if [ -n "$existing_url" ]; then
+        printf '%s' "$existing_url"
+        return 0
+    fi
+    ip_addr=""
+    if command -v ip >/dev/null 2>&1; then
+        ip_addr=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')
+    fi
+    if [ -z "$ip_addr" ] && command -v hostname >/dev/null 2>&1; then
+        ip_addr=$(hostname -I 2>/dev/null | awk '{print $1}')
+    fi
+    if printf '%s' "$ip_addr" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' && [[ "$ip_addr" != 127.* ]]; then
+        printf 'http://%s:%s/' "$ip_addr" "$port"
+    else
+        printf 'http://localhost:%s/' "$port"
+    fi
+}
+
+normalize_base_url() {
+    local url="$1"
+    url="${url#"${url%%[![:space:]]*}"}"
+    url="${url%"${url##*[![:space:]]}"}"
+    case "$url" in
+        http://*|https://*) ;;
+        *) url="http://${url}" ;;
+    esac
+    case "$url" in
+        */) ;;
+        *) url="${url}/" ;;
+    esac
+    printf '%s' "$url"
+}
+
+print_install_usage() {
+    cat <<'EOF'
+Pemakaian: ./scripts/cbt.sh install [opsi]
+           ./install.sh [opsi]
+
+Mode:
+  (tanpa flag)       Mode cepat: seluruh identitas instance, nama/user/sandi DB,
+                     Redis, token, & port host dibangkitkan otomatis tanpa default;
+                     hanya menanyakan Base URL, akun Admin, dan Cloudflare Tunnel.
+  --auto, --quick, -y
+                     Mode otomatis penuh (0 prompt): bangkitkan seluruh kredensial
+                     & identitas acak, alokasikan port kosong (atau tutup port bila
+                     Cloudflare aktif), jalankan container, migrasi DB, dan cetak
+                     info login Admin.
+  --custom           Mode kustom penuh (atur manual nama DB, user DB, prefix, port, dll.).
+
+Opsi tambahan:
+  --url <URL>        Set Base URL aplikasi (mis. https://cbt.sekolah.sch.id/)
+  --admin-user <U>   Set username Admin awal (kosong = generate acak otomatis)
+  --admin-pass <P>   Set password Admin awal (min 8 karakter; kosong = generate otomatis)
+  --cf-token <TOK>   Set Cloudflare Tunnel Token (otomatis menutup port host Nginx)
+  --port <PORT>      Set port HTTP host secara eksplisit (default: auto-allocate >= 8080)
+  --project <NAME>   Set COMPOSE_PROJECT_NAME (default: acak unik per instance)
+  --prefix <PFX>     Set prefix nama container (default: acak unik per instance)
+  --dbname <NAME>    Set nama database (default: acak huruf+angka+simbol)
+  --dbuser <USER>    Set username database (default: acak unik)
+  -h, --help         Tampilkan bantuan ini
+EOF
+}
+
 run_install() {
     # Installer berjalan dengan aturan lama: isinya belum diaudit untuk
     # mode ketat, dan satu-satunya cara mengujinya adalah instalasi dari
     # nol. Hapus dua baris ini bila nanti sudah diaudit.
     set +e +u +o pipefail
+
+    local install_mode="quick"
+    local opt_baseurl="" opt_admin_user="" opt_admin_pass="" opt_cf_token="" opt_cf_set=0
+    local opt_prefix="" opt_dbname="" opt_dbuser="" opt_port="" opt_project=""
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --auto|--quick|-y|--yes)
+                install_mode="auto"
+                shift
+                ;;
+            --custom|--advanced)
+                install_mode="custom"
+                shift
+                ;;
+            --url|--base-url)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan nilai URL."
+                opt_baseurl="$2"
+                shift 2
+                ;;
+            --url=*)
+                opt_baseurl="${1#*=}"
+                shift
+                ;;
+            --admin-user)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan username."
+                opt_admin_user="$2"
+                shift 2
+                ;;
+            --admin-user=*)
+                opt_admin_user="${1#*=}"
+                shift
+                ;;
+            --admin-pass)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan password."
+                opt_admin_pass="$2"
+                shift 2
+                ;;
+            --admin-pass=*)
+                opt_admin_pass="${1#*=}"
+                shift
+                ;;
+            --cf-token)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan token."
+                opt_cf_token="$2"
+                opt_cf_set=1
+                shift 2
+                ;;
+            --cf-token=*)
+                opt_cf_token="${1#*=}"
+                opt_cf_set=1
+                shift
+                ;;
+            --port)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan nomor port."
+                opt_port="$2"
+                shift 2
+                ;;
+            --port=*)
+                opt_port="${1#*=}"
+                shift
+                ;;
+            --project)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan nama project Compose."
+                opt_project="$2"
+                shift 2
+                ;;
+            --project=*)
+                opt_project="${1#*=}"
+                shift
+                ;;
+            --prefix)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan prefix."
+                opt_prefix="$2"
+                shift 2
+                ;;
+            --prefix=*)
+                opt_prefix="${1#*=}"
+                shift
+                ;;
+            --dbname)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan nama database."
+                opt_dbname="$2"
+                shift 2
+                ;;
+            --dbname=*)
+                opt_dbname="${1#*=}"
+                shift
+                ;;
+            --dbuser)
+                [ $# -ge 2 ] || die "Opsi $1 membutuhkan username database."
+                opt_dbuser="$2"
+                shift 2
+                ;;
+            --dbuser=*)
+                opt_dbuser="${1#*=}"
+                shift
+                ;;
+            -h|--help)
+                print_install_usage
+                set -euo pipefail
+                return 0
+                ;;
+            *)
+                die "Opsi installer tidak dikenal: $1 (lihat './scripts/cbt.sh install --help')"
+                ;;
+        esac
+    done
 
     # Installer sengaja tidak berhenti di kegagalan pertama supaya sisa
     # langkahnya tetap jalan dan pesannya terkumpul. Konsekuensinya status
@@ -1444,75 +2307,286 @@ run_install() {
 
     require_container_and_compose
 
+    # Baca nilai lama dari .env jika re-install agar volume & kredensial lama tidak menyimpang.
+    # Pada instalasi baru (tanpa .env), TIDAK ADA nilai default statis: semua dibangkitkan acak.
+    local existing_project existing_app_port existing_cf_paused existing_nginx
+    local existing_dbname existing_dbuser existing_dbpass existing_prefix existing_cf_token default_baseurl
+    existing_project=$(env_get "$PROJECT_DIR/.env" COMPOSE_PROJECT_NAME)
+    if [ -z "$existing_project" ] && [ -f "$PROJECT_DIR/.env" ]; then
+        existing_project="cbt-mf"
+    fi
+    existing_app_port=$(env_get "$PROJECT_DIR/.env" APP_PORT)
+    existing_cf_paused=$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_PAUSED)
+    existing_nginx=$(env_get "$PROJECT_DIR/.env" CONTAINER_NGINX)
+    existing_dbname=$(env_get "$PROJECT_DIR/.env" DB_DATABASE)
+    existing_dbuser=$(env_get "$PROJECT_DIR/.env" DB_USERNAME)
+    existing_dbpass=$(env_get "$PROJECT_DIR/.env" DB_PASSWORD)
+    existing_cf_token=$(env_get "$PROJECT_DIR/.env" CF_TUNNEL_TOKEN)
+    existing_prefix=$(env_get "$PROJECT_DIR/.env" CONTAINER_PHP)
+    existing_prefix="${existing_prefix%_php}"
+
+    local inst_id
+    inst_id=$(generate_instance_id)
+
+    local input_project="${opt_project:-${existing_project:-cbt-${inst_id}}}"
+    local input_prefix="${opt_prefix:-${existing_prefix:-cbt_${inst_id}}}"
+    local input_dbname="${opt_dbname:-${existing_dbname:-$(generate_random_db_name)}}"
+    local input_dbuser="${opt_dbuser:-${existing_dbuser:-$(generate_random_db_user)}}"
+    local input_cf_token="${existing_cf_token:-}"
+    local input_cf_paused="${existing_cf_paused:-false}"
+    if [ "$opt_cf_set" -eq 1 ]; then
+        input_cf_token="$opt_cf_token"
+        input_cf_paused="false"
+    fi
+
+    # Pra-alokasi port host bebas (mulai 8080 -> 8081 -> ...) bila belum disetel.
+    local preview_port=""
+    if [ -n "$opt_port" ]; then
+        validate_port_number "$opt_port" || die "Port host tidak valid: '$opt_port' (harus angka 1-65535)."
+        preview_port="$opt_port"
+    elif [ -n "$existing_app_port" ]; then
+        preview_port="$existing_app_port"
+    else
+        preview_port=$(allocate_free_port 8080 8999 "$existing_nginx")
+    fi
+
+    default_baseurl=$(detect_default_base_url "$preview_port")
+
+    local input_baseurl="${opt_baseurl:-$default_baseurl}"
+    local generated_admin_user=""
+    generated_admin_user=$(generate_random_admin_user)
+    local input_admin_user="${opt_admin_user:-$generated_admin_user}"
+    local admin_user_generated=0
+    [ -z "$opt_admin_user" ] && admin_user_generated=1
+    local input_admin_pass="${opt_admin_pass:-}"
+    local input_redispass=""
+    local input_dbpass=""
+    local admin_pass_generated=0
+    local db_pass_generated=0
+
     print_header
-    echo -e "${CYAN}=== 🛠️ CBT-MF Interactive Installer ===${NC}"
-    echo "Installer ini akan memandu Anda untuk mengatur kredensial database,"
-    echo "Cloudflare Tunnel, dan membuat akun Admin awal."
-    echo "------------------------------------------------------------"
-    
-    read -p "Masukkan nama database [cbt-mf]: " input_dbname
-    input_dbname=${input_dbname:-cbt-mf}
-    
-    read -p "Masukkan username database [cbt_user]: " input_dbuser
-    input_dbuser=${input_dbuser:-cbt_user}
-    
-    read -p "Masukkan Prefix Nama Container [ujian]: " input_prefix
-    input_prefix=${input_prefix:-ujian}
+    if [ "$install_mode" = "auto" ]; then
+        echo -e "${CYAN}=== 🛠️ CBT-MF Automated Installer (--auto) ===${NC}"
+        echo "Zero-default: seluruh identitas instance, nama/user/sandi DB, Redis, & token dibangkitkan acak ke .env (0600)."
+        echo "------------------------------------------------------------"
 
-    read -sp "Masukkan Cloudflare Tunnel Token (Kosongkan jika tidak pakai): " input_cf_token
-    echo ""
-    
-    read -p "Masukkan Base URL Aplikasi [http://localhost:8080/]: " input_baseurl
-    input_baseurl=${input_baseurl:-"http://localhost:8080/"}
-    
-    read -p "Masukkan Username Admin Baru [admin]: " input_admin_user
-    input_admin_user=${input_admin_user:-admin}
-    
-    echo "---"
-    read -sp "Masukkan password Redis (Kosongkan untuk generate otomatis): " input_redispass
-    echo ""
-    
-    # Looping until password is provided and matches verification
-    while true; do
-        read -sp "Masukkan password database: " input_dbpass
-        echo ""
-        read -sp "Verifikasi password database: " input_dbpass_verify
-        echo ""
-        
-        if [ -z "$input_dbpass" ]; then
-            echo -e "${RED}Error: Password tidak boleh kosong! Silakan ulangi.${NC}"
-        elif [ "$input_dbpass" != "$input_dbpass_verify" ]; then
-            echo -e "${RED}Error: Password tidak cocok! Silakan ulangi.${NC}"
+        if [ -n "$input_admin_pass" ]; then
+            local pw_err
+            if ! pw_err=$(validate_admin_password_strength "$input_admin_pass" "$input_admin_user"); then
+                die "$pw_err"
+            fi
         else
-            break
+            input_admin_pass=$(generate_human_password)
+            admin_pass_generated=1
         fi
-    done
+    elif [ "$install_mode" = "quick" ]; then
+        echo -e "${CYAN}=== 🛠️ CBT-MF Quick Installer (Linux) ===${NC}"
+        echo "Zero-default: seluruh identitas instance, DB (huruf+angka+simbol), Redis, & token dibangkitkan acak ke .env (0600)."
+        echo "Gunakan '--custom' untuk setelan manual penuh, atau '--auto' tanpa prompt."
+        echo "------------------------------------------------------------"
 
-    while true; do
-        read -sp "Masukkan password untuk Admin: " input_admin_pass
-        echo ""
-        read -sp "Verifikasi password Admin: " input_admin_pass_verify
-        echo ""
-        
-        if [ -z "$input_admin_pass" ]; then
-            echo -e "${RED}Error: Password Admin tidak boleh kosong! Silakan ulangi.${NC}"
-        elif [ "$input_admin_pass" != "$input_admin_pass_verify" ]; then
-            echo -e "${RED}Error: Password Admin tidak cocok! Silakan ulangi.${NC}"
-        else
-            break
+        if [ -z "$opt_baseurl" ]; then
+            read -r -p "Base URL Aplikasi [$default_baseurl]: " input_baseurl \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            input_baseurl=${input_baseurl:-"$default_baseurl"}
         fi
-    done
-    
+
+        if [ -z "$opt_admin_user" ]; then
+            local raw_admin_user=""
+            read -r -p "Username Admin Awal (Enter = acak otomatis: $generated_admin_user): " raw_admin_user \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            if [ -n "$raw_admin_user" ]; then
+                input_admin_user="$raw_admin_user"
+                admin_user_generated=0
+            else
+                input_admin_user="$generated_admin_user"
+                admin_user_generated=1
+            fi
+        fi
+
+        if [ -z "$opt_admin_pass" ]; then
+            while true; do
+                read -r -sp "Password Admin (Tekan Enter untuk generate sandi kuat otomatis): " input_admin_pass \
+                    || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+                echo ""
+                if [ -z "$input_admin_pass" ]; then
+                    input_admin_pass=$(generate_human_password)
+                    admin_pass_generated=1
+                    info "Password Admin kuat di-generate otomatis (akan ditampilkan di akhir instalasi)."
+                    break
+                fi
+
+                local pw_err
+                if ! pw_err=$(validate_admin_password_strength "$input_admin_pass" "$input_admin_user"); then
+                    echo -e "${RED}Error: ${pw_err}${NC}"
+                    continue
+                fi
+
+                read -r -sp "Verifikasi Password Admin: " input_admin_pass_verify \
+                    || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+                echo ""
+                if [ "$input_admin_pass" != "$input_admin_pass_verify" ]; then
+                    echo -e "${RED}Error: Password Admin tidak cocok! Silakan ulangi.${NC}"
+                else
+                    break
+                fi
+            done
+        else
+            local pw_err
+            if ! pw_err=$(validate_admin_password_strength "$input_admin_pass" "$input_admin_user"); then
+                die "$pw_err"
+            fi
+        fi
+
+        if [ "$opt_cf_set" -eq 0 ]; then
+            echo -e "${DIM}Info CF Tunnel: bila diisi, arahkan Public Hostname Service URL di Cloudflare ke: http://${input_prefix}_nginx:80${NC}"
+            read -r -sp "Cloudflare Tunnel Token (Opsional; jika diisi port host ditutup total): " input_cf_token \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            echo ""
+            if [ -z "$input_cf_token" ] && [ -n "$existing_cf_token" ]; then
+                input_cf_token="$existing_cf_token"
+            elif [ -n "$input_cf_token" ]; then
+                input_cf_paused="false"
+            fi
+        fi
+    else
+        echo -e "${CYAN}=== 🛠️ CBT-MF Custom Installer (--custom) ===${NC}"
+        echo "Mode kustom penuh (seluruh saran nilai awal sudah dibangkitkan acak per instance)."
+        echo "------------------------------------------------------------"
+
+        read -r -p "Masukkan nama database [$input_dbname]: " tmp_in \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        input_dbname=${tmp_in:-$input_dbname}
+
+        read -r -p "Masukkan username database [$input_dbuser]: " tmp_in \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        input_dbuser=${tmp_in:-$input_dbuser}
+
+        read -r -p "Masukkan Prefix Nama Container [$input_prefix]: " tmp_in \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        input_prefix=${tmp_in:-$input_prefix}
+
+        read -r -sp "Masukkan Cloudflare Tunnel Token (Kosongkan jika tidak pakai): " tmp_in \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        echo ""
+        if [ -n "$tmp_in" ]; then
+            input_cf_token="$tmp_in"
+            input_cf_paused="false"
+        fi
+
+        read -r -p "Masukkan Base URL Aplikasi [$input_baseurl]: " tmp_in \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        input_baseurl=${tmp_in:-"$input_baseurl"}
+
+        read -r -p "Masukkan Username Admin Baru [$input_admin_user]: " tmp_in \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        if [ -n "$tmp_in" ]; then
+            input_admin_user="$tmp_in"
+            admin_user_generated=0
+        fi
+
+        echo "---"
+        read -r -sp "Masukkan password Redis (Enter = generate otomatis): " input_redispass \
+            || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+        echo ""
+
+        while true; do
+            read -r -sp "Masukkan password database (Enter = generate otomatis): " input_dbpass \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            echo ""
+            if [ -z "$input_dbpass" ]; then
+                break
+            fi
+            if [ "${#input_dbpass}" -lt 12 ]; then
+                echo -e "${RED}Error: Password database manual minimal 12 karakter (atau tekan Enter untuk generate otomatis).${NC}"
+                continue
+            fi
+            read -r -sp "Verifikasi password database: " input_dbpass_verify \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            echo ""
+            if [ "$input_dbpass" != "$input_dbpass_verify" ]; then
+                echo -e "${RED}Error: Password database tidak cocok! Silakan ulangi.${NC}"
+            else
+                break
+            fi
+        done
+
+        while true; do
+            read -r -sp "Masukkan password untuk Admin (Enter = generate otomatis): " input_admin_pass \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            echo ""
+            if [ -z "$input_admin_pass" ]; then
+                input_admin_pass=$(generate_human_password)
+                admin_pass_generated=1
+                info "Password Admin kuat di-generate otomatis."
+                break
+            fi
+            local pw_err
+            if ! pw_err=$(validate_admin_password_strength "$input_admin_pass" "$input_admin_user"); then
+                echo -e "${RED}Error: ${pw_err}${NC}"
+                continue
+            fi
+            read -r -sp "Verifikasi password Admin: " input_admin_pass_verify \
+                || die "Input berakhir (EOF) sebelum konfigurasi lengkap. Instalasi dibatalkan."
+            echo ""
+            if [ "$input_admin_pass" != "$input_admin_pass_verify" ]; then
+                echo -e "${RED}Error: Password Admin tidak cocok! Silakan ulangi.${NC}"
+            else
+                break
+            fi
+        done
+    fi
+
+    input_baseurl=$(normalize_base_url "$input_baseurl")
+
+    # Tentukan status port host berdasarkan Cloudflare Tunnel:
+    # - Jika Cloudflare aktif: port host Nginx TIDAK dibuka (COMPOSE_FILE='docker-compose.yml')
+    # - Jika Cloudflare nonaktif / dijeda: port host dibuka memakai port bebas hasil alokasi
+    local cf_active_install=0 input_port="" compose_file_val=""
+    if [ -n "$input_cf_token" ] && [ "$input_cf_paused" != "true" ] && [ "$input_cf_paused" != "1" ]; then
+        cf_active_install=1
+        compose_file_val="docker-compose.yml"
+        input_port="${opt_port:-${existing_app_port:-}}"
+    else
+        compose_file_val="docker-compose.yml:docker-compose.host-port.yml"
+        if [ -n "$opt_port" ]; then
+            if is_host_port_in_use "$opt_port" "$existing_nginx"; then
+                die "Port host $opt_port sudah dipakai proses/instance lain. Pilih port lain atau kosongkan --port untuk auto-allocation."
+            fi
+            input_port="$opt_port"
+        elif [ -n "$existing_app_port" ] && ! is_host_port_in_use "$existing_app_port" "$existing_nginx"; then
+            input_port="$existing_app_port"
+        else
+            input_port="$preview_port"
+            if is_host_port_in_use "$input_port" "$existing_nginx"; then
+                input_port=$(allocate_free_port 8080 8999 "$existing_nginx")
+            fi
+        fi
+    fi
+
+    # Auto-generate atau pertahankan DB_PASSWORD agar tidak pernah memakai sandi default/lemah
+    if [ -z "$input_dbpass" ]; then
+        if [ -n "$existing_dbpass" ]; then
+            input_dbpass="$existing_dbpass"
+        else
+            input_dbpass=$(generate_strong_secret 24)
+            db_pass_generated=1
+        fi
+    fi
+
     echo -e "\n${YELLOW}Menyimpan konfigurasi...${NC}"
     
-    # Identifier dipakai sebagai nama database/container dan sebagian masuk ke
-    # SQL ber-backtick. Batasi ke bentuk yang memang didukung agar karakter
-    # pemisah atau backtick tidak pernah mengubah struktur konfigurasi/perintah.
-    case "$input_dbname" in
-        ''|[!A-Za-z]*|*[!A-Za-z0-9_-]*)
-            die "Nama database harus diawali huruf dan hanya memuat huruf, angka, _ atau -." ;;
+    # Validasi ketat identifier proyek, database, user, dan container.
+    case "$input_project" in
+        ''|[!a-z0-9]*|*[!a-z0-9_-]*)
+            die "COMPOSE_PROJECT_NAME harus diawali huruf kecil/angka dan hanya memuat huruf kecil, angka, _ atau -." ;;
     esac
-    [ "${#input_dbname}" -le 64 ] || die "Nama database maksimal 64 karakter."
+    [ "${#input_project}" -le 50 ] || die "COMPOSE_PROJECT_NAME maksimal 50 karakter."
+    case "$input_dbname" in
+        ''|[!A-Za-z]*|*[!A-Za-z0-9_+@^-]*)
+            die "Nama database harus diawali huruf dan hanya memuat huruf, angka, atau simbol (- _ + @ ^)." ;;
+    esac
+    [ "${#input_dbname}" -le 54 ] || die "Nama database maksimal 54 karakter (menyisakan ruang <DB>__staging untuk backup)."
     case "$input_dbuser" in
         ''|[!A-Za-z_]*|*[!A-Za-z0-9_]*)
             die "Username database harus berupa identifier (huruf/angka/underscore)." ;;
@@ -1523,12 +2597,20 @@ run_install() {
             die "Prefix container harus diawali huruf/angka dan hanya memuat huruf, angka, _ atau -." ;;
     esac
     [ "${#input_prefix}" -le 40 ] || die "Prefix container maksimal 40 karakter."
+    # Username Admin ikut divalidasi: nilainya disuntikkan ke SQL installer,
+    # sedangkan password Admin sudah aman karena di-hash dulu oleh PHP dan
+    # tidak pernah dipakai sebagai literal SQL.
+    case "$input_admin_user" in
+        ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*)
+            die "Username Admin harus diawali huruf/angka dan hanya memuat huruf, angka, _, . atau -." ;;
+    esac
+    [ "${#input_admin_user}" -le 100 ] || die "Username Admin maksimal 100 karakter (batas kolom users.username)."
 
     # Nilai ditulis sebagai dotenv single-quoted supaya $, spasi, dan # tetap
     # literal dan konsisten dengan nilai yang dibaca CodeIgniter. Kutip tunggal
     # dan baris baru ditolak karena keduanya memutus serialisasi tersebut.
     local nilai
-    for nilai in "$input_dbname" "$input_dbuser" "$input_dbpass" \
+    for nilai in "$input_project" "$input_port" "$input_dbname" "$input_dbuser" "$input_dbpass" \
                  "$input_redispass" "$input_baseurl" "$input_cf_token" \
                  "$input_prefix"; do
         case "$nilai" in
@@ -1606,6 +2688,18 @@ run_install() {
         *\'*|*$'\n'*|*$'\r'*) die "INTRUDER_TOKEN lama tidak dapat diserialisasi aman." ;;
     esac
 
+    backup_service_secret=$(env_get "$PROJECT_DIR/.env" BACKUP_SERVICE_SECRET)
+    if [ -z "$backup_service_secret" ]; then
+        if command -v openssl >/dev/null 2>&1; then
+            backup_service_secret=$(openssl rand -hex 32)
+        else
+            backup_service_secret=$(tr -dc a-f0-9 </dev/urandom | head -c 64)
+        fi
+    fi
+    case "$backup_service_secret" in
+        *\'*|*$'\n'*|*$'\r'*) die "BACKUP_SERVICE_SECRET lama tidak dapat diserialisasi aman." ;;
+    esac
+
     # ── Berkas env DITULIS UTUH, bukan disalin lalu ditambal sed ─────────
     # Pola lama menyalin .env.example dan src/env lalu menjalankan sed per
     # kunci. Itu punya dua mode gagal yang sama-sama diam:
@@ -1637,6 +2731,11 @@ run_install() {
 # CORS_ALLOWED_ORIGINS, dan KIOSK_APP_SECRET hanya berarti kalau ditulis di
 # src/.env, tempat CodeIgniter membacanya.
 
+# ── Identitas Instance & Port Host ──────────────────────────
+COMPOSE_PROJECT_NAME='$input_project'
+COMPOSE_FILE='$compose_file_val'
+APP_PORT='$input_port'
+
 # ── Database ────────────────────────────────────────────────
 DB_HOST='${input_prefix}_mariadb'
 DB_PORT=3306
@@ -1667,6 +2766,10 @@ PHP_FPM_REQUEST_TERMINATE_TIMEOUT='$fpm_term_timeout'
 
 # ── Cloudflare Tunnel (opsional) ────────────────────────────
 CF_TUNNEL_TOKEN='$input_cf_token'
+CF_TUNNEL_PAUSED='$input_cf_paused'
+
+# ── Backup Sidecar IPC Secret ───────────────────────────────
+BACKUP_SERVICE_SECRET='$backup_service_secret'
 
 # ── Nama container ──────────────────────────────────────────
 CONTAINER_NGINX='${input_prefix}_nginx'
@@ -1748,8 +2851,23 @@ EOF
         [ -f "$berkas" ] || continue
         tmp_honeypot=$(mktemp "${berkas}.tmp.XXXXXX") \
             || die "Gagal membuat temporary halaman honeypot."
-        sed "s|var TOKEN = '[^']*';|var TOKEN = '${intruder_token}';|" "$berkas" > "$tmp_honeypot" \
+        # & dan \ adalah metakarakter sisi pengganti sed; token yang ditulis
+        # operator di env lama bisa memuat keduanya, jadi keduanya di-escape
+        # sebelum interpolasi. Pencarian tidak perlu escape: '[' dan '\'''
+        # berada di luar kelompok karaktermu.
+        local sed_token
+        sed_token=$(printf '%s' "$intruder_token" | sed -e 's/[\\&]/\\&/g')
+        # Pattern dijepit ke baris 'var TOKEN = ...;' saja: '[^']*' polos
+        # juga mencocokkan bagian lain berkas yang memuat kutip, dan bracket
+        # expression '[^']' selalu bisa mencocokkan baris lain secara tidak
+        # sengaja. Substitusi diverifikasi: token yang gagal disulih membuat
+        # honeypot 403/404 diam-diam memakai token template yang salah.
+        sed "/var TOKEN = /s|var TOKEN = '[^']*';|var TOKEN = '${sed_token}';|" "$berkas" > "$tmp_honeypot" \
             || { rm -f "$tmp_honeypot"; die "Gagal menyulih token honeypot."; }
+        if ! grep -qF "var TOKEN = '${intruder_token}';" "$tmp_honeypot"; then
+            rm -f "$tmp_honeypot"
+            die "Pola 'var TOKEN' tidak ditemukan di $(basename "$berkas"); token honeypot tidak tersulih."
+        fi
         mv -f "$tmp_honeypot" "$berkas" \
             || { rm -f "$tmp_honeypot"; die "Gagal memasang halaman honeypot runtime."; }
     done
@@ -1775,15 +2893,69 @@ EOF
     if ! cbt_compose up -d --build --remove-orphans; then
         echo -e "${RED}Error: Compose gagal berjalan! Cek log di atas untuk detailnya.${NC}"
         install_failed=1
-        exit 1
+        # Jangan 'exit': ringkasan container, pesan status, dan lock installer
+        # tetap harus dijalankan agar operator tidak menduga instalasi gagal
+        # total saat sebenarnya hanya langkah 'compose up' ini yang gagal.
+        warn "Langkah compose up gagal; langkah migrasi dilewati."
     fi
     if ! ensure_cloudflare_state; then
         install_failed=1
         warn "Instalasi dilanjutkan, tetapi status Cloudflare Tunnel perlu diperiksa manual."
     fi
     
-    echo -e "\n${YELLOW}Menunggu Database siap (estimasi 15 detik)...${NC}"
-    sleep 15
+    echo -e "\n${YELLOW}Menunggu Database siap...${NC}"
+    # 'condition: service_healthy' tidak dijamin ditegakkan compose v1 /
+    # podman-compose, jadi kesiapan database diverifikasi langsung di sini.
+    # Tanpa ini, 'php spark migrate' atau INSERT admin berikutnya bisa gagal
+    # dan menyalahkan langkah yang salah. Timeout 120 detik, lalu lanjut saja:
+    # langkah migrasi punya pelaporan gagalnya sendiri.
+    local db_ready=0 db_wait
+    for db_wait in $(seq 1 24); do
+        # Sandi lewat MYSQL_PWD, bukan -p: argumen proses terbaca lewat 'ps'
+        # di dalam container (pola db_exec_root di berkas yang sama).
+        if cbt_ctl exec -e MYSQL_PWD="$mysql_root_pass" "$DB_CONTAINER" \
+            mariadb-admin --protocol=tcp -uroot ping >/dev/null 2>&1; then
+            db_ready=1
+            break
+        fi
+        sleep 5
+    done
+    if [ "$db_ready" -ne 1 ]; then
+        warn "Database belum merespons setelah 120 detik; langkah migrasi mungkin gagal."
+    else
+        ok "Database siap."
+
+        # Volume mariadb_data bertahan lintas 'compose up', tetapi entrypoint
+        # MariaDB hanya menggenapi MYSQL_DATABASE/MYSQL_USER pada volume yang
+        # KOSONG. Installer ulang dengan dbname/dbuser baru akan dibiarkan
+        # menunjuk database lama yang tidak ada -> 'Unknown database' yang
+        # keliru disalahkan pada akun Admin. Karena itu user & database
+        # digenapi ulang di sini (idempoten), sementara penurunan versi
+        # dbname/prefix memang di luar jangkauan installer.
+        if ! db_exec_root -e "CREATE DATABASE IF NOT EXISTS \`$input_dbname\`;"; then
+            echo -e "${RED}Error: Gagal memastikan database $input_dbname ada di volume lama!${NC}"
+            install_failed=1
+        fi
+        local sql_dbpass="${input_dbpass//\\/\\\\}"
+        local grant_db="${input_dbname//_/\\_}"
+        if ! db_exec_root -e "CREATE USER IF NOT EXISTS '$input_dbuser'@'%'
+            IDENTIFIED BY '$sql_dbpass';"; then
+            echo -e "${RED}Error: Gagal memastikan user database $input_dbuser ada!${NC}"
+            install_failed=1
+        else
+            db_exec_root -e "ALTER USER '$input_dbuser'@'%' IDENTIFIED BY '$sql_dbpass'; GRANT ALL PRIVILEGES ON \`$grant_db\`.* TO '$input_dbuser'@'%'; FLUSH PRIVILEGES;" \
+                || { echo -e "${RED}Error: Gagal memberi hak akses $input_dbuser pada $input_dbname!${NC}"; install_failed=1; }
+        fi
+
+        # Data volume lama dengan nama database/prefix yang sudah diganti tidak
+        # ikut pindah; nyatakan apa adanya supaya kegagalan langkah berikutnya
+        # tidak dituduhkan pada akun Admin.
+        if db_exec_root -e "USE \`$input_dbname\`; SHOW TABLES;" 2>/dev/null | grep -q .; then
+            : # database lama masih berisi tabel; migrasi CodeIgniter akan menaikkan skemanya
+        elif db_exec_root -e "SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = $(sql_quote "$input_dbname");" 2>/dev/null | grep -q 1; then
+            info "Database $input_dbname ada tetapi masih kosong; migrasi akan mengisinya."
+        fi
+    fi
     
     echo -e "\n${YELLOW}Memulai Migrasi Database...${NC}"
     # Dicocokkan utuh terhadap daftar nama, bukan substring terhadap seluruh
@@ -1797,7 +2969,10 @@ EOF
         if ! cbt_sync_app_env; then
             echo -e "${RED}Error: Gagal menyinkronkan src/.env ke /var/www/cbt-config/.env di container $PHP_CONTAINER!${NC}"
             install_failed=1
-            exit 1
+            # Jangan 'exit': EnvironmentGate di aplikasi memblokir boot ketika
+            # INSTALLER_LOCKED aktif tapi salinan container tidak terbaca,
+            # sehingga ringkasan akhir dengan petunjuk pemulihan wajib dicetak.
+            warn "Sinkronisasi .env gagal. Jalankan './scripts/cbt.sh config sync' lalu 'docker restart' setelah penyebabnya diperbaiki."
         fi
 
         echo -e "${CYAN}Menginstall dependensi Composer dari lockfile...${NC}"
@@ -1822,42 +2997,84 @@ EOF
                 echo -e "${RED}Error: Gagal melakukan hash password Admin!${NC}"
                 install_failed=1
             else
-                SAFE_ADMIN_USER=$(echo -n "$input_admin_user" | cbt_ctl exec -i "$PHP_CONTAINER" php -r "echo addslashes(file_get_contents('php://stdin'));")
-                
-                # Sandi lewat MYSQL_PWD, bukan -p"$pass": argumen proses
-                # terbaca siapa pun lewat 'ps'. Pola ini sudah dipakai
-                # db_exec_root dan run_backup di berkas yang sama.
-                #
-                # ON DUPLICATE KEY UPDATE dipakai karena users.username unik.
-                # Tanpa itu, installer yang dijalankan ulang mati di INSERT dan
-                # melaporkan instalasi gagal padahal seluruh langkah lain
-                # berhasil. Sandi yang baru diketik operator memang harus
-                # berlaku; kalau tidak, mereka mengetik sandi yang diam-diam
-                # tidak berpengaruh lalu gagal login.
-                if cbt_ctl exec -e MYSQL_PWD="$input_dbpass" "$DB_CONTAINER" \
-                    mariadb -u "$input_dbuser" "$input_dbname" -e "
-                    INSERT INTO users (username, password, role, firstname)
-                    VALUES ('$SAFE_ADMIN_USER', '$HASHED_ADMIN_PASS', 'admin', 'Administrator')
-                    ON DUPLICATE KEY UPDATE
-                        password = '$HASHED_ADMIN_PASS',
-                        role     = 'admin';
-                "; then
-                    echo -e "\n${GREEN}✅ Migrasi dan Setup Selesai!${NC}"
-                    echo -e "\n=== 🛠️ DAFTAR CONTAINER ===\nPHP: $PHP_CONTAINER\nMariaDB: $DB_CONTAINER\nNginx: $NGINX_CONTAINER\nRedis: $REDIS_CONTAINER\nWebSocket: $WEBSOCKET_CONTAINER\nImport Worker: $IMPORT_WORKER_CONTAINER"
-                    echo -e "\nInstalasi berhasil. Silakan login ke aplikasi menggunakan:"
-                    echo -e "URL: ${CYAN}$input_baseurl${NC}"
-                    echo -e "Username: $input_admin_user"
-                else
-                    echo -e "${RED}Error: Gagal membuat akun Admin di database!${NC}"
+                # addslashes untuk kutip tunggal saja tidak cukup: MariaDB
+                # memperlakukan backslash sebagai karakter escape, jadi
+                # username berakhiran '\\' membuat kutip penutupnya ikut
+                # ter-escape. Backslash digandakan dulu, baru kutipnya.
+                SAFE_ADMIN_USER=$(echo -n "$input_admin_user" | cbt_ctl exec -i "$PHP_CONTAINER" php -r "echo addslashes(str_replace(chr(92), chr(92).chr(92), file_get_contents('php://stdin')));") \
+                    || true
+                if [ -z "$SAFE_ADMIN_USER" ]; then
+                    echo -e "${RED}Error: Gagal menyiapkan username Admin (exec PHP gagal); akun Admin tidak dibuat.${NC}"
                     install_failed=1
+                else
+                    # Sandi lewat MYSQL_PWD, bukan -p"$pass": argumen proses
+                    # terbaca siapa pun lewat 'ps'. Pola ini sudah dipakai
+                    # db_exec_root dan run_backup di berkas yang sama.
+                    #
+                    # ON DUPLICATE KEY UPDATE dipakai karena users.username unik.
+                    # Tanpa itu, installer yang dijalankan ulang mati di INSERT dan
+                    # melaporkan instalasi gagal padahal seluruh langkah lain
+                    # berhasil. Sandi yang baru diketik operator memang harus
+                    # berlaku; kalau tidak, mereka mengetik sandi yang diam-diam
+                    # tidak berpengaruh lalu gagal login.
+                    if cbt_ctl exec -e MYSQL_PWD="$input_dbpass" "$DB_CONTAINER" \
+                        mariadb -u "$input_dbuser" "$input_dbname" -e "
+                        INSERT INTO users (username, password, role, firstname)
+                        VALUES ('$SAFE_ADMIN_USER', '$HASHED_ADMIN_PASS', 'admin', 'Administrator')
+                        ON DUPLICATE KEY UPDATE
+                            password = '$HASHED_ADMIN_PASS',
+                            role     = 'admin';
+                    "; then
+                        echo -e "\n${GREEN}✅ Migrasi dan Setup Selesai!${NC}"
+                        echo -e "\n=== 🛠️ DAFTAR CONTAINER (Project: $input_project) ===\nPHP: $PHP_CONTAINER\nMariaDB: $DB_CONTAINER\nNginx: $NGINX_CONTAINER\nRedis: $REDIS_CONTAINER\nWebSocket: $WEBSOCKET_CONTAINER\nImport Worker: $IMPORT_WORKER_CONTAINER"
+                        if [ "$cf_active_install" -eq 1 ]; then
+                            echo -e "Port Host: ${GREEN}Tertutup (0 port host; Cloudflare Tunnel aktif)${NC}"
+                            print_cloudflare_origin_guide "$NGINX_CONTAINER" "$input_project"
+                        else
+                            echo -e "Port Host: ${CYAN}${input_port}${NC} (terbuka ke host)"
+                        fi
+                        echo -e "\n=== 🔐 AKSES LOGIN ADMIN ==="
+                        echo -e "URL      : ${CYAN}$input_baseurl${NC}"
+                        if [ "$admin_user_generated" -eq 1 ]; then
+                            echo -e "Username : ${YELLOW}${BOLD}$input_admin_user${NC}  ${DIM}(dibuat otomatis — simpan sekarang)${NC}"
+                            echo -e "           ${DIM}Ingin ubah username superadmin default ini? Jalankan: ./scripts/cbt.sh db rename-admin <username_baru>${NC}"
+                        else
+                            echo -e "Username : ${BOLD}$input_admin_user${NC}"
+                        fi
+                        if [ "$admin_pass_generated" -eq 1 ]; then
+                            echo -e "Password : ${YELLOW}${BOLD}$input_admin_pass${NC}  ${DIM}(dibuat otomatis — simpan sekarang)${NC}"
+                        else
+                            echo -e "Password : ${DIM}(sesuai sandi yang Anda masukkan)${NC}"
+                        fi
+                        if [ "$db_pass_generated" -eq 1 ]; then
+                            echo -e "${DIM}Info: Identitas instance, nama DB (huruf+angka+simbol), user DB, Root MariaDB, Redis, & token keamanan dibangkitkan acak dan disimpan di .env (mode 0600).${NC}"
+                        fi
+                    else
+                        echo -e "${RED}Error: Gagal membuat akun Admin di database!${NC}"
+                        install_failed=1
+                    fi
                 fi
             fi
         fi
     fi
     if [ "$install_failed" -ne 0 ]; then
         echo -e "\n${RED}${BOLD}INSTALASI TIDAK SELESAI.${NC} ${RED}Baca pesan galat di atas sebelum memakai sistem ini.${NC}"
+        # .env akar dan src/.env (berisi INSTALLER_LOCKED=true) sudah tertulis
+        # sebelum titik-titik gagal di atas. Tanpa ini, instalasi separuh-
+        # terpasang lolos 'need_env' (kunci CONTAINER_* memang sudah ada) dan
+        # semua perintah lain ('docker status', 'app shell', dst.) memperlakukan
+        # deployment itu sebagai "terkonfigurasi". Membuka lock memaksa
+        # gerbang instalasi 503 di public/index.php tetap aktif sampai installer
+        # dijalankan ulang sampai tuntas; installer yang berhasil menulis ulang
+        # src/.env utuh dengan lock=true lagi.
+        if [ -f "$PROJECT_DIR/src/.env" ]; then
+            env_file_set "$PROJECT_DIR/src/.env" INSTALLER_LOCKED false plain \
+                || warn "Gagal membuka INSTALLER_LOCKED di src/.env; perbaiki manual sebelum memakai sistem."
+        fi
     fi
-    pause
+    if [ "$install_mode" != "auto" ] && [ -t 0 ]; then
+        pause
+    fi
     set -euo pipefail
     return "$install_failed"
 }
@@ -1869,6 +3086,11 @@ do_test_k6() {
     if command -v k6 >/dev/null 2>&1; then
         BASE_URL="$turl" TEST_ID="$tid" k6 run --vus "$vus" --duration 2m scripts/k6_exam_simulation.js
     else
+        # Jalur container ini hanya pengganti kasar: 'container run' TIDAK
+        # menjamin k6 versi sama dengan k6 host, dan '--net=host' tidak
+        # berarti apa-apa di rootless/podman tanpa slirp4netns passthrough.
+        # Angka hasilnya bisa menyimpang antar platform; perlakukan sebagai
+        # indikatif, bukan pembanding antar mesin.
         cbt_ctl run --rm -i --net=host -e BASE_URL="$turl" -e TEST_ID="$tid" \
             -v "$PROJECT_DIR/scripts:/scripts" docker.io/grafana/k6 run --vus "$vus" --duration 2m /scripts/k6_exam_simulation.js
     fi
@@ -1965,24 +3187,37 @@ main_menu() {
 
 # --- Argument Parser ---
 do_help() {
-    printf '%b\n' "${CYAN}${BOLD}CBT-MF CLI Helper${NC}"
-    echo "Pemakaian: ./scripts/cbt.sh [grup] <perintah> [argumen]"
-    echo "Tanpa argumen, menu interaktif akan terbuka."
-    echo ""
+    # Output dirakit dulu ke variabel, lalu dicetak SEKALI. `cbt.sh help | head -5`
+    # menutup pipa lebih awal; printf bare yang kena EPIPE lalu mati karena
+    # 'set -e' (status 141) akan memotong daftar di tengah. Menulisnya sekali
+    # dari variabel membuat paling banyak satu tulisan yang gagal, dan
+    # kegagalannya ditelan dengan sengaja karena pipa yang menutup lebih awal
+    # bukan kesalahan help.
+    local help_out=""
+    help_out+=$(printf '%b\n' "${CYAN}${BOLD}CBT-MF CLI Helper${NC}")$'\n'
+    help_out+="Pemakaian: ./scripts/cbt.sh [grup] <perintah> [argumen]"$'\n'
+    help_out+="Tanpa argumen, menu interaktif akan terbuka."$'\n'$'\n'
     local entry g n fn danger desc last=""
     for entry in "${CMD[@]}"; do
         IFS='|' read -r g n fn danger desc <<< "$entry"
         if [ "$g" != "$last" ]; then
-            echo ""
-            [ -n "$g" ] && printf '%b\n' "${BOLD}${g}${NC}" || printf '%b\n' "${BOLD}umum${NC}"
+            help_out+=$'\n'
+            if [ -n "$g" ]; then
+                help_out+=$(printf '%b\n' "${BOLD}${g}${NC}")$'\n'
+            else
+                help_out+=$(printf '%b\n' "${BOLD}umum${NC}")$'\n'
+            fi
             last="$g"
         fi
         if [ "$danger" = "1" ]; then
-            printf '  %b%-24s%b %s\n' "$RED" "$n" "$NC" "$desc"
+            help_out+=$(printf '  %b%-24s%b %s\n' "$RED" "$n" "$NC" "$desc")$'\n'
         else
-            printf '  %-24s %s\n' "$n" "$desc"
+            help_out+=$(printf '  %-24s %s\n' "$n" "$desc")$'\n'
         fi
     done
+    # Tulisan tunggal terakhir. EPIPE (head -5) ditelan dengan sengaja:
+    # pembaca yang menutup pipa lebih awal bukan kesalahan help.
+    printf '%s' "$help_out" || return 0
 }
 
 dispatch() {

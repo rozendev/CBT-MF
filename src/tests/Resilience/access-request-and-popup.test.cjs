@@ -3,6 +3,7 @@ const { resolve } = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { CbtProto, bindProto, protoResponse, decodeReq } = require('./_proto_helper.cjs');
 
 const read = (rel) => readFileSync(resolve(__dirname, '../..', rel), 'utf8');
 
@@ -78,10 +79,13 @@ test('views/auth/login.php requires username+password for help buttons, allows i
 
     const byId = { username: usernameEl, password: passwordEl, accessRequestStatusBox: statusBox, helpHint, helpLink, btnSubmit, loginErrorAlert: errAlert };
     const fetchCalls = [];
-    let fetchResponder = async () => ({ status: 200, json: async () => ({ status: 'not_required', message: 'Multi-login tidak aktif.' }) });
+    let fetchResponder = async () => protoResponse('AccessRequestSubmitResponse', { status: 'not_required', message: 'Multi-login tidak aktif.' });
 
     const intervals = [];
     const ctx = {
+        CbtProto,
+        Headers,
+        window: { CbtProto },
         document: {
             getElementById: (id) => byId[id] || null,
             querySelector: (sel) => (sel.includes('csrf_test_name') ? csrfInput : formEl),
@@ -98,6 +102,8 @@ test('views/auth/login.php requires username+password for help buttons, allows i
             return fetchResponder(url, opts);
         },
     };
+    ctx.CbtProto = bindProto(ctx.fetch);
+    ctx.window.CbtProto = ctx.CbtProto;
 
     vm.runInNewContext(script, ctx);
 
@@ -112,19 +118,21 @@ test('views/auth/login.php requires username+password for help buttons, allows i
     helpBtn.click();
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(fetchCalls.length, 1);
-    assert.equal(statusBox.style.background, '#FEF3C7');
+    assert.equal(statusBox.getAttribute('data-state'), 'info');
     assert.match(statusBox.textContent, /Multi-login tidak aktif/);
 
     // 3) Inline button with pending session allowed with empty password -> returns success + poll_token
     passwordEl.value = '';
-    fetchResponder = async () => ({
-        status: 200,
-        json: async () => ({
+    fetchResponder = async (url) => {
+        if (String(url).includes('access-request-status')) {
+            return protoResponse('AccessRequestStatusResponse', { status: 'success', request_status: 'pending' });
+        }
+        return protoResponse('AccessRequestSubmitResponse', {
             status: 'success',
             message: 'Terkirim',
             request: { id: 55, poll_token: 'poll-tok-55' },
-        }),
-    });
+        });
+    };
     inlineBtn.click();
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(fetchCalls.length, 2);
@@ -163,7 +171,9 @@ test('views/bundle/login.php requires username+password for help buttons, render
     const fetchCalls = [];
     const intervals = [];
     const ctx = {
-        window: { KIOSK_BASE_URL: 'https://cbt.example.test' },
+        CbtProto,
+        Headers,
+        window: { CbtProto, KIOSK_BASE_URL: 'https://cbt.example.test' },
         localStorage: { setItem() {} },
         URL,
         encodeURIComponent,
@@ -176,18 +186,17 @@ test('views/bundle/login.php requires username+password for help buttons, render
         fetch: async (url, opts) => {
             fetchCalls.push({ url, opts });
             if (url.includes('access-request-status')) {
-                return { status: 200, json: async () => ({ status: 'success', request_status: 'pending' }) };
+                return protoResponse('AccessRequestStatusResponse', { status: 'success', request_status: 'pending' });
             }
-            return {
-                status: 200,
-                json: async () => ({
-                    status: 'success',
-                    message: 'Terkirim',
-                    request: { id: 77, poll_token: 'ptok-77' },
-                }),
-            };
+            return protoResponse('AccessRequestSubmitResponse', {
+                status: 'success',
+                message: 'Terkirim',
+                request: { id: 77, poll_token: 'ptok-77' },
+            });
         },
     };
+    ctx.CbtProto = bindProto(ctx.fetch);
+    ctx.window.CbtProto = ctx.CbtProto;
     ctx.location = { href: '' };
 
     vm.runInNewContext(script, ctx);
@@ -226,7 +235,9 @@ test('views/bundle/exam.php stores and sends access_request_token + attempt_id o
     const fetchCalls = [];
     const intervals = [];
     const ctx = {
-        window: { KIOSK_BASE_URL: 'https://cbt.example.test', location: { search: '?test_id=5' }, dispatchEvent() {} },
+        CbtProto,
+        Headers,
+        window: { CbtProto, KIOSK_BASE_URL: 'https://cbt.example.test', location: { search: '?test_id=5' }, dispatchEvent() {} },
         document: { getElementById: (id) => byId[id] || makeEl(id) },
         URLSearchParams,
         Event: class { constructor(t) { this.type = t; } },
@@ -238,30 +249,26 @@ test('views/bundle/exam.php stores and sends access_request_token + attempt_id o
         fetch: async (url, opts) => {
             fetchCalls.push({ url, opts });
             if (url.includes('/api/exam/init')) {
-                return {
-                    status: 200,
-                    json: async () => ({
-                        status: 'error',
-                        reason: 'ejected',
-                        attempt_id: 901,
-                        access_request_token: 'tok-ejected-901',
-                        message: 'Dihentikan pengawas',
-                    }),
-                };
+                return protoResponse('ExamInitResponse', {
+                    status: 'error',
+                    reason: 'ejected',
+                    attempt_id: 901,
+                    access_request_token: 'tok-ejected-901',
+                    message: 'Dihentikan pengawas',
+                });
             }
             if (url.includes('/auth/access-request-status')) {
-                return { status: 200, json: async () => ({ status: 'success', request_status: 'pending' }) };
+                return protoResponse('AccessRequestStatusResponse', { status: 'success', request_status: 'pending' });
             }
-            return {
-                status: 200,
-                json: async () => ({
-                    status: 'success',
-                    message: 'Permintaan terkirim',
-                    request: { id: 88, poll_token: 'poll-88' },
-                }),
-            };
+            return protoResponse('AccessRequestSubmitResponse', {
+                status: 'success',
+                message: 'Permintaan terkirim',
+                request: { id: 88, poll_token: 'poll-88' },
+            });
         },
     };
+    ctx.CbtProto = bindProto(ctx.fetch);
+    ctx.window.CbtProto = ctx.CbtProto;
     ctx.window.location = ctx.window.location;
 
     vm.runInNewContext(script, ctx);
@@ -275,8 +282,9 @@ test('views/bundle/exam.php stores and sends access_request_token + attempt_id o
 
     const postCall = fetchCalls.find((c) => c.url.includes('/auth/access-request'));
     assert.ok(postCall);
-    assert.match(postCall.opts.body, /attempt_id=901/);
-    assert.match(postCall.opts.body, /access_request_token=tok-ejected-901/);
+    const reqDecoded = decodeReq('AccessRequestSubmitRequest', postCall.opts.body);
+    assert.equal(Number(reqDecoded.attempt_id), 901);
+    assert.equal(reqDecoded.access_request_token, 'tok-ejected-901');
     assert.equal(intervals.length, 1);
 
     await intervals[0]();
@@ -317,6 +325,7 @@ test('_access_request_notifier.php allows admin+guru, does not poison sessionSto
     let nextSwalDecision = { isConfirmed: false, isDenied: false, isDismissed: true };
 
     const ctx = {
+        Headers,
         window: { location: { pathname: '/proctor/live/5', href: '' } },
         document: {
             readyState: 'complete',
@@ -341,16 +350,13 @@ test('_access_request_notifier.php allows admin+guru, does not poison sessionSto
                 });
             },
         },
-        fetch: async () => ({
-            ok: true,
-            status: 200,
-            headers: new Headers(),
-            json: async () => ({ status: 'success', access_requests: [], resolved_requests: [], reports: [] }),
-        }),
+        fetch: async () => protoResponse('ProctorReportsResponse', { status: 'success', access_requests: [], resolved_requests: [], reports: [] }),
         setTimeout,
         clearTimeout,
         setInterval: () => 1,
     };
+    ctx.CbtProto = bindProto(ctx.fetch);
+    ctx.window.CbtProto = ctx.CbtProto;
     ctx.window.document = ctx.document;
     ctx.window.Swal = ctx.Swal;
 

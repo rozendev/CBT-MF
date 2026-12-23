@@ -24,6 +24,71 @@ class GroupModel extends Model
         'name' => 'required|max_length[255]|is_unique[groups.name,id,{id}]',
     ];
 
+    public const CACHE_KEY_ALL = 'master_groups_all';
+    public const CACHE_TTL     = 86400; // 24 jam (di-invalidate otomatis saat mutasi)
+
+    protected $afterInsert = ['clearMasterCache'];
+    protected $afterUpdate = ['clearMasterCache'];
+    protected $afterDelete = ['clearMasterCache'];
+
+    /**
+     * Ambil seluruh grup aktif (non-deleted) terurut nama dari cache 24 jam.
+     *
+     * @return list<object>
+     */
+    public function getAllCached(): array
+    {
+        try {
+            $cache  = service('cache');
+            $cached = $cache->get(self::CACHE_KEY_ALL);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        } catch (\Throwable $e) {
+            $cache = null;
+        }
+
+        $rows = $this->orderBy('name', 'ASC')->findAll();
+
+        if (isset($cache) && $cache !== null) {
+            try {
+                $cache->save(self::CACHE_KEY_ALL, $rows, self::CACHE_TTL);
+            } catch (\Throwable $e) {
+                // Abaikan jika driver cache sedang tidak tersedia
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Ambil hanya grup dengan is_active = 1 dari cache 24 jam.
+     *
+     * @return list<object>
+     */
+    public function getActiveCached(): array
+    {
+        return array_values(array_filter(
+            $this->getAllCached(),
+            static fn ($group): bool => (int) ($group->is_active ?? 0) === 1
+        ));
+    }
+
+    public static function invalidateCache(): void
+    {
+        try {
+            service('cache')->delete(self::CACHE_KEY_ALL);
+        } catch (\Throwable $e) {
+            // Abaikan jika driver cache sedang tidak tersedia
+        }
+    }
+
+    protected function clearMasterCache(array $data): array
+    {
+        self::invalidateCache();
+        return $data;
+    }
+
     /**
      * Get groups a user belongs to
      */
@@ -93,5 +158,89 @@ class GroupModel extends Model
         return $db->table('user_groups')
                   ->where('group_id', $groupId)
                   ->countAllResults();
+    }
+
+    /**
+     * Normalisasi nama grup dan temukan (case-insensitive) atau buat baru.
+     * Jika grup dengan nama sama pernah di-soft-delete atau nonaktif, otomatis diaktifkan kembali.
+     *
+     * @return array{id: int, name: string, created: bool, reactivated: bool}
+     * @throws \InvalidArgumentException jika nama kosong setelah normalisasi
+     */
+    public function findOrCreateByName(string $rawName): array
+    {
+        $clean = trim((string) preg_replace('/\s+/u', ' ', trim($rawName)));
+        $clean = mb_substr($clean, 0, 255);
+        if ($clean === '') {
+            throw new \InvalidArgumentException('Nama grup tidak boleh kosong.');
+        }
+
+        $lower = mb_strtolower($clean, 'UTF-8');
+        $db    = \Config\Database::connect();
+        $row   = $db->table($this->table)
+            ->where('LOWER(name)', $lower)
+            ->get()
+            ->getRow();
+
+        if ($row) {
+            $gid         = (int) $row->id;
+            $reactivated = false;
+            if (! empty($row->deleted_at) || (int) ($row->is_active ?? 1) !== 1) {
+                $db->table($this->table)->where('id', $gid)->update([
+                    'deleted_at' => null,
+                    'is_active'  => 1,
+                    'updated_at' => date('Y-m-d H:i:s'),
+                ]);
+                self::invalidateCache();
+                $reactivated = true;
+            }
+
+            return [
+                'id'          => $gid,
+                'name'        => (string) $row->name,
+                'created'     => false,
+                'reactivated' => $reactivated,
+            ];
+        }
+
+        try {
+            $insertedId = $this->skipValidation(true)->insert([
+                'name'      => $clean,
+                'is_active' => 1,
+            ], true);
+        } catch (\Throwable $e) {
+            if ((int) $e->getCode() === 1062 || str_contains($e->getMessage(), '1062') || str_contains($e->getMessage(), 'UNIQUE') || str_contains($e->getMessage(), 'Duplicate')) {
+                $raced = $db->table($this->table)->where('LOWER(name)', $lower)->get()->getRow();
+                if ($raced) {
+                    $gid = (int) $raced->id;
+                    if (! empty($raced->deleted_at) || (int) ($raced->is_active ?? 1) !== 1) {
+                        $db->table($this->table)->where('id', $gid)->update([
+                            'deleted_at' => null,
+                            'is_active'  => 1,
+                            'updated_at' => date('Y-m-d H:i:s'),
+                        ]);
+                        self::invalidateCache();
+                    }
+                    return [
+                        'id'          => $gid,
+                        'name'        => (string) $raced->name,
+                        'created'     => false,
+                        'reactivated' => ! empty($raced->deleted_at),
+                    ];
+                }
+            }
+            throw $e;
+        }
+
+        if ($insertedId === false || (int) $insertedId < 1) {
+            throw new \RuntimeException("Gagal membuat grup '{$clean}'.");
+        }
+
+        return [
+            'id'          => (int) $insertedId,
+            'name'        => $clean,
+            'created'     => true,
+            'reactivated' => false,
+        ];
     }
 }

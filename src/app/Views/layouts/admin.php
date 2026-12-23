@@ -10,7 +10,18 @@ $settingModel = new \App\Models\SettingModel();
 $appName = $settingModel->getValue('app_name', 'CBT-MF');
 $appLogo = $settingModel->getValue('app_logo', '');
 $appFavicon = $settingModel->getValue('app_favicon', '');
+$themeTokens = \App\Libraries\AppearanceHelper::resolveTheme($settingModel);
+$primaryColor = $themeTokens['primary_color'];
+$primaryRgb = $themeTokens['primary_rgb'];
+$brandOnColor = $themeTokens['brand_on_color'];
+$secondaryColor = $themeTokens['secondary_color'];
+$textColor = $themeTokens['text_color'];
+$fontFamily = $themeTokens['font_family'];
+$fontCssPath = $themeTokens['font_css'];
+$borderRadius = $themeTokens['border_radius'];
+$pwaThemeColor = $primaryColor;
 $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? base_url($appLogo) : base_url('favicon.ico'));
+$pwaAppleIcon = !empty($appLogo) ? base_url($appLogo) : base_url('assets/icons/pwa-staff-192.png');
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -18,12 +29,24 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
+    <script src="<?= base_url('assets/cbt-proto.js?v=' . (@filemtime(FCPATH . 'assets/cbt-proto.js') ?: '1')) ?>"></script>
     <title><?= $this->renderSection('page_title') ?> — <?= esc($appName) ?></title>
     <link rel="icon" href="<?= $faviconUrl ?>">
     <link rel="shortcut icon" href="<?= $faviconUrl ?>">
+    <link rel="manifest" href="<?= base_url('manifest-staff.webmanifest') ?>">
+    <meta name="theme-color" content="<?= esc($pwaThemeColor, 'attr') ?>">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="<?= esc($appName, 'attr') ?>">
+    <link rel="apple-touch-icon" href="<?= esc($pwaAppleIcon, 'attr') ?>">
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
-    <link href="<?= base_url('assets/css/outfit.css?v=1.1') ?>" rel="stylesheet">
+    <link href="<?= base_url($fontCssPath) ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-theme.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-theme.css') ?: '1')) ?>" rel="stylesheet">
     <style>
         /* ════════════════════════════════════════════════════════════
            DESIGN TOKENS — "Ink & Moss"
@@ -34,24 +57,28 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             --sidebar-collapsed-width: 76px;
             --topbar-height: 72px;
 
-            /* Light */
-            --bg-body: #f4f5f6;
+            /* Light (mengikuti Pengaturan Tampilan via AppearanceHelper::resolveTheme) */
+            --bg-body: <?= $secondaryColor ?>;
             --bg-surface: #ffffff;
             --bg-raised: #fbfcfc;
             --bg-soft: #eef0f1;
-            --text-primary: #131517;
+            --text-primary: <?= $textColor ?>;
             --text-secondary: #5c626a;
             --text-tertiary: #9aa0a8;
             --border-color: #e6e8ea;
             --border-strong: #d7dade;
             --card-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 16px 40px -24px rgba(16, 24, 40, 0.12);
 
-            /* Accent — desaturated emerald (no purple) */
-            --brand-color: #0e8a6b;
-            --brand-strong: #0b7259;
-            --brand-soft: rgba(14, 138, 107, 0.10);
-            --brand-softer: rgba(14, 138, 107, 0.06);
-            --brand-ring: rgba(14, 138, 107, 0.35);
+            /* Accent dinamis dari primary_color */
+            --brand-base: <?= $primaryColor ?>;
+            --brand-rgb: <?= $primaryRgb ?>;
+            --brand-color: <?= $primaryColor ?>;
+            --brand-strong: <?= $primaryColor ?>;
+            --brand-strong: color-mix(in srgb, var(--brand-base) 84%, #000000);
+            --brand-soft: rgba(<?= $primaryRgb ?>, 0.10);
+            --brand-softer: rgba(<?= $primaryRgb ?>, 0.06);
+            --brand-ring: rgba(<?= $primaryRgb ?>, 0.35);
+            --brand-on: <?= $brandOnColor ?>;
 
             --danger: #d64550;
             --danger-soft: rgba(214, 69, 80, 0.10);
@@ -66,18 +93,20 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             --rail: #ffffff;
             --rail-line: rgba(16, 24, 40, 0.08);
             --rail-text: #5c626a;
-            --rail-heading: #131517;
+            --rail-heading: <?= $textColor ?>;
             --rail-label: rgba(19, 21, 23, 0.42);
-            --rail-hover: rgba(14, 138, 107, 0.06);
-            --rail-active: rgba(14, 138, 107, 0.10);
-            --rail-active-text: #0b7259;
-            --rail-accent: #0e8a6b;
+            --rail-hover: rgba(<?= $primaryRgb ?>, 0.06);
+            --rail-active: rgba(<?= $primaryRgb ?>, 0.10);
+            --rail-active-text: var(--brand-strong);
+            --rail-accent: var(--brand-color);
 
+            --font-sans: '<?= esc($fontFamily) ?>', system-ui, -apple-system, sans-serif;
             --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
             --ease: cubic-bezier(0.16, 1, 0.3, 1);
-            --radius-lg: 20px;
-            --radius-md: 14px;
-            --radius-sm: 10px;
+            --custom-radius: <?= (int) $borderRadius ?>px;
+            --radius-sm: calc(var(--custom-radius) * 0.75);
+            --radius-md: var(--custom-radius);
+            --radius-lg: calc(var(--custom-radius) * 1.35);
         }
 
         [data-theme="dark"] {
@@ -99,15 +128,19 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             --rail-heading: #f2f4f6;
             --rail-label: rgba(255, 255, 255, 0.32);
             --rail-hover: rgba(255, 255, 255, 0.055);
-            --rail-active: rgba(14, 138, 107, 0.14);
-            --rail-active-text: #6fdfb8;
-            --rail-accent: #34c79b;
+            --rail-active: rgba(<?= $primaryRgb ?>, 0.18);
+            --rail-active-text: <?= $primaryColor ?>;
+            --rail-active-text: color-mix(in srgb, var(--brand-base) 68%, #ffffff);
+            --rail-accent: <?= $primaryColor ?>;
+            --rail-accent: color-mix(in srgb, var(--brand-base) 78%, #ffffff);
 
-            --brand-color: #34c79b;
-            --brand-strong: #4ad4ab;
-            --brand-soft: rgba(52, 199, 155, 0.13);
-            --brand-softer: rgba(52, 199, 155, 0.07);
-            --brand-ring: rgba(52, 199, 155, 0.4);
+            --brand-color: <?= $primaryColor ?>;
+            --brand-color: color-mix(in srgb, var(--brand-base) 78%, #ffffff);
+            --brand-strong: <?= $primaryColor ?>;
+            --brand-strong: color-mix(in srgb, var(--brand-base) 68%, #ffffff);
+            --brand-soft: rgba(<?= $primaryRgb ?>, 0.18);
+            --brand-softer: rgba(<?= $primaryRgb ?>, 0.10);
+            --brand-ring: rgba(<?= $primaryRgb ?>, 0.42);
 
             --danger: #ef6b74;
             --danger-soft: rgba(239, 107, 116, 0.13);
@@ -123,12 +156,12 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
            BASE
            ════════════════════════════════════════════════════════════ */
         * { margin: 0; padding: 0; box-sizing: border-box; }
-        html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-        h1, h2, h3, h4, .display-1, .display-2, .display-3 { text-wrap: balance; }
+        html { -webkit-font-smoothing: antialiased; }
         :focus-visible {
-            outline: 3px solid var(--brand-ring);
+            outline: 2px solid var(--brand-color);
             outline-offset: 2px;
-            border-radius: 4px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
+            border-radius: 6px;
         }
         .skip-link {
             position: absolute;
@@ -143,11 +176,15 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             text-decoration: none;
         }
         .skip-link:focus { left: 0; }
+        html {
+            overflow-x: clip;
+        }
         body {
-            font-family: 'Outfit', system-ui, sans-serif;
+            font-family: var(--font-sans);
             background: var(--bg-body);
             color: var(--text-primary);
-            overflow-x: hidden;
+            overflow-x: clip;
+            max-width: 100%;
             transition: background 0.35s var(--ease), color 0.35s var(--ease);
             font-size: 0.95rem;
         }
@@ -159,18 +196,9 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
 
         .mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
-        /* Entrance choreography — staggered rise */
-        @keyframes rise {
-            from { opacity: 0; transform: translateY(14px); }
-            to   { opacity: 1; transform: translateY(0); }
-        }
-        .rise { animation: rise 0.6s var(--ease) both; animation-delay: var(--d, 0ms); }
-
-        @keyframes breathe {
-            0%, 100% { transform: scale(1); opacity: 1; }
-            50%      { transform: scale(0.78); opacity: 0.55; }
-        }
-        .breathe { animation: breathe 2.4s ease-in-out infinite; }
+        /* Entrance fade-in & decorative breathe dimatikan secara global (snappy UX; lihat cbt-theme.css) */
+        .rise { animation: none; opacity: 1; transform: none; }
+        .breathe { animation: none; }
 
         @keyframes shimmer {
             0%   { background-position: -480px 0; }
@@ -178,7 +206,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         }
 
         /* ════════════════════════════════════════════════════════════
-           SIDEBAR — the dark ink rail
+           SIDEBAR — clean structured rail
            ════════════════════════════════════════════════════════════ */
         .sidebar {
             position: fixed;
@@ -186,46 +214,46 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             width: var(--sidebar-width);
             height: 100vh;
             height: 100dvh;
-            background:
-                radial-gradient(120% 60% at 20% 0%, rgba(14, 138, 107, 0.06) 0%, transparent 55%),
-                var(--rail);
+            background: var(--rail);
             border-right: 1px solid var(--rail-line);
             z-index: 1040;
             display: flex;
             flex-direction: column;
-            transition: width 0.35s var(--ease), transform 0.35s var(--ease);
+            transition: width 0.3s var(--ease), transform 0.3s var(--ease);
         }
         .sidebar-brand {
-            padding: 1.4rem 1.5rem;
+            height: var(--topbar-height);
+            padding: 0 16px;
             display: flex;
             align-items: center;
-            gap: 0.85rem;
+            gap: 12px;
             overflow: hidden;
             white-space: nowrap;
             border-bottom: 1px solid var(--rail-line);
-            min-height: var(--topbar-height);
+            flex-shrink: 0;
         }
         .sidebar-brand .icon-box {
-            width: 38px; height: 38px;
-            background: linear-gradient(135deg, var(--rail-accent), #0e8a6b);
-            border-radius: 12px;
-            display: flex; align-items: center; justify-content: center;
-            color: #06251c;
-            font-size: 1.15rem;
+            width: 36px; height: 36px;
+            background: var(--brand-color);
+            border-radius: 10px;
+            display: inline-flex; align-items: center; justify-content: center;
+            color: var(--brand-on);
+            font-size: 1.05rem;
             flex-shrink: 0;
-            box-shadow: inset 0 1px 0 rgba(255,255,255,0.25), 0 6px 16px -6px rgba(14,138,107,0.55);
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.22);
         }
         .sidebar-brand .brand-logo {
-            width: 38px; height: 38px;
+            width: 36px; height: 36px;
             object-fit: contain;
-            border-radius: 12px;
+            border-radius: 10px;
             flex-shrink: 0;
         }
         .sidebar-brand h4.brand-name {
             margin: 0;
             font-weight: 650;
-            font-size: 1.08rem;
-            letter-spacing: -0.02em;
+            font-size: 1rem;
+            line-height: 1.2;
+            letter-spacing: -0.015em;
             color: var(--rail-heading);
             white-space: nowrap;
             overflow: hidden;
@@ -235,53 +263,72 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             flex: 1;
             overflow-y: auto;
             overflow-x: hidden;
-            padding: 1.1rem 0.9rem 1.5rem;
+            padding: 12px 12px 20px;
             scrollbar-width: thin;
             scrollbar-color: var(--rail-line) transparent;
         }
-        .sidebar-nav::-webkit-scrollbar { width: 5px; }
-        .sidebar-nav::-webkit-scrollbar-thumb { background: var(--rail-line); border: none; }
+        .sidebar-nav::-webkit-scrollbar { width: 4px; }
+        .sidebar-nav::-webkit-scrollbar-thumb { background: var(--rail-line); border-radius: 9999px; }
 
+        .nav-group {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .nav-group + .nav-group {
+            margin-top: 12px;
+            padding-top: 12px;
+            border-top: 1px solid var(--rail-line);
+        }
         .nav-label {
-            padding: 1.35rem 0.9rem 0.45rem;
-            font-family: var(--mono);
-            font-size: 0.62rem;
+            padding: 2px 10px 6px;
+            font-family: var(--font-sans);
+            font-size: 0.6875rem;
+            font-weight: 600;
+            line-height: 1.2;
             text-transform: uppercase;
-            letter-spacing: 0.18em;
+            letter-spacing: 0.08em;
             color: var(--rail-label);
             white-space: nowrap;
             overflow: hidden;
+            text-overflow: ellipsis;
+            user-select: none;
         }
         .nav-item {
             position: relative;
             display: flex;
             align-items: center;
-            gap: 0.8rem;
-            padding: 0.62rem 0.85rem;
-            margin-bottom: 2px;
+            gap: 10px;
+            min-height: 38px;
+            padding: 7px 10px;
             color: var(--rail-text);
             text-decoration: none;
-            font-size: 0.895rem;
+            font-size: 0.875rem;
             font-weight: 500;
-            border-radius: 11px;
+            line-height: 1.25;
+            border-radius: 8px;
             white-space: nowrap;
             overflow: hidden;
-            transition: background 0.2s var(--ease), color 0.2s var(--ease);
+            transition: background-color 0.16s var(--ease), color 0.16s var(--ease);
         }
         .nav-item::before {
             content: "";
             position: absolute;
-            left: -1px; top: 50%;
+            left: 0; top: 50%;
             transform: translateY(-50%) scaleY(0);
-            width: 3px; height: 55%;
-            border-radius: 3px;
+            width: 3px; height: 18px;
+            border-radius: 0 3px 3px 0;
             background: var(--rail-accent);
-            box-shadow: 0 0 10px rgba(52, 199, 155, 0.7);
-            transition: transform 0.25s var(--ease);
+            transition: transform 0.2s var(--ease);
         }
         .nav-item:hover {
             background: var(--rail-hover);
             color: var(--rail-heading);
+        }
+        .nav-item:focus-visible {
+            outline: 2px solid var(--rail-accent);
+            outline-offset: -2px;
+            border-radius: 8px;
         }
         .nav-item.active {
             background: var(--rail-active);
@@ -289,11 +336,45 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             font-weight: 600;
         }
         .nav-item.active::before { transform: translateY(-50%) scaleY(1); }
-        .nav-item i { font-size: 1.08rem; flex-shrink: 0; opacity: 0.9; }
+        .nav-item i {
+            width: 20px;
+            height: 20px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1rem;
+            flex-shrink: 0;
+            opacity: 0.82;
+            transition: opacity 0.16s var(--ease), color 0.16s var(--ease);
+        }
+        .nav-item:hover i,
+        .nav-item.active i {
+            opacity: 1;
+        }
         .nav-item .nav-text {
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+        }
+
+        /* Sub-items (nested tree line) */
+        .nav-sub-group {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            margin: 2px 0 2px 19px;
+            padding-left: 10px;
+            border-left: 1px solid var(--rail-line);
+        }
+        .nav-sub-item {
+            min-height: 34px;
+            padding: 6px 10px;
+            font-size: 0.8125rem;
+        }
+        .nav-sub-item i {
+            width: 18px;
+            height: 18px;
+            font-size: 0.9rem;
         }
 
         /* Collapsed (desktop) */
@@ -304,7 +385,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         html.sidebar-collapsed body .main-content,
         body.sidebar-collapsed .main-content { margin-left: var(--sidebar-collapsed-width); }
         html.sidebar-collapsed body .sidebar-brand,
-        body.sidebar-collapsed .sidebar-brand { padding: 1.4rem 0.7rem; justify-content: center; border-bottom-color: transparent; }
+        body.sidebar-collapsed .sidebar-brand { padding: 0; justify-content: center; }
         html.sidebar-collapsed body .sidebar-brand .brand-name,
         body.sidebar-collapsed .brand-name,
         html.sidebar-collapsed body .nav-label,
@@ -312,9 +393,15 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         html.sidebar-collapsed body .nav-item .nav-text,
         body.sidebar-collapsed .nav-item .nav-text { display: none; }
         html.sidebar-collapsed body .sidebar-nav,
-        body.sidebar-collapsed .sidebar-nav { padding: 1.1rem 0.55rem; }
+        body.sidebar-collapsed .sidebar-nav { padding: 12px 10px 20px; }
+        html.sidebar-collapsed body .nav-group + .nav-group,
+        body.sidebar-collapsed .nav-group + .nav-group { margin-top: 10px; padding-top: 10px; }
         html.sidebar-collapsed body .nav-item,
-        body.sidebar-collapsed .nav-item { justify-content: center; padding: 0.68rem 0; gap: 0; }
+        body.sidebar-collapsed .nav-item { justify-content: center; padding: 8px 0; gap: 0; }
+        html.sidebar-collapsed body .nav-sub-group,
+        body.sidebar-collapsed .nav-sub-group { margin: 2px 0 0; padding-left: 0; border-left: none; }
+        html.sidebar-collapsed body .nav-sub-item,
+        body.sidebar-collapsed .nav-sub-item { min-height: 36px; padding: 7px 0; }
 
         /* ════════════════════════════════════════════════════════════
            TOPBAR — glass strip
@@ -324,9 +411,6 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             top: 0; left: var(--sidebar-width); right: 0;
             height: var(--topbar-height);
             background: var(--bg-body);
-            background: color-mix(in srgb, var(--bg-body) 72%, transparent);
-            backdrop-filter: blur(16px) saturate(1.4);
-            -webkit-backdrop-filter: blur(16px) saturate(1.4);
             border-bottom: 1px solid var(--border-color);
             display: flex;
             align-items: center;
@@ -343,9 +427,15 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             font-size: 1.15rem;
             color: var(--text-secondary);
             cursor: pointer;
-            transition: all 0.2s var(--ease);
+            transition: color 0.2s var(--ease), border-color 0.2s var(--ease), background-color 0.2s var(--ease), transform 0.2s var(--ease);
         }
         .btn-toggle-sidebar:hover { color: var(--brand-color); border-color: var(--brand-ring); background: var(--brand-softer); }
+        .btn-toggle-sidebar:focus-visible {
+            outline: 2px solid var(--brand-color);
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
+            border-radius: 12px;
+        }
         .btn-toggle-sidebar:active { transform: scale(0.96); }
         .topbar-icon-btn {
             position: relative;
@@ -356,43 +446,18 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             color: var(--text-secondary);
             display: flex; align-items: center; justify-content: center;
             cursor: pointer;
-            transition: all 0.2s var(--ease);
+            transition: color 0.2s var(--ease), background-color 0.2s var(--ease), border-color 0.2s var(--ease);
             text-decoration: none;
             font-size: 1.05rem;
         }
         .topbar-icon-btn:hover { color: var(--brand-color); background: var(--brand-softer); border-color: var(--brand-ring); }
-
-        /* ── Theme toggle ripple ── */
-        #btnThemeToggle { overflow: hidden; }
-        #btnThemeToggle .ripple {
-            position: absolute;
-            border-radius: 50%;
-            transform: scale(0);
-            background: var(--brand-color);
-            opacity: 0.4;
-            pointer-events: none;
-            z-index: 0;
-            animation: ripple-expand 0.6s var(--ease) forwards;
-        }
-        #btnThemeToggle .ripple ~ i { position: relative; z-index: 1; }
-        #themeIcon {
-            transition: transform 0.45s var(--ease);
-            will-change: transform;
-        }
-        @keyframes ripple-expand {
-            to { transform: scale(1); opacity: 0; }
+        .topbar-icon-btn:focus-visible {
+            outline: 2px solid var(--brand-color);
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
+            border-radius: 12px;
         }
 
-        /* ── Theme ripple: View Transitions API ──
-           Matikan cross-fade default browser; hanya animasi clip-path
-           circle (WAAPI) di pseudo-element yang berjalan. */
-        ::view-transition-old(root),
-        ::view-transition-new(root) {
-            animation: none;
-            mix-blend-mode: normal;
-        }
-        ::view-transition-old(root) { z-index: 1; }
-        ::view-transition-new(root) { z-index: 9999; }
         .topbar-icon-btn:active { transform: scale(0.94); }
         .topbar-icon-btn .live-dot {
             position: absolute; top: 8px; right: 9px;
@@ -402,21 +467,28 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         }
         .user-profile-btn {
             display: flex; align-items: center; gap: 0.65rem;
-            background: none; border: none; padding: 0; cursor: pointer;
+            background: none; border: none; padding: 2px 4px; cursor: pointer;
+            border-radius: 14px;
+        }
+        .user-profile-btn:focus-visible {
+            outline: 2px solid var(--brand-color);
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
             border-radius: 14px;
         }
         .user-avatar {
             width: 40px; height: 40px;
-            border-radius: 13px;
+            border-radius: 12px;
             background: linear-gradient(135deg, var(--brand-color), #4ad4ab);
             color: #06251c;
             display: flex; align-items: center; justify-content: center;
             font-weight: 700; font-size: 0.95rem;
             box-shadow: inset 0 1px 0 rgba(255,255,255,0.3);
         }
-        .greeting-text h5 { letter-spacing: -0.02em; }
+        .greeting-text h5 { letter-spacing: -0.02em; line-height: 1.25; }
         .greeting-text .date-mono {
             font-family: var(--mono);
+            font-variant-numeric: tabular-nums;
             font-size: 0.72rem;
             letter-spacing: 0.06em;
             color: var(--text-tertiary);
@@ -441,6 +513,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             padding-top: 1.4rem;
             color: var(--text-tertiary);
             font-size: 0.8rem;
+            font-variant-numeric: tabular-nums;
         }
 
         /* ── Page head ─────────────────────────────────────── */
@@ -472,10 +545,10 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             font-size: 1.72rem;
             font-weight: 700;
             letter-spacing: -0.03em;
-            line-height: 1.1;
+            line-height: 1.15;
             margin: 0;
         }
-        .page-head .sub { color: var(--text-secondary); font-size: 0.92rem; margin-top: 0.5rem; max-width: 56ch; }
+        .page-head .sub { color: var(--text-secondary); font-size: 0.92rem; line-height: 1.5; margin-top: 0.5rem; max-width: 60ch; }
         .page-head .actions { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
 
         /* ════════════════════════════════════════════════════════════
@@ -488,6 +561,9 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             box-shadow: var(--card-shadow);
             transition: background 0.3s, border-color 0.25s var(--ease), box-shadow 0.25s var(--ease);
         }
+        [data-theme="dark"] .card {
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), var(--card-shadow);
+        }
         .card:hover { border-color: var(--border-strong); }
         .card > .card-header { background: transparent; border-bottom: 1px solid var(--border-color); }
         .card > .card-footer { background: transparent; border-top: 1px solid var(--border-color); }
@@ -499,7 +575,10 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             background: var(--bg-surface);
             border: 1px solid var(--border-color);
             border-radius: var(--radius-lg);
-            overflow: hidden;
+            overflow: clip;
+        }
+        [data-theme="dark"] .statgrid {
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), var(--card-shadow);
         }
         .statgrid .stat {
             padding: 1.5rem 1.7rem;
@@ -549,7 +628,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         .sect::after { content: ""; flex: 1; height: 1px; background: var(--border-color); }
 
         /* Buttons */
-        .btn { border-radius: 11px; font-weight: 600; transition: all 0.2s var(--ease); }
+        .btn { border-radius: var(--radius-sm); font-weight: 600; transition: color 0.2s var(--ease), background-color 0.2s var(--ease), border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), transform 0.2s var(--ease); }
         .btn:active { transform: scale(0.97); }
         .btn-accent, .btn-primary {
             --bs-btn-bg: var(--brand-color);
@@ -560,9 +639,9 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             --bs-btn-active-border-color: var(--brand-strong);
             background: var(--brand-color);
             border-color: var(--brand-color);
-            color: #fff;
+            color: var(--brand-on, #fff);
         }
-        .btn-accent:hover, .btn-primary:hover { background: var(--brand-strong); border-color: var(--brand-strong); color: #fff; }
+        .btn-accent:hover, .btn-primary:hover { background: var(--brand-strong); border-color: var(--brand-strong); color: var(--brand-on, #fff); }
         .btn-ghost {
             background: var(--bg-soft);
             border: 1px solid var(--border-color);
@@ -597,7 +676,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         .btn-info:hover { background: #0f6792; border-color: #0f6792; color: #fff; }
 
         /* Chips / badges */
-        .badge { font-weight: 600; font-size: 0.72rem; padding: 0.34em 0.7em; border-radius: 999px; letter-spacing: 0.01em; }
+        .badge { font-weight: 600; font-size: 0.72rem; padding: 0.34em 0.7em; border-radius: 999px; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
         .chip {
             display: inline-flex; align-items: center; gap: 0.4rem;
             font-size: 0.74rem; font-weight: 600;
@@ -606,6 +685,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             border: 1px solid var(--border-color);
             background: var(--bg-soft);
             color: var(--text-secondary);
+            font-variant-numeric: tabular-nums;
         }
         .chip.ok   { background: var(--ok-soft);   border-color: transparent; color: var(--ok); }
         .chip.danger { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
@@ -624,13 +704,14 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             color: var(--text-tertiary);
             font-weight: 600;
             border-bottom: 1px solid var(--border-color);
-            padding: 0.9rem 1rem;
+            padding: 0.75rem 1rem;
             white-space: nowrap;
         }
         .table td {
             border-bottom: 1px solid var(--border-color);
-            padding: 1rem;
+            padding: 0.625rem 1rem;
             vertical-align: middle;
+            font-variant-numeric: tabular-nums;
         }
         .table tbody tr:last-child td { border-bottom: none; }
         .table > :not(caption) > * > * { background-color: transparent !important; border-bottom-color: var(--border-color); color: var(--text-primary); }
@@ -638,7 +719,7 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         .table-light th { background: var(--bg-soft) !important; color: var(--text-tertiary) !important; }
         [data-theme="dark"] .table-striped > tbody > tr:nth-of-type(odd) > * { background-color: rgba(255,255,255,0.02) !important; }
         .table-responsive { border-radius: var(--radius-md); }
-        .row-meta { font-family: var(--mono); font-size: 0.76rem; color: var(--text-tertiary); }
+        .row-meta { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 0.76rem; color: var(--text-tertiary); }
 
         /* Forms */
         .form-control, .form-select {
@@ -668,6 +749,10 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         }
         .form-check-input:checked { background-color: var(--brand-color); border-color: var(--brand-color); }
         .form-check-input:focus { box-shadow: 0 0 0 0.25rem var(--brand-ring); }
+        [data-theme="dark"] .form-check-input:not(:checked):not([role="switch"]) {
+            background-color: var(--bg-body);
+            border-color: var(--border-strong);
+        }
         .form-switch .form-check-input {
             width: 2.8rem; height: 1.55rem; cursor: pointer;
             background-color: var(--border-strong);
@@ -686,18 +771,26 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             border-radius: 22px;
             box-shadow: 0 40px 80px -30px rgba(0,0,0,0.35);
         }
+        [data-theme="dark"] .modal-content {
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 40px 80px -30px rgba(0,0,0,0.65);
+        }
         .modal-header, .modal-footer { border-color: var(--border-color); }
         .modal-backdrop.show { opacity: 0.55; }
         .dropdown-menu {
             background-color: var(--bg-surface);
             border: 1px solid var(--border-color);
-            border-radius: 16px;
-            box-shadow: 0 24px 48px -16px rgba(16, 24, 40, 0.18);
-            padding: 0.4rem;
+            border-radius: 14px;
+            box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 20px 44px -16px rgba(16, 24, 40, 0.18);
+            padding: 4px;
             color: var(--text-primary);
         }
+        [data-theme="dark"] .dropdown-menu {
+            background-color: var(--bg-raised);
+            box-shadow: 0 0 0 1px var(--border-strong), 0 20px 44px -16px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+        }
         .dropdown-item { color: var(--text-primary); border-radius: 10px; font-size: 0.88rem; }
-        .dropdown-item:hover { background-color: var(--bg-soft); color: var(--brand-color); }
+        .dropdown-item:hover, .dropdown-item:focus { background-color: var(--bg-soft); color: var(--brand-color); }
+        .dropdown-item.active, .dropdown-item:active { background-color: var(--brand-soft); color: var(--brand-color); font-weight: 600; }
         .dropdown-divider { border-color: var(--border-color); }
         .offcanvas { background-color: var(--bg-surface); color: var(--text-primary); border-color: var(--border-color); }
         .offcanvas-bottom { border-radius: 24px 24px 0 0; }
@@ -759,26 +852,21 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             margin-bottom: 1.1rem;
         }
         .empty h6 { font-weight: 650; letter-spacing: -0.01em; }
-        .empty p { color: var(--text-secondary); font-size: 0.87rem; max-width: 40ch; margin-bottom: 0; }
+        .empty p { color: var(--text-secondary); font-size: 0.87rem; line-height: 1.5; max-width: 40ch; margin-bottom: 0; }
 
         /* Pagination */
         .pagination { --bs-pagination-color: var(--text-secondary); --bs-pagination-bg: transparent; --bs-pagination-border-color: var(--border-color); --bs-pagination-hover-color: var(--brand-color); --bs-pagination-hover-bg: var(--brand-softer); --bs-pagination-hover-border-color: var(--brand-ring); --bs-pagination-focus-color: var(--brand-color); --bs-pagination-active-bg: var(--brand-color); --bs-pagination-active-border-color: var(--brand-color); }
-        .page-link { border-radius: 9px !important; margin: 0 2px; font-family: var(--mono); font-size: 0.78rem; }
+        .page-link { border-radius: 8px !important; margin: 0 2px; font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 0.78rem; }
 
         /* Progress */
         .progress { background-color: var(--bg-soft); border-radius: 999px; }
         .progress-bar { background: var(--brand-color); }
 
-        /* Toast / Swal2 premium skin */
-        .swal2-popup { border-radius: 22px !important; font-family: 'Outfit', sans-serif; }
-        .swal2-title { font-weight: 700 !important; letter-spacing: -0.02em; color: var(--text-primary) !important; font-size: 1.35rem !important; }
-        .swal2-html-container { color: var(--text-secondary) !important; }
-        .swal2-confirm.swal2-styled { border-radius: 12px !important; font-weight: 600 !important; }
-        .swal2-cancel.swal2-styled { border-radius: 12px !important; background: var(--bg-soft) !important; color: var(--text-primary) !important; }
-        .swal2-timer-progress-bar { background: var(--brand-color) !important; }
+        /* SweetAlert2 skin dikelola terpusat di assets/css/cbt-theme.css */
+        .swal2-popup { font-family: var(--font-sans) !important; }
 
         /* Overlay mobile */
-        .sidebar-overlay { display: none; position: fixed; inset: 0; background: rgba(8, 9, 11, 0.6); backdrop-filter: blur(3px); z-index: 1035; }
+        .sidebar-overlay { display: none; position: fixed; inset: 0; background: rgba(8, 9, 11, 0.68); z-index: 1035; }
 
         /* Text utility sync */
         body, h1, h2, h3, h4, h5, h6, p, label, .h1, .h2, .h3, .h4, .h5, .h6 { color: var(--text-primary); }
@@ -815,20 +903,29 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
            ════════════════════════════════════════════════════════════ */
         @media (max-width: 991.98px) {
             html.sidebar-collapsed body .sidebar, body.sidebar-collapsed .sidebar { width: var(--sidebar-width); }
-            html.sidebar-collapsed body .sidebar-brand, body.sidebar-collapsed .sidebar-brand { justify-content: flex-start; padding: 1.4rem 1.5rem; }
+            html.sidebar-collapsed body .sidebar-brand, body.sidebar-collapsed .sidebar-brand { justify-content: flex-start; padding: 0 16px; }
             html.sidebar-collapsed body .sidebar-brand .brand-name, body.sidebar-collapsed .brand-name,
             html.sidebar-collapsed body .nav-label, body.sidebar-collapsed .nav-label,
             html.sidebar-collapsed body .nav-item .nav-text, body.sidebar-collapsed .nav-item .nav-text { display: block; }
-            html.sidebar-collapsed body .nav-item, body.sidebar-collapsed .nav-item { justify-content: flex-start; padding: 0.62rem 0.85rem; gap: 0.8rem; }
+            html.sidebar-collapsed body .sidebar-nav, body.sidebar-collapsed .sidebar-nav { padding: 12px 12px 20px; }
+            html.sidebar-collapsed body .nav-item, body.sidebar-collapsed .nav-item { justify-content: flex-start; padding: 7px 10px; gap: 10px; }
+            html.sidebar-collapsed body .nav-sub-group, body.sidebar-collapsed .nav-sub-group { margin: 2px 0 2px 19px; padding-left: 10px; border-left: 1px solid var(--rail-line); }
+            html.sidebar-collapsed body .nav-sub-item, body.sidebar-collapsed .nav-sub-item { min-height: 34px; padding: 6px 10px; }
 
             .sidebar { transform: translateX(-100%); width: var(--sidebar-width) !important; box-shadow: 24px 0 60px rgba(0,0,0,0.35); }
             .sidebar.show { transform: translateX(0); }
             .sidebar-overlay.show { display: block; }
-            .topbar { left: 0 !important; padding: 0 1rem; }
-            .main-content { margin-left: 0 !important; padding: 1.5rem 1rem 2.5rem; }
+            .topbar { left: 0 !important; right: 0 !important; max-width: 100vw; padding: 0 1rem; }
+            .main-content { margin-left: 0 !important; max-width: 100%; min-width: 0; padding: 1.5rem 1rem 2.5rem; }
             .greeting-text { display: none !important; }
             .statgrid { grid-template-columns: 1fr; }
             .statgrid .stat + .stat { border-left: none; border-top: 1px solid var(--border-color); }
+        }
+
+        /* Aksesibilitas & perangkat entry-level: hentikan animasi dekoratif
+           bila pengguna meminta gerak minimal. */
+        @media (prefers-reduced-motion: reduce) {
+            .rise, .breathe, .status-dot.loading { animation: none; }
         }
     </style>
     <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
@@ -859,94 +956,133 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             <h4 class="brand-name"><?= esc($appName) ?></h4>
         </div>
 
-        <nav class="sidebar-nav">
-            <div class="nav-label">Utama</div>
+        <nav class="sidebar-nav" aria-label="Navigasi Admin">
             <?php
             $currentUrl = current_url();
             $userRole = session()->get('role');
             $isAdmin = $userRole === 'admin';
-            $isAdminOrGuru = in_array($userRole, ['admin', 'guru']);
+            $isAdminOrGuru = in_array($userRole, ['admin', 'guru'], true);
 
-            $mainNav = [
-                ['url' => '/admin/dashboard', 'icon' => 'bi-grid-1x2', 'label' => lang('App.menu_dashboard')],
-                ['url' => '/admin/tests',     'icon' => 'bi-file-earmark-text', 'label' => lang('App.menu_exams')],
-                ['url' => '/proctor',         'icon' => 'bi-broadcast', 'label' => lang('App.menu_proctoring')],
-            ];
-
-            if ($isAdminOrGuru) {
-                $mainNav[] = ['url' => '/student/dashboard', 'icon' => 'bi-mortarboard', 'label' => 'Student/Siswa'];
-            }
-
-            foreach ($mainNav as $item):
-                $active = str_contains($currentUrl, $item['url']) ? 'active' : '';
+            $renderNavLink = static function (string $url, string $icon, string $label, bool $isActive, string $extraClass = '', ?string $title = null): string {
+                $cls  = trim('nav-item ' . $extraClass . ($isActive ? ' active' : ''));
+                $curr = $isActive ? ' aria-current="page"' : '';
+                $ttl  = esc($title ?? $label, 'attr');
+                return '<a href="' . base_url($url) . '" class="' . $cls . '" title="' . $ttl . '"' . $curr . '>'
+                    . '<i class="bi ' . esc($icon, 'attr') . '" aria-hidden="true"></i>'
+                    . '<span class="nav-text">' . esc($label) . '</span>'
+                    . '</a>';
+            };
             ?>
-                <a href="<?= base_url($item['url']) ?>" class="nav-item <?= $active ?>" title="<?= esc($item['label']) ?>">
-                    <i class="bi <?= $item['icon'] ?>"></i>
-                    <span class="nav-text"><?= esc($item['label']) ?></span>
-                </a>
-            <?php endforeach; ?>
 
-            <div class="nav-label">Manajemen</div>
-            <?php
-            $mgtNav = [
-                ['url' => '/admin/results',   'icon' => 'bi-bar-chart', 'label' => lang('App.menu_results')],
-                ['url' => '/admin/reports',   'icon' => 'bi-file-earmark-spreadsheet', 'label' => lang('App.menu_reports')],
-                ['url' => '/admin/questions', 'icon' => 'bi-journal-text', 'label' => lang('App.menu_questions')],
-                ['url' => '/admin/subjects',  'icon' => 'bi-book', 'label' => lang('App.menu_subjects')],
-                ['url' => '/admin/modules',   'icon' => 'bi-folder2', 'label' => lang('App.menu_modules')],
-            ];
-            if ($isAdmin) {
-                array_unshift($mgtNav, ['url' => '/admin/users', 'icon' => 'bi-people', 'label' => lang('App.menu_users')]);
-                $mgtNav[] = ['url' => '/admin/groups', 'icon' => 'bi-collection', 'label' => lang('App.menu_groups')];
-            }
-            foreach ($mgtNav as $item):
-                $active = str_contains($currentUrl, $item['url']) ? 'active' : '';
-            ?>
-                <a href="<?= base_url($item['url']) ?>" class="nav-item <?= $active ?>" title="<?= esc($item['label']) ?>">
-                    <i class="bi <?= $item['icon'] ?>"></i>
-                    <span class="nav-text"><?= esc($item['label']) ?></span>
-                </a>
-            <?php endforeach; ?>
+            <div class="nav-group">
+                <div class="nav-label">Utama</div>
+                <?php
+                $mainNav = [
+                    ['url' => '/admin/dashboard', 'icon' => 'bi-grid-1x2', 'label' => lang('App.menu_dashboard')],
+                    ['url' => '/admin/tests',     'icon' => 'bi-file-earmark-text', 'label' => lang('App.menu_exams')],
+                    ['url' => '/proctor',         'icon' => 'bi-broadcast', 'label' => lang('App.menu_proctoring')],
+                ];
+                if ($isAdminOrGuru) {
+                    $mainNav[] = ['url' => '/student/dashboard', 'icon' => 'bi-mortarboard', 'label' => lang('App.menu_student_view')];
+                }
+                foreach ($mainNav as $item) {
+                    echo $renderNavLink($item['url'], $item['icon'], $item['label'], str_contains($currentUrl, $item['url']));
+                }
+                ?>
+            </div>
+
+            <?php if ($isAdminOrGuru && \App\Libraries\LearningModule::isEnabled()): ?>
+            <div class="nav-group">
+                <div class="nav-label">Pembelajaran</div>
+                <?php
+                $learningNav = [
+                    ['url' => '/admin/announcements', 'icon' => 'bi-megaphone',       'label' => 'Pengumuman'],
+                    ['url' => '/admin/materials',     'icon' => 'bi-journal-bookmark', 'label' => 'Materi'],
+                    ['url' => '/admin/assignments',   'icon' => 'bi-clipboard-check',  'label' => 'Tugas'],
+                ];
+                foreach ($learningNav as $item) {
+                    echo $renderNavLink($item['url'], $item['icon'], $item['label'], str_contains($currentUrl, $item['url']));
+                }
+                ?>
+            </div>
+            <?php endif; ?>
+
+            <div class="nav-group">
+                <div class="nav-label">Bank Soal &amp; Evaluasi</div>
+                <?php
+                $bankEvalNav = [
+                    ['url' => '/admin/modules',   'icon' => 'bi-folder2', 'label' => lang('App.menu_modules')],
+                    ['url' => '/admin/subjects',  'icon' => 'bi-book', 'label' => lang('App.menu_subjects')],
+                    ['url' => '/admin/questions', 'icon' => 'bi-journal-text', 'label' => lang('App.menu_questions')],
+                    ['url' => '/admin/results',   'icon' => 'bi-bar-chart', 'label' => lang('App.menu_results')],
+                    ['url' => '/admin/reports',   'icon' => 'bi-file-earmark-spreadsheet', 'label' => lang('App.menu_reports')],
+                ];
+                foreach ($bankEvalNav as $item) {
+                    echo $renderNavLink($item['url'], $item['icon'], $item['label'], str_contains($currentUrl, $item['url']));
+                }
+                ?>
+            </div>
 
             <?php if ($isAdmin): ?>
-            <div class="nav-label">Sistem</div>
-            <a href="<?= base_url('/admin/analytics') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/analytics') ? 'active' : '' ?>" title="<?= esc(lang('App.menu_analytics')) ?>">
-                <i class="bi bi-graph-up-arrow"></i>
-                <span class="nav-text"><?= lang('App.menu_analytics') ?></span>
-            </a>
-            <a href="<?= base_url('/admin/logging') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/logging') && !str_contains($currentUrl, '/admin/logging/intruders') ? 'active' : '' ?>" title="<?= esc(lang('App.menu_logging')) ?>">
-                <i class="bi bi-journal-richtext"></i>
-                <span class="nav-text"><?= lang('App.menu_logging') ?></span>
-            </a>
-            <a href="<?= base_url('/admin/logging/intruders') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/logging/intruders') ? 'active' : '' ?>" title="<?= esc(lang('App.menu_intruder')) ?>">
-                <i class="bi bi-bug"></i>
-                <span class="nav-text"><?= lang('App.menu_intruder') ?></span>
-            </a>
-            <a href="<?= base_url('/admin/suspend') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/suspend') ? 'active' : '' ?>" title="<?= esc(lang('App.menu_security')) ?>">
-                <i class="bi bi-shield-lock"></i>
-                <span class="nav-text"><?= lang('App.menu_security') ?></span>
-            </a>
-            <a href="<?= base_url('/admin/kiosk') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/kiosk') && !str_contains($currentUrl, '/admin/kiosk/live') ? 'active' : '' ?>" title="Integrasi EXAMBRO">
-                <i class="bi bi-phone"></i>
-                <span class="nav-text">Integrasi EXAMBRO</span>
-            </a>
-            <a href="<?= base_url('/admin/kiosk/live') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/kiosk/live') ? 'active' : '' ?>" title="Monitoring EXAMBRO Real-Time">
-                <i class="bi bi-broadcast-pin"></i>
-                <span class="nav-text">EXAMBRO Live</span>
-            </a>
-            <a href="<?= base_url('/admin/settings') ?>" class="nav-item <?= str_contains($currentUrl, '/admin/settings') ? 'active' : '' ?>" title="<?= esc(lang('App.menu_settings')) ?>">
-                <i class="bi bi-gear"></i>
-                <span class="nav-text"><?= lang('App.menu_settings') ?></span>
-            </a>
+            <div class="nav-group">
+                <div class="nav-label">Peserta &amp; Akses</div>
+                <?= $renderNavLink('/admin/users', 'bi-people', lang('App.menu_users'), str_contains($currentUrl, '/admin/users')) ?>
+                <?= $renderNavLink('/admin/groups', 'bi-collection', lang('App.menu_groups'), str_contains($currentUrl, '/admin/groups')) ?>
+            </div>
+
+            <div class="nav-group">
+                <div class="nav-label">Monitoring &amp; Kiosk</div>
+                <?= $renderNavLink('/admin/analytics', 'bi-graph-up-arrow', lang('App.menu_analytics'), str_contains($currentUrl, '/admin/analytics')) ?>
+                <?= $renderNavLink('/admin/kiosk', 'bi-phone', 'Integrasi EXAMBRO', str_contains($currentUrl, '/admin/kiosk') && !str_contains($currentUrl, '/admin/kiosk/live')) ?>
+                <?= $renderNavLink('/admin/kiosk/live', 'bi-broadcast-pin', 'EXAMBRO Live', str_contains($currentUrl, '/admin/kiosk/live'), '', 'Monitoring EXAMBRO Real-Time') ?>
+                <?= $renderNavLink('/admin/suspend', 'bi-shield-lock', lang('App.menu_security'), str_contains($currentUrl, '/admin/suspend')) ?>
+                <?= $renderNavLink('/admin/logging', 'bi-journal-richtext', lang('App.menu_logging'), str_contains($currentUrl, '/admin/logging') && !str_contains($currentUrl, '/admin/logging/intruders')) ?>
+                <?= $renderNavLink('/admin/logging/intruders', 'bi-bug', lang('App.menu_intruder'), str_contains($currentUrl, '/admin/logging/intruders')) ?>
+            </div>
+
+            <div class="nav-group">
+                <div class="nav-label">Pengaturan</div>
+                <?= $renderNavLink('/admin/settings', 'bi-gear', lang('App.menu_settings'), str_contains($currentUrl, '/admin/settings') && !str_contains($currentUrl, '/admin/settings/backup') && !str_contains($currentUrl, '/admin/settings/tmf-migration')) ?>
+                <?php if (str_contains($currentUrl, '/admin/settings')): ?>
+                <div class="nav-sub-group">
+                    <?= $renderNavLink('/admin/settings/tmf-migration', 'bi-box-arrow-in-down', 'Migrasi TMF', str_contains($currentUrl, '/admin/settings/tmf-migration'), 'nav-sub-item', 'Migrasi Bank Soal & Siswa dari TMF / TCExam') ?>
+                    <?= $renderNavLink('/admin/settings/backup', 'bi-database-fill-lock', 'Cadangan DB', str_contains($currentUrl, '/admin/settings/backup'), 'nav-sub-item', 'Cadangan & Pemulihan Database (Admin)') ?>
+                </div>
+                <?php endif; ?>
+            </div>
             <?php endif; ?>
         </nav>
+        <script>
+            (function () {
+                const nav = document.querySelector('#sidebar .sidebar-nav');
+                if (!nav) return;
+                const key = 'cbt_admin_sidebar_scroll';
+                try {
+                    const saved = sessionStorage.getItem(key);
+                    if (saved !== null) {
+                        const top = parseInt(saved, 10);
+                        if (!Number.isNaN(top) && top >= 0) {
+                            nav.scrollTop = top;
+                        }
+                    } else {
+                        const active = nav.querySelector('.nav-item.active');
+                        if (active) active.scrollIntoView({ block: 'nearest' });
+                    }
+                    const saveScroll = () => {
+                        try { sessionStorage.setItem(key, String(nav.scrollTop)); } catch (_) {}
+                    };
+                    nav.addEventListener('scroll', saveScroll, { passive: true });
+                    window.addEventListener('pagehide', saveScroll);
+                } catch (_) {}
+            })();
+        </script>
     </aside>
 
     <!-- Topbar — Glass Strip -->
     <header class="topbar d-flex justify-content-between align-items-center">
         <div class="d-flex align-items-center gap-3">
-            <button class="btn-toggle-sidebar" id="toggleSidebar" title="Toggle Sidebar">
-                <i class="bi bi-list"></i>
+            <button class="btn-toggle-sidebar" id="toggleSidebar" type="button" title="Toggle Sidebar" aria-label="Toggle Sidebar">
+                <i class="bi bi-list" aria-hidden="true"></i>
             </button>
             <div class="greeting-text d-none d-md-block">
                 <h5 class="mb-0 fw-bold" style="color: var(--text-primary);">Selamat <?= $greeting ?>, <?= esc(session()->get('firstname') ?? 'Admin') ?></h5>
@@ -957,22 +1093,22 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         <div class="d-flex align-items-center gap-2 gap-md-3">
             <!-- Language Dropdown -->
             <div class="dropdown">
-                <button class="topbar-icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="<?= lang('App.language') ?>">
-                    <i class="bi bi-globe2"></i>
+                <button class="topbar-icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="<?= esc(lang('App.language')) ?>" aria-label="<?= esc(lang('App.language')) ?>">
+                    <i class="bi bi-globe2" aria-hidden="true"></i>
                 </button>
-                <ul class="dropdown-menu dropdown-menu-end border-0 shadow-sm" style="border-radius: 14px; background: var(--bg-surface);">
-                    <li><a class="dropdown-item py-2 <?= (session('lang') == 'id' || !session('lang')) ? 'active' : '' ?>" href="<?= base_url('lang/id') ?>" style="color: var(--text-primary);">Indonesia</a></li>
-                    <li><a class="dropdown-item py-2 <?= session('lang') == 'en' ? 'active' : '' ?>" href="<?= base_url('lang/en') ?>" style="color: var(--text-primary);">English</a></li>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><a class="dropdown-item py-2 <?= (session('lang') == 'id' || !session('lang')) ? 'active' : '' ?>" href="<?= base_url('lang/id') ?>">Indonesia</a></li>
+                    <li><a class="dropdown-item py-2 <?= session('lang') == 'en' ? 'active' : '' ?>" href="<?= base_url('lang/en') ?>">English</a></li>
                 </ul>
             </div>
 
             <!-- Theme Toggle -->
-            <button class="topbar-icon-btn" id="btnThemeToggle" title="Toggle Theme">
-                <i class="bi bi-moon-stars" id="themeIcon"></i>
+            <button class="topbar-icon-btn" id="btnThemeToggle" type="button" title="Toggle Theme" aria-label="Toggle Theme">
+                <i class="bi bi-moon-stars" id="themeIcon" aria-hidden="true"></i>
             </button>
 
-            <a href="<?= base_url('/admin/results') ?>" class="topbar-icon-btn" title="Laporan">
-                <i class="bi bi-bell"></i>
+            <a href="<?= base_url('/admin/results') ?>" class="topbar-icon-btn" title="<?= esc(lang('App.menu_results')) ?>" aria-label="<?= esc(lang('App.menu_results')) ?>">
+                <i class="bi bi-bar-chart-line" aria-hidden="true"></i>
             </a>
 
             <!-- User Profile Dropdown -->
@@ -982,16 +1118,17 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
                         <div class="fw-bold" style="font-size: 0.88rem; color: var(--text-primary); line-height:1.2;"><?= esc(session()->get('firstname') ?? 'User') ?></div>
                         <small style="font-size: 0.72rem; color: var(--text-tertiary); font-family: var(--mono);">@<?= esc(session()->get('username')) ?></small>
                     </div>
-                    <div class="user-avatar">
+                    <div class="user-avatar" aria-hidden="true">
                         <?= strtoupper(substr(session()->get('firstname') ?? 'A', 0, 1)) ?>
                     </div>
                 </button>
-                <ul class="dropdown-menu dropdown-menu-end border-0 shadow-sm" style="border-radius: 14px; background: var(--bg-surface);">
-                    <li><a class="dropdown-item py-2" href="<?= base_url('/admin/tests') ?>" style="color: var(--text-primary);"><i class="bi bi-file-earmark-text me-2 text-muted"></i> <?= lang('App.exam_management') ?></a></li>
-                    <li><a class="dropdown-item py-2" href="<?= base_url('/admin/results') ?>" style="color: var(--text-primary);"><i class="bi bi-bar-chart-fill me-2 text-muted"></i> <?= lang('App.exam_reports') ?></a></li>
-                    <li><a class="dropdown-item py-2" href="<?= base_url('/admin/reports') ?>" style="color: var(--text-primary);"><i class="bi bi-file-earmark-spreadsheet-fill me-2 text-success"></i> <?= lang('App.menu_reports') ?></a></li>
-                    <li><hr class="dropdown-divider" style="border-color: var(--border-color);"></li>
-                    <li><a class="dropdown-item py-2 text-danger fw-semibold" href="#" onclick="event.preventDefault(); document.getElementById('logout-form').submit();"><i class="bi bi-box-arrow-right me-2"></i> <?= lang('App.logout') ?></a></li>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><a class="dropdown-item py-2" href="<?= base_url('/admin/tests') ?>"><i class="bi bi-file-earmark-text me-2 text-muted" aria-hidden="true"></i> <?= lang('App.exam_management') ?></a></li>
+                    <li><a class="dropdown-item py-2" href="<?= base_url('/admin/results') ?>"><i class="bi bi-bar-chart-fill me-2 text-muted" aria-hidden="true"></i> <?= lang('App.exam_reports') ?></a></li>
+                    <li><a class="dropdown-item py-2" href="<?= base_url('/admin/reports') ?>"><i class="bi bi-file-earmark-spreadsheet-fill me-2 text-success" aria-hidden="true"></i> <?= lang('App.menu_reports') ?></a></li>
+                    <li data-pwa-install-wrap hidden><a class="dropdown-item py-2 fw-semibold" href="#" data-pwa-install-btn><i class="bi bi-download me-2 text-primary" aria-hidden="true"></i> Pasang Aplikasi</a></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li><a class="dropdown-item py-2 text-danger fw-semibold" href="#" onclick="event.preventDefault(); document.getElementById('logout-form').submit();"><i class="bi bi-box-arrow-right me-2" aria-hidden="true"></i> <?= lang('App.logout') ?></a></li>
                 </ul>
             </div>
         </div>
@@ -1001,17 +1138,24 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
     <main class="main-content" id="main-content" tabindex="-1">
         <!-- Flash Messages -->
         <?php if (session()->getFlashdata('success')): ?>
-            <div class="alert alert-success alert-dismissible fade show d-flex align-items-center" role="alert" style="border-radius: 16px;">
-                <i class="bi bi-check-circle-fill me-2"></i>
+            <div class="alert alert-success alert-dismissible fade show d-flex align-items-center" role="alert">
+                <i class="bi bi-check-circle-fill me-2" aria-hidden="true"></i>
                 <span><?= esc(session()->getFlashdata('success')) ?></span>
-                <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert"></button>
+                <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
         <?php if (session()->getFlashdata('error')): ?>
-            <div class="alert alert-danger alert-dismissible fade show d-flex align-items-center" role="alert" style="border-radius: 16px;">
-                <i class="bi bi-exclamation-triangle-fill me-2"></i>
+            <div class="alert alert-danger alert-dismissible fade show d-flex align-items-center" role="alert">
+                <i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i>
                 <span><?= esc(session()->getFlashdata('error')) ?></span>
-                <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert"></button>
+                <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        <?php endif; ?>
+        <?php if (session()->getFlashdata('warning')): ?>
+            <div class="alert alert-warning alert-dismissible fade show d-flex align-items-center" role="alert">
+                <i class="bi bi-exclamation-circle-fill me-2" aria-hidden="true"></i>
+                <span><?= esc(session()->getFlashdata('warning')) ?></span>
+                <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         <?php endif; ?>
 
@@ -1020,12 +1164,13 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
         <!-- Footer -->
         <footer class="main-footer d-flex justify-content-between align-items-center flex-wrap gap-2">
             <span>&copy; <?= date('Y') ?> <strong style="color: var(--text-primary);"><?= esc($appName) ?></strong>. Hak cipta dilindungi.</span>
-            <span class="mono" style="font-size: 0.72rem;">v<?= esc(\App\Libraries\FrontendConfig::value('app_version', '1.30')) ?> · <?= date('Y.m.d') ?></span>
+            <span class="mono" style="font-size: 0.72rem;">v<?= esc(\App\Libraries\FrontendConfig::value('app_version', '2.0.0')) ?> · <?= date('Y.m.d') ?></span>
         </footer>
     </main>
 
     <script src="<?= base_url('vendor/bootstrap/js/bootstrap.bundle.min.js?v=1.1') ?>"></script>
     <script src="<?= base_url('assets/activity-polling.js?v=' . filemtime(FCPATH . 'assets/activity-polling.js')) ?>" data-client="<?= (int) session('user_id') ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
+    <script defer src="<?= base_url('assets/cbt-pwa-staff.js?v=' . (@filemtime(FCPATH . 'assets/cbt-pwa-staff.js') ?: '1')) ?>" data-sw-url="<?= esc(base_url('sw-staff.js'), 'attr') ?>"></script>
     <script>
         // Sidebar toggle logic (Desktop collapse & Mobile offcanvas)
         const sidebar = document.getElementById('sidebar');
@@ -1057,113 +1202,49 @@ $faviconUrl = !empty($appFavicon) ? base_url($appFavicon) : (!empty($appLogo) ? 
             }, 5000);
         });
 
-        // Theme Toggle Logic
+        // Theme Toggle Logic (instan tanpa ripple 1,4 detik agar snappy)
         const btnThemeToggle = document.getElementById('btnThemeToggle');
         const themeIcon = document.getElementById('themeIcon');
-        let themeRippleBusy = false; // guard: satu ripple per klik
 
         function updateThemeIcon(theme) {
-            themeIcon.className = theme === 'dark' ? 'bi bi-sun-fill' : 'bi bi-moon-stars';
+            if (themeIcon) {
+                themeIcon.className = theme === 'dark' ? 'bi bi-sun-fill' : 'bi bi-moon-stars';
+            }
         }
 
         updateThemeIcon(document.documentElement.getAttribute('data-theme'));
 
-        /**
-         * Circular ripple reveal via native View Transitions API.
-         * Browser tanpa dukungan (fallback) → swap instan tanpa animasi.
-         */
-        function toggleThemeRipple(x, y, applyTheme) {
-            if (!document.startViewTransition) {
-                applyTheme(); // fallback: instant swap, no animation
-                return;
-            }
-            if (themeRippleBusy) return;
-            themeRippleBusy = true;
-
-            const transition = document.startViewTransition(() => {
-                applyTheme();
-            });
-
-            transition.ready.then(() => {
-                const endRadius = Math.hypot(
-                    Math.max(x, innerWidth - x),
-                    Math.max(y, innerHeight - y)
-                );
-
-                document.documentElement.animate(
-                    {
-                        clipPath: [
-                            `circle(0px at ${x}px ${y}px)`,
-                            `circle(${endRadius}px at ${x}px ${y}px)`,
-                        ],
-                    },
-                    {
-                        duration: 600,
-                        delay: 100,                                // "jeda": beat sebelum gelombang membesar
-                        fill: 'backwards',                        // tahan circle(0px) selama delay
-                        easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)', // back-out: overshoot → bounce
-                        pseudoElement: '::view-transition-new(root)',
-                    }
-                );
-            });
-
-            transition.finished.catch(() => {}).finally(() => {
-                themeRippleBusy = false;
-            });
-
-            // Safety net guard reset
-            setTimeout(() => { themeRippleBusy = false; }, 1400);
-        }
-
-        btnThemeToggle.addEventListener('click', (e) => {
-            // ── Micro-ripple tactile di tombol (terpisah dari tema) ──
-            const rect = btnThemeToggle.getBoundingClientRect();
-            const size = Math.max(rect.width, rect.height) * 2;
-            const fromCenter = !e.clientX && !e.clientY; // keyboard activation
-            const bx = fromCenter ? rect.width / 2 : e.clientX - rect.left;
-            const by = fromCenter ? rect.height / 2 : e.clientY - rect.top;
-
-            const ripple = document.createElement('span');
-            ripple.className = 'ripple';
-            ripple.style.width = ripple.style.height = size + 'px';
-            ripple.style.left = (bx - size / 2) + 'px';
-            ripple.style.top = (by - size / 2) + 'px';
-            btnThemeToggle.appendChild(ripple);
-            ripple.addEventListener('animationend', () => ripple.remove());
-
+        btnThemeToggle?.addEventListener('click', () => {
             const currentTheme = document.documentElement.getAttribute('data-theme');
             const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-
-            const applyTheme = () => {
-                document.documentElement.setAttribute('data-theme', newTheme);
-                localStorage.setItem('theme', newTheme);
-                updateThemeIcon(newTheme);
-            };
-
-            // Aksesibilitas: prefers-reduced-motion → swap instan
-            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                applyTheme();
-                return;
-            }
-
-            // Origin ripple = posisi klik pada tombol (bukan tengah layar)
-            const x = e.clientX || window.innerWidth / 2;
-            const y = e.clientY || window.innerHeight / 2;
-            toggleThemeRipple(x, y, applyTheme);
+            document.documentElement.setAttribute('data-theme', newTheme);
+            try { localStorage.setItem('theme', newTheme); } catch (_) {}
+            updateThemeIcon(newTheme);
         });
 
         // Keep-Alive Ping
         const APP_CFG = window.APP_CONFIG || {};
-        const dashboardPath = /(?:^|\/)(?:student|admin)(?:\/dashboard)?\/?$/.test(window.location.pathname);
+        const POLL_CFG = APP_CFG.polling || {};
+        const keepAliveMs = Number(POLL_CFG.keep_alive_staff_ms) || 60000;
         CbtPolling.create({
-            key: 'presence', task: dashboardPath ? 'dashboard' : 'presence', interval: dashboardPath ? 10000 : 60000,
+            key: 'presence', task: 'presence', interval: keepAliveMs,
             run: signal => CbtPolling.request('<?= base_url('/api/keep-alive') ?>', {
-                method: 'POST', signal, headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': '<?= csrf_hash() ?>' }
+                method: 'POST', signal,
+                headers: {
+                    'Accept': CbtProto.CONTENT_TYPE,
+                    'Content-Type': CbtProto.CONTENT_TYPE,
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': CbtProto.getCsrfToken() || '<?= csrf_hash() ?>'
+                },
+                body: CbtProto.encode('KeepAliveRequest', { client_time_ms: Date.now() })
             })
         }).start();
 
     </script>
     <?php include __DIR__ . '/_access_request_notifier.php'; ?>
+    <script src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>"></script>
+    <script src="<?= base_url('vendor/select2/select2.min.js') ?>"></script>
+    <script src="<?= base_url('assets/cbt-select2.js?v=' . (@filemtime(FCPATH . 'assets/cbt-select2.js') ?: '1')) ?>"></script>
     <?= $this->renderSection('scripts') ?>
     <form id="logout-form" action="<?= base_url('logout') ?>" method="POST" style="display: none;">
         <?= csrf_field() ?>

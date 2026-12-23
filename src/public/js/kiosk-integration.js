@@ -98,8 +98,8 @@ document.addEventListener("DOMContentLoaded", function() {
 
     function sendKioskWsEvent(action, eventType, detail) {
         const ws = window.examWebSocket || window.ws;
-        if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({
+        if (ws && ws.readyState === WebSocket.OPEN && window.CbtProto) {
+            ws.send(window.CbtProto.wsEncode({
                 action: action,
                 type: eventType,
                 data: detail || {}

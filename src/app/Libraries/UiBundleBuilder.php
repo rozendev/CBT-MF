@@ -26,8 +26,10 @@ class UiBundleBuilder
         // CSS is versioned with the runtime so a style-only bundle update gets
         // fresh asset URLs in WebView as well as a new manifest hash.
         $assetVersion = substr(hash('sha256',
+            hash_file('sha256', $assetsSrc . '/cbt-proto.js') .
             hash_file('sha256', $assetsSrc . '/exam-app.js') .
-            hash_file('sha256', $assetsSrc . '/kiosk-bundle.css')
+            hash_file('sha256', $assetsSrc . '/kiosk-bundle.css') .
+            (is_file($assetsSrc . '/cbt-custom-select.js') ? hash_file('sha256', $assetsSrc . '/cbt-custom-select.js') : '')
         ), 0, 12);
 
         // Identitas sekolah dipanggang ke dalam bundle, bukan diambil saat
@@ -47,10 +49,12 @@ class UiBundleBuilder
         ];
         // 2) copy assets: exam-app.js, exam-app.css, alpine.min.js, sweetalert2.min.js,
         //    kiosk-integration.js + jquery shim (di-render dari view)
+        copy($assetsSrc . '/cbt-proto.js', "$assetsDir/cbt-proto.js");
         copy($assetsSrc . '/activity-polling.js', "$assetsDir/activity-polling.js");
         copy($assetsSrc . '/exam-app.js', "$assetsDir/exam-app.js");
         copy($assetsSrc . '/exam-app.css', "$assetsDir/exam-app.css");
         copy($assetsSrc . '/kiosk-bundle.css', "$assetsDir/kiosk-bundle.css");
+        copy($assetsSrc . '/cbt-custom-select.js', "$assetsDir/cbt-custom-select.js");
         copy($vendorSrc . '/alpine.min.js', "$assetsDir/alpine.min.js");
         copy(FCPATH . 'vendor/sweetalert2/sweetalert2.min.js', "$assetsDir/sweetalert2.min.js");
         copy(FCPATH . 'js/kiosk-integration.js', "$assetsDir/kiosk-integration.js");
@@ -73,10 +77,12 @@ class UiBundleBuilder
         // 3) manifest per-file sha256 + version (hash canonical manifest)
         $fileHashes = [];
         $files = array_merge(array_keys($pages), [
+            'assets/cbt-proto.js',
             'assets/exam-app.js',
             'assets/activity-polling.js',
             'assets/exam-app.css',
             'assets/kiosk-bundle.css',
+            'assets/cbt-custom-select.js',
             'assets/alpine.min.js',
             'assets/sweetalert2.min.js',
             'assets/kiosk-integration.js',
@@ -108,13 +114,17 @@ class UiBundleBuilder
         $size = (int) filesize($zipPath);
         $version = $manifest['version'];
 
-        CLI::write("Bundle version: {$version}");
-        CLI::write(sprintf('Bundle zip size: %d bytes (%d KB)', $size, (int) round($size / 1024)));
+        if (is_cli()) {
+            CLI::write("Bundle version: {$version}");
+            CLI::write(sprintf('Bundle zip size: %d bytes (%d KB)', $size, (int) round($size / 1024)));
+        }
 
         if ($size > self::SIZE_BUDGET_BYTES) {
             throw new \RuntimeException(sprintf('SIZE BUDGET FAILED: %d bytes > %d bytes. Kurangi aset bundle.', $size, self::SIZE_BUDGET_BYTES));
         }
-        CLI::write('SIZE BUDGET OK (< 300KB).', 'green');
+        if (is_cli()) {
+            CLI::write('SIZE BUDGET OK (< 300KB).', 'green');
+        }
 
         return ['version' => $version, 'size' => $size, 'path' => $outDir];
     }
@@ -133,7 +143,7 @@ class UiBundleBuilder
         $settings = new \App\Models\SettingModel();
 
         return [
-            'name'    => trim((string) $settings->getValue('app_name', 'CBT')) ?: 'CBT',
+            'name'    => trim((string) $settings->getValue('app_name', 'CBT-MF')) ?: 'CBT-MF',
             'tagline' => trim((string) $settings->getValue('app_description', '')),
             // kiosk_logo menang; app_logo jadi cadangan supaya instalasi yang
             // sudah berjalan tidak kehilangan logonya tanpa menyetel apa pun.

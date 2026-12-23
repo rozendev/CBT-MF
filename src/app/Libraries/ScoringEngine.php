@@ -62,10 +62,28 @@ class ScoringEngine
                 throw new \RuntimeException("ScoringEngine: test {$attempt->test_id} not found for attempt {$attemptId}");
             }
 
+            $effectiveTest = clone $test;
+            if (property_exists($attempt, 'score_right') && $attempt->score_right !== null) {
+                $effectiveTest->score_right = $attempt->score_right;
+            }
+            if (property_exists($attempt, 'score_wrong') && $attempt->score_wrong !== null) {
+                $effectiveTest->score_wrong = $attempt->score_wrong;
+            }
+            if (property_exists($attempt, 'score_unanswered') && $attempt->score_unanswered !== null) {
+                $effectiveTest->score_unanswered = $attempt->score_unanswered;
+            }
+            if (property_exists($attempt, 'max_score') && $attempt->max_score !== null) {
+                $effectiveTest->max_score = $attempt->max_score;
+            }
+
+            $answerModeExpr = AttemptReasonSchema::hasLogAnswerModeColumn($db)
+                ? "COALESCE(NULLIF(tl.answer_mode, ''), q.answer_mode, 'exact')"
+                : "COALESCE(q.answer_mode, 'exact')";
+
             // Fetch all test logs for this attempt in a single query
             $sqlLogs = "
                 SELECT tl.id as log_id, tl.question_id, tl.answer_text, tl.question_type,
-                       COALESCE(q.answer_mode, 'exact') AS answer_mode
+                       {$answerModeExpr} AS answer_mode
                 FROM test_logs tl
                 LEFT JOIN questions q ON q.id = tl.question_id
                 WHERE tl.test_attempt_id = ?
@@ -97,29 +115,33 @@ class ScoringEngine
 
                 if ($log->question_type == 1) {
                     // Single Choice
-                    $questionScore = $this->evaluateSingleChoice($logAnswers, $test);
-                    $maxPossiblePoints += $test->score_right;
+                    $questionScore = $this->evaluateSingleChoice($logAnswers, $effectiveTest);
+                    $maxPossiblePoints += $effectiveTest->score_right;
 
                 } elseif ($log->question_type == 2) {
                     // Multiple Choice (Multiple Correct)
-                    $questionScore = $this->evaluateMultipleChoice($logAnswers, $test);
-                    $maxPossiblePoints += $test->score_right;
+                    $questionScore = $this->evaluateMultipleChoice($logAnswers, $effectiveTest);
+                    $maxPossiblePoints += $effectiveTest->score_right;
 
                 } elseif ($log->question_type == 3) {
                     if ($log->answer_mode === 'manual' || !$this->hasUsableKey($logAnswers)) {
-                        // Esai: mesin tidak menilai. Skornya NULL, bukan 0, supaya
-                        // "belum dikoreksi" tidak tertukar dengan "dijawab salah".
-                        // Ikut dikeluarkan dari pembagi agar nilai sementara tidak
-                        // tertekan turun oleh soal yang memang belum dinilai.
-                        // Tanpa kunci terpakai pun diperlakukan sama — pagar ini
-                        // menyembuhkan data lama berkunci kosong tanpa migration.
+                        if (trim((string) ($log->answer_text ?? '')) === '') {
+                            // Esai kosong langsung diberi skor tidak menjawab (bukan NULL),
+                            // supaya tidak menggelembungkan nilai sementara.
+                            $questionScore = (float) ($effectiveTest->score_unanswered ?? 0);
+                            $maxPossiblePoints += $effectiveTest->score_right;
+                            $logsUpdateBatch[] = ['id' => $log->log_id, 'score' => $questionScore];
+                            $totalScorePoints += $questionScore;
+                            continue;
+                        }
+                        // Esai berisi jawaban: menunggu koreksi guru (NULL).
                         $logsUpdateBatch[] = ['id' => $log->log_id, 'score' => null];
                         continue;
                     }
 
                     // Isian singkat: dicocokkan persis.
-                    $questionScore = $this->evaluateEssay($logAnswers, $log->answer_text, $test);
-                    $maxPossiblePoints += $test->score_right;
+                    $questionScore = $this->evaluateEssay($logAnswers, $log->answer_text, $effectiveTest);
+                    $maxPossiblePoints += $effectiveTest->score_right;
 
                 } elseif ($log->question_type == 4 || $log->question_type == 5) {
                     // Menjodohkan (Matching) or Pilihan Ganda Kompleks (True/False)
@@ -145,11 +167,11 @@ class ScoringEngine
                     }
 
                     if ($totalPairs > 0) {
-                        $questionScore = ($correctPairs / $totalPairs) * $test->score_right;
+                        $questionScore = ($correctPairs / $totalPairs) * $effectiveTest->score_right;
                     } else {
                         $questionScore = 0;
                     }
-                    $maxPossiblePoints += $test->score_right;
+                    $maxPossiblePoints += $effectiveTest->score_right;
                 }
 
                 // Collect score for batch update of test_logs
@@ -172,7 +194,7 @@ class ScoringEngine
             // Calculate Final Scaled Score
             $finalScore = 0;
             if ($maxPossiblePoints > 0) {
-                $finalScore = ($totalScorePoints / $maxPossiblePoints) * $test->max_score;
+                $finalScore = ($totalScorePoints / $maxPossiblePoints) * $effectiveTest->max_score;
             }
 
             if ($finalScore < 0) {
@@ -236,9 +258,27 @@ class ScoringEngine
         $test = $testModel->find($attempt->test_id);
         if (!$test) return 0;
 
+        $effectiveTest = clone $test;
+        if (property_exists($attempt, 'score_right') && $attempt->score_right !== null) {
+            $effectiveTest->score_right = $attempt->score_right;
+        }
+        if (property_exists($attempt, 'score_wrong') && $attempt->score_wrong !== null) {
+            $effectiveTest->score_wrong = $attempt->score_wrong;
+        }
+        if (property_exists($attempt, 'score_unanswered') && $attempt->score_unanswered !== null) {
+            $effectiveTest->score_unanswered = $attempt->score_unanswered;
+        }
+        if (property_exists($attempt, 'max_score') && $attempt->max_score !== null) {
+            $effectiveTest->max_score = $attempt->max_score;
+        }
+
+        $answerModeExpr = AttemptReasonSchema::hasLogAnswerModeColumn($db)
+            ? "COALESCE(NULLIF(tl.answer_mode, ''), q.answer_mode, 'exact')"
+            : "COALESCE(q.answer_mode, 'exact')";
+
         $sqlLogs = "
             SELECT tl.id as log_id, tl.question_id, tl.answer_text, tl.question_type,
-                   COALESCE(q.answer_mode, 'exact') AS answer_mode
+                   {$answerModeExpr} AS answer_mode
             FROM test_logs tl
             LEFT JOIN questions q ON q.id = tl.question_id
             WHERE tl.test_attempt_id = ?
@@ -268,19 +308,24 @@ class ScoringEngine
             $logAnswers = $answersByLogId[$log->log_id] ?? [];
 
             if ($log->question_type == 1) {
-                $questionScore = $this->evaluateSingleChoice($logAnswers, $test);
-                $maxPossiblePoints += $test->score_right;
+                $questionScore = $this->evaluateSingleChoice($logAnswers, $effectiveTest);
+                $maxPossiblePoints += $effectiveTest->score_right;
                 
             } elseif ($log->question_type == 2) {
-                $questionScore = $this->evaluateMultipleChoice($logAnswers, $test);
-                $maxPossiblePoints += $test->score_right;
+                $questionScore = $this->evaluateMultipleChoice($logAnswers, $effectiveTest);
+                $maxPossiblePoints += $effectiveTest->score_right;
 
             } elseif ($log->question_type == 3) {
                 if ($log->answer_mode === 'manual' || !$this->hasUsableKey($logAnswers)) {
-                    continue; // Esai/kunci kosong menunggu koreksi guru; lihat calculateAndSaveScore().
+                    if (trim((string) ($log->answer_text ?? '')) === '') {
+                        $questionScore = (float) ($effectiveTest->score_unanswered ?? 0);
+                        $maxPossiblePoints += $effectiveTest->score_right;
+                        $totalScorePoints += $questionScore;
+                    }
+                    continue; // Esai berisi jawaban menunggu koreksi guru.
                 }
-                $questionScore = $this->evaluateEssay($logAnswers, $log->answer_text, $test);
-                $maxPossiblePoints += $test->score_right;
+                $questionScore = $this->evaluateEssay($logAnswers, $log->answer_text, $effectiveTest);
+                $maxPossiblePoints += $effectiveTest->score_right;
 
             } elseif ($log->question_type == 4 || $log->question_type == 5) {
                 $correctPairs = 0;
@@ -304,16 +349,16 @@ class ScoringEngine
                 }
                 
                 if ($totalPairs > 0) {
-                    $questionScore = ($correctPairs / $totalPairs) * $test->score_right;
+                    $questionScore = ($correctPairs / $totalPairs) * $effectiveTest->score_right;
                 }
-                $maxPossiblePoints += $test->score_right;
+                $maxPossiblePoints += $effectiveTest->score_right;
             }
             $totalScorePoints += $questionScore;
         }
 
         $finalScore = 0;
         if ($maxPossiblePoints > 0) {
-            $finalScore = ($totalScorePoints / $maxPossiblePoints) * $test->max_score;
+            $finalScore = ($totalScorePoints / $maxPossiblePoints) * $effectiveTest->max_score;
         }
 
         if ($finalScore < 0) $finalScore = 0;

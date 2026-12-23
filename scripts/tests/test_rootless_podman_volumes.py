@@ -159,7 +159,7 @@ exit 0
             )
             self.assertEqual(0, res.returncode, res.stderr)
             logged = log.read_text()
-            self.assertIn('PODMAN_COMPOSE:up -d --build', logged)
+            self.assertIn(f'PODMAN_COMPOSE:-p cbt-mf -f {root}/docker-compose.yml up -d --build', logged)
             self.assertTrue((root / 'src' / 'vendor').is_dir())
             self.assertTrue((root / 'src' / 'public' / 'static').is_dir())
             self.assertTrue((root / 'src' / 'public' / 'ui-bundle').is_dir())
@@ -259,7 +259,7 @@ exit 0
             self.assertEqual(0, res.returncode, res.stderr)
             logged = log.read_text()
             self.assertIn('PODMAN:compose version', logged)
-            self.assertIn('PODMAN:compose ps', logged)
+            self.assertIn(f'PODMAN:compose -p cbt-mf -f {root}/docker-compose.yml ps', logged)
         finally:
             tmp.cleanup()
 
@@ -326,7 +326,7 @@ exit 0
                 extra_env={'STUB_LOG': str(log), 'XDG_RUNTIME_DIR': str(root / 'no-sock')},
             )
             self.assertEqual(0, res_fallback.returncode, res_fallback.stderr)
-            self.assertIn('PODMAN_COMPOSE:ps', log.read_text())
+            self.assertIn(f'PODMAN_COMPOSE:-p cbt-mf -f {root}/docker-compose.yml ps', log.read_text())
 
             # 2) Dengan podman.sock aktif -> pilih docker-compose + injeksi DOCKER_HOST
             log.unlink()
@@ -346,7 +346,7 @@ exit 0
                 )
                 self.assertEqual(0, res_sock.returncode, res_sock.stderr)
                 logged = log.read_text()
-                self.assertIn(f'DOCKER_COMPOSE:ps|HOST=unix://{sock_path}', logged)
+                self.assertIn(f'DOCKER_COMPOSE:-p cbt-mf -f {root}/docker-compose.yml ps|HOST=unix://{sock_path}', logged)
                 self.assertNotIn('PODMAN_COMPOSE:', logged)
             finally:
                 if sock_server is not None:
@@ -385,7 +385,7 @@ exit 0
             )
             self.assertEqual(0, res.returncode, res.stderr)
             logged = log.read_text()
-            self.assertIn('PODMAN:compose ps', logged)
+            self.assertIn(f'PODMAN:compose -p cbt-mf -f {root}/docker-compose.yml ps', logged)
             self.assertNotIn('DOCKER:', logged)
         finally:
             tmp.cleanup()

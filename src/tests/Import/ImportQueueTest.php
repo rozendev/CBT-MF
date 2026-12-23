@@ -69,7 +69,13 @@ final class ImportQueueTest extends TestCase
     {
         $one = $this->submit();
         $this->now += 0.01;
-        $this->queue()->enqueue('word', 7, $this->upload, [], 'two');
+        $docxUpload = substr($this->upload, 0, -5) . '.docx';
+        file_put_contents($docxUpload, 'fixture-docx');
+        try {
+            $this->queue()->enqueue('word', 7, $docxUpload, [], 'two');
+        } finally {
+            @unlink($docxUpload);
+        }
         $this->assertTrue($this->queue()->runOne(function (array $job, callable $checkpoint): array {
             $this->assertFalse($this->queue()->runOne(fn () => $this->fail('Concurrent worker executed')));
             $checkpoint(['processed' => 1, 'total' => 1]);

@@ -4,8 +4,10 @@ use CodeIgniter\Router\RouteCollection;
 
 /** @var RouteCollection $routes */
 
-// ── Health Check (public) ─────────────────────────
+// ── Health Check & PWA Manifest Staf (public) ─────
 $routes->get('health', 'HealthController::index');
+$routes->get('manifest-staff.webmanifest', 'PwaController::staffManifest');
+$routes->get('admin/backup-restore-status/(:segment)', 'Admin\BackupController::jobStatus/$1');
 
 // ── Auth Routes (public) ────────────────────────────
 $routes->get('login', 'Auth\AuthController::login');
@@ -80,6 +82,7 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         $routes->post('users/update/(:num)', 'Admin\UserController::update/$1');
         $routes->delete('users/delete/(:num)', 'Admin\UserController::delete/$1');
         $routes->post('users/bulk-delete', 'Admin\UserController::bulkDelete');
+        $routes->post('users/bulk-assign-group', 'Admin\UserController::bulkAssignGroup');
         $routes->post('users/unlock/(:num)', 'Admin\UserController::unlock/$1');
         $routes->get('users/template', 'Admin\UserController::template');
         $routes->post('users/import', 'Admin\UserController::import');
@@ -87,26 +90,54 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
         
         $routes->get('users/print-cards', 'Admin\UserController::printCardsIndex');
         $routes->post('users/print-cards/process', 'Admin\UserController::printCardsProcess');
+        $routes->post('users/quick-reset-password/(:num)', 'Admin\UserController::quickResetPassword/$1');
+        $routes->post('users/bulk-generate-passwords', 'Admin\UserController::bulkGeneratePasswords');
+        $routes->get('users/credential-export/(:segment)', 'Admin\UserController::downloadCredentialExport/$1');
 
         // Groups
         $routes->get('groups', 'Admin\GroupController::index');
         $routes->get('groups/create', 'Admin\GroupController::create');
         $routes->post('groups/store', 'Admin\GroupController::store');
+        $routes->post('groups/quick-store', 'Admin\GroupController::quickStore');
         $routes->get('groups/edit/(:num)', 'Admin\GroupController::edit/$1');
         $routes->post('groups/update/(:num)', 'Admin\GroupController::update/$1');
         $routes->delete('groups/delete/(:num)', 'Admin\GroupController::delete/$1');
 
-        // Settings
+        // Settings (sub-pages per section + legacy fallback)
         $routes->get('settings', 'Admin\SettingController::index');
-        $routes->post('settings/update', 'Admin\SettingController::update');
         $routes->get('settings/system-info', 'Admin\SettingController::getSystemInfo');
+        $routes->get('settings/log-consolidation-stats', 'Admin\SettingController::getLogConsolidationStats');
+        $routes->post('settings/run-log-consolidation', 'Admin\SettingController::runLogConsolidation');
         $routes->post('settings/clear-cache', 'Admin\SettingController::clearCache');
         $routes->post('settings/reset', 'Admin\SettingController::resetSettings');
+        $routes->post('settings/update', 'Admin\SettingController::update');
+        $routes->get('settings/(website|appearance|exam|security|system)', 'Admin\SettingController::index/$1');
+        $routes->post('settings/(website|appearance|exam|security|system)', 'Admin\SettingController::update/$1');
+
+        // TMF / TCExam Migration Wizard (Admin-Only)
+        $routes->get('settings/tmf-migration', 'Admin\TmfMigrationController::index');
+        $routes->post('settings/tmf-migration/upload-chunk', 'Admin\TmfMigrationController::uploadChunk');
+        $routes->post('settings/tmf-migration/enqueue', 'Admin\TmfMigrationController::enqueue');
+
+        // Database Backup & Restore Vault (Admin-Only + Step-Up Password Re-Auth)
+        $routes->get('settings/backup', 'Admin\BackupController::index');
+        $routes->post('settings/backup/unlock', 'Admin\BackupController::unlock');
+        $routes->post('settings/backup/lock', 'Admin\BackupController::lock');
+        $routes->post('settings/backup/export', 'Admin\BackupController::export');
+        $routes->post('settings/backup/upload-chunk', 'Admin\BackupController::uploadChunk');
+        $routes->post('settings/backup/restore', 'Admin\BackupController::startRestore');
+        $routes->get('settings/backup/rollback/(:segment)', 'Admin\BackupController::downloadRollback/$1');
+        $routes->post('settings/backup/rollback/delete', 'Admin\BackupController::deleteRollback');
 
         // Kiosk App Management (Independent Page)
         $routes->get('kiosk', 'Admin\KioskSettingsController::index');
         $routes->post('kiosk/update', 'Admin\KioskSettingsController::update');
         $routes->get('kiosk/download-apk', 'Admin\KioskSettingsController::downloadApk');
+        $routes->get('kiosk/download-bundle', 'Admin\KioskSettingsController::downloadBundle');
+        $routes->post('kiosk/rebuild-bundle', 'Admin\KioskSettingsController::rebuildBundle');
+        $routes->get('kiosk/apk-builder/status', 'Admin\KioskSettingsController::apkBuilderStatus');
+        $routes->post('kiosk/apk-builder/build', 'Admin\KioskSettingsController::startApkBuild');
+        $routes->get('kiosk/apk-builder/jobs/(:segment)', 'Admin\KioskSettingsController::apkBuildJob/$1');
 
         // Kiosk Live Monitoring
         $routes->get('kiosk/live', 'Admin\KioskLiveController::index');
@@ -150,6 +181,8 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
     $routes->post('modules/store', 'Admin\ModuleController::store');
     $routes->get('modules/edit/(:num)', 'Admin\ModuleController::edit/$1');
     $routes->post('modules/update/(:num)', 'Admin\ModuleController::update/$1');
+    $routes->post('modules/archive/(:num)', 'Admin\ModuleController::archive/$1');
+    $routes->post('modules/unarchive/(:num)', 'Admin\ModuleController::unarchive/$1');
     $routes->delete('modules/delete/(:num)', 'Admin\ModuleController::delete/$1');
 
     // Subjects
@@ -182,6 +215,8 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
     $routes->post('tests/update/(:num)', 'Admin\TestController::update/$1');
     $routes->post('tests/extend-time/(:num)', 'Admin\TestController::extendTime/$1');
     $routes->post('tests/reset-attempts/(:num)', 'Admin\TestController::resetAttempts/$1');
+    $routes->post('tests/archive/(:num)', 'Admin\TestController::archive/$1');
+    $routes->post('tests/unarchive/(:num)', 'Admin\TestController::unarchive/$1');
     $routes->delete('tests/delete/(:num)', 'Admin\TestController::delete/$1');
     
     // Test Configurations (Peserta & Set Soal)
@@ -216,6 +251,38 @@ $routes->group('admin', ['filter' => 'role:admin,guru'], static function ($route
     $routes->get('results/analysis/(:num)', 'Admin\ItemAnalysisController::show/$1');
     $routes->get('results/analysis-data/(:num)', 'Admin\ItemAnalysisController::data/$1');
     $routes->get('results/analysis-export/(:num)', 'Admin\ItemAnalysisController::export/$1');
+
+    // Analitik hasil ujian: distribusi nilai, kuartil/box-plot, simulasi KKM,
+    // perbandingan kelas, dan sinyal proctoring. Hanya membaca (SELECT).
+    $routes->get('results/analytics/(:num)', 'Admin\ResultAnalyticsController::show/$1');
+    $routes->get('results/analytics-data/(:num)', 'Admin\ResultAnalyticsController::data/$1');
+
+    // Modul Pembelajaran (Opt-In: enable_learning_module)
+    $routes->get('announcements', 'Admin\AnnouncementController::index');
+    $routes->get('announcements/create', 'Admin\AnnouncementController::create');
+    $routes->post('announcements/store', 'Admin\AnnouncementController::store');
+    $routes->get('announcements/edit/(:num)', 'Admin\AnnouncementController::edit/$1');
+    $routes->post('announcements/update/(:num)', 'Admin\AnnouncementController::update/$1');
+    $routes->post('announcements/delete/(:num)', 'Admin\AnnouncementController::delete/$1');
+
+    $routes->get('materials', 'Admin\MaterialController::index');
+    $routes->get('materials/create', 'Admin\MaterialController::create');
+    $routes->post('materials/store', 'Admin\MaterialController::store');
+    $routes->get('materials/edit/(:num)', 'Admin\MaterialController::edit/$1');
+    $routes->post('materials/update/(:num)', 'Admin\MaterialController::update/$1');
+    $routes->post('materials/delete/(:num)', 'Admin\MaterialController::delete/$1');
+    $routes->get('materials/download/(:num)', 'Admin\MaterialController::download/$1');
+
+    $routes->get('assignments', 'Admin\AssignmentController::index');
+    $routes->get('assignments/create', 'Admin\AssignmentController::create');
+    $routes->post('assignments/store', 'Admin\AssignmentController::store');
+    $routes->get('assignments/edit/(:num)', 'Admin\AssignmentController::edit/$1');
+    $routes->post('assignments/update/(:num)', 'Admin\AssignmentController::update/$1');
+    $routes->post('assignments/delete/(:num)', 'Admin\AssignmentController::delete/$1');
+    $routes->get('assignments/download/(:num)', 'Admin\AssignmentController::downloadAttachment/$1');
+    $routes->get('assignments/submissions/(:num)', 'Admin\AssignmentController::submissions/$1');
+    $routes->post('assignments/grade/(:num)', 'Admin\AssignmentController::grade/$1');
+    $routes->get('assignments/submission-download/(:num)', 'Admin\AssignmentController::downloadSubmission/$1');
 });
 
 // ── Student Routes (role-protected: siswa, admin, guru) ───────────
@@ -241,6 +308,17 @@ $routes->group('student', ['filter' => 'role:siswa,admin,guru'], static function
     // Results / Feedback
     $routes->get('results/view/(:num)', 'Student\ResultController::view/$1');
     $routes->get('results/review/(:num)', 'Student\ResultController::review/$1');
+
+    // Modul Pembelajaran Siswa (Opt-In: enable_learning_module)
+    $routes->get('announcements', 'Student\LearningController::announcements');
+    $routes->get('materials', 'Student\LearningController::materials');
+    $routes->get('materials/(:num)', 'Student\LearningController::materialDetail/$1');
+    $routes->get('materials/download/(:num)', 'Student\LearningController::downloadMaterial/$1');
+    $routes->get('assignments', 'Student\LearningController::assignments');
+    $routes->get('assignments/(:num)', 'Student\LearningController::assignmentDetail/$1');
+    $routes->post('assignments/submit/(:num)', 'Student\LearningController::submitAssignment/$1');
+    $routes->get('assignments/download/(:num)', 'Student\LearningController::downloadAssignment/$1');
+    $routes->get('assignments/my-file/(:num)', 'Student\LearningController::downloadMySubmission/$1');
 });
 
 // ── Proctor Routes (role-protected: guru, admin, proctor) ───
@@ -250,7 +328,26 @@ $routes->group('proctor', ['filter' => 'role:guru,admin,proctor'], static functi
     $routes->get('live/(:num)', 'Proctor\LiveController::monitor/$1');
     $routes->get('live/(:num)/snapshot', 'Proctor\LiveController::snapshot/$1');
     $routes->post('live/eject-student', 'Proctor\LiveController::ejectStudent');
+    $routes->post('live/unban-student', 'Proctor\LiveController::unbanStudent');
+    $routes->post('live/force-finish', 'Proctor\LiveController::forceFinishStudent');
+    $routes->post('live/undo-force-finish', 'Proctor\LiveController::undoForceFinishStudent');
     $routes->post('live/report-student', 'Proctor\LiveController::reportStudent');
+
+    // Delegasi Keamanan Pengawas (toggleable di /admin/settings/security & ter-scope ruang/grup)
+    $routes->get('suspend', 'Admin\SuspendController::index');
+    $routes->post('suspend/bulk-action', 'Admin\SuspendController::bulkAction');
+    $routes->post('suspend/release/(:num)', 'Admin\SuspendController::release/$1');
+    $routes->post('suspend/ban/(:num)', 'Admin\SuspendController::ban/$1');
+    $routes->post('suspend/reset/(:num)', 'Admin\SuspendController::reset/$1');
+    $routes->post('suspend/reset-strikes/(:num)', 'Admin\SuspendController::resetStrikes/$1');
+    $routes->post('suspend/reset-login/(:num)', 'Admin\SuspendController::resetLogin/$1');
+    $routes->post('suspend/unblock-ip', 'Admin\SuspendController::unblockIp');
+    $routes->get('suspend/user-attempts/(:num)', 'Admin\SuspendController::getUserAttempts/$1');
+    $routes->post('suspend/reset-attempt/(:num)', 'Admin\SuspendController::resetAttempt/$1');
+    $routes->post('suspend/reset-attempt-strikes/(:num)', 'Admin\SuspendController::resetAttemptStrikes/$1');
+
+    $routes->get('kiosk/devices', 'Admin\KioskDeviceController::index');
+    $routes->post('kiosk/devices/unlock', 'Admin\KioskDeviceController::unlock');
 });
 
 // ── Default Route ───────────────────────────────────

@@ -3,6 +3,7 @@ const { resolve } = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { CbtProto, bindProto, protoResponse, decodeReq } = require('./_proto_helper.cjs');
 
 function createExamConsentFixture(file, env = {}) {
     const isStatic = file.endsWith('.js');
@@ -23,6 +24,7 @@ function createExamConsentFixture(file, env = {}) {
     const calls = [];
     let now = 100000;
     const context = {
+        CbtProto, Headers,
         examStarted: true, isSuspended: false, isLocked: false, isSubmitting: false,
         ATTEMPT_ID: 33, API: '', REPORT_CHEAT_URL: '/report', DEVICE_STATUS_URL: '/api/exam/device-status',
         LOGIN_URL: '/login', DASHBOARD_URL: '/dashboard', FETCH_TIMEOUT_MS: 15000,
@@ -46,7 +48,7 @@ function createExamConsentFixture(file, env = {}) {
         $: { ajax(opts) { calls.push({ url: opts.url, opts }); if (opts.success) opts.success({ status: 'success', action: 'none' }); } },
         fetch: async (url, opts) => {
             calls.push({ url, opts });
-            return { ok: true, status: 200, headers: new Headers(), json: async () => ({ status: 'success', action: 'none' }) };
+            return protoResponse('ExamReportCheatResponse', { status: 'success', action: 'none' });
         },
         buildFormData: obj => obj, updateCsrf() {},
         Swal: { fire: async () => ({}) },
@@ -55,7 +57,7 @@ function createExamConsentFixture(file, env = {}) {
     };
     context.window = context;
     vm.createContext(context);
-    if (isStatic) {
+    {
         const helpers = source.slice(source.indexOf('    const APP_CFG ='), source.indexOf('    async function logoutAndRedirect'));
         vm.runInContext(helpers, context);
     }
@@ -135,6 +137,7 @@ test('static_exam_template.php: boot self-heals seb_required via SafeExamBrowser
     const requests = [];
     let initAttempt = 0;
     const ctx = {
+        CbtProto, Headers,
         AbortSignal, URLSearchParams,
         document: { addEventListener() {}, getElementById: () => null },
         setInterval: () => 1, clearInterval() {}, setTimeout, clearTimeout,
@@ -150,19 +153,20 @@ test('static_exam_template.php: boot self-heals seb_required via SafeExamBrowser
                 return { ok: true, status: 200, headers: new Headers({ 'X-CSRF-TOKEN': 'csrf-123' }) };
             }
             if (url.endsWith('/api/seb/verify')) {
-                return { ok: true, status: 200, headers: new Headers(), json: async () => ({ status: 'success' }) };
+                return protoResponse('SebVerifyResponse', { status: 'success' });
             }
             if (url.endsWith('/api/exam/init')) {
                 initAttempt++;
                 if (initAttempt === 1) {
-                    return { ok: false, status: 403, headers: new Headers(), json: async () => ({ status: 'error', reason: 'seb_required' }) };
+                    return protoResponse('ExamInitResponse', { status: 'error', reason: 'seb_required' }, { status: 403 });
                 }
-                return { ok: true, status: 200, headers: new Headers(), json: async () => ({ status: 'success', questions: [], answers: {} }) };
+                return protoResponse('ExamInitResponse', { status: 'success', questions: [], answers: {} });
             }
             throw new Error('Unexpected URL ' + url);
         },
     };
     ctx.window = ctx;
+    ctx.CbtProto = bindProto(ctx.fetch);
     ctx.location = { href: 'https://cbt.example.test/static/2026-11/ujian.html#q1' };
     vm.createContext(ctx);
     vm.runInContext(bootScript, ctx);
@@ -172,8 +176,9 @@ test('static_exam_template.php: boot self-heals seb_required via SafeExamBrowser
     assert.equal(initAttempt, 2);
     assert.ok(requests.some(r => r.url === 'https://cbt.example.test/api/seb/verify'));
     const verifyReq = requests.find(r => r.url === 'https://cbt.example.test/api/seb/verify');
-    assert.match(verifyReq.opts.body, /url=https%3A%2F%2Fcbt\.example\.test%2Fstatic%2F2026-11%2Fujian\.html/);
-    assert.match(verifyReq.opts.body, new RegExp('config_key_hash=' + 'b'.repeat(64)));
+    const verifyDecoded = decodeReq('SebVerifyRequest', verifyReq.opts.body);
+    assert.equal(verifyDecoded.url, 'https://cbt.example.test/static/2026-11/ujian.html');
+    assert.equal(verifyDecoded.config_key_hash, 'b'.repeat(64));
 });
 
 test('static_exam_template.php: boot self-heals seb_unverified and adopts refreshed CSRF from /api/seb/verify', async () => {
@@ -188,6 +193,7 @@ test('static_exam_template.php: boot self-heals seb_unverified and adopts refres
     const initCsrfSeen = [];
     let initAttempt = 0;
     const ctx = {
+        CbtProto, Headers,
         AbortSignal, URLSearchParams,
         document: { addEventListener() {}, getElementById: () => null },
         setInterval: () => 1, clearInterval() {}, setTimeout, clearTimeout,
@@ -205,23 +211,21 @@ test('static_exam_template.php: boot self-heals seb_unverified and adopts refres
                 return { ok: true, status: 200, headers: new Headers({ 'X-CSRF-TOKEN': 'csrf-1' }) };
             }
             if (url.endsWith('/api/seb/verify')) {
-                return {
-                    ok: true, status: 200, headers: new Headers(),
-                    json: async () => ({ status: 'success', csrf_token: 'csrf-healed' }),
-                };
+                return protoResponse('SebVerifyResponse', { status: 'success', csrf_token: 'csrf-healed' });
             }
             if (url.endsWith('/api/exam/init')) {
                 initAttempt++;
                 initCsrfSeen.push(opts?.headers?.['X-CSRF-TOKEN']);
                 if (initAttempt === 1) {
-                    return { ok: false, status: 403, headers: new Headers(), json: async () => ({ status: 'error', reason: 'seb_unverified', csrf_token: 'csrf-403' }) };
+                    return protoResponse('ExamInitResponse', { status: 'error', reason: 'seb_unverified', csrf_token: 'csrf-403' }, { status: 403 });
                 }
-                return { ok: true, status: 200, headers: new Headers(), json: async () => ({ status: 'success', questions: [], answers: {} }) };
+                return protoResponse('ExamInitResponse', { status: 'success', questions: [], answers: {} });
             }
             throw new Error('Unexpected URL ' + url);
         },
     };
     ctx.window = ctx;
+    ctx.CbtProto = bindProto(ctx.fetch);
     ctx.location = { href: 'https://cbt.example.test/static/2026-11/ujian.html' };
     vm.createContext(ctx);
     vm.runInContext(bootScript, ctx);
@@ -233,19 +237,19 @@ test('static_exam_template.php: boot self-heals seb_unverified and adopts refres
 
 test('exam-app.js and take.php: trySebSelfHeal sends configKeyHash to /api/seb/verify and updates CSRF', async () => {
     for (const file of ['public/assets/exam-app.js', 'app/Views/student/exam/take.php']) {
-        let source = readFileSync(resolve(__dirname, '../..', file), 'utf8').replace(/<\?=[\s\S]*?\?>/g, '0');
-        const begin = source.indexOf('function isSebRetryableReason(');
+        let source = readFileSync(resolve(__dirname, '../..', file), 'utf8').replace(/<\?=([\s\S]*?)\?>/g, (_, php) => php.includes('api/seb/verify') ? '/api/seb/verify' : '0');
+        const begin = source.indexOf('    const APP_CFG =');
         const end = source.indexOf('async function logoutAndRedirect', begin);
         assert.ok(begin >= 0 && end > begin, `${file}: missing trySebSelfHeal helpers`);
 
         const calls = [];
         const ajaxHeaders = [];
         const ctx = {
+            CbtProto, Headers, AbortSignal, FormData,
             URLSearchParams,
             API: '',
-            APP_CFG: {},
+            APP_CONFIG: {},
             ATTEMPT_ID: 1,
-            MAX_RETRIES: 3,
             CSRF_NAME: 'csrf_test_name',
             CSRF_HASH: 'tok-init',
             EXAM_CONFIG: { csrfName: 'csrf_test_name', csrfToken: 'tok-init' },
@@ -264,13 +268,12 @@ test('exam-app.js and take.php: trySebSelfHeal sends configKeyHash to /api/seb/v
             setTimeout, clearTimeout,
             fetch: async (url, opts) => {
                 calls.push({ url, opts });
-                return { ok: true, status: 200, json: async () => ({ status: 'success', csrf_token: 'tok-fresh' }) };
+                return protoResponse('SebVerifyResponse', { status: 'success', csrf_token: 'tok-fresh' });
             },
         };
         ctx.window = ctx;
-        const snippet = file.endsWith('.php')
-            ? `let currentCsrfToken = 'tok-init'; const SEB_VERIFY_URL = '/api/seb/verify'; const CSRF_TOKEN_NAME = 'csrf_test_name'; function applyCsrfToken(n, p){ const t = n || (p && p.csrf_token) || ''; if(t){ currentCsrfToken=t; $.ajaxSetup({headers:{'X-CSRF-TOKEN':t}}); } }\n` + source.slice(begin, end)
-            : source.slice(begin, end);
+        ctx.CbtProto = bindProto(ctx.fetch);
+        const snippet = source.slice(begin, end);
 
         vm.createContext(ctx);
         vm.runInContext(snippet, ctx);
@@ -312,7 +315,9 @@ test('bundle/exam.php sends X-Requested-With kiosk-bundle + device_id on init an
     const el = () => ({ style: {}, textContent: '', value: '', innerHTML: '', appendChild() {}, addEventListener() {} });
 
     const ctx = {
+        CbtProto, Headers,
         window: {
+            CbtProto,
             KIOSK_BASE_URL: 'https://cbt.example.test',
             location: { search: '?test_id=12' },
             dispatchEvent() {},
@@ -335,30 +340,29 @@ test('bundle/exam.php sends X-Requested-With kiosk-bundle + device_id on init an
         setInterval: () => 1, clearInterval: () => {},
         fetch: async (url, opts) => {
             fetchCalls.push({ url, opts });
-            return {
-                status: 200,
-                json: async () => ({
-                    status: 'success',
-                    attempt_id: 55,
-                    ws_token: 'ws-new-99',
-                    csrf_name: 'csrf_test_name',
-                    csrf_token: 'csrf-99',
-                    user: { firstname: 'Budi', lastname: 'Santoso' },
-                    test: {
-                        id: 12, name: 'Matematika', duration_minutes: 90,
-                        passing_score: 75, max_score: 100, show_menu: 1,
-                        allow_noanswer: 1, auto_logout_on_timeout: 0, auto_submit_on_cheat: 0,
-                        started_at_ms: 1700000000000, begin_time_ms: 1700000000000,
-                        end_time_ms: 1700005400000, server_now_ms: 1700000100000,
-                        exam_mode: 'dynamic',
-                    },
-                    questions: [],
-                    answers: {},
-                }),
-            };
+            return protoResponse('ExamInitResponse', {
+                status: 'success',
+                attempt_id: 55,
+                ws_token: 'ws-new-99',
+                csrf_name: 'csrf_test_name',
+                csrf_token: 'csrf-99',
+                user: { firstname: 'Budi', lastname: 'Santoso' },
+                test: {
+                    id: 12, name: 'Matematika', duration_minutes: 90,
+                    passing_score: 75, max_score: 100, show_menu: 1,
+                    allow_noanswer: 1, auto_logout_on_timeout: 0, auto_submit_on_cheat: 0,
+                    started_at_ms: 1700000000000, begin_time_ms: 1700000000000,
+                    end_time_ms: 1700005400000, server_now_ms: 1700000100000,
+                    exam_mode: 'dynamic',
+                },
+                questions: [],
+                answers: {},
+            });
         },
     };
     ctx.window.location = ctx.window.location;
+    ctx.CbtProto = bindProto(ctx.fetch);
+    ctx.window.CbtProto = ctx.CbtProto;
     vm.runInNewContext(script, ctx);
     await new Promise((r) => setTimeout(r, 20));
 
@@ -443,10 +447,10 @@ test('auth/login.php and bundle views gate exit buttons strictly to SEB and Andr
 
     assert.match(authLogin, /SebService::isEnabled\(\)\s*&&\s*\\?App\\Libraries\\SebService::isSebRequest/);
     assert.match(authLogin, /id="sebLoginQuitLink"/);
-    assert.match(authLogin, /id="webKioskExitWrap" style="display: none;/);
+    assert.match(authLogin, /id="webKioskExitWrap"[^>]*style="display:\s*none;/);
     assert.match(authLogin, /typeof window\.CommsBridge\.requestExit === 'function'/);
 
-    assert.match(bundleLogin, /id="kioskExitWrap" style="display:none;/);
+    assert.match(bundleLogin, /id="kioskExitWrap"[^>]*style="display:\s*none\b/);
     assert.match(bundleLogin, /\/api\/kiosk\/login-exit-token/);
     assert.match(bundleLogin, /window\.CommsBridge\.requestExit/);
 
@@ -492,12 +496,13 @@ test('auth/login.php and student/dashboard.php use named global callbacks for iO
     const verifyCalls = [];
     const csrfInput = { value: 'tok-dash-1' };
     const ctx = {
+        CbtProto, Headers,
         URLSearchParams,
         document: { readyState: 'complete', getElementById: () => null, querySelectorAll: () => [csrfInput] },
         setTimeout, clearTimeout,
         fetch: async (url, opts) => {
             verifyCalls.push({ url, opts });
-            return { ok: true, status: 200, json: async () => ({ status: 'success', csrf_token: 'tok-dash-2' }) };
+            return protoResponse('SebVerifyResponse', { status: 'success', csrf_token: 'tok-dash-2' });
         },
         SafeExamBrowser: {
             security: {
@@ -511,6 +516,7 @@ test('auth/login.php and student/dashboard.php use named global callbacks for iO
         },
     };
     ctx.window = ctx;
+    ctx.CbtProto = bindProto(ctx.fetch);
     ctx.location = { href: 'https://cbt.example.test/student/dashboard#top' };
     vm.runInNewContext(script, ctx);
     await new Promise((r) => setTimeout(r, 20));

@@ -21,12 +21,21 @@ namespace App\Libraries;
  */
 class KioskPresence
 {
+    /** Heartbeat masih segar dan perangkat dianggap online penuh (heartbeat 5s). */
+    public const ONLINE_SECONDS = PresencePolicy::KIOSK_ONLINE_FRESH_SECONDS;
+
     /**
      * Heartbeat dianggap hidup bila umurnya di bawah ini. Aplikasi mengirim
-     * tiap 15 detik dan mundur ke 30 detik saat jaringan bermasalah, jadi 75
-     * detik memberi ruang dua kali gagal berturut-turut tanpa menendang siswa.
+     * tiap 5 detik (Protobuf) dan mundur ke 30 detik saat jaringan bermasalah,
+     * jadi 45 detik memberi ruang toleransi jitter/backoff tanpa false-positive.
      */
-    public const STALE_SECONDS = 75;
+    public const STALE_SECONDS = PresencePolicy::KIOSK_STALE_FRESH_SECONDS;
+
+    /** Batas umur heartbeat sebelum cron `kiosk:prune` membersihkan key & mencatat offline. */
+    public const PRUNE_SECONDS = 120;
+
+    /** TTL Redis key `kiosk_live:*` (> PRUNE_SECONDS agar audit offline sempat berjalan). */
+    public const LIVE_TTL_SECONDS = 240;
 
     /**
      * Jeda sesudah attempt dibuat sebelum gerbang mulai berlaku. Heartbeat
@@ -451,6 +460,43 @@ class KioskPresence
         }
 
         return true;
+    }
+
+    /**
+     * Bersihkan pemetaan terbalik `kiosk_device_user:{deviceId}` saat attempt selesai
+     * atau pengguna di-release agar perangkat bersama bisa langsung dipakai siswa berikutnya
+     * tanpa menunggu TTL 8 jam habis (hanya hapus bila masih menunjuk $userId ini).
+     */
+    public static function clearDeviceUserMapping(
+        int $userId,
+        ?string $deviceId = null,
+        ?object $redisOverride = null
+    ): void {
+        if ($userId <= 0) {
+            return;
+        }
+        $redis = $redisOverride ?? RedisClient::getInstance();
+        if (!$redis) {
+            return;
+        }
+
+        try {
+            $candidate = is_string($deviceId) ? trim($deviceId) : '';
+            if ($candidate === '') {
+                $bound = $redis->get(SessionTakeover::deviceKey($userId));
+                $candidate = is_string($bound) ? trim($bound) : '';
+            }
+            if ($candidate === '' || !DeviceBan::isValidDeviceId($candidate)) {
+                return;
+            }
+            $mapKey = 'kiosk_device_user:' . $candidate;
+            $mapped = $redis->get($mapKey);
+            if ($mapped !== false && $mapped !== null && (string) $mapped === (string) $userId) {
+                $redis->del($mapKey);
+            }
+        } catch (\Throwable $e) {
+            log_message('warning', 'KioskPresence::clearDeviceUserMapping gagal: ' . $e->getMessage());
+        }
     }
 
     public static function message(): string

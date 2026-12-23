@@ -3,6 +3,7 @@ const { resolve } = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { CbtProto, protoResponse } = require('./_proto_helper.cjs');
 const source = readFileSync(resolve(__dirname, '../../app/Views/admin/static/static_exam_template.php'), 'utf8');
 
 function fixture(status, retryAfter = null) {
@@ -13,7 +14,7 @@ function fixture(status, retryAfter = null) {
     let calls = 0, now = 0;
     const delays = [], times = [];
     const context = {
-        window: {}, FormData, AbortSignal, setInterval() {},
+        window: { CbtProto }, CbtProto, Headers, FormData, AbortSignal, setInterval() {},
         Date: class extends Date { static now() { return now; } },
         currentQ: () => ({ question_id: 41, question_type: 3, answer_text: 'jawaban' }),
         setSaveStatus() {},
@@ -27,7 +28,7 @@ function fixture(status, retryAfter = null) {
             calls++;
             times.push(now);
             const code = Array.isArray(status) ? status[Math.min(calls - 1, status.length - 1)] : status;
-            return { ok: code < 400, status: code, headers: new Headers(retryAfter ? { 'Retry-After': retryAfter } : {}), json: async () => ({ status: code < 400 ? 'success' : 'error' }) };
+            return protoResponse('ExamAutosaveResponse', { status: code < 400 ? 'success' : 'error' }, { status: code, headers: retryAfter ? { 'Retry-After': retryAfter } : {} });
         },
     };
     const heartbeatEnd = source.indexOf('        function tick()', saveEnd);

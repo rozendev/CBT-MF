@@ -3,6 +3,7 @@ const { resolve } = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { CbtProto, protoResponse, wsFrameEvent } = require('./_proto_helper.cjs');
 
 const files = ['public/assets/exam-app.js', 'app/Views/student/exam/take.php'];
 function fixture(file, options = {}) {
@@ -29,13 +30,14 @@ function fixture(file, options = {}) {
         }
         open(authenticated = true) {
             this.readyState = 1; this.onopen();
-            if (authenticated) this.onmessage({ data: JSON.stringify({ event: 'connected', data: { attempt_id: options.attemptId || 21 } }) });
+            if (authenticated) this.onmessage(wsFrameEvent({ event: 'connected', data: { attempt_id: options.attemptId || 21 } }));
         }
         close() { this.readyState = 3; this.onclose?.({}); }
         send() {}
     }
     const context = {
-        window: { APP_CONFIG: {}, __examData: { wsToken: 'test-token' }, location: {} },
+        window: { CbtProto, APP_CONFIG: {}, __examData: { wsToken: 'test-token' }, location: {} },
+        CbtProto,
         navigator: { onLine: true }, document: { fullscreenElement: null },
         ATTEMPT_ID: options.attemptId || 21, API: '', EXAM_CONFIG: { testId: 5, wsUrl: options.noUrl ? '' : 'ws://localhost' },
         LOGIN_URL: '/login', DASHBOARD_URL: '/dashboard', durationMin: 60, beginTimeMs: 0,
@@ -57,7 +59,8 @@ function fixture(file, options = {}) {
             calls.push({ at: now, url, opts });
             if (options.hold) await options.hold;
             const status = options.httpStatus || 200;
-            return { ok: status < 400, status, headers: new Headers(options.retryAfter ? { 'Retry-After': options.retryAfter } : {}), json: async () => options.body || { status: 'success', duration_minutes: 60, end_time_ms: 3600000, server_time_ms: 0, exam_mode: 'normal' } };
+            const body = options.body || { status: 'success', duration_minutes: 60, end_time_ms: 3600000, server_time_ms: 0, exam_mode: 'normal' };
+            return protoResponse('ExamStatusResponse', body, { status, headers: options.retryAfter ? { 'Retry-After': options.retryAfter } : {} });
         },
     };
     const begin = source.indexOf('    const APP_CFG =');
@@ -87,7 +90,7 @@ for (const file of files) {
         assert.equal(f.calls.length, 1);
         assert.match(f.calls[0].url, /\/api\/exam\/status\/21$/);
         assert.equal(f.calls[0].opts.method, 'GET');
-        await f.advance(15000);
+        await f.advance(4500);
         assert.equal(f.calls.length, 2, 'error and close must not create two polling loops');
     });
 
@@ -148,13 +151,13 @@ for (const file of files) {
         assert.equal(f.calls.length, 4);
     });
 
-    test(file + ': polls are staggered per student and stay 10–15 seconds apart', async () => {
+    test(file + ': polls are staggered per student and stay ~4 seconds apart', async () => {
         const times = [];
         for (const id of [21, 22]) {
             const f = fixture(file, { attemptId: id });
-            f.app.startStatusPolling(); await f.advance(31000);
+            f.app.startStatusPolling(); await f.advance(9500);
             assert.equal(f.calls.length, 3);
-            for (let i = 1; i < f.calls.length; i++) assert.ok(f.calls[i].at - f.calls[i - 1].at >= 10000 && f.calls[i].at - f.calls[i - 1].at <= 15000);
+            for (let i = 1; i < f.calls.length; i++) assert.ok(f.calls[i].at - f.calls[i - 1].at >= 3000 && f.calls[i].at - f.calls[i - 1].at <= 5500);
             times.push(f.calls[0].at);
         }
         assert.notEqual(times[0], times[1]);
@@ -176,7 +179,7 @@ for (const file of files) {
         const f = fixture(file, { hold: new Promise(resolve => { release = resolve; }) });
         f.app.startStatusPolling(); await f.advance(60000);
         assert.equal(f.calls.length, 1);
-        release(); await f.advance(16000);
+        release(); await f.advance(5000);
         assert.equal(f.calls.length, 2);
     });
 
@@ -191,9 +194,9 @@ for (const file of files) {
         await f.advance(1000); // New generation's timer fires while the old request is held.
         release(); await f.advance(0);
         assert.equal(f.app.endTimeMs, 7200000, 'Old snapshot must not undo the extended deadline');
-        await f.advance(31000);
+        await f.advance(9500);
         assert.equal(f.calls.length, 3);
-        assert.ok(f.calls[2].at - f.calls[1].at >= 10000, 'Only one timer may schedule the new generation');
+        assert.ok(f.calls[2].at - f.calls[1].at >= 3000, 'Only one timer may schedule the new generation');
     });
 
     if (file.startsWith('public/')) test(file + ': server clock correction survives polling deadline updates', async () => {

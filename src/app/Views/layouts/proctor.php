@@ -7,24 +7,15 @@ $appLogo        = (string) $settingModel->getValue('app_logo', '');
 $appFavicon     = (string) $settingModel->getValue('app_favicon', '');
 $faviconUrl     = $appFavicon !== '' ? base_url($appFavicon) : ($appLogo !== '' ? base_url($appLogo) : base_url('favicon.ico'));
 
-$sanitizeHex = static function (string $raw, string $fallback): string {
-    $trimmed = trim($raw);
-    return preg_match('/^#[0-9a-fA-F]{6}$/', $trimmed) === 1 ? strtolower($trimmed) : $fallback;
-};
-
-$primaryColor   = $sanitizeHex((string) $settingModel->getValue('primary_color', '#0e8a6b'), '#0e8a6b');
-$secondaryColor = $sanitizeHex((string) $settingModel->getValue('secondary_color', '#f4f5f6'), '#f4f5f6');
-$textColor      = $sanitizeHex((string) $settingModel->getValue('text_color', '#131517'), '#131517');
-
-$rawFont      = trim((string) $settingModel->getValue('font_family', 'Outfit'));
-$fontFamily   = in_array($rawFont, ['Inter', 'Outfit'], true) ? $rawFont : 'Outfit';
-$fontCssPath  = $fontFamily === 'Inter' ? 'assets/css/inter.css?v=1.1' : 'assets/css/outfit.css?v=1.1';
-$borderRadius = max(0, min(24, (int) $settingModel->getValue('border_radius', '12')));
-
-[$pr, $pg, $pb]   = sscanf($primaryColor, '#%02x%02x%02x') ?: [14, 138, 107];
-$primaryRgb       = "{$pr}, {$pg}, {$pb}";
-$primaryLuminance = (0.299 * $pr + 0.587 * $pg + 0.114 * $pb) / 255;
-$brandOnColor     = $primaryLuminance > 0.62 ? '#111827' : '#ffffff';
+$themeTokens    = \App\Libraries\AppearanceHelper::resolveTheme($settingModel);
+$primaryColor   = $themeTokens['primary_color'];
+$primaryRgb     = $themeTokens['primary_rgb'];
+$brandOnColor   = $themeTokens['brand_on_color'];
+$secondaryColor = $themeTokens['secondary_color'];
+$textColor      = $themeTokens['text_color'];
+$fontFamily     = $themeTokens['font_family'];
+$fontCssPath    = $themeTokens['font_css'];
+$borderRadius   = $themeTokens['border_radius'];
 
 $displayName = trim((string) ($userName ?? ''));
 if ($displayName === '') {
@@ -37,25 +28,47 @@ $displayUsername = (string) (session('username') ?? '');
 $displayRole     = (string) ($userRole ?? session('role') ?? '');
 $avatarInitial   = strtoupper(substr($displayName !== '' ? $displayName : 'P', 0, 1));
 $currentUrl      = current_url();
-$isProctorHome   = preg_match('#/proctor/?$#', (string) parse_url($currentUrl, PHP_URL_PATH)) === 1;
+$currentPath     = (string) parse_url($currentUrl, PHP_URL_PATH);
+$isProctorHome   = preg_match('#/proctor/?$#', $currentPath) === 1;
+$isProctorSusp   = preg_match('#/(proctor|admin)/suspend#', $currentPath) === 1;
+$isProctorKiosk  = preg_match('#/(proctor|admin)/kiosk/devices#', $currentPath) === 1;
 $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
+$allowProctorSusp  = (bool) $settingModel->getValue('allow_proctor_suspend', true);
+$allowProctorKiosk = (bool) $settingModel->getValue('allow_proctor_kiosk_unlock', true);
+$canOpenSuspNav    = \App\Libraries\RolePolicy::canAccessProctorSuspend($displayRole, $allowProctorSusp);
+$canOpenKioskNav   = \App\Libraries\RolePolicy::canAccessProctorKioskDevices($displayRole, $allowProctorKiosk);
+$isProctorRoleNav  = \App\Libraries\RolePolicy::normalize($displayRole) === \App\Libraries\RolePolicy::ROLE_PROCTOR;
+$proctorSuspUrl    = $isProctorRoleNav ? base_url('proctor/suspend') : base_url('admin/suspend');
+$proctorKioskUrl   = $isProctorRoleNav ? base_url('proctor/kiosk/devices') : base_url('admin/kiosk/devices');
 ?>
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="<?= base_url('assets/cbt-proto.js?v=' . (@filemtime(FCPATH . 'assets/cbt-proto.js') ?: '1')) ?>"></script>
     <meta name="robots" content="noindex, nofollow">
-    <title><?= $this->renderSection('title') ?> — <?= esc($appName) ?></title>
+    <title><?= $this->renderSection('page_title') ?: $this->renderSection('title') ?> — <?= esc($appName) ?></title>
     <meta name="csrf-header" content="<?= csrf_header() ?>">
     <meta name="csrf-token" content="<?= csrf_hash() ?>">
     <link rel="icon" href="<?= esc($faviconUrl) ?>">
     <link rel="shortcut icon" href="<?= esc($faviconUrl) ?>">
+    <link rel="manifest" href="<?= base_url('manifest-staff.webmanifest') ?>">
+    <meta name="theme-color" content="<?= esc($primaryColor, 'attr') ?>">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="<?= esc($appName, 'attr') ?>">
+    <link rel="apple-touch-icon" href="<?= esc($appLogo !== '' ? base_url($appLogo) : base_url('assets/icons/pwa-staff-192.png'), 'attr') ?>">
 
     <!-- Local vendor assets (no CDN) -->
     <link href="<?= base_url('vendor/bootstrap/css/bootstrap.min.css?v=1.1') ?>" rel="stylesheet">
     <link href="<?= base_url('vendor/bootstrap-icons/font/bootstrap-icons.min.css?v=1.1') ?>" rel="stylesheet">
-    <link href="<?= base_url($fontCssPath) ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/' . basename(explode('?', $fontCssPath)[0])) ?>?v=1.1" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('vendor/select2/select2-bootstrap-5-theme.min.css') ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-select2.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-select2.css') ?: '1')) ?>" rel="stylesheet">
+    <link href="<?= base_url('assets/css/cbt-theme.css?v=' . (@filemtime(FCPATH . 'assets/css/cbt-theme.css') ?: '1')) ?>" rel="stylesheet">
     <script defer src="<?= base_url('vendor/alpinejs/alpine.min.js?v=3.14.8') ?>"></script>
 
     <style>
@@ -145,7 +158,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
            BASE
            ════════════════════════════════════════════════════════════ */
         * { box-sizing: border-box; }
-        html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+        html { -webkit-font-smoothing: antialiased; }
         body {
             font-family: var(--font-sans);
             background-color: var(--bg-body);
@@ -159,12 +172,12 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             transition: background-color 0.35s var(--ease), color 0.35s var(--ease);
         }
         [x-cloak] { display: none !important; }
-        h1, h2, h3, h4, .display-1, .display-2, .display-3 { text-wrap: balance; }
         ::selection { background: var(--brand-soft); color: var(--brand-strong); }
         :focus-visible {
-            outline: 3px solid var(--brand-ring);
+            outline: 2px solid var(--brand-color);
             outline-offset: 2px;
-            border-radius: 4px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
+            border-radius: 6px;
         }
         .skip-link {
             position: absolute;
@@ -181,11 +194,8 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
         .skip-link:focus { left: 0; }
         .mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
-        @keyframes rise {
-            from { opacity: 0; transform: translateY(12px); }
-            to   { opacity: 1; transform: translateY(0); }
-        }
-        .rise { animation: rise 0.5s var(--ease) both; animation-delay: var(--d, 0ms); }
+        /* Entrance fade-in dimatikan secara global (snappy UX; lihat cbt-theme.css) */
+        .rise { animation: none; opacity: 1; transform: none; }
 
         @keyframes spin {
             from { transform: rotate(0deg); }
@@ -202,9 +212,6 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             z-index: 1030;
             min-height: var(--topbar-height);
             background: var(--bg-surface);
-            background: color-mix(in srgb, var(--bg-surface) 78%, transparent);
-            backdrop-filter: blur(16px) saturate(1.4);
-            -webkit-backdrop-filter: blur(16px) saturate(1.4);
             border-bottom: 1px solid var(--border-color);
             transition: background 0.3s ease, border-color 0.3s ease;
         }
@@ -298,7 +305,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             color: var(--text-secondary);
             text-decoration: none;
             border: 1px solid transparent;
-            transition: all 0.2s var(--ease);
+            transition: color 0.2s var(--ease), background-color 0.2s var(--ease), border-color 0.2s var(--ease);
             white-space: nowrap;
         }
         .topbar-nav-link:hover {
@@ -309,6 +316,12 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             color: var(--brand-color);
             background: var(--brand-soft);
             border-color: var(--brand-ring);
+        }
+        .topbar-nav-link:focus-visible {
+            outline: 2px solid var(--brand-color);
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
+            border-radius: var(--radius-sm);
         }
 
         .topbar-icon-btn {
@@ -323,7 +336,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             align-items: center;
             justify-content: center;
             cursor: pointer;
-            transition: all 0.2s var(--ease);
+            transition: color 0.2s var(--ease), background-color 0.2s var(--ease), border-color 0.2s var(--ease);
             text-decoration: none;
             font-size: 1.05rem;
         }
@@ -332,30 +345,13 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             background: var(--brand-softer);
             border-color: var(--brand-ring);
         }
+        .topbar-icon-btn:focus-visible {
+            outline: 2px solid var(--brand-color);
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
+            border-radius: var(--radius-sm);
+        }
         .topbar-icon-btn:active { transform: scale(0.94); }
-
-        #btnThemeToggle { overflow: hidden; }
-        #btnThemeToggle .ripple {
-            position: absolute;
-            border-radius: 50%;
-            transform: scale(0);
-            background: var(--brand-color);
-            opacity: 0.4;
-            pointer-events: none;
-            z-index: 0;
-            animation: ripple-expand 0.6s var(--ease) forwards;
-        }
-        #btnThemeToggle .ripple ~ i { position: relative; z-index: 1; }
-        @keyframes ripple-expand {
-            to { transform: scale(1); opacity: 0; }
-        }
-        ::view-transition-old(root),
-        ::view-transition-new(root) {
-            animation: none;
-            mix-blend-mode: normal;
-        }
-        ::view-transition-old(root) { z-index: 1; }
-        ::view-transition-new(root) { z-index: 9999; }
 
         .user-profile-btn {
             display: inline-flex;
@@ -365,6 +361,12 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             border: none;
             padding: 0.15rem 0.25rem;
             cursor: pointer;
+            border-radius: var(--radius-md);
+        }
+        .user-profile-btn:focus-visible {
+            outline: 2px solid var(--brand-color);
+            outline-offset: 2px;
+            box-shadow: 0 0 0 4px var(--brand-ring);
             border-radius: var(--radius-md);
         }
         .user-avatar {
@@ -430,6 +432,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
         .page-head .sub {
             color: var(--text-secondary);
             font-size: 0.9rem;
+            line-height: 1.5;
             margin-top: 0.45rem;
             margin-bottom: 0;
             max-width: 64ch;
@@ -451,6 +454,9 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             box-shadow: var(--card-shadow);
             transition: background-color 0.25s var(--ease), border-color 0.25s var(--ease), box-shadow 0.25s var(--ease);
         }
+        [data-theme="dark"] .card {
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), var(--card-shadow);
+        }
         .card:hover { border-color: var(--border-strong); }
         .card > .card-header {
             background: transparent;
@@ -470,7 +476,10 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             border: 1px solid var(--border-color);
             border-radius: var(--radius-lg);
             box-shadow: var(--card-shadow);
-            overflow: hidden;
+            overflow: clip;
+        }
+        [data-theme="dark"] .statgrid {
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), var(--card-shadow);
         }
         .statgrid .stat {
             padding: 1.35rem 1.5rem;
@@ -519,7 +528,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
         .btn {
             border-radius: var(--radius-sm);
             font-weight: 600;
-            transition: all 0.2s var(--ease);
+            transition: color 0.2s var(--ease), background-color 0.2s var(--ease), border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), transform 0.2s var(--ease);
         }
         .btn:active { transform: scale(0.97); }
         .btn-accent, .btn-primary {
@@ -585,6 +594,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             padding: 0.36em 0.72em;
             border-radius: 999px;
             letter-spacing: 0.01em;
+            font-variant-numeric: tabular-nums;
         }
         .chip {
             display: inline-flex;
@@ -597,6 +607,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             border: 1px solid var(--border-color);
             background: var(--bg-soft);
             color: var(--text-secondary);
+            font-variant-numeric: tabular-nums;
         }
 
         /* Tables — hairline discipline + Dark Mode safe row highlights */
@@ -610,13 +621,14 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             font-weight: 600;
             background: var(--bg-soft) !important;
             border-bottom: 1px solid var(--border-color);
-            padding: 0.85rem 1rem;
+            padding: 0.75rem 1rem;
             white-space: nowrap;
         }
         .table td {
             border-bottom: 1px solid var(--border-color);
-            padding: 0.95rem 1rem;
+            padding: 0.625rem 1rem;
             vertical-align: middle;
+            font-variant-numeric: tabular-nums;
         }
         .table tbody tr:last-child td { border-bottom: none; }
         .table > :not(caption) > * > * {
@@ -646,6 +658,12 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             box-shadow: 0 0 0 3px var(--brand-ring);
         }
         .form-control::placeholder { color: var(--text-tertiary); }
+        .form-check-input:checked { background-color: var(--brand-color); border-color: var(--brand-color); }
+        .form-check-input:focus { border-color: var(--brand-color); box-shadow: 0 0 0 0.25rem var(--brand-ring); }
+        [data-theme="dark"] .form-check-input:not(:checked):not([role="switch"]) {
+            background-color: var(--bg-body);
+            border-color: var(--border-strong);
+        }
         .modal-content {
             background-color: var(--bg-surface);
             color: var(--text-primary);
@@ -653,20 +671,27 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             border-radius: var(--radius-lg);
             box-shadow: 0 40px 80px -30px rgba(0, 0, 0, 0.35);
         }
+        [data-theme="dark"] .modal-content {
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 40px 80px -30px rgba(0, 0, 0, 0.65);
+        }
         .modal-header, .modal-footer { border-color: var(--border-color); }
         [data-theme="dark"] .btn-close { filter: invert(1) grayscale(1) brightness(1.6); }
 
         .dropdown-menu {
             background-color: var(--bg-surface);
             border: 1px solid var(--border-color);
-            border-radius: var(--radius-md);
-            box-shadow: 0 24px 48px -16px rgba(16, 24, 40, 0.18);
-            padding: 0.4rem;
+            border-radius: 14px;
+            box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 20px 44px -16px rgba(16, 24, 40, 0.18);
+            padding: 4px;
             color: var(--text-primary);
+        }
+        [data-theme="dark"] .dropdown-menu {
+            background-color: var(--bg-raised);
+            box-shadow: 0 0 0 1px var(--border-strong), 0 20px 44px -16px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
         }
         .dropdown-item {
             color: var(--text-primary);
-            border-radius: var(--radius-sm);
+            border-radius: 10px;
             font-size: 0.88rem;
         }
         .dropdown-item:hover, .dropdown-item:focus {
@@ -710,18 +735,8 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             margin-bottom: 1rem;
         }
 
-        /* SweetAlert2 theme sync */
-        .swal2-popup {
-            border-radius: var(--radius-lg) !important;
-            font-family: var(--font-sans) !important;
-            background: var(--bg-surface) !important;
-            color: var(--text-primary) !important;
-            border: 1px solid var(--border-color) !important;
-        }
-        .swal2-title { color: var(--text-primary) !important; font-weight: 700 !important; }
-        .swal2-html-container { color: var(--text-secondary) !important; }
-        .swal2-confirm.swal2-styled { border-radius: var(--radius-sm) !important; font-weight: 600 !important; }
-        .swal2-cancel.swal2-styled { border-radius: var(--radius-sm) !important; background: var(--bg-soft) !important; color: var(--text-primary) !important; }
+        /* SweetAlert2 skin dikelola terpusat di assets/css/cbt-theme.css */
+        .swal2-popup { font-family: var(--font-sans) !important; }
 
         /* Text & Background utility sync */
         .text-body, .text-dark { color: var(--text-primary) !important; }
@@ -758,6 +773,10 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             color: #fff !important;
         }
 
+        /* Pagination */
+        .pagination { --bs-pagination-color: var(--text-secondary); --bs-pagination-bg: transparent; --bs-pagination-border-color: var(--border-color); --bs-pagination-hover-color: var(--brand-color); --bs-pagination-hover-bg: var(--brand-softer); --bs-pagination-hover-border-color: var(--brand-ring); --bs-pagination-focus-color: var(--brand-color); --bs-pagination-active-bg: var(--brand-color); --bs-pagination-active-border-color: var(--brand-color); }
+        .page-link { border-radius: 8px !important; margin: 0 2px; font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 0.78rem; }
+
         /* Footer */
         footer.main-footer {
             border-top: 1px solid var(--border-color);
@@ -765,6 +784,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             padding-top: 1.25rem;
             color: var(--text-tertiary);
             font-size: 0.8rem;
+            font-variant-numeric: tabular-nums;
         }
 
         /* Responsive */
@@ -779,6 +799,10 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             .topbar-divider, .topbar-nav-link { display: none; }
             .statgrid { grid-template-columns: 1fr; }
             .statgrid .stat + .stat { border-left: none; border-top: 1px solid var(--border-color); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .rise { animation: none; }
         }
     </style>
 
@@ -817,6 +841,18 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
                     <i class="bi bi-grid-1x2"></i>
                     <span>Daftar Ujian</span>
                 </a>
+                <?php if ($canOpenSuspNav): ?>
+                    <a href="<?= $proctorSuspUrl ?>" class="topbar-nav-link <?= $isProctorSusp ? 'active' : '' ?>">
+                        <i class="bi bi-shield-exclamation"></i>
+                        <span>Suspend &amp; Lock</span>
+                    </a>
+                <?php endif; ?>
+                <?php if ($canOpenKioskNav): ?>
+                    <a href="<?= $proctorKioskUrl ?>" class="topbar-nav-link <?= $isProctorKiosk ? 'active' : '' ?>">
+                        <i class="bi bi-phone-flip"></i>
+                        <span>Perangkat Kiosk</span>
+                    </a>
+                <?php endif; ?>
             </div>
 
             <div class="d-flex align-items-center gap-2">
@@ -829,8 +865,8 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
 
                 <!-- Language Dropdown -->
                 <div class="dropdown">
-                    <button class="topbar-icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="<?= esc(lang('App.language')) ?>">
-                        <i class="bi bi-globe2"></i>
+                    <button class="topbar-icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="<?= esc(lang('App.language')) ?>" aria-label="<?= esc(lang('App.language')) ?>">
+                        <i class="bi bi-globe2" aria-hidden="true"></i>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end">
                         <li><a class="dropdown-item py-2 <?= (session('lang') == 'id' || !session('lang')) ? 'active' : '' ?>" href="<?= base_url('lang/id') ?>">Indonesia</a></li>
@@ -860,6 +896,20 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
                                 <i class="bi bi-broadcast me-2 text-primary"></i> Dashboard Pengawas
                             </a>
                         </li>
+                        <?php if ($canOpenSuspNav): ?>
+                            <li>
+                                <a class="dropdown-item py-2" href="<?= $proctorSuspUrl ?>">
+                                    <i class="bi bi-shield-exclamation me-2 text-warning"></i> Suspend &amp; Lock
+                                </a>
+                            </li>
+                        <?php endif; ?>
+                        <?php if ($canOpenKioskNav): ?>
+                            <li>
+                                <a class="dropdown-item py-2" href="<?= $proctorKioskUrl ?>">
+                                    <i class="bi bi-phone-flip me-2 text-info"></i> Perangkat Kiosk
+                                </a>
+                            </li>
+                        <?php endif; ?>
                         <?php if ($canAdminPanel): ?>
                             <li>
                                 <a class="dropdown-item py-2" href="<?= base_url('admin/dashboard') ?>">
@@ -867,6 +917,11 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
                                 </a>
                             </li>
                         <?php endif; ?>
+                        <li data-pwa-install-wrap hidden>
+                            <button type="button" class="dropdown-item py-2 fw-semibold" data-pwa-install-btn>
+                                <i class="bi bi-download me-2 text-primary" aria-hidden="true"></i> Pasang Aplikasi
+                            </button>
+                        </li>
                         <li><hr class="dropdown-divider"></li>
                         <li>
                             <button type="submit" form="proctor-logout-form" class="dropdown-item py-2 text-danger fw-semibold">
@@ -904,7 +959,7 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
                 <?= esc($appDescription) ?>
             </span>
             <span class="mono" style="font-size: 0.72rem;">
-                v<?= esc(\App\Libraries\FrontendConfig::value('app_version', '1.30')) ?> · <?= date('Y.m.d') ?>
+                v<?= esc(\App\Libraries\FrontendConfig::value('app_version', '2.0.0')) ?> · <?= date('Y.m.d') ?>
             </span>
         </footer>
     </main>
@@ -913,12 +968,12 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
     <script src="<?= base_url('vendor/bootstrap/js/bootstrap.bundle.min.js?v=1.1') ?>"></script>
     <script src="<?= base_url('vendor/sweetalert2/sweetalert2.min.js?v=1.1') ?>"></script>
     <script src="<?= base_url('assets/activity-polling.js?v=' . (is_file(FCPATH . 'assets/activity-polling.js') ? filemtime(FCPATH . 'assets/activity-polling.js') : '1.1')) ?>" data-client="<?= (int) session('user_id') ?>" data-csrf-name="<?= esc(csrf_token()) ?>"></script>
+    <script defer src="<?= base_url('assets/cbt-pwa-staff.js?v=' . (@filemtime(FCPATH . 'assets/cbt-pwa-staff.js') ?: '1')) ?>" data-sw-url="<?= esc(base_url('sw-staff.js'), 'attr') ?>"></script>
     <script>
         (function () {
-            // Theme toggle synced with layouts/admin.php
+            // Theme toggle instan (selaras dengan layouts/admin.php)
             const btnThemeToggle = document.getElementById('btnThemeToggle');
             const themeIcon = document.getElementById('themeIcon');
-            let themeRippleBusy = false;
 
             function updateThemeIcon(theme) {
                 if (themeIcon) {
@@ -927,91 +982,32 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
             }
             updateThemeIcon(document.documentElement.getAttribute('data-theme') || 'light');
 
-            function toggleThemeRipple(x, y, applyTheme) {
-                if (!document.startViewTransition) {
-                    applyTheme();
-                    return;
-                }
-                if (themeRippleBusy) return;
-                themeRippleBusy = true;
-
-                const transition = document.startViewTransition(() => {
-                    applyTheme();
-                });
-
-                transition.ready.then(() => {
-                    const endRadius = Math.hypot(
-                        Math.max(x, window.innerWidth - x),
-                        Math.max(y, window.innerHeight - y)
-                    );
-                    document.documentElement.animate(
-                        {
-                            clipPath: [
-                                `circle(0px at ${x}px ${y}px)`,
-                                `circle(${endRadius}px at ${x}px ${y}px)`,
-                            ],
-                        },
-                        {
-                            duration: 600,
-                            delay: 100,
-                            fill: 'backwards',
-                            easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
-                            pseudoElement: '::view-transition-new(root)',
-                        }
-                    );
-                });
-
-                transition.finished.catch(() => {}).finally(() => {
-                    themeRippleBusy = false;
-                });
-                setTimeout(() => { themeRippleBusy = false; }, 1400);
-            }
-
-            btnThemeToggle?.addEventListener('click', (e) => {
-                const rect = btnThemeToggle.getBoundingClientRect();
-                const size = Math.max(rect.width, rect.height) * 2;
-                const fromCenter = !e.clientX && !e.clientY;
-                const bx = fromCenter ? rect.width / 2 : e.clientX - rect.left;
-                const by = fromCenter ? rect.height / 2 : e.clientY - rect.top;
-
-                const ripple = document.createElement('span');
-                ripple.className = 'ripple';
-                ripple.style.width = ripple.style.height = size + 'px';
-                ripple.style.left = (bx - size / 2) + 'px';
-                ripple.style.top = (by - size / 2) + 'px';
-                btnThemeToggle.appendChild(ripple);
-                ripple.addEventListener('animationend', () => ripple.remove());
-
+            btnThemeToggle?.addEventListener('click', () => {
                 const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
                 const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-                const applyTheme = () => {
-                    document.documentElement.setAttribute('data-theme', newTheme);
-                    try { localStorage.setItem('theme', newTheme); } catch (err) {}
-                    updateThemeIcon(newTheme);
-                };
-
-                if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                    applyTheme();
-                    return;
-                }
-                const x = e.clientX || window.innerWidth / 2;
-                const y = e.clientY || window.innerHeight / 2;
-                toggleThemeRipple(x, y, applyTheme);
+                document.documentElement.setAttribute('data-theme', newTheme);
+                try { localStorage.setItem('theme', newTheme); } catch (err) {}
+                updateThemeIcon(newTheme);
             });
 
             // Presence keep-alive
             if (window.CbtPolling) {
+                const POLL_CFG = (window.APP_CONFIG && window.APP_CONFIG.polling) || {};
+                const keepAliveMs = Number(POLL_CFG.keep_alive_staff_ms) || 60000;
                 window.CbtPolling.create({
                     key: 'presence',
                     task: 'presence',
-                    interval: 60000,
+                    interval: keepAliveMs,
                     run: signal => window.CbtPolling.request('<?= base_url('/api/keep-alive') ?>', {
                         method: 'POST',
                         signal,
                         headers: {
+                            'Accept': window.CbtProto.CONTENT_TYPE,
+                            'Content-Type': window.CbtProto.CONTENT_TYPE,
                             'X-Requested-With': 'XMLHttpRequest',
-                            'X-CSRF-TOKEN': '<?= csrf_hash() ?>'
-                        }
+                            'X-CSRF-TOKEN': window.CbtProto.getCsrfToken() || '<?= csrf_hash() ?>'
+                        },
+                        body: window.CbtProto.encode('KeepAliveRequest', { client_time_ms: Date.now() })
                     })
                 }).start();
             }
@@ -1019,6 +1015,9 @@ $canAdminPanel   = \App\Libraries\RolePolicy::canAccessAdminPanel($displayRole);
     </script>
     <?php include __DIR__ . '/_access_request_notifier.php'; ?>
 
+    <script src="<?= base_url('vendor/jquery/jquery-3.6.0.min.js') ?>"></script>
+    <script src="<?= base_url('vendor/select2/select2.min.js') ?>"></script>
+    <script src="<?= base_url('assets/cbt-select2.js?v=' . (@filemtime(FCPATH . 'assets/cbt-select2.js') ?: '1')) ?>"></script>
     <?= $this->renderSection('scripts') ?>
     <form id="proctor-logout-form" action="<?= base_url('logout') ?>" method="POST" style="display: none;">
         <?= csrf_field() ?>

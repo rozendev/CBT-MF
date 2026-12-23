@@ -1,3 +1,634 @@
+# Optimasi & Konsolidasi Log (*Journald* + *Sleep Mechanism*) — disetujui 2026-12-06
+
+- **Tujuan**: mencegah pembengkakan tak terkendali pada `test_logs`, `test_log_answers`, `activity_logs`, `exam_kiosk_events`, dan `intruder_reports` dengan menggabungkan *dual-bound vacuuming* ala `systemd-journald` (batas umur + batas ukuran MB + *burst coalescing*) dan mekanisme *sleep consolidation* otak manusia (*glymphatic sleep gate* saat idle/malam hari, deduplikasi+kompresi snapshot *lossless*, *salience tagging*, serta *daily roll-up* sebelum pemangkasan) pada branch fitur baru (`feat/sleep-log-consolidation`, commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-06)**:
+  1. **Skema Baru & Migrasi Aman untuk Sekolah Eksisting (1 Migrasi)**:
+     - Tabel `content_snapshots` (`id`, `sha256` UNIQUE, `content_gz` MEDIUMBLOB, `raw_bytes`, `gz_bytes`, `created_at`) sebagai kamus konten terdeduplikasi & terkompresi `gzip`.
+     - Kolom nullable `question_snapshot_id` (di akhir tabel, tanpa `AFTER`, agar MariaDB 10.4+ memakai `ALGORITHM=INSTANT` tanpa *full table copy*) + index terpisah (`INPLACE`) di `test_logs`; pola yang sama untuk `answer_snapshot_id` di `test_log_answers` dan `logs_pruned_at` DATETIME NULL di `test_attempts`. Migrasi tidak melakukan *backfill* atau kompresi data agar upgrade selesai dalam hitungan detik.
+     - Tabel `log_daily_rollups` (`rollup_date`, `source_table`, `event_key`, `salience`, `event_count`, `unique_users`, `meta_json`, `updated_at`, UNIQUE per hari+tabel+event) untuk menyimpan ringkasan jangka panjang sebelum baris mentah *low-salience* dipangkas.
+     - Tabel `log_consolidation_runs` untuk mencatat riwayat & metrik penghematan per siklus tidur.
+  2. **Glymphatic Sleep Gate & Incremental Catch-Up (`App\Libraries\SleepLogConsolidator`)**:
+     - Eksekusi otomatis hanya berjalan bila **0 attempt ujian aktif** (`test_attempts.status = 1`) **DAN** waktu server berada di jendela tidur (`log_sleep_window_start`–`log_sleep_window_end`, default `01:00`–`05:00`), dilindungi distributed lock Redis (`cbt:sleep_consolidate_lock`, fallback aman jika Redis down).
+     - Seluruh operasi berjalan dalam batch kecil berbatas (*bounded work per cycle*, default `500` baris/batch, maks `20` batch/siklus) agar backlog sekolah eksisting yang sudah memiliki ratusan ribu/juta baris tersicil bertahap antar siklus tidur tanpa memicu *table lock* atau lonjakan I/O.
+     - Eksekusi manual dari Admin tetap menolak berjalan bila masih ada attempt `status = 1` (kecuali mode dry-run).
+  3. **Hybrid Konsolidasi `test_logs` & `test_log_answers`**:
+     - **Tier-1 (Lossless — default ON)**: untuk attempt selesai (`status = 3`) yang melewati masa dingin (`log_snapshot_cool_days`, default `7` hari), pindahkan `test_logs.question_text` dan `test_log_answers.answer_text` ke `content_snapshots` (SHA-256 + `gzencode`), simpan pointer ID, lalu set kolom teks duplikat ke `NULL`. Kolom `test_logs.answer_text` (jawaban esai/isian milik siswa) **tidak diubah**.
+     - **Transparansi Pembacaan (*Mixed State Safe*, `App\Libraries\SnapshotHydrator`)**: hidrasi otomatis per baris (`question_text IS NULL AND question_snapshot_id IS NOT NULL`, 1 batch query `WHERE id IN (...)` + `gzdecode`) di 5 pembaca hasil: `Admin\ResultController`, `Admin\ReportController`, `Admin\ItemAnalysisController`, `Student\ResultController`, dan `Api\StudentApiController`. Baris lama yang belum dikonsolidasi tetap dibaca normal tanpa gangguan. Jalur ujian aktif (`Student\ExamController`, `Api\ExamApiController`) tidak tersentuh.
+     - **Tier-2 (Opt-In Raw Pruning — default OFF)**: bila `log_prune_archived_test_logs = 1`, pangkas baris mentah `test_log_answers` & `test_logs` hanya untuk attempt `status = 3` dari ujian yang sudah diarsipkan/dihapus (`tests.archived_at IS NOT NULL OR tests.deleted_at IS NOT NULL`) dan berumur > `log_prune_archived_days` (default `180` hari); skor final di `test_attempts` tetap utuh dan ditandai `logs_pruned_at = NOW()`. Termasuk *orphan GC* untuk baris `content_snapshots` yang tak lagi dirujuk.
+  4. **Salience-Aware Vacuum & Journald Cap (`activity_logs`, `exam_kiosk_events`, `intruder_reports`)**:
+     - **Salience Classifier (`App\Libraries\LogSalienceClassifier`)**: memisahkan *high-salience* (keamanan/proctor/audit kritis: `cheat*`, `kiosk_bypass`, `force_finish`, `eject`, `ban*`, `unban*`, `lock*`, `unlock*`, `suspend*`, `backup*`, `restore*`, `delete*`, `role*`, `security*`, `intruder*` — retensi default `180` hari) vs *low-salience* (aktivitas rutin / `kiosk_offline` — retensi default `30` hari, `intruder_reports` default `90` hari).
+     - Sebelum menghapus baris *low-salience*, agregasikan jumlah & pengguna unik ke `log_daily_rollups`.
+     - **Size-Cap ala `journald`**: jika ukuran tabel (`DATA_LENGTH + INDEX_LENGTH` dari `information_schema.TABLES`) melebihi batas MB (`log_max_mb_activity = 128`, `log_max_mb_kiosk = 128`, `log_max_mb_intruder = 64`), pangkas batch *low-salience* tertua lebih dulu (tetap lewat *roll-up*).
+     - **Write-Time Burst Coalescing**: pada `ActivityLogModel::log()`, event *low-salience* identik (`user_id` + `action` + `entity_type` + `entity_id` + `ip`) dalam jendela `5` detik di-skip lewat Redis key singkat; event *high-salience* tidak pernah di-coalesce.
+     - **Reclaim Space InnoDB (Opt-In — default OFF)**: `OPTIMIZE TABLE` hanya berjalan saat `log_auto_optimize_tables = 1`, dalam *sleep window*, 0 ujian aktif, `DATA_FREE > 32 MB` serta `> 20%` ukuran tabel, **dan** *free disk space* pada filesystem host/data terverifikasi memadai (minimal ≥ 2× estimasi ukuran tabel hasil + margin `256 MB`).
+  5. **CLI, Cron & Panel Admin**:
+     - Command Spark `php spark logs:consolidate [--dry-run] [--force] [--max-batches=20] [--optimize]`.
+     - Ditambahkan ke container `cron` di `docker-compose.yml` (berjalan periodik tiap 15 menit; di luar jam tidur / saat ujian aktif langsung keluar cepat tanpa beban DB).
+     - Panel **Optimasi & Retensi Log** di `/admin/settings/system` (eksklusif `admin`): tampilkan ukuran tabel aktual, **indikator progres catch-up backlog** (persentase & jumlah baris `test_logs`/`test_log_answers` selesai yang sudah vs belum terkompresi), metrik penghematan snapshot, 5 riwayat siklus terakhir, pengaturan retensi/cap/jendela tidur, serta tombol **Dry-Run** & **Jalankan Konsolidasi Sekarang**.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `TestLogModel`, `TestLogAnswerModel`, `ActivityLogModel`, `Admin\ResultController`, `Admin\ReportController`, `Admin\ItemAnalysisController`, `Student\ResultController`, `Api\StudentApiController`, `Admin\SettingController`, `Admin\LoggingController`, `Config\Routes`, `docker-compose.yml`, serta library/command baru (`SleepLogConsolidator`, `SnapshotHydrator`, `LogSalienceClassifier`, `LogsConsolidate`).
+  - *Shared state*: 3 tabel baru (`content_snapshots`, `log_daily_rollups`, `log_consolidation_runs`), 3 kolom baru nullable (`test_logs.question_snapshot_id`, `test_log_answers.answer_snapshot_id`, `test_attempts.logs_pruned_at`), kunci setting `log_*` di tabel `settings`, dan Redis lock/coalesce keys. Tidak mengubah jalur ujian aktif (`ExamController`, `ExamApiController`, `ScoringEngine` saat ujian berjalan).
+  - *Kompatibilitas*: `SnapshotHydrator` toleran jika kolom snapshot belum dimigrasi atau baris masih berupa teks mentah (`question_text IS NOT NULL`). Jika `test_attempts.logs_pruned_at IS NOT NULL`, halaman detail lembar jawaban menampilkan keterangan bahwa detail mentah telah diarsipkan/dipangkas sementara nilai final tetap utuh.
+- **Trade-off & Batasan Validasi**:
+  - Deduplikasi + gzip memotong ukuran `test_logs`/`test_log_answers` secara signifikan dengan kompensasi 1 query tambahan (`WHERE id IN (...)`) + `gzdecode` ringan saat membuka halaman hasil/laporan ujian lama; tidak memengaruhi performa siswa saat mengerjakan ujian.
+  - Tanpa `OPTIMIZE TABLE`, `DELETE` InnoDB hanya membebaskan halaman internal untuk dipakai ulang (*reuse*) tanpa langsung mengecilkan ukuran file `.ibd` di disk; sebaliknya menyalakan `OPTIMIZE TABLE` memperkecil file `.ibd` namun melakukan *table rebuild* singkat saat jam tidur.
+  - Validasi akan dilakukan lewat `php -l` (cek sintaks saja), PHPUnit (uji `SleepLogConsolidator`, `SnapshotHydrator`, `LogSalienceClassifier`, sleep gate saat ada ujian aktif, lossless round-trip deduplikasi, Tier-2 pruning ujian arsip, roll-up & size-cap, burst coalescing, dan guard role admin); verifikasi efek ukuran `.ibd` nyata dan eksekusi container `cron` tetap perlu diuji di lingkungan Docker nyata.
+---
+
+# Modul Pembelajaran Fase 1: Beranda Harian Siswa, Pengumuman, Materi & Tugas (Opt-In) — disetujui 2026-12-06
+
+- **Tujuan**: memperluas CBT-MF agar dapat dipakai untuk kegiatan belajar harian sekolah (Pengumuman, Materi, Tugas + Penilaian Guru, dan Beranda Harian Siswa *mobile-first*) secara **modular & opt-in** di belakang sakelar `enable_learning_module` (default `0` / OFF, sehingga sekolah *CBT-Only* tidak terpengaruh sama sekali) pada branch fitur `feat/learning-portal` dari `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-06)**:
+  1. **Sakelar Master Opt-In (`enable_learning_module`)**:
+     - Didaftarkan di `Admin\SettingController` (section `system`, default `0` / OFF).
+     - Saat OFF: menu Pembelajaran di sidebar Admin/Guru tersembunyi, rute `/admin/{announcements,materials,assignments}*` dan `/student/{announcements,materials,assignments}*` menolak akses secara rapi (redirect / 404), dan `/student/dashboard` mempertahankan tampilan CBT-Only 100%.
+  2. **Skema Database (1 Migrasi Tunggal, kompatibel MariaDB & SQLite)**:
+     - `announcements` (`id`, `user_id`, `title`, `content`, `is_pinned`, `published_at`, `expires_at`, `is_published`, `created_at`, `updated_at`, `deleted_at`) + `announcement_groups` (`announcement_id`, `group_id` — kosong = berlaku untuk semua kelas).
+     - `learning_materials` (`id`, `user_id`, `subject_id` nullable, `title`, `content`, `external_url`, `attachment_path`, `attachment_name`, `attachment_size`, `attachment_mime`, `is_published`, `created_at`, `updated_at`, `deleted_at`) + `learning_material_groups` (`material_id`, `group_id`).
+     - `assignments` (`id`, `user_id`, `subject_id` nullable, `linked_test_id` nullable ke `tests`, `title`, `description`, `external_url`, `attachment_path`, `attachment_name`, `attachment_size`, `attachment_mime`, `allow_text_submission`, `allow_file_submission`, `max_score`, `due_at`, `is_published`, `created_at`, `updated_at`, `deleted_at`) + `assignment_groups` (`assignment_id`, `group_id`).
+     - `assignment_submissions` (`id`, `assignment_id`, `user_id`, `answer_text`, `external_url`, `attachment_path`, `attachment_name`, `attachment_size`, `attachment_mime`, `status` [`1=submitted`, `2=graded`], `score`, `feedback`, `graded_by`, `graded_at`, `submitted_at`, `updated_at`, `UNIQUE(assignment_id, user_id)`).
+  3. **Keamanan Upload, Sanitasi & Isolasi Akses (`App\Libraries\LearningAttachmentGuard`)**:
+     - Upload lampiran materi/tugas/pengumpulan siswa dibatasi **maks 5 MB** (`5242880` byte), hanya ekstensi & MIME nyata (`finfo`) `pdf`, `jpg`, `jpeg`, `png`, `docx`, disimpan dengan nama acak kriptografis di folder terpisah `writable/uploads/assignments/YYYY/MM/` (di luar webroot publik!).
+     - Unduhan lampiran selalu melalui endpoint terautentikasi (`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`) yang memverifikasi keanggotaan kelas siswa / kepemilikan guru, sehingga file tugas siswa tidak pernah bisa diakses publik atau ditebak URL-nya.
+     - Validasi ketat `external_url` hanya menerima skema `http://` atau `https://` (menolak `javascript:` / `data:`).
+     - Isolasi role `guru`: `canAccessOwnedResource($row->user_id)` diterapkan pada seluruh edit/hapus/penilaian materi, tugas, dan pengumuman; role `proctor` tidak diberi akses manajemen pembelajaran.
+     - Isolasi Kiosk: seluruh halaman pembelajaran siswa berjalan di browser/PWA biasa tanpa memicu aturan *require kiosk* ujian.
+  4. **Antarmuka Admin/Guru & Beranda Harian Siswa (0% CDN, Tema *Ink & Moss*)**:
+     - **Admin/Guru** (`role:admin,guru`):
+       - `/admin/announcements`: daftar, buat, edit, pin, hapus pengumuman (target semua / multi-kelas).
+       - `/admin/materials`: daftar, buat, edit, hapus materi per mapel & kelas (teks, tautan, lampiran maks 5 MB).
+       - `/admin/assignments`: daftar, buat, edit, hapus tugas per mapel & kelas (opsional tautkan ke ujian CBT sebagai latihan mandiri), plus halaman **Pengumpulan & Penilaian** (`/admin/assignments/submissions/{id}`) dengan input skor & umpan balik cepat per siswa.
+     - **Siswa** (`role:student`):
+       - **Beranda Harian** (`/student/dashboard` saat modul ON): header sapaan & tanggal, pill status cepat (*Tugas Tertunda*, *CBT Tersedia*), kartu **Pengumuman Terbaru** (pinned di atas), **Tugas Aktif & Tenggat**, **Materi Terbaru**, serta bagian **Ujian CBT** eksisting — disertai tab/navigasi ringkas (*Beranda*, *Tugas*, *Materi*, *Pengumuman*).
+       - `/student/assignments` & `/student/assignments/{id}`: detail tugas, unduh lampiran guru, form kumpul/perbarui jawaban (teks, tautan, dan/atau upload file ≤ 5 MB) sebelum dikunci/dinilai, serta tampilan skor & umpan balik guru.
+       - `/student/materials` & `/student/materials/{id}`: daftar materi terfilter kelas/mapel, baca materi, buka tautan, unduh lampiran.
+       - `/student/announcements`: papan pengumuman lengkap terfilter kelas siswa.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Config\Routes`, `Admin\SettingController`, `Student\DashboardController`, `views/layouts/admin.php`, `views/layouts/student.php`, `views/student/dashboard.php`, serta controller/model/library baru (`Admin\{Announcement,Material,Assignment}Controller`, `Student\LearningController`, `LearningAttachmentGuard`, `AnnouncementModel`, `LearningMaterialModel`, `AssignmentModel`, `AssignmentSubmissionModel`).
+  - *Shared state*: 7 tabel baru (`announcements`, `announcement_groups`, `learning_materials`, `learning_material_groups`, `assignments`, `assignment_groups`, `assignment_submissions`), 1 kunci setting `enable_learning_module`, dan direktori file baru `writable/uploads/assignments/`. Tidak mengubah tabel ujian (`tests`, `test_attempts`, `test_logs`), sesi ujian aktif, maupun alur Kiosk/WebSocket.
+  - *Kompatibilitas*: default `enable_learning_module = 0` menjaga perilaku & UI lama 100% identik untuk sekolah *CBT-Only*.
+- **Trade-off & Batasan Validasi**:
+  - Menyimpan lampiran tugas di `writable/uploads/assignments/` (di luar `public/`) menutup celah akses langsung tanpa login antar-siswa, dengan kompensasi setiap unduhan melewati 1 request PHP (`readfile`/streaming CI4) — masih sangat ringan untuk batas file ≤ 5 MB.
+  - Ruang disk tetap akan bertambah seiring jumlah file tugas siswa yang diunggah; di fase berikutnya dapat ditambahkan pembersihan otomatis lampiran tugas lama pada menu Optimasi Log.
+  - Validasi akan dilakukan lewat `php -l` (cek sintaks saja) dan PHPUnit (uji migrasi, isolasi toggle OFF/ON, isolasi grup siswa & kepemilikan guru, validasi MIME/ukuran upload, pengumpulan & penilaian tugas, serta validasi URL eksternal); verifikasi tampilan responsif mobile & dark mode tetap perlu dicek di browser nyata.
+
+---
+
+# Dashboard Analitik Hasil Ujian (`/admin/results/analytics/{id}`) — disetujui 2026-12-05
+
+- **Tujuan**: menyediakan dashboard analitik distribusi nilai, statistik deskriptif, simulasi KKM interaktif (*what-if*), perbandingan per kelas/rombel, dan sinyal proctoring nyata pada halaman tersendiri yang terhubung langsung dari `/admin/results/view/{id}` (di sebelah tombol **Analisis Butir**), dengan 0% CDN eksternal dan tetap selaras dengan desain *Ink & Moss* (`cbt-theme.css`) pada branch aktif (`feat/protobuf-http`, commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-05)**:
+  1. **Jalur Read-Only & Isolasi Guru (`Admin\ResultAnalyticsController` + `App\Libraries\ResultAnalytics`)**:
+     - Rute di dalam grup `admin` (`role:admin,guru`):
+       - `GET /admin/results/analytics/(:num)` → shell halaman view `admin/results/analytics.php`.
+       - `GET /admin/results/analytics-data/(:num)` → payload JSON ringkas (*compact tuple rows*) hasil pembacaan DB (`test_attempts`, `users`, `user_groups`/`groups`, serta `DeviceFlagService::hydrateForTest()`).
+     - Seluruh jalur murni `SELECT` (tanpa penulisan ke DB/session/cache), menegakkan `$this->canAccessOwnedResource($test->user_id)` (isolasi role `guru`), dan memakai `AttemptReasonSchema::hasColumns($db)` agar toleran terhadap instalasi sebelum migrasi kolom `pause_reason`/`completion_reason`.
+     - Statistik nilai (Mean, Trimmed Mean 10%, Median, Modus, Q1/Q3/IQR, P10/P90, SD, CV%, Skewness, Kurtosis, Pearson `r`, Pass Rate, Box-Plot, Grade A–E, Top/Bottom 5, Perbandingan per Kelas) dihitung khusus dari attempt selesai (`status = 3`), sedangkan attempt belum selesai (`status IN (1, 2, 4)`) ditampilkan terpisah pada metrik status, kartu Sinyal Proctoring, dan filter tabel tanpa mendistorsi rata-rata nilai.
+  2. **Pendekatan Hybrid Performa & Visualisasi (`public/assets/result-analytics.js` + `views/admin/results/analytics.php`)**:
+     - Payload baris memakai array tuple ringkas sehingga ukuran transfer tetap kecil untuk ribuan siswa; slider KKM (*what-if*, tidak mengubah `tests.passing_score` di DB), filter kelas/rombel, klik-bar histogram, klik-kartu grade, dan sort/search tabel berjalan instan di browser.
+     - **Decimation otomatis scatter plot**: bila peserta selesai pada filter aktif melebihi `1.500`, titik scatter durasi-vs-nilai disampling secara deterministik berstrata (mempertahankan ekstrem min/maks, outlier, dan distribusi merata hingga ~`1.500` titik) disertai indikator keterangan sampling agar canvas browser tidak macet.
+     - **Sinyal Proctoring Nyata CBT-MF**: 4 kartu filter cepat — (1) *Selesai Ekspres* (`< 10 menit` atau `< 15%` kuota jika durasi ujian `< 30 menit`), (2) *Pelanggaran / Cheat Strikes* (`cheat_strikes > 0`, `kiosk_bypass = 1`, atau `auto_submit_cheat`), (3) *Timeout / Paksa Kumpul* (`expiry_cron` / `force_finish`), dan (4) *Outlier Rendah / Belum Selesai* (`Z < -2` atau attempt aktif/dipause/terkunci).
+     - **Perbandingan per Kelas/Rombel**: filter kelas global (memperbarui seluruh KPI, Box-Plot, 4 grafik Chart.js, perbandingan kelas, dan tabel secara sinkron) + grafik/ringkasan perbandingan rata-rata & tingkat ketuntasan antar kelas.
+     - **Ekspor CSV & Mode Cetak (`@media print`)**: unduh CSV mengikuti filter aktif & KKM simulasi (dengan BOM UTF-8 untuk Excel) dan stylesheet cetak yang menyembunyikan sidebar/topbar admin serta menjaga blok grafik tidak terpotong.
+     - **Modal Detail Peserta**: menampilkan skor, peringkat, persentil, grade, Z-score, selisih terhadap rata-rata, efisiensi (`pt/m`), kuota waktu, kelas, perangkat (`device_class`), catatan proctoring (`cheat_strikes`, `completion_reason`), dan tautan langsung ke **Lembar Jawaban** (`/admin/results/detail/{attemptId}`).
+  3. **Kepatuhan Aset Lokal & Tema**:
+     - 100% aset lokal (`vendor/chartjs/chart.umd.min.js`, Bootstrap Icons, token `cbt-theme.css`), `animation: false` pada Chart.js, pembaruan warna grafik otomatis saat toggle Light/Dark mode (`MutationObserver` pada `html[data-theme]`), tanpa emoji fungsional dan tanpa `window.alert`/`confirm`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Config\Routes`, `Admin\ResultAnalyticsController` (baru), `App\Libraries\ResultAnalytics` (baru), `views/admin/results/analytics.php` (baru), `public/assets/result-analytics.js` (baru), tombol navigasi tambahan di `views/admin/results/view.php`, serta pemakaian read-only `DeviceFlagService::hydrateForTest()` & `AttemptReasonSchema::hasColumns()`.
+  - *Shared state*: tidak mengubah skema DB, tidak menulis ke Redis/session/cache, tidak mengubah alur ujian siswa maupun endpoint `ItemAnalysisController` / `ResultController`.
+  - *Kompatibilitas*: `ResultController::view()` hanya menambah tombol `Analitik Hasil` saat `$hasAnalysis` aktif; seluruh fitur eksisting (`Koreksi Cepat`, `Analisis Butir`, `Export Nilai`, `Reset Semua Hasil`) tidak berubah perilakunya.
+- **Trade-off & Batasan Validasi**:
+  - Menghitung statistik ulang di browser saat menggeser slider KKM atau mengganti filter kelas membuat eksplorasi instan tanpa beban query DB berulang, dengan kompensasi data baris peserta dimuat sekali dalam satu request AJAX (`analytics-data/{id}`) — nyaman hingga ribuan peserta lewat format tuple + decimation scatter plot, namun pada skala ekstrem puluhan ribu peserta per satu ujian tetap lebih ideal memakai agregasi server berpaginasi.
+  - Deteksi `device_class` bergantung pada catatan Redis / `exam_kiosk_events`; untuk attempt lama sebelum pencatatan `DeviceFlagService` aktif, kolom perangkat akan tampil netral (`—`) tanpa gagal.
+  - Validasi dilakukan lewat `php -l` (cek sintaks saja), PHPUnit (`ResultAnalyticsTest` menguji `ResultAnalytics::buildPayload()`, kompatibilitas skala skor non-100, penanganan attempt aktif vs selesai, rute/guard kepemilikan, serta kepatuhan 0% CDN), dan Node.js unit test yang mengeksekusi langsung engine statistik, simulasi KKM, filter kelas, sinyal proctoring, serta decimation scatter plot di `result-analytics.js`; verifikasi visual cetak (`@media print`) dan interaksi DOM penuh tetap perlu dicek di browser nyata.
+
+---
+
+# Strategi Cache Berjenjang: TTL Panjang untuk Master Data Statis & TTL Singkat untuk Data Dinamis — disetujui 2026-12-03
+
+- **Tujuan**: menaikkan *cache hit rate* pada data master admin yang sangat jarang berubah namun sering diakses di setiap halaman (`modules`, `subjects`/bank soal, `topics`, `groups`, `settings`, metadata `tests`) menggunakan **TTL panjang (`86400` detik / 24 jam) + invalidasi otomatis di setiap mutasi**, sambil memperpendek TTL data dinamis (`30`–`60` detik) agar tidak terjadi *stale data* pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-03)**:
+  1. **Master Data Statis — TTL Panjang `86400` detik (24 jam) + Event-Driven Invalidation**:
+     - `ModuleModel`: tambah helper cache terpusat `getAllCached()` (key `master_modules_all`, TTL `86400`s) serta filter PHP (`getEnabledCached()`, dll.); invalidasi otomatis di `afterInsert`, `afterUpdate`, `afterDelete`, dan `reuseDeletedModule()` (sekaligus meng-invalidate cache `SubjectModel` karena `subjects` me-join `modules.name` & `modules.archived_at`).
+     - `SubjectModel` (Bank Soal): tambah `getAllWithModuleCached()` (key `master_subjects_all`, TTL `86400`s) + helper filter per `module_id` / `user_id` di PHP; invalidasi otomatis di `afterInsert`, `afterUpdate`, `afterDelete`, dan `reuseDeletedSubject()` (sekaligus meng-invalidate cache `TopicModel`).
+     - `TopicModel`: tambah `getAllCached()` (key `master_topics_all`, TTL `86400`s) sehingga `getTopicsBySubject(int $subjectId)` menyaring dari 1 key kanonis (invalidasi cukup 1 key); invalidasi di `afterInsert`, `afterUpdate`, `afterDelete`, dan `reuseDeletedTopic()`.
+     - `GroupModel`: tambah `getAllCached()` dan `getActiveCached()` (key `master_groups_all`, TTL `86400`s); invalidasi di `afterInsert`, `afterUpdate`, `afterDelete`, serta jalur reaktivasi query builder di `findOrCreateByName()`.
+     - `SettingModel`: naikkan TTL `setting_{key}` dari `3600`s → `86400`s + tambah *in-process static cache* (`$localCache`) agar panggilan berulang dalam 1 HTTP request tidak melakukan round-trip Redis berulang; bersihkan `$localCache` di `clearCacheByKey()`, `setValue()`, dan tambah `clearLocalCache()` untuk reset/test.
+     - `TestModel::findCached()`: naikkan TTL `test_details_{id}` dari `300`s → `86400`s (sudah memiliki invalidasi `afterUpdate`/`afterDelete`).
+  2. **Data Dinamis — TTL Sangat Singkat (Anti-Stale)**:
+     - `Admin\DashboardController`: turunkan TTL `admin_dashboard_chart` / `admin_dashboard_chart_guru_{id}` dari `120`s → **`30` detik**. Hitungan statis `groups_total` & `subjects_total` (untuk admin) mengambil langsung dari master cache (`GroupModel::getAllCached()`, `SubjectModel::getAllWithModuleCached()`) tanpa query ulang.
+     - `Admin\AnalyticsController`: turunkan TTL `analytics_summary_*` dari `300`s → **`60` detik**.
+  3. **Pemakaian Master Cache di Controller Admin**:
+     - Arahkan pembacaan daftar/dropdown master data yang sering dipanggil (`SubjectController`, `QuestionController`, `TopicController`, `TestController`, `UserController`, `ReportController`, `TmfMigrationController`, `DashboardController`) agar menggunakan helper `*Cached()` dari model terkait tanpa mengubah struktur respons/tampilan.
+  4. **Kelengkapan Jalur Invalidasi**:
+     - Seluruh mutasi melalui Model (`insert`, `update`, `delete`), metode bypass query builder (`reuseDeletedModule`, `reuseDeletedSubject`, `reuseDeletedTopic`, `findOrCreateByName`), dan reset pengaturan (`SettingController::resetToDefaults` yang sudah memanggil `cache()->clean()` + `SettingModel::clearLocalCache()`) membersihkan cache terkait secara konsisten.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `ModuleModel`, `SubjectModel`, `TopicModel`, `GroupModel`, `SettingModel`, `TestModel`, `Admin\{Dashboard,Subject,Question,Topic,Test,User,Report,TmfMigration,Setting,Analytics}Controller`, serta importer (`TmfImporter`, `WordImporter`, `StudentImporter`) yang memanggil model-model tersebut.
+  - *Shared state*: Redis key baru `master_modules_all`, `master_subjects_all`, `master_topics_all`, `master_groups_all` (via `Config\Cache` prefix `cbt_cache:`), `setting_*`, `test_details_*`, dan *in-process* `SettingModel::$localCache`. Tidak ada perubahan skema DB maupun session/ujian siswa (`exam_answers:*`).
+  - *Kompatibilitas*: `AnswerModel` / `QuestionModel` / jalur ujian siswa tidak diubah kontraknya; jika Redis gagal sementara, fallback langsung ke query MariaDB seperti sebelumnya.
+- **Trade-off & Batasan Validasi**:
+  - Cache 1 key kanonis per tabel master (`master_*_all`) memaksimalkan *hit rate* dan membuat invalidasi sangat sederhana (O(1) delete tanpa `KEYS`/`SCAN`), dengan kompensasi ukuran payload tumbuh linear terhadap jumlah baris master (masih sangat kecil—puluhan hingga ratusan baris—tidak diterapkan pada tabel besar seperti `questions` atau `users`).
+  - Menurunkan TTL data dinamis (`30`s–`60`s) sedikit menambah query agregasi saat dashboard/analitik dibuka berkala, namun mencegah angka peserta ujian terlihat basi saat ujian berlangsung.
+  - Validasi akan dilakukan lewat `php -l` (cek sintaks saja) dan pengujian PHPUnit baru yang mengeksekusi cache hit/miss, invalidasi pada `insert`/`update`/`delete`/`reuseDeleted*`/`findOrCreateByName`, serta isolasi `SettingModel::$localCache`.
+
+---
+
+# Isolasi Ruang/Grup Pengawas (`ProctorScope`) & Delegasi Keamanan Pengawas Berbasis Toggle — disetujui 2026-12-03
+
+- **Tujuan**: memperbaiki kebocoran peserta lintas ruang pada akun `proctor` yang telah ditugaskan ke grup/ruang tertentu (mis. Pengawas `6A` masih melihat siswa `6B`), serta mendelegasikan kewenangan operasional keamanan ujian (Paksa Kumpul, Eject, Suspend & Lock, dan Buka Kunci Perangkat Kiosk) ke role `proctor` secara *toggleable* di `/admin/settings/security` — sekaligus mencabut tombol Paksa Kumpul default dari role `guru` (dengan toggle opsional) pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-03)**:
+  1. **Single Source of Truth Cakupan Ruang/Grup Pengawas (`App\Libraries\ProctorScope`)**:
+     - Untuk role `proctor`: membaca penugasan grup di tabel `user_groups`. Jika memiliki ≥ 1 grup (mis. `6A`), cakupan dibatasi ketat hanya ke grup tersebut; jika kosong (0 grup), berlaku sebagai **Pengawas Umum (Semua Ruang/Grup)** demi kompatibilitas mundur. Untuk `admin`/`guru`, tidak menerapkan filter grup proktor.
+     - Diterapkan konsisten di:
+       - `Proctor\DashboardController::index()` (hanya ujian aktif yang terhubung ke grup proktor via `test_groups` atau memiliki attempt peserta grup proktor),
+       - `Proctor\LiveController::monitor()`, `snapshot()`, `buildParticipantsSnapshot()`, serta guard HTTP 403 pada `ejectStudent()`, `unbanStudent()`, `forceFinishStudent()`, dan `reportStudent()`,
+       - `Admin\SuspendController` (`/proctor/suspend*` — daftar siswa, bulk action, ban/release/reset-login/reset-strikes/reset-attempt ter-scope ketat ke siswa dalam grup proktor; blokir IP global tetap dibatasi ke Admin/Pengawas Umum),
+       - `Admin\KioskDeviceController` (`/proctor/kiosk/devices*` — daftar & unlock perangkat terkunci ter-scope ke `last_user_id` dalam grup proktor atau perangkat tanpa pemilik).
+     - `proctor/live.php` menambahkan throttle `syncSnapshot()` untuk event WS `student_connected`/`student_started` dari `user_id` di luar daftar peserta saat ini agar aktivitas ruang lain (`6B`) tidak memicu lonjakan polling maupun membocorkan baris siswa ke layar Pengawas `6A`.
+  2. **Sakelar Kewenangan Pengawas & Guru di `/admin/settings/security` (`RolePolicy` & `SettingController`)**:
+     - Seluruh kewenangan dapat dinyalakan/dimatikan per sekolah di panel **Kewenangan Pengawas (Proctor) & Guru**:
+       - `allow_proctor_force_finish` (default **`1` / ON**): Pengawas boleh Paksa Kumpul per peserta di Live Proctor (wajib alasan).
+       - `allow_guru_force_finish` (default **`0` / OFF**): mencabut tombol Paksa Kumpul dari role `guru` secara default, tetap bisa dinyalakan Admin lewat toggle.
+       - `allow_proctor_eject` (default **`1` / ON**): Pengawas boleh Eject/mengeluarkan peserta di Live Proctor (ter-scope grup).
+       - `allow_proctor_suspend` (default **`1` / ON**): Pengawas boleh mengakses menu **Suspend & Lock** (`/proctor/suspend`, ter-scope grup).
+       - `allow_proctor_kiosk_unlock` (default **`1` / ON**): Pengawas boleh mengakses **Perangkat Kiosk Terkunci** (`/proctor/kiosk/devices`, ter-scope grup).
+     - Pengaturan Keamanan Global (`/admin/settings/security`) tetap eksklusif **Admin**.
+  3. **Navigasi & Indikator Ruang di Layout Pengawas (`layouts/proctor.php`, `proctor/dashboard.php`, `proctor/live.php`, `suspend/index.php`, `kiosk/devices.php`)**:
+     - Tambahkan tautan navigasi **Suspend & Lock** dan **Perangkat Kiosk** pada topbar & dropdown `layouts/proctor.php` (muncul hanya bila toggle aktif).
+     - Tampilkan badge cakupan ruang/grup aktif (mis. `Ruang/Grup: 6A`) pada Dashboard Pengawas, Live Proctor, Suspend & Lock, dan Perangkat Kiosk.
+     - View `admin/suspend/index.php` dan `admin/kiosk/devices.php` dibuat adaptif (`$layout`, `$basePath`) sehingga dipakai bersama antara `/admin/*` dan `/proctor/*` tanpa duplikasi UI.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `ProctorScope` (baru), `RolePolicy`, `SettingController`, `Config\Routes`, `Proctor\DashboardController`, `Proctor\LiveController`, `Admin\SuspendController`, `Admin\KioskDeviceController`, `views/layouts/proctor.php`, `views/proctor/{dashboard,live}.php`, `views/admin/suspend/index.php`, `views/admin/kiosk/devices.php`, `views/admin/settings/sections/security.php`.
+  - *Shared state*: tabel `settings` (5 kunci boolean kewenangan), `user_groups`, `test_groups`, `test_attempts`, cache `setting_*` di `SettingModel`, dan Redis presence/ban/session keys.
+  - *Kompatibilitas*: Admin mempertahankan seluruh kontrol penuh; sekolah dengan Pengawas tanpa grup tetap melihat semua ruang; instalasi yang belum menyimpan 4 kunci setting baru di DB otomatis mengikuti nilai default (`allow_proctor_* = 1`, `allow_guru_force_finish = 0`).
+- **Trade-off & Batasan Validasi**:
+  - Menjadikan kewenangan keamanan Proktor default ON mempercepat adopsi di sekolah yang memisahkan tugas Admin & Pengawas, dengan kompensasi setiap aksi tetap dilindungi *group scoping* + audit log dan dapat dimatikan satu per satu lewat `/admin/settings/security`.
+  - Pengawas ruang yang ter-scope ke grup tetap dapat membuka kunci perangkat Kiosk ber-`last_user_id = NULL` (perangkat bergilir tanpa catatan siswa terakhir) agar perangkat tidak terkunci buntu di ruang ujian.
+  - Validasi dilakukan lewat `php -l` (cek sintaks saja) dan PHPUnit (`RolePolicyTest`, `StateRegistryTest`, serta pengujian baru untuk `ProctorScope`, `LiveController` group isolation, dan toggle kewenangan); uji browser end-to-end dengan WebSocket aktif di 2 ruang (`6A` & `6B`) tetap perlu diverifikasi di lingkungan nyata.
+
+---
+
+# Multi-Instance Out-of-the-Box, Zero-Default Credentials, Auto Port Allocation & Cloudflare Host-Port Isolation — disetujui 2026-12-03
+
+- **Tujuan**: memungkinkan pemasangan beberapa instance CBT-MF secara paralel di satu mesin Linux secara *out-of-the-box* tanpa konflik volume/container/port, menghilangkan seluruh *default environment* dan *default credentials* dengan pembangkitan acak penuh (termasuk nama database huruf+angka+simbol), menambahkan *auto port allocation* mulai `8080`, serta menutup total port host saat Cloudflare Tunnel aktif untuk memperkecil permukaan serangan (*attack surface*) pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-03)**:
+  1. **Isolasi Multi-Instance & Compose Fail-Closed (`docker-compose.yml`, `docker-compose.host-port.yml`, `scripts/cbt.sh`)**:
+     - Hapus `name: cbt-mf` hardcoded dan blok `ports: ["8080:80"]` dari `docker-compose.yml` sehingga konfigurasi dasar bersifat *fail-closed* (0 port terbuka ke host).
+     - Tambahkan berkas tipis `docker-compose.host-port.yml` yang hanya mendefinisikan `services.nginx.ports: ["${APP_PORT}:80"]`.
+     - `cbt_compose()` selalu meneruskan `-p "$COMPOSE_PROJECT_NAME"` secara eksplisit dan memilih `-f docker-compose.yml` saja saat Cloudflare Tunnel aktif, atau `-f docker-compose.yml -f docker-compose.host-port.yml` saat Cloudflare Tunnel nonaktif/sementara dimatikan. `.env` juga menulis `COMPOSE_PROJECT_NAME` dan `COMPOSE_FILE` agar perintah `docker compose` langsung di direktori proyek tetap konsisten.
+     - *Kompatibilitas upgrade*: bila `.env` instalasi lama sudah ada tanpa `COMPOSE_PROJECT_NAME`, `cbt_compose()` dan re-install mempertahankan nama project lama `cbt-mf` agar volume produksi lama tidak terputus; instalasi baru selalu membangkitkan `COMPOSE_PROJECT_NAME` acak unik.
+  2. **Zero Default Environment & Zero Default Credentials (`scripts/cbt.sh`, `.env.example`, `docker/backup-service/server.py`)**:
+     - Kosongkan seluruh nilai default kredensial/nama/port di `.env.example` dan hapus fallback `load_env "$PROJECT_DIR/.env.example"` di `scripts/cbt.sh` agar tidak ada default environment yang pernah termuat diam-diam.
+     - Pada instalasi baru (`./install.sh` / `cbt.sh install`), seluruh identitas & rahasia dibangkitkan secara acak kriptografis:
+       - `COMPOSE_PROJECT_NAME`: acak lowercase valid Compose (`cbt-<10 hex>`, mematuhi `^[a-z0-9][a-z0-9_-]*$`) → mengisolasi 8 *named volume*, network, dan image build per instance.
+       - Prefix container (`CONTAINER_*`): acak unik per instance (mis. `cbt_<10 hex>`) → mencegah bentrok nama container lintas instance.
+       - `DB_DATABASE`: string acak 20–24 karakter diawali huruf (`[A-Za-z]`) yang dijamin memuat **huruf besar, huruf kecil, angka, dan simbol** dari himpunan simbol aman lintas-layer (`-`, `_`, `+`, `@`, `^`), panjang ≤ 54 karakter (memenuhi batas 64 karakter MariaDB untuk `<DB>__staging` di sidecar backup). Simbol yang dikecualikan secara sengaja: `$` (interpolasi `.env` Compose), `'`, `"`, `\`, `` ` ``, `#`, `/`, `.`, `%` (wildcard `GRANT`), spasi, dan metakarakter glob shell.
+       - `DB_USERNAME`: acak unik (`u_<14 alnum>`, ≤ 32 karakter MariaDB).
+       - `DB_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `REDIS_PASSWORD`, `INTRUDER_TOKEN`, `BACKUP_SERVICE_SECRET`: acak kriptografis berentropi tinggi.
+       - Akun Admin awal: tanpa default `admin`; bila tidak diisi eksplisit (`--admin-user` / prompt), baik **username Admin** (mis. `adm_<8 alnum acak>`) maupun **password Admin** (16 karakter acak: huruf besar, kecil, angka, simbol aman) dibangkitkan otomatis dan ditampilkan sekali di ringkasan akhir.
+     - Perbarui validasi nama DB di `scripts/cbt.sh` (`run_install`, `run_reset`), gunakan escape `\_` pada `GRANT` & `sql_quote` pada query `mysql.db`, serta perbarui `SAFE_DB_NAME_RE` di `docker/backup-service/server.py` (`^[A-Za-z0-9_+@^-]{1,54}$`) agar fitur backup/restore terenkripsi tetap kompatibel penuh dengan simbol di `DB_DATABASE`.
+     - Re-install pada folder yang sama tetap idempoten: mempertahankan `COMPOSE_PROJECT_NAME`, prefix container, `DB_DATABASE`, `DB_USERNAME`, kredensial DB/Redis, token, dan `APP_PORT` dari `.env` yang ada.
+  3. **Auto Port Allocation (`allocate_free_port` di `scripts/cbt.sh`)**:
+     - Saat instalasi baru (tanpa `--port`) atau saat membuka kembali port host sesudah Cloudflare dimatikan, pemindai mulai dari `8080` dan naik (`8081`, `8082`, ..., maks `8999`) hingga menemukan port TCP bebas.
+     - Deteksi port terpakai menggabungkan pembacaan soket listen lokal (`ss -H -ltn` / `/proc/net/tcp{,6}` / uji bind `python3`) dan port publikasi container aktif (`$CONTAINER_CLI ps --format '{{.Ports}}'`).
+     - Mendukung override `--port <PORT>` dengan validasi rentang dan pemeriksaan bentrok; `detect_default_base_url` otomatis memakai port hasil alokasi (`http://<IP_LAN>:<APP_PORT>/`).
+     - Pada re-install di folder yang sama, `APP_PORT` lama tetap dipakai (tidak melompat port karena container Nginx miliknya sendiri sedang listen).
+  4. **Isolasi Port Host Berbasis Status Cloudflare Tunnel (`scripts/cbt.sh`)**:
+     - **Cloudflare aktif** (`CF_TUNNEL_TOKEN` terisi dan tidak di-pause): `nginx` dijalankan hanya dari `docker-compose.yml` (**0 port dibuka ke host**); `cloudflared` meneruskan trafik internal ke `http://nginx:80`.
+     - **Cloudflare tidak dipakai atau dimatikan sementara** (`CF_TUNNEL_TOKEN` kosong, atau perintah `cbt.sh config cloudflare off` / `pause`): `APP_PORT` dipastikan bebas (auto-allocate bila kosong atau bentrok), `cloudflared` dihentikan/dihapus, dan `nginx` di-recreate bersama `docker-compose.host-port.yml` sehingga port host langsung terbuka. Saat diaktifkan kembali (`cbt.sh config cloudflare` / `resume`), `nginx` ikut di-recreate tanpa override host-port sehingga port host segera tertutup kembali.
+     - **Panduan Endpoint Cloudflare siap-copy**: saat instalasi dengan Cloudflare, `cbt.sh config cloudflare` (set/resume), dan `cbt.sh config show`, tampilkan dengan jelas URL origin internal Docker siap-copy (`http://<CONTAINER_NGINX>:80`, network `<COMPOSE_PROJECT_NAME>_ujian_network`, alias `http://nginx:80`) beserta peringatan agar tidak mengarahkannya ke `localhost:8080`/IP host (menghindari *connection timed out*).
+     - `cbt.sh config show` menampilkan ID project/instance, status port host (`Tertutup (via Cloudflare Tunnel)` vs `<APP_PORT> (terbuka ke host)`), dan `CF Origin URL` saat Cloudflare aktif.
+  5. **Rename Username Superadmin Khusus Default Admin (`cbt.sh db rename-admin`)**:
+     - Tambahkan perintah `./scripts/cbt.sh db rename-admin [username_baru]` yang **hanya** mengubah username akun superadmin default (`ORDER BY id ASC LIMIT 1` pada `role = 'admin' AND deleted_at IS NULL`, `UPDATE ... WHERE id = <id> AND role = 'admin' LIMIT 1`), **bukan** seluruh akun admin lainnya.
+     - Memvalidasi format & keunikan username, menaikkan `auth_version` (invalidasi sesi lama), dan membersihkan cache auth Redis (`user_auth_state:<id>`, `user_login_token:<id>`). `db reset-password` juga membaca username default admin dari DB alih-alih mengasumsikan `admin`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `docker-compose.yml`, `docker-compose.host-port.yml` (baru), `.env.example`, `install.sh`, `scripts/cbt.sh` (`cbt_compose`, `load_env`, `do_docker_*`, `do_config_show`, `do_config_cloudflare`, `run_install`, `run_reset`, `run_backup`, `detect_default_base_url`), `docker/backup-service/server.py` (`SAFE_DB_NAME_RE`), serta suite test `scripts/tests/test_cbt_install.py` & `scripts/tests/test_rootless_podman_volumes.py`.
+  - *Shared state*: `.env` akar (`0600`, memuat `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `APP_PORT`, `CF_TUNNEL_PAUSED`, kredensial acak), `src/.env` (`0600`), 8 *named volume* & bridge network per project Compose, serta port TCP host saat Cloudflare nonaktif.
+  - *Kompatibilitas*: jalur backup/restore sidecar Python, PHP-FPM, Nginx, WebSocket, Cron, dan Podman rootless tetap bekerja identik; instalasi lama tetap terbaca karena fallback migrasi `cbt-mf` hanya aktif untuk `.env` pra-fitur.
+- **Trade-off & Batasan Validasi**:
+  - Membatasi simbol `DB_DATABASE` pada himpunan `-_+@^` (bukan seluruh ASCII seperti `$`, `'`, `/`, `%`, `` ` ``) sedikit mengurangi ruang simbol demi mencegah kerusakan interpolasi `.env` Docker Compose, wildcard `GRANT`, path berkas backup, dan injeksi sintaks tanpa menambah kerumitan escaping rapuh.
+  - Auto port allocation hanya mendeteksi port yang sedang listen/aktif saat instalasi; jika instance lain di mesin yang sama sedang dalam keadaan *stopped* (mati), portnya terbaca bebas dan berpotensi bentrok saat instance tersebut dinyalakan kembali (dapat dicegah dengan menyalakan instance eksisting sebelum instalasi baru atau memakai `--port`).
+  - Menutup port host saat Cloudflare aktif memperkecil permukaan serangan lokal/publik, tetapi membuat akses langsung via `http://<IP_LAN>:<APP_PORT>` tidak tersedia selama tunnel aktif (hingga tunnel di-pause/dimatikan sementara); serta tidak menggantikan firewall host/pengamanan akun Cloudflare.
+  - Menjalankan beberapa instance di satu host menggandakan kebutuhan RAM/CPU (perlu penyesuaian `cbt.sh tune set` sesuai kapasitas mesin).
+  - Validasi akan dilakukan melalui `bash -n`, suite Python `unittest` (stub + verifikasi `docker/backup-service/server.py` regex & uji multi-instance / port allocation / toggle Cloudflare), dan bila daemon container aktif, verifikasi langsung `compose config` serta operasi MariaDB dengan `DB_DATABASE` bersimbol.
+
+---
+
+# Sinkronisasi Dashboard & Layout Admin dengan Pengaturan Tampilan (`/admin/settings/appearance`) — disetujui 2026-12-03
+
+- **Tujuan**: menghilangkan *hardcode* warna/font/radius pada `views/layouts/admin.php` (`#0e8a6b`, `#f4f5f6`, `#131517`, `Outfit`, `20px/14px/10px`) agar seluruh panel & dashboard Admin mengikuti Pengaturan Tampilan (`primary_color`, `secondary_color`, `text_color`, `font_family`, `border_radius`) secara konsisten dengan `layouts/proctor.php` & `layouts/student.php` pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (usulan)**:
+  1. **Single Source of Truth Resolusi Tema (`AppearanceHelper::resolveTheme()`)**:
+     - Tambahkan helper terpusat di `src/app/Libraries/AppearanceHelper.php` yang mengembalikan array siap pakai untuk layout (`primary_color`, `primary_rgb`, `brand_on_color` berbasis luminance WCAG, `secondary_color`, `text_color`, `font_family`, `font_css`, `border_radius`).
+     - Seluruh layout (`layouts/admin.php`, opsional juga merapikan duplikasi `$sanitizeHex` di `layouts/proctor.php` & `layouts/student.php`) membaca dari 1 sumber yang sama.
+  2. **Penerapan Token Dinamis di `views/layouts/admin.php`**:
+     - **Font**: muat `assets/css/inter.css` atau `assets/css/outfit.css` sesuai `font_family` dan terapkan `--font-sans` pada `body` serta `.swal2-popup`.
+     - **Warna Mode Terang (`:root`)**:
+       - `--brand-base`, `--brand-rgb`, `--brand-color`, `--brand-strong` (`color-mix` 84% + hitam), `--brand-soft`, `--brand-softer`, `--brand-ring`, `--brand-on` (teks putih/gelap otomatis berdasarkan kontras warna primer), serta aksen sidebar (`--rail-hover`, `--rail-active`, `--rail-active-text`, `--rail-accent`).
+       - `--bg-body` ← `secondary_color`, `--text-primary` ← `text_color`.
+     - **Warna Mode Gelap (`[data-theme="dark"]`)**:
+       - Pertahankan permukaan gelap netral (`#0a0b0d` / `#121417`) dan teks terang (`#eceef0`) agar keterbacaan dark mode tidak rusak bila `secondary_color`/`text_color` diatur untuk mode terang; aksen `--brand-color` / `--rail-accent` dicerahkan otomatis via `color-mix(in srgb, var(--brand-base) 78%, #ffffff)` sehingga tetap nyaman dibaca di latar gelap.
+     - **Radius**: `--custom-radius` ← `border_radius`, menurunkan skala konsentris `--radius-sm` (`calc(var(--custom-radius) * 0.75)`), `--radius-md` (`var(--custom-radius)`), `--radius-lg` (`calc(var(--custom-radius) * 1.35)`).
+  3. **Komponen & Grafik Dashboard (`views/admin/dashboard.php`)**:
+     - Pastikan warna tombol `.btn-accent` / `.btn-primary` memakai `color: var(--brand-on, #ffffff)` agar tombol tetap terbaca bila admin memilih warna primer terang.
+     - Pastikan grafik Chart.js di `admin/dashboard.php` membaca `getComputedStyle(document.documentElement).getPropertyValue('--brand-color')` sehingga ikut berubah mengikuti warna primer.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `AppearanceHelper`, `views/layouts/admin.php`, `views/admin/dashboard.php`, serta seluruh halaman turunan `extends('layouts/admin')` (termasuk `users`, `tests`, `questions`, `results`, `settings`, `kiosk`, `suspend`, `logging`).
+  - *Shared state*: tabel `settings` (`primary_color`, `secondary_color`, `text_color`, `font_family`, `border_radius`), cache `setting_*` di `SettingModel`, dan CSS custom properties global (`--brand-*`, `--bg-body`, `--text-primary`, `--radius-*`, `--font-sans`).
+  - *Kompatibilitas*: nilai default (`#0e8a6b`, `#f4f5f6`, `#131517`, `Outfit`, `12px`) menghasilkan tampilan identik dengan tema *"Ink & Moss"* saat ini bila admin belum mengubah Pengaturan Tampilan.
+- **Trade-off & Batasan Validasi**:
+  - Di mode gelap, `secondary_color` & `text_color` sengaja tidak menimpa latar/teks gelap (hanya aksen `--brand-color` yang disesuaikan) agar pilihan warna mode terang tidak merusak kontras mode gelap.
+  - `color-mix()` didukung seluruh browser modern (Chrome 111+, Safari 16.2+, Firefox 113+); disediakan deklarasi fallback tepat di atasnya untuk WebView lama.
+  - Pengujian otomatis (PHPUnit) akan memverifikasi `AppearanceHelper::resolveTheme()`, penyuntikan token dinamis di `layouts/admin.php`, serta ketiadaan hardcode `#0e8a6b`/`Outfit` di definisi token utama; verifikasi visual kontras di beberapa preset warna (terang & gelap) tetap perlu dicek langsung di browser.
+
+---
+
+# PWA-Lite Khusus Staf (Admin & Pengawas) — disetujui 2026-12-03
+
+- **Tujuan**: menyediakan pengalaman aplikasi *installable* (`display: standalone`) untuk Admin, Guru, dan Pengawas tanpa membuat aplikasi native terpisah, tanpa overhead SSL baru, dan **0% menyentuh halaman siswa/ujian** pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-03)**:
+  1. **Manifest Dinamis (`GET /manifest-staff.webmanifest` → `PwaController::staffManifest()`)**:
+     - Publik (dikecualikan dari `sessionguard` & `multilogin` di `Config\Filters`) agar browser/iOS tetap bisa membaca manifest meski sesi berakhir.
+     - Membaca `app_name`, `app_description`, `primary_color`, `app_logo`/`app_favicon` dari `SettingModel` (Single Source of Truth) dengan fallback ikon PNG lokal `192x192` & `512x512` (`public/assets/icons/pwa-staff-{192,512}.png`).
+     - `start_url: '/login'` (otomatis mengarahkan sesuai role `admin`/`guru`/`proctor`), `scope: '/'`, `display: 'standalone'`, `background_color: '#0b0d0f'`.
+  2. **Service Worker Ultra-Tipis *Network-Only* (`src/public/sw-staff.js`)**:
+     - **0% caching** untuk HTML, `/api/*`, `/student/*`, `/static/*`, token CSRF, dan sesi — menghilangkan risiko *implicit state* cache basi.
+     - Hanya mencegat `request.mode === 'navigate'` untuk prefix `/admin`, `/proctor`, `/login` secara *network-only* dengan fallback halaman offline singkat (tombol manual *Coba Lagi*) bila Wi-Fi/LAN terputus; seluruh request lain dilewatkan langsung oleh browser tanpa campur tangan SW.
+  3. **Registrasi & Tombol "Pasang Aplikasi" Khusus Layout Staf (`src/public/assets/cbt-pwa-staff.js`)**:
+     - Hanya dimuat di `views/layouts/admin.php` dan `views/layouts/proctor.php` (tidak pernah dimuat di `student.php`, `take.php`, `static_exam_template.php`, atau `bundle/*`).
+     - Mendaftarkan `/sw-staff.js` hanya bila `window.isSecureContext && 'serviceWorker' in navigator` (silent no-op di HTTP LAN), menampilkan menu **"Pasang Aplikasi"** hanya saat `beforeinstallprompt` tersedia, serta menyinkronkan `<meta name="theme-color">` dan meta `apple-mobile-web-app-*` untuk iOS.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Config\Routes`, `Config\Filters`, `PwaController`, `public/sw-staff.js`, `public/assets/cbt-pwa-staff.js`, `public/assets/icons/pwa-staff-{192,512}.png`, `views/layouts/admin.php`, `views/layouts/proctor.php`.
+  - *Shared state*: registrasi Service Worker pada origin HTTPS (terbatas pada navigasi `/admin`, `/proctor`, `/login`; `caches` sengaja tidak diisi), `SettingModel` untuk metadata manifest.
+  - *Kompatibilitas*: di HTTP LAN biasa, fitur *install prompt* tidak aktif dan web berjalan identik seperti sebelumnya tanpa error; halaman siswa & Kiosk EXAMBRO 100% terisolasi.
+- **Trade-off & Batasan Validasi**:
+  - Memilih SW *network-only* mengorbankan *offline browsing* demi 0% risiko token CSRF basi & data ujian/monitoring stale — sesuai karakter CBT real-time.
+  - Pengujian otomatis (PHPUnit) memverifikasi respons JSON/header `/manifest-staff.webmanifest`, pengecualian filter, isi *network-only* `sw-staff.js`, dan keterbatasan muat hanya di layout staf; uji *Install App* (`beforeinstallprompt` & mode `standalone`) tetap membutuhkan pengujian di browser nyata pada origin HTTPS.
+
+---
+
+# Standarisasi Snappy UX: Matikan Fade-In & Disiplin Skeleton Loading — disetujui 2026-12-02
+
+- **Tujuan**: menghilangkan animasi *fade-in / staggered entrance* (`.rise`, `.animate-in*`) di seluruh dashboard Admin, Proctor, dan halaman Siswa agar perpindahan halaman terasa instan (*snappy*), serta menyediakan primitif *skeleton loading* yang cepat & disiplin di `cbt-theme.css` untuk kebutuhan pemuatan asinkron berikutnya pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Matikan Semua Entrance Fade-In Animation**:
+     - Di `src/public/assets/css/cbt-theme.css`: tetapkan aturan global `.rise, .animate-in, .animate-in-delay, .animate-in-delay-2 { animation: none !important; opacity: 1 !important; transform: none !important; }`.
+     - Hapus `@keyframes rise` dari `views/layouts/admin.php` & `views/layouts/proctor.php`, serta `@keyframes resFadeIn` dari `views/student/exam/result.php`.
+  2. **Primitif Skeleton Loading Cepat & Disiplin (`cbt-theme.css`)**:
+     - Sediakan kelas utilitas `.cbt-skel`, `.cbt-skel-line`, `.cbt-skel-block`, `.cbt-skel-row`, `.cbt-skel-card` dengan sweep cepat (`1.1s`), kontras lembut adaptif light/dark (`--bg-soft` / `--bg-raised`), dan otomatis statis pada `prefers-reduced-motion: reduce`.
+     - Disiplin pemakaian: hanya untuk pemuatan data asinkron nyata (bukan *fake delay* atau animasi masuk konten SSR yang sudah siap).
+  3. **Penerapan Fast Skeleton, Hapus Animasi Lambat & Kebersihan Dark Mode Siswa (disetujui user 2026-12-02)**:
+     - **Admin async spinners → fast skeleton**: ganti spinner pemuatan konten pada `views/admin/results/analysis.php`, `views/admin/questions/index.php` (modal preview soal), `views/admin/suspend/index.php` (modal progress), dan `views/admin/analytics.php` ke `.cbt-skel-*` yang meniru struktur kartu/tabelnya.
+     - **Siswa / Ujian Statis / Kiosk Bundle → fast skeleton**: ganti spinner awal pada `views/admin/static/static_exam_template.php` dan `views/bundle/{dashboard,exam,results,review}.php` (plus primitif `.cbt-skel*` di `kiosk-bundle.css`) dengan skeleton layout cepat.
+     - **Matikan animasi lambat/dekoratif**: set Chart.js `animation: false` pada `views/admin/dashboard.php`, ganti toggle tema di `views/layouts/admin.php` & `views/layouts/proctor.php` menjadi instan tanpa ripple 1,4 detik (`@keyframes ripple-expand`), serta hapus `@keyframes breathe` (`admin.php`) dan `@keyframes orb` (`logging/index.php`); pertahankan dot live-status kecil (`pulse`).
+     - **Async Region progress bar**: pertahankan dim cepat (`opacity: 0.55` setelah 80ms) dan tambahkan progress bar tipis (`2px`) di atas region aktif (`[data-cbt-async-region].is-loading`, `#usersAsyncRegion.is-loading`, `.qb-async-region.is-loading`) tanpa mengganti tabel menjadi skeleton.
+     - **Kebersihan dark mode siswa**: bersihkan warna terang hardcoded (`#fafbfb`, `#f3f4f6`, `#fef3c7`, `#fee2e2`) di `views/student/dashboard.php` agar merujuk ke token semantik `cbt-theme.css`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `cbt-theme.css`, `layouts/admin.php`, `layouts/proctor.php`, `student/exam/result.php`, serta seluruh 30+ view Admin/Proctor yang masih membawa class `.rise` di markup (tetap kompatibel tanpa error karena `.rise` menjadi no-op).
+  - *Trade-off & Batasan Validasi*: menghilangkan efek masuk bertahap (*staggered choreography*) mengorbankan estetika transisi lambat demi responsivitas instan (hemat hingga ~600–780ms *perceived latency* pada tiap navigasi); verifikasi visual di browser nyata tetap dibutuhkan untuk melihat hasil render langsung.
+
+---
+
+# Standarisasi Theme & Dark Mode Single Source of Truth (`cbt-theme.css` / `cbt-theme.js`) — disetujui 2026-12-02
+
+- **Tujuan**: menghilangkan *implicit state* tema/dark-mode yang tersebar di 4 sistem terpisah (Admin, Proctor, Siswa Web/Ujian, Kiosk EXAMBRO) sehingga seluruh permukaan membaca 1 sumber kebenaran token & skin komponen, siswa mendapatkan dark mode native yang rapi, dan Kiosk EXAMBRO tidak lagi mengalami kontras rusak pada dialog SweetAlert2/komponen global pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Single Source of Truth Token & Skin (`src/public/assets/css/cbt-theme.css` + `src/public/assets/cbt-theme.js`)**:
+     - `cbt-theme.css` mendefinisikan token semantik tunggal untuk `:root` (light) dan `:root[data-theme="dark"], :root[data-kiosk-theme="dark"]` (dark), memetakan alias token lama siswa (`--color-background`, `--color-surface`, `--color-text`, `--color-text-muted`) dan kiosk (`--kiosk-bg`, `--kiosk-card`, `--kiosk-ink`, `--kiosk-muted`, `--kiosk-border`, `--kiosk-surface-2`), serta menyatukan skin komponen global (`.swal2-*`, Bootstrap dark surfaces `.card`/`.modal-content`/`.dropdown-menu`/`.form-control`/`.form-select`/`.btn-close`, dan backdrop putih aman untuk `<img>` soal/opsi di dark mode).
+     - `cbt-theme.js` menyediakan helper tunggal `window.CbtTheme` (`get`, `apply`, `toggle`, `bindToggle`) yang menyinkronkan `localStorage` (`theme`), atribut `data-theme`, dan event `kiosk_theme_changed` dari APK.
+  2. **Integrasi Lintas Permukaan Web & Dark Mode Siswa**:
+     - Muat `cbt-theme.css` di `views/layouts/admin.php`, `views/layouts/proctor.php`, `views/layouts/student.php`, `views/student/exam/take.php`, dan `views/admin/static/static_exam_template.php`; hapus duplikasi aturan `.swal2-*` di `admin.php` & `proctor.php`.
+     - Tambahkan toggle dark mode ringan pada navbar `views/layouts/student.php` dan header ruang ujian `views/student/exam/take.php` (serta dukungan token dark mode pada `public/assets/exam-app.css`).
+  3. **Penyelarasan Kiosk EXAMBRO (`kiosk-bundle.css` & `KioskAccessibility.kt`)**:
+     - Tambahkan dukungan token `[data-theme="dark"], [data-kiosk-theme="dark"]` serta skin `.swal2-*` yang konsisten di `public/assets/kiosk-bundle.css` (sehingga APK lama maupun baru otomatis konsisten saat bundle disinkronkan).
+     - Perbarui `cbt-kiosk-app/.../KioskAccessibility.kt`: `buildWebViewThemeScript(isDark)` menyetel **kedua** atribut `data-theme` dan `data-kiosk-theme`, serta melengkapi `.swal2-popup` gelap di `WEBVIEW_DARK_CSS` sebagai fallback aman.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `cbt-theme.css`, `cbt-theme.js`, `views/layouts/admin.php`, `views/layouts/proctor.php`, `views/layouts/student.php`, `views/student/exam/take.php`, `views/admin/static/static_exam_template.php`, `public/assets/exam-app.css`, `public/assets/kiosk-bundle.css`, `cbt-kiosk-app/.../KioskAccessibility.kt`.
+  - *Shared state*: `localStorage.theme`, atribut DOM `html[data-theme]` & `html[data-kiosk-theme]`, custom event `kiosk_theme_changed`, serta CSS custom properties global (`--bg-*`, `--text-*`, `--color-*`, `--kiosk-*`).
+  - *Kompatibilitas*: warna brand dinamis dari `SettingModel` (`--color-primary`, `--brand-color`, `--custom-radius`) tetap menimpa default `cbt-theme.css` karena disuntik di `<style>` inline setelah `<link cbt-theme.css>`; APK Kiosk lama yang hanya menyetel `data-kiosk-theme="dark"` tetap langsung ter-cover.
+- **Trade-off & Batasan Validasi**:
+  - Memusatkan skin SweetAlert2 & Bootstrap dark surface di `cbt-theme.css` memakai `!important` pada properti warna/surface tertentu agar menang atas stylesheet bawaan SweetAlert2 & `WEBVIEW_DARK_CSS` APK lama; urutan `<link>` harus selalu setelah Bootstrap/SweetAlert2 dan sebelum `<style>` halaman.
+  - Pengujian otomatis (PHPUnit) memverifikasi keterhubungan `cbt-theme.css`/`cbt-theme.js` di seluruh layout, ketiadaan duplikasi `.swal2-popup` tanpa `background`, serta konsistensi atribut `data-theme` + `data-kiosk-theme` di `kiosk-bundle.css` & `KioskAccessibility.kt`; verifikasi visual kontras di browser & WebView Android nyata tetap perlu dicek langsung.
+
+---
+
+# Standarisasi Page Refresh, Auto-Reload & Async Region — disetujui 2026-12-02
+
+- **Tujuan**: menghilangkan *auto-reload* mendadak tanpa aksi user, menyamakan pola pembaruan halaman Admin (in-place / async region tanpa full reload), dan menstandarisasi transisi reload/redirect yang memang wajib di ruang ujian agar UX konsisten pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Hapus Auto-Reload Mendadak (Kategori 1)**:
+     - `views/admin/suspend/index.php`: hapus `setTimeout(() => window.location.reload(), 1500)` saat `fetchAttempts()` mengembalikan array kosong (`data.length === 0`); tampilkan empty-state di modal secara tenang. Jika terjadi mutasi di modal (`resetAttemptStrikes` / `deleteAttempt`), tandai dirty agar ringkasan baris terkait bisa disegarkan tanpa reload mendadak saat membuka modal.
+     - `views/admin/settings/backup.php`: saat timer countdown Step-Up Vault mencapai `00:00`, hentikan interval tanpa `window.location.reload()`, tampilkan banner/state *"Sesi Vault Berakhir"* + tombol manual **"Buka Ulang Vault"** (server tetap menegakkan otorisasi step-up pada submit).
+  2. **Konversi Aksi AJAX ke In-Place / Async Region (Kategori 2a)**:
+     - `views/admin/users/index.php`: ganti `window.location.reload()` pada *Bulk Assign Grup* dan pasca-*Import Siswa* (tombol Selesai & event `hidden.bs.modal`) dengan `navigateUsers(window.location.href, { fromPopState: true })` (plus sinkronkan `<option>` dropdown filter grup bila membuat grup baru) serta reset state modal import.
+     - `views/admin/kiosk/devices.php`: ganti `setTimeout(() => window.location.reload(), 800)` setelah *Buka Kunci Perangkat* dengan penghapusan baris perangkat & pembaruan counter secara in-place di Alpine (menampilkan empty-state saat 0).
+     - `views/admin/tests/index.php`: ganti `window.location.reload()` setelah AJAX *Generate / Hapus Halaman Statis* dengan pembaruan async region (`navigateTests(window.location.href, { fromPopState: true })`) agar scroll, filter, dan notifikasi sukses tetap utuh.
+  3. **Standarisasi Async Region di Halaman Daftar Admin (Kategori 2b)**:
+     - Migrasikan filter dropdown `onchange="this.form.submit()"`, pencarian, reset filter, dan pagination pada `views/admin/modules/index.php`, `views/admin/subjects/index.php`, dan `views/admin/tests/index.php` ke pola async partial swap (`#modulesAsyncRegion`, `#subjectsAsyncRegion`, `#testsAsyncRegion` + `history.pushState` + `popstate` + fallback navigasi penuh bila fetch gagal) konsisten dengan `users/index.php` & `questions/index.php`.
+  4. **Standarisasi Transisi Wajib di Ruang Ujian & Maintenance (Kategori 3 & 4)**:
+     - Seragamkan jeda reload pasca-unban (`approved` / `superseded` / `already_resolved`) menjadi `1200ms` dan set `window.isSubmitting = true` sebelum `window.location.reload()` di `views/student/exam/take.php`, `public/assets/exam-app.js`, dan `views/bundle/exam.php` agar anti-cheat tidak terpicu saat transisi.
+     - Saat *mode drift* (`dynamic` ↔ `static`) pada `take.php`, `exam-app.js`, dan `static_exam_template.php`, tampilkan indikator transisi singkat (*"Mode ujian diperbarui, mengalihkan..."*, ~`800ms`) + `window.isSubmitting = true` sebelum redirect.
+     - Pertahankan `docker/nginx/html/errors/maintenance.html` auto-redirect saat pulih (dengan pesan jelas) dan `views/auth/maintenance.php` tetap manual (tombol *Kembali ke Login*), serta pertahankan tombol manual reload pada error page, `student/dashboard.php`, dan `settings/index.php` (Reset Sistem).
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `views/admin/suspend/index.php`, `views/admin/settings/backup.php`, `views/admin/users/index.php`, `views/admin/kiosk/devices.php`, `views/admin/tests/index.php`, `views/admin/modules/index.php`, `views/admin/subjects/index.php`, `views/student/exam/take.php`, `public/assets/exam-app.js`, `views/bundle/exam.php`, dan `views/admin/static/static_exam_template.php`.
+  - *Shared state*: `history.pushState` / `popstate` URL query filter di halaman daftar Admin, state modal & CSRF token halaman saat mutasi AJAX, state Alpine `kioskDevices`, serta guard `window.isSubmitting` dan anti-cheat di ruang ujian.
+  - *Kompatibilitas*: seluruh endpoint controller tetap mengembalikan HTML/JSON yang sama; bila fetch async region gagal (mis. 401/network/redirect ke login), fallback langsung ke navigasi penuh `window.location.href` sehingga tidak ada jalan buntu.
+- **Trade-off & Batasan Validasi**:
+  - Menunda redirect *mode drift* ~800ms demi notifikasi visual menambah latensi transisi sub-detik, tetapi mencegah siswa mengira halaman mengalami crash/glitch; menahan auto-reload vault di `backup.php` menjaga input admin tetap utuh, dengan jaminan keamanan tetap di sisi server.
+  - Pengujian otomatis (PHPUnit) memverifikasi kontrak perilaku view/JS (ketiadaan reload terlarang di `suspend`/`backup`/`users`/`devices`/`tests`, keberadaan async region di `modules`/`subjects`/`tests`, serta guard `isSubmitting` & transisi di ruang ujian); interaksi DOM riil & *history navigation* di browser tetap membutuhkan verifikasi manual di browser nyata.
+
+---
+
+# Standarisasi Implicit State Presence, Polling & Header API (`/api/*`) — disetujui 2026-12-02
+
+- **Tujuan**: menghilangkan *implicit state*, *double-write* Redis `active_sessions`, *magic number* interval/TTL yang tersebar, serta duplikasi/pembengkakan header HTTP (~1,5 KB) pada `/api/keep-alive` & `/api/*` agar margin skalabilitas 500 → 1.500+ siswa serentak jauh lebih lega pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Single Source of Truth Backend (`src/app/Libraries/PresencePolicy.php`) & Hapus Double-Write `AuthFilter`**:
+     - Satukan seluruh konstanta presence/online ke `PresencePolicy`: `ONLINE_WINDOW_SECONDS = 300`, `SESSION_TOUCH_INTERVAL_SECONDS = 60`, `DB_SYNC_INTERVAL_SECONDS = 30`, `WS_PRESENCE_FRESH_SECONDS = 90`, `KIOSK_ONLINE_FRESH_SECONDS = 30`, `KIOSK_STALE_FRESH_SECONDS = 75`, `QUEUE_DEAD_SECONDS = 45`.
+     - Ganti seluruh literal hardcoded pada `SessionGuardFilter`, `SyncController`, `AuthController`, `QueueController`, `LiveController`, `LoggingController`, dan `StateRegistry` agar merujuk ke `PresencePolicy`.
+     - Hapus `zAdd('active_sessions')` dan `zRemRangeByScore('active_sessions', ...)` per-request dari `AuthFilter.php` karena `SessionGuardFilter` sudah men-throttle update tiap 60 detik; pindahkan cleanup `zRemRangeByScore` terpusat ke dalam lock 30 detik di `SyncController::keepAlive()` (selain pengecekan kapasitas login di `AuthController` & `QueueController`). Perbaiki komentar usang di `SyncController.php:21`.
+  2. **Standarisasi Interval Polling di `FrontendConfig` (`window.APP_CONFIG.polling`) sesuai Profil Beban**:
+     - **High fan-out (siswa)**: `keep_alive_student_ms = 60000` (seragam di dashboard & halaman lain; menurunkan beban puncak 1.500 siswa di dashboard dari 150 RPS → 25 RPS), `exam_fallback_status_ms = 15000`, `exam_fallback_sync_ms = 60000`, `queue_poll_ms = 5000`.
+     - **Low fan-out (admin/pengawas)**: `keep_alive_staff_ms = 60000`, `access_request_dashboard_ms = 10000`, `access_request_default_ms = 20000`, `proctor_live_fallback_ms = 10000`, `proctor_periodic_resync_ms = 45000`, `kiosk_live_poll_ms = 10000`, `kiosk_outage_poll_ms = 60000`.
+     - **Ambang staleness & scheduler defaults**: ekspos `kiosk_online_fresh_ms` (`30000`) & `kiosk_stale_fresh_ms` (`75000`) dari `PresencePolicy`, serta `hidden_ms = 180000` & `idle_after_ms = 120000`. Pertahankan key flat lama (`keep_alive_ms`, `queue_poll_ms`, `proctor_poll_ms`) untuk kompatibilitas file HTML statis lama.
+     - Perbarui seluruh pemanggil agar membaca `window.APP_CONFIG` (dengan fallback aman): `views/layouts/student.php`, `views/layouts/admin.php`, `views/layouts/proctor.php`, `views/layouts/_access_request_notifier.php`, `views/proctor/live.php`, `views/admin/kiosk/live.php`, `views/admin/static/static_exam_template.php`, `views/auth/queue.php`, dan `public/assets/activity-polling.js`.
+  3. **Perampingan & Penghapusan Duplikasi Header HTTP Khusus `/api/*` (LAN, Windows Launcher, & Cloudflare-friendly)**:
+     - Di `src/app/Config/Filters.php`: kecualikan `api/*` dari filter `secureheaders` HTML penuh (yang menduplikasi header Nginx dan menyebabkan konflik `Referrer-Policy`), namun tetap jaga header minimal JSON (`X-Content-Type-Options: nosniff`, `Cache-Control: no-store` pada `/api/keep-alive`, serta `X-CSRF-TOKEN` dari `csrfheader`) agar jalur tanpa Nginx seperti Windows Launcher tetap terlindungi.
+     - Di `docker/nginx/default.conf`: tambahkan blok `location ^~ /api/` (mempertahankan maintenance flag gate `.maintenance_deps` & `.maintenance_manual` sama seperti `location /`) yang langsung `fastcgi_pass php:9000` ke `index.php` dengan header minimal (`X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'`, `Referrer-Policy: strict-origin-when-cross-origin`), sehingga CSP halaman HTML (~450 byte) & header duplikat tidak lagi dikirim di setiap request `/api/*`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `PresencePolicy`, `AuthFilter`, `SessionGuardFilter`, `SyncController`, `AuthController`, `QueueController`, `LiveController`, `LoggingController`, `StateRegistry`, `FrontendConfig`, `Config\Filters`, `docker/nginx/default.conf`, serta 8 file view/JS layout & live monitoring.
+  - *Shared state*: Redis sorted set `active_sessions`, `last_db_sync_time`, `sync_lock`, session `active_session_synced_at`, tabel `users.last_active_at`, `window.APP_CONFIG`, serta header response Nginx/CI4.
+  - *Kompatibilitas*: perilaku antrean login (`max_concurrent_connections`), daftar User Online di Log, fallback `http_recent` di Pengawas Live, serta rotasi `X-CSRF-TOKEN` di `activity-polling.js` tetap dipertahankan; file HTML ujian statis lama tetap berfungsi melalui fallback literal JS.
+- **Trade-off & Batasan Validasi**:
+  - Interval `keep-alive` dashboard siswa 60 detik menurunkan beban puncak PHP-FPM 6x, dengan trade-off deteksi pasif saat siswa diam total di dashboard (tanpa klik) bila akunnya di-ban/multi-login bergeser dari maks 10 detik menjadi maks 60 detik (saat klik tetap terdeteksi instan).
+  - Pengujian otomatis (PHPUnit) harus memverifikasi konstanta `PresencePolicy`, ketiadaan write `active_sessions` per-request di `AuthFilter`, cleanup terpusat di `SyncController`, struktur `FrontendConfig::get()['polling']`, dan header response `/api/keep-alive` di CI4; verifikasi ukuran header riil di wire LAN (`curl -i`) & Nginx container tetap membutuhkan uji pada runtime Docker/browser nyata.
+
+---
+
+# Pembuatan Grup Inline & Bulk Assign Grup pada Manajemen Pengguna — disetujui 2026-12-02
+
+- **Tujuan**: menghilangkan kebutuhan bolak-balik ke `/admin/groups` ketika admin lupa membuat grup sebelum mengimpor atau menambah siswa, sekaligus memudahkan pengelompokan siswa yang sudah terlanjur diimpor tanpa grup pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Buat Grup Langsung di Modal Import Siswa (`#importModal` & `UserController::import()`)**:
+     - Tambah opsi `+ Buat Grup / Kelas Baru...` (`group_id = "new"`) beserta input `new_group_name` di modal impor siswa.
+     - `UserController::import()` memanggil `GroupModel::findOrCreateByName()` (normalisasi spasi, pencocokan *case-insensitive*, reaktivasi grup soft-deleted/nonaktif, + audit log `ActivityLogModel`) lalu memakai ID grup tersebut sebagai grup cadangan `StudentImporter`.
+     - Saat `group_id` dikosongkan, tampilkan pengingat ringan non-blokir di modal (admin tetap bisa langsung klik Mulai Impor bila Excel sudah memakai kolom `GROUP`).
+  2. **Aksi Massal "Masukkan ke Grup" + Filter "Tanpa Grup" (`/admin/users`)**:
+     - Tambah filter `group_filter` (`''`, `'none'` untuk *Tanpa Grup*, atau ID grup) pada `UserController::index()` dan toolbar `/admin/users` (terintegrasi dengan navigasi asinkron `#usersAsyncRegion`).
+     - Tambah endpoint `POST /admin/users/bulk-assign-group` (`UserController::bulkAssignGroup()`) dengan dukungan memilih grup yang ada atau `+ Buat Grup Baru` (`group_id = "new"`), pilihan mode **`add` (default: tambahkan ke grup)** atau **`replace` (ganti grup lama)**, transaksi DB, invalidasi cache `student_dashboard_tests_{uid}`, dan audit log `ActivityLogModel`.
+  3. **Quick-Create Grup AJAX di Form Tambah/Edit User (`views/admin/users/form.php`)**:
+     - Tambah endpoint Admin-only `POST /admin/groups/quick-store` (`GroupController::quickStore()`) yang mengembalikan JSON grup baru/reaktif + token CSRF terbaru.
+     - Tombol `+ Grup Baru` di panel Keanggotaan Grup membuka dialog SweetAlert2, langsung menambahkan & mencentang grup baru di checklist tanpa meninggalkan form.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Config\Routes`, `GroupModel`, `Admin\GroupController`, `Admin\UserController`, `views/admin/users/index.php`, `views/admin/users/form.php`, dan `ActivityLogModel`.
+  - *Shared state*: MariaDB (`groups`, `user_groups`, `activity_logs`), CI4 cache (`student_dashboard_tests_*`), serta token CSRF halaman saat permintaan AJAX.
+  - *Kompatibilitas*: seluruh alur impor siswa lama (kolom `GROUP` di `.xlsx`, grup cadangan existing, maupun tanpa grup) tetap kompatibel penuh; seluruh rute berada di dalam grup `role:admin`.
+- **Trade-off & Batasan Validasi**:
+  - Pencocokan nama grup secara *case-insensitive* + normalisasi spasi mencegah duplikat seperti `XII IPA 1` vs `xii  ipa 1`, namun variasi tanda baca (mis. `XII-IPA-1` vs `XII IPA 1`) tetap dianggap nama berbeda.
+  - Validasi dilakukan dengan PHPUnit SQLite3 in-memory untuk `GroupModel::findOrCreateByName()`, `GroupController::quickStore()`, `UserController::index()` (filter `Tanpa Grup` & per-grup), `UserController::import()` (`group_id=new`), dan `UserController::bulkAssignGroup()` (mode `add`/`replace` + cache invalidation + audit log); interaksi SweetAlert2/Select2 dan navigasi asinkron perlu diverifikasi di browser fisik.
+
+---
+
+# Automasi Installer Linux Terminal (`install.sh` & `cbt.sh install`) — disetujui 2026-12-02
+
+- **Tujuan**: menyetarakan kemudahan instalasi Linux dengan Windows Portable melalui terminal (tanpa input kredensial DB/Redis/container manual berulang) sekaligus menghilangkan risiko *default/weak credentials* dengan auto-generate sandi kriptografis yang tersimpan di `.env` & `src/.env` (`chmod 0600`) pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Automasi Penuh Kredensial Internal & Pencegahan Sandi Lemah (`scripts/cbt.sh`)**:
+     - Nilai teknis (`DB_DATABASE=cbt-mf`, `DB_USERNAME=cbt_user`, `CONTAINER_PREFIX=ujian`, `DB_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `REDIS_PASSWORD`, `INTRUDER_TOKEN`, `BACKUP_SERVICE_SECRET`) otomatis di-generate secara kriptografis (48–64 hex) saat instalasi baru dan otomatis dipertahankan dari `.env` lama saat re-install.
+     - Sandi Admin yang diketik manual divalidasi minimal 8 karakter, tidak boleh sama dengan username Admin, dan menolak daftar sandi lemah/default umum (`admin`, `admin123`, `password`, `12345678`, dll.). Mengosongkan input sandi Admin otomatis men-generate sandi kuat 16 karakter (huruf besar, kecil, angka tanpa karakter ambigu) dan menampilkannya di ringkasan akhir.
+     - Auto-detect IP LAN server sebagai default `app.baseURL` (fallback `http://localhost:8080/` atau nilai `src/.env` lama) serta normalisasi trailing slash `/`.
+  2. **Tiga Mode Instalasi di `scripts/cbt.sh install`**:
+     - **Default (Mode Cepat)**: 0 pertanyaan DB/Redis/prefix; hanya menanyakan Base URL (Enter = default auto-detect), akun Admin (Enter pada sandi = auto-generate kuat), dan Cloudflare Tunnel Token (opsional).
+     - **Zero-Prompt (`--auto` / `-y`)**: tanpa prompt sama sekali dan tanpa `pause`, mendukung flag opsional `--url`, `--admin-user`, `--admin-pass`, `--cf-token`, `--prefix`, `--dbname`, `--dbuser`.
+     - **Mode Kustom (`--custom`)**: mempertahankan seluruh prompt manual (nama DB, user DB, prefix container, sandi DB [Enter = auto-generate], Redis, Cloudflare, Base URL, Admin) untuk kebutuhan multi-instance/sysadmin.
+  3. **Entrypoint Root (`./install.sh`)**:
+     - Skrip tipis di root repositori yang memeriksa ketersediaan runtime container (`docker`/`podman` + compose); jika belum terpasang memberi panduan instalasi singkat tanpa mengeksekusi skrip eksternal diam-diam, lalu meneruskan seluruh argumen ke `scripts/cbt.sh install "$@"`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `install.sh`, `scripts/cbt.sh` (`run_install`, registry `CMD`), serta pengujian `scripts/tests/test_cbt_install.py`, `test_cbt_db_unban.py`, dan `test_rootless_podman_volumes.py`.
+  - *Shared state*: `.env` akar (`0600`), `src/.env` (`0600`), `.runtime/nginx/html/errors/{403,404}.html`, dan volume MariaDB/Redis/config container.
+  - *Kompatibilitas*: seluruh subperintah `scripts/cbt.sh` lain (`docker`, `config`, `db`, `migrate`, `tune`, `backup`, `reset-install`) dan jalur Podman rootless tetap menggunakan struktur `.env` yang sama.
+- **Trade-off & Batasan Validasi**:
+  - Memilih installer terminal (bukan Web Setup Wizard) tetap membutuhkan akses shell Linux, tetapi menutup risiko jendela setup terbuka di jaringan LAN/publik/VPS sebelum akun Admin terbentuk.
+  - Menolak sandi Admin < 8 karakter atau sandi umum menambah sedikit syarat saat input manual, tetapi menekan risiko kompromi akun Admin sejak hari pertama pemasangan.
+  - Validasi dilakukan dengan `bash -n` (cek sintaks saja) dan suite Python `unittest` dengan stub `docker` untuk menguji mode `--auto`, mode cepat, mode `--custom`, penolakan sandi lemah, normalisasi URL, izin file `0600`, dan reuse `.env`; pemasangan penuh terhadap daemon Docker/Podman & MariaDB live tetap perlu diverifikasi di host ber-container.
+
+---
+
+# Optimasi & Peningkatan Pengaturan Logo & Tampilan (`/admin/settings/appearance`) — disetujui 2026-12-02
+
+- **Tujuan**: mempercepat muat aset visual di perangkat siswa (optimasi gambar otomatis & dukungan WebP), mencegah konfigurasi warna/tipografi rusak via validasi ketat server + sanitasi render, serta meningkatkan pengalaman kustomisasi tema dengan preset 1-klik, indikator kontras WCAG AA, dan pratinjau langsung 2-tab (`Login` | `Ujian`) pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Optimasi Gambar Otomatis & Validasi Server (`App\Libraries\AppearanceHelper`, `Admin\SettingController`)**:
+     - Izinkan format `.webp` untuk `app_logo`, `app_favicon`, dan `login_background`.
+     - Resize & kompresi gambar raster otomatis via PHP GD saat upload (SVG & ICO tetap utuh; SVG tetap melalui `sanitizeSvg()`): `login_background` maks `1920px` (kualitas 82), `app_logo` maks `512px` (transparansi dipertahankan), `app_favicon` maks `128px` (transparansi dipertahankan), dengan fallback aman menyimpan file asli bila GD tidak tersedia/gagal.
+     - Validasi & sanitasi server pada section `appearance`: `primary_color`/`secondary_color`/`text_color` wajib `#RRGGBB` (fallback default *Ink & Moss* `#0b7d60`, `#f4f5f6`, `#131517` agar lolos WCAG AA ≥ 4.5:1 terhadap teks putih), `border_radius` di-clamp `[0..24]`, `font_family` whitelist `['Inter', 'Outfit']`.
+     - Sanitasi nilai warna sebelum `sscanf` di `views/layouts/student.php` dan `views/auth/login.php` via `AppearanceHelper`.
+  2. **Theme Customizer, Preset & Cek Kontras WCAG (`views/admin/settings/sections/appearance.php`)**:
+     - 5 preset tema 1-klik (*Ink & Moss* [default], *Biru Akademik*, *Indigo*, *Marun*, *Slate*) + tombol lokal **Default Tampilan** (hanya mengisi ulang input tema tanpa mereset grup sistem lain).
+     - Input kode warna HEX editable 2-arah (sinkron dengan color picker & dirty tracker).
+     - Indikator kontras **WCAG AA** real-time untuk *Teks vs Latar* (≥ 4.5:1) dan *Tombol Utama vs Teks Putih* (≥ 4.5:1).
+  3. **Upload Tile & Pratinjau Langsung 2-Tab (`Login` | `Ujian`)**:
+     - Pratinjau file lokal instan (`URL.createObjectURL`) saat memilih file pada tile upload + info ukuran file & validasi ukuran awal di klien.
+     - Pratinjau langsung 2-tab (**Halaman Ujian** | **Halaman Login**) yang menampilkan `app_logo` asli, `login_background` asli, `app_name`, `font_family` asli (muat `inter.css` khusus di section `appearance`), `border_radius`, dan ketiga warna secara real-time.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `App\Libraries\AppearanceHelper`, `Admin\SettingController`, `views/admin/settings/index.php`, `views/admin/settings/sections/appearance.php`, `views/layouts/student.php`, dan `views/auth/login.php`.
+  - *Shared state*: MariaDB (`settings`, `activity_logs`), CI4 cache (`setting_*`), filesystem (`public/uploads/*`).
+  - *Kompatibilitas*: nilai warna/aset lama yang sudah tersimpan di DB tetap dipakai apa adanya; default *Ink & Moss* hanya berlaku untuk instalasi baru, nilai invalid, atau klik reset tampilan.
+- **Trade-off & Batasan Validasi**:
+  - Kompresi GD menambah sedikit beban CPU (~50–200 ms) hanya pada saat admin mengunggah gambar, tetapi memangkas ukuran berkas secara signifikan untuk ratusan siswa yang memuat halaman login/ujian.
+  - Validasi PHPUnit mencakup sanitasi warna/font/radius, kalkulasi kontras WCAG, resize & kompresi nyata PHP GD (JPEG/PNG/WebP), serta `SettingController::update('appearance')`; tampilan pratinjau 2-tab, instant file preview, dan responsivitas CSS perlu diverifikasi di browser fisik.
+
+---
+
+# Admin Anti-Overload & Skala Besar (Scope Switcher, Arsip & Index DB) — disetujui 2026-12-02
+
+- **Tujuan**: mencegah *information overload* bagi Admin ketika jumlah ujian, modul, dan soal tumbuh hingga puluhan ribu (akibat *strict ownership* antar-guru dan akumulasi lintas semester) sekaligus menyiapkan performa query database pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-02)**:
+  1. **Scope Switcher & Filter Guru khusus Admin (default: `Milik Saya`)**:
+     - Berlaku pada 4 menu: **Modul** (`/admin/modules`), **Subjek** (`/admin/subjects`), **Bank Soal** (`/admin/questions`), dan **Ujian** (`/admin/tests`).
+     - Admin mendapatkan toggle **`Milik Saya` (`scope=mine`, default)** | **`Semua Pembuat` (`scope=all`)** plus dropdown filter pembuat (`owner_id`) saat `scope=all` (dan pencarian `q` yang konsisten di keempat menu).
+     - Saat `owner_id` dipilih secara eksplisit, otomatis aktifkan `scope=all` untuk `owner_id` tersebut.
+     - Role `guru` tetap terkunci keras (*strict ownership*) ke `actorUserId()` dan mengabaikan parameter `scope` / `owner_id` dari query string.
+  2. **Fitur Arsip (`archived_at`) pada Ujian & Modul**:
+     - Tambah migrasi kolom nullable `archived_at DATETIME NULL` pada tabel `tests` dan `modules` (plus `allowedFields` di `TestModel` & `ModuleModel`).
+     - Tambah aksi **Arsipkan** (`POST /admin/tests/archive/{id}`, `POST /admin/modules/archive/{id}`) dan **Pulihkan dari Arsip** (`POST /admin/tests/unarchive/{id}`, `POST /admin/modules/unarchive/{id}`) dengan pemeriksaan `canAccessOwnedResource()` + audit log `ActivityLogModel`.
+     - Tab/filter **`Aktif` (default, `archived_at IS NULL`)** vs **`Arsip` (`archived_at IS NOT NULL`)** pada Daftar Ujian & Daftar Modul.
+     - **Guardrail perilaku data terarsip**:
+       - Ujian yang diarsipkan otomatis dinonaktifkan (`is_enabled = 0`) agar tidak muncul di dashboard siswa baru, namun seluruh `test_attempts`, `test_logs`, nilai, dan laporan di `ReportController` / `ResultController` tetap utuh dan dapat dibuka.
+       - Modul yang diarsipkan tidak muncul di dropdown pembuatan subjek/set soal baru, namun soal & ujian lama yang sudah memakainya tetap utuh dan tidak rusak.
+  3. **Optimasi Index Database untuk Puluhan Ribu Soal**:
+     - Tambah migrasi index komposit idempoten (cek `information_schema.STATISTICS` dulu):
+       - `tests`: `idx_tests_owner_active_archived (user_id, deleted_at, archived_at, id)`
+       - `modules`: `idx_modules_owner_active_archived (user_id, deleted_at, archived_at, id)`
+       - `subjects`: `idx_subjects_owner_deleted (user_id, deleted_at, id)`
+       - `questions`: `idx_questions_subject_deleted (subject_id, deleted_at, id)`
+     - Tambah `FULLTEXT INDEX ft_questions_text (description)` pada kolom teks soal aktual (`questions.description`, bukan `question_text` yang ada di `test_logs`), dan gunakan pencarian `MATCH(questions.description) AGAINST(? IN BOOLEAN MODE)` (dengan fallback aman ke `LIKE` untuk kata < 3 karakter, simbol khusus, atau driver non-MySQL/SQLite saat test) di `QuestionController::index()`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Config\Routes`, `Admin\ModuleController`, `Admin\SubjectController`, `Admin\QuestionController`, `Admin\TestController`, `ModuleModel`, `TestModel`, `views/admin/modules/index.php`, `views/admin/subjects/index.php`, `views/admin/questions/index.php`, `views/admin/tests/index.php`, serta `ActivityLogModel`.
+  - *Shared state*: MariaDB (`tests`, `modules`, `subjects`, `questions`, `activity_logs`), CI4 cache (`test_details_*`, `student_dashboard_tests_*` diinvalidasi saat `archive`/`unarchive` ujian).
+  - *Kompatibilitas*: `ReportController`, `ResultController`, `ItemAnalysisController`, dan riwayat siswa tetap membaca ujian terarsip (karena `archived_at` terpisah dari `deleted_at`).
+- **Trade-off & Batasan Validasi**:
+  - Default `scope=mine` bagi Admin membuat layar harian bersih tanpa banjir data guru lain, dengan *trade-off* Admin butuh 1 klik ke `Semua Pembuat` ketika ingin mengaudit/mencari ujian milik guru lain.
+  - `FULLTEXT INDEX` MariaDB mempercepat pencarian pada puluhan ribu `LONGTEXT` soal secara drastis dibanding `LIKE '%...%'`, namun kata pendek (< 3 karakter) atau simbol khusus tetap memerlukan fallback `LIKE`.
+  - Validasi dilakukan dengan PHPUnit (isolasi `scope`/`owner_id` Admin vs Guru, siklus `archive`/`unarchive` + invalidasi cache + audit log, serta fallback pencarian) dan verifikasi migrasi di MariaDB live saat container aktif.
+
+---
+
+# Refactor Menu Pengaturan Sub-Pages & Hardening Implicit State — disetujui 2026-12-02
+
+- **Tujuan**: memecah halaman monolitik `/admin/settings` menjadi sub-page terisolasi per kategori, menyambungkan opsi pengaturan yang sebelumnya tidak terbaca/tersembunyi, serta menuntaskan *implicit state* pada simpan, upload, reset, dan clear cache.
+- **Keputusan Desain**:
+  1. **Struktur Navigasi Sub-Page (`/admin/settings/{section}`)**:
+     - Pecah ke 5 sub-page dengan sidebar rail yang sama: `website`, `appearance`, `exam`, `security`, `system` (konsisten dengan `tmf-migration` dan `backup` yang sudah sub-page). `/admin/settings` mengarah ke `website` (atau merender `website` sebagai default).
+     - `POST /admin/settings/{section}` hanya memvalidasi dan menyimpan key milik `{section}` tersebut (`SECTION_KEYS` & `BOOLEAN_KEYS` terisolasi per section), lalu redirect kembali ke `/admin/settings/{section}` yang sama.
+     - View dipecah menjadi layout wrapper/rail bersama + 5 view parsial per section (menggantikan 1 file 1.718 baris).
+  2. **Perbaikan & Penambahan Opsi**:
+     - **Default Ujian (`exam`)**: tambah dukungan tipe `float` di `SettingModel::getValue()`/`KEY_META` untuk `default_score_right`, `default_score_wrong`, `default_score_unanswered` (agar nilai `step="0.5"` tidak terpotong menjadi `int`); sambungkan seluruh default ujian (`default_duration`, `default_passing_grade`, `default_score_*`, `mcma_partial_score`, `default_random_questions`, `default_random_answers`, `auto_submit`) ke `TestController::create()` dan prefill `views/admin/tests/form.php`.
+     - **Keamanan Login (`security`)**: tampilkan 3 opsi yang sudah aktif di `AuthController` & `LoginThrottle` namun sebelumnya tersembunyi di UI: `max_login_attempts`, `lockout_duration` (menit), dan `login_pair_max_attempts`.
+     - **Zona Waktu (`website`)**: jadikan **read-only** menampilkan timezone aktif dari `Config\App::$appTimezone` / `.env` (`APP_TIMEZONE`) dengan catatan penjelas agar tidak memberi ilusi perubahan runtime.
+     - **Manajemen Aset Gambar (`appearance` & `security`)**: tambah opsi hapus untuk `app_logo`, `app_favicon`, `login_background`, dan `anti_cheat_logo`; otomatis hapus file lama di `FCPATH . 'uploads/'` (dengan validasi path aman di dalam `uploads/`) saat file diganti atau dihapus.
+  3. **Perbaikan Implicit State**:
+     - **`resetSettings()`**: berhenti memakai `TRUNCATE TABLE settings`; hanya hapus & isi ulang 5 grup Pengaturan Sistem (`general`, `logo`, `exam`, `security`, `system`), **tidak menyentuh** grup `kiosk` (EXAMBRO/SEB), sertakan `websocket_url` (`''`) di defaults, hapus file upload lama milik `app_logo`/`app_favicon`/`login_background`/`anti_cheat_logo`, serta bersihkan cache & flag `.session_match_ip_*` / `MaintenanceFlag::MODE_MANUAL`.
+     - **Audit Log**: catat perubahan pengaturan (`update_settings`) beserta section & daftar key berubah, serta `reset_settings` ke `ActivityLogModel`.
+     - **Upload Error Flash**: kumpulkan error validasi upload di `handleFileUpload()` dan jangan timpa dengan flash `success` polos (tampilkan `warning`/`error` eksplisit jika ada upload gagal).
+     - **`clearCache()`**: jangan telan exception menjadi `status: success`; kembalikan status error HTTP 500 + pesan jujur bila `service('cache')->clean()` gagal, serta perjelas teks UI bahwa yang dibersihkan adalah cache aplikasi CI4 (termasuk cache setting/dashboard).
+     - **Dirty-state Guard**: tambah `beforeunload` warning (dan konfirmasi saat klik link rail lain) bila form sub-page memiliki perubahan yang belum disimpan.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `Config\Routes`, `Admin\SettingController`, `SettingModel`, `Admin\TestController::create()`, `views/admin/tests/form.php`, `views/layouts/admin.php` (active state sidebar), `views/admin/settings/*`, serta `ActivityLogModel`.
+  - *Shared state*: MariaDB (`settings`, `activity_logs`), CI4 cache (`setting_*`), filesystem (`public/uploads/*`, `writable/.session_match_ip_*`, `writable/.maintenance_manual`).
+  - *Kompatibilitas*: `KioskSettingsController` (grup `kiosk` & SEB) tidak berubah jalur dan tidak lagi terdampak oleh `resetSettings()`; `AuthController` & `LoginThrottle` tetap membaca key yang sama (`max_login_attempts`, `lockout_duration`, `login_pair_max_attempts`).
+- **Trade-off & Batasan Validasi**:
+  - Memecah ke sub-page berarti perpindahan kategori memerlukan request halaman baru dan perubahan lintas kategori disimpan per kategori, tetapi menghilangkan risiko *cross-tab boolean overwrite* dan membuat URL dapat di-bookmark/refresh.
+  - Membuat `timezone` read-only menghilangkan fleksibilitas ubah zona waktu dari UI, namun mencegah pergeseran mendadak jadwal/timestamp ujian yang sedang aktif.
+  - Validasi dilakukan dengan unit/integration test PHP untuk isolasi section update, `float` casting `SettingModel`, `resetSettings()` tanpa menyentuh `kiosk`, penghapusan file upload lama, error handling `clearCache()`, dan prefill `TestController::create()`.
+
+---
+
+# Live Proctor Unban, Paksa Kumpul & Undo Paksa Kumpul — disetujui 2026-12-01
+
+- **Tujuan**: memberi pengawas kemampuan melepas ban ujian / reset sesi langsung di Live Proctor (`/proctor/live/{id}`) serta fitur **Paksa Kumpul (Force Finish)** dengan *guardrail* berlapis dan pemulihan **Undo Kumpul** khusus Admin pada branch `v2.0.0` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-12-01)**:
+  1. **Unban & Reset Sesi di Live Proctor (`POST /proctor/live/unban-student`)**:
+     - Role `proctor`, `guru` (pemilik ujian), dan `admin` dapat melepas **ban ujian saja** (`pause_reason` = `cheat_ban` atau `proctor_eject`) dan/atau melakukan **Reset Sesi** multi-login pada peserta `role = 'siswa'` yang memiliki attempt di `test_id` terpantau.
+     - Ban manual akun oleh Admin (`account_ban`) dan ban perangkat EXAMBRO (`device_ban_eject`) **ditolak keras** untuk non-Admin (ban perangkat tetap khusus menu Live EXAMBRO / Perangkat Diblokir).
+     - Wajib isi alasan singkat minimal 5 karakter, dicatat di `activity_logs` (`proctor_unban_exam` / `proctor_reset_session`), dan mem-broadcast `proctor_alert: attempt_released`.
+  2. **Paksa Kumpul / Force Finish (`POST /proctor/live/force-finish`)**:
+     - **Admin** & **Guru (pemilik ujian)** dapat melakukan Paksa Kumpul langsung **per siswa** (tidak ada tombol massal).
+     - **Proktor** secara default mengajukan permintaan lewat modal **Lapor Admin** (`action = 'force_finish'`). Admin dapat mengaktifkan izin Paksa Kumpul langsung per-siswa untuk Proktor secara *opt-in* melalui Pengaturan Keamanan (`allow_proctor_force_finish`, default `'0'` / OFF).
+     - Alur *fail-closed*: wajib alasan minimal 5 karakter → `ExamService::flushRedisAnswersToDb()` (gagal/abort bila Redis tidak terjangkau atau sinkronisasi gagal agar jawaban di buffer Redis tidak hilang) → `ScoringEngine::calculateAndSaveScore($attemptId, 'force_finish')` → invalidasi cache attempt/dashboard → audit log `proctor_force_finish` → broadcast WS `finished` ke siswa & `proctor_alert: student_finished` (`completion_reason = 'force_finish'`).
+  3. **Admin Undo Paksa Kumpul (`POST /proctor/live/undo-force-finish`)**:
+     - **Khusus Admin** (`RolePolicy::canUndoForceFinish`): hanya dapat membuka kembali attempt berstatus `COMPLETED (3)` dengan `completion_reason = 'force_finish'` (menolak keras `manual_submit`, `auto_submit_cheat`, `expiry_cron`) kembali ke `ACTIVE (1)` (`completion_reason = 'none'`, `finished_at = NULL`), selama akun siswa masih aktif (`is_active = 1`). Dicatat di `activity_logs` (`admin_undo_force_finish`) dan mem-broadcast `proctor_alert: attempt_released`.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: `RolePolicy`, `AttemptStatus`, `StateRegistry`, `ProctorAction` (`unbanExamStudent`, `forceFinish`, `undoForceFinish`), `Proctor\LiveController`, `Admin\SettingController`, `Config\Routes`, `views/proctor/live.php`, dan `views/admin/settings/index.php`.
+  - *Shared state*: MariaDB (`test_attempts`, `users`, `activity_logs`, `settings`), Redis (`exam_answers:*`, `active_sessions`, `user_auth_state:*`, `user_idle_state:*`, `user_login_device:*`, `exam_events`), dan CI4 cache (`attempt_*`, `active_attempt_*`, `student_dashboard_tests_*`, `setting_allow_proctor_force_finish`).
+- **Trade-off & Batasan Validasi**:
+  - Membatasi Force Finish hanya *per-siswa* dengan alasan wajib + *opt-in* Proktor menambah satu langkah klik dibanding tombol massal, namun menurunkan drastis risiko salah klik yang menghentikan ujian satu ruangan sekaligus.
+  - Alur *fail-closed* `flushRedisAnswersToDb()` mencegah kehilangan jawaban siswa ketika Redis bermasalah, dengan *trade-off* tombol Paksa Kumpul akan mengembalikan error hingga Redis pulih.
+  - `Undo Kumpul` mengembalikan status ke `ACTIVE (1)` tanpa menambah waktu ujian secara otomatis; jika batas waktu ujian (`end_time` atau durasi) sudah habis, Admin tetap perlu memakai fitur Tambah Waktu bila ingin siswa melanjutkan.
+
+---
+
+# Implicit State Hardening `v2.0.0` (`#1`–`#38`) — disetujui 2026-11-27
+
+- **Tujuan & Batasan**: menuntaskan seluruh *implicit state* lintas lapisan (`#1`–`#38` di `version-2.0.0.0-implicit.md`) sesuai keputusan user pada branch **`v2.0.0`** saja (tanpa branch baru, tanpa menyentuh Railway).
+- **Keputusan Desain Inti (Ringkas, Padat, Sesuai Kondisi Lapangan)**:
+  1. **Alur Ujian, Attempt, Skoring, Laporan & Cache (`#1`–`#10`)**:
+     - `#1`: Hapus fallback tebak-tebakan lama `pause_reason` / `classifyPausedSemantics()` ketika kolom eksplisit tersedia, luruskan pesan `PAUSED` vs `LOCKED` mengikuti `pause_reason` & `StateRegistry`, cek `is_banned` dari status `LOCKED`/`is_active`/flag resmi, dan jangan fallback status null di `LiveController` ke `CREATED`.
+     - `#2`: Pensiunkan `CREATED (0)` (normalisasi pemetaan ke `1..4`, hilangkan dari query aktif/cheat, sinkronkan `AttemptStatus` & `StateRegistry`).
+     - `#3`: `is_repeatable = 1` membuat baris baru dengan `attempt_number + 1` (preserve history) + invalidasi cache pasca-commit + bersihkan Redis `exam_answers:{old}` & `kiosk_hb_ctx:{old}` bila perlu.
+     - `#4`: `releaseSuspendedUser()` & `resetStrikes*` hanya mereset `cheat_strikes` pada attempt non-`COMPLETED` (`status != 3`), dan `unbanned_at` hanya ditulis saat akun benar-benar dibuka dari status banned/nonaktif.
+     - `#5`: `tests.end_time` jadi *hard cap* mutlak (termasuk saat ujian aktif & `FinalizeExams`, serta dukung `duration_minutes = 0` / `LOCKED` di `extendTime`), dan `FinalizeExams` menunda finalisasi (`sync_pending_retry` / skip) saat Redis tak terjangkau alih-alih skor DB-only.
+     - `#6`: `ScoringEngine` memberi skor `0` / `score_unanswered` untuk esai manual yang benar-benar kosong (hanya yang berisi jawaban yang berstatus `NULL`/pending), snapshot `answer_mode` & bobot skor ke `test_logs`/`test_attempts`, serta kunci validasi `status = 3`, rentang `[0, score_right]`, & transaksi di `ResultController::updateManualScore()`/`gradeSave()`.
+     - `#7`: Perbaiki `ReportController`: indeks detail Excel pakai `question_id` (konsisten saat `random_questions = 1`), samakan kode tipe soal (`4 = Menjodohkan`, `5 = Benar/Salah`), buka `TestController::addSubjectSet()` ke `in_list[0..5]`, dan kembalikan kolom `test_logs.question_text`/`answer_text`/`test_log_answers.answer_text` menjadi `NULL`-able + deteksi jawaban kosong berbasis JSON/string kosong.
+     - `#8`: `StudentApiController::results()` & `review()` terapkan `ExamVisibility` penuh (sensor skor & status benar/salah saat `show_score = false`), serta sinkronkan/rapikan kolom legacy `results_visible`/`report_visible`.
+     - `#9`: Otorisasi `question_type` dari `$log->question_type`, hentikan `strip_tags()` yang memotong `<` pada esai (simpan mentah, escape saat render), simpan `answered_at` di payload Redis (tulis ke DB saat flush), dan simpan `is_unsure` ke server (`TestLogModel::$allowedFields` + payload autosave).
+     - `#10`: Pisahkan cache soal `attempt_questions_*` dari mutasi jawaban, invalidasi `student_dashboard_tests_*` / cache tes saat admin mengubah ujian/peserta, dan cache koneksi `RedisClient::getInstance()` per-request tanpa `PING` berulang.
+  2. **Auth, Sesi, Antrean, Reset Sandi `v2.0.0`, Maintenance & Pengaturan (`#11`–`#19`)**:
+     - `#11`: `UserController::update()` (`is_active = 1`) membersihkan sentinel `'BANNED'` & `user_idle_state` di Redis (via jalur pelepasan terpadu).
+     - `#12`: Perbarui `active_sessions` secara merata pada request halaman terautentikasi (`RoleFilter` / `SessionGuardFilter` untuk request non-pasif).
+     - `#13`: Kecualikan `admin`/`guru`/`proctor` dari kuota antrean `/queue`, mulai timer idle 30 menit baru setelah dequeue di `QueueController::ping()`, pakai cek/admit atomik (Lua), arahkan `Home`/`login` saat `is_queued`, dan beri respons JSON untuk klien API/Kiosk.
+     - `#14`: Tambah setting `session_match_ip` (bawaan `'1'` / aktif, bisa dimatikan dari Pengaturan untuk siswa pengguna paket data seluler) dan samakan tracking idle saat `prevent_multi_login = 0`.
+     - `#15`: `quickResetPassword()` & `bulkGeneratePasswords()` lewati / jangan beri `cred_grace_until` + sinyal WS ke akun `is_active = 0`, bungkus mutasi DB bulk dalam transaksi (atau rollback jika `.xlsx` gagal), dan samakan sumber baca `cred_grace_until` (`UserAuthState` + DB).
+     - `#16`: `UserModel::reuseDeletedUser()` reset `login_attempts = 0`, `locked_until = null`, `unbanned_at = null`, `cred_version = 1`, dan bersihkan kunci throttle/idle Redis lama.
+     - `#17`: Satukan definisi key di `SettingController` (termasuk `allow_registration`, `max_login_attempts`, `lockout_duration`, `login_pair_max_attempts`, `school_name`, `session_match_ip`), dan `resetSettings()` bersihkan cache Redis `setting_*` serta `MaintenanceFlag::MODE_MANUAL`.
+     - `#18`: Saat `.maintenance_manual` aktif, kecualikan `/login`, `/admin*`, & asetnya di Nginx agar admin dapat mematikannya lewat web; cegat `/queue`, `POST /login`, dan `/ws` saat maintenance; gabungkan info `deps` di `maintenance-check.php`.
+     - `#19`: `UserController::unlock()` pakai `clearForPair()` (bukan `clearUserIpLockout()` satu lab), `SuspendController::_doResetLogin()` ikut reset kolom DB lockout, pisahkan kuota `submitAccessRequest()`, samakan `KIOSK_CORS_ORIGIN` di `CorsApiFilter` + `KioskOriginCsrfFilter`, serta samakan `api/keep-alive` & `api/seb/verify`.
+  3. **Backup Vault `v2.0.0`, Migrasi TMF, Worker, Word Rich-Content & Skema DB (`#20`–`#27`)**:
+     - `#20`: Startup recovery di `docker/backup-service/server.py`: bersihkan `work/`, tandai job `running` yang terputus jadi `failed`, dan bersihkan/sinkronkan `.maintenance_manual`.
+     - `#21`: Pindahkan `migrations()->latest()` pasca-restore dari `GET jobStatus()` ke gerbang satu-kali terlock pasca-restore (mis. saat startup/request admin terautentikasi berikutnya / flag `.post_restore_migrate`).
+     - `#22`: Pertahankan `.cbtbak` **DB-only** (lebih cepat & ringan), tampilkan keterangan eksplisit di UI Backup bahwa gambar `uploads/` tidak termasuk, perketat guard restore (`status IN (1, 2, 4)`), dan validasi urutan/offset chunk di `BackupController::uploadChunk()`.
+     - `#23`: `TmfImporter` samakan perilaku Dry-Run vs Commit (jangan hidupkan diam-diam modul/mapel/akun soft-deleted; laporkan konflik username/email/NIS di hasil migrasi).
+     - `#24`: Tahan penulisan gambar base64 TMF sampai sebelum commit (rollback bersih bila gagal), tunda `@unlink($stagedPath)` hingga worker sukses (atau TTL 1 jam), dan ketatkan parsing/batas memori `.sql` di `TmfArchiveParser`.
+     - `#25`: Pertahankan `usleep(50000)` di `StudentImporter` agar DB santai, tambah callback `beat()` berkala di parser file besar (`WordBlockExtractor`/`TmfArchiveParser`), dan invalidasi cache chart guru saat impor siswa/grup.
+     - `#26`: Saat `CBT_WORD_RICH_CONTENT=0`, tetap jalankan cek error `E008` pada tabel pasangan yang memakai merge cell dan tampilkan status kill-switch secara eksplisit di pratinjau.
+     - `#27`: Tambah migrasi virtual column `active_name` untuk `modules`, `subjects`, `groups`, `tests` (seperti `users`),lookup dinamis FK `test_logs` via `information_schema`, dan samakan kapasitas teks snapshot `test_logs.question_text` (`LONGTEXT`).
+  4. **Frontend Ujian, HTML Statis, Kiosk Bundle & UI `v2.0.0` (`#28`–`#32`)**:
+     - `#28`: Sinkronkan `take.php` & `static_exam_template.php`: tambah `flushPendingSaves()` sebelum `submitFinish()`, pakai `serverTimeOffsetMs`, perbaiki `restoreLocalBackup` ke `log_id`, tambah banner error simpan menetap, samakan pesan `ejected` vs `kick`, dan amankan `sendBeacon` + `logoutAndRedirect` CSRF.
+     - `#29`: Hapus `localStorage` per-attempt (`cbt_backup_attempt_*`, `current_question_index_*`) setelah `submitFinish()` sukses, dan implementasikan toggle `showMenu` / `show_menu` di semua klien ujian.
+     - `#30`: Perbaiki deteksi lazy-load KaTeX (`\\(`, `\\[`) di `static_exam_template.php` dan bug `.classList.add('show')` pada shim `bootstrap.Modal` di `bundle/exam.php` (tetap andalkan MathML Core native di Kiosk Bundle `< 300 KB`).
+     - `#31`: Hapus `data-client` Admin di `static_exam_template.php` (biarkan UUID acak per siswa), hydrate `passingScore`/`allowNoanswer`/`wsUrl`/`APP_CONFIG` terbaru dari `/api/exam/init` untuk statis & Kiosk Bundle.
+     - `#32`: Tambah persistensi `localStorage` progres job Backup & TMF (tahan F5 seperti `AdminImport`), catatan zona waktu server pada picker 24 jam di `tests/form.php`, dan tambah banner panduan siswa (`_howto_banner`) ke `bundle/dashboard.php` jika muat anggaran bundle.
+  5. **Realtime WS, Proctor Live, Android Kiosk & Infra (`#33`–`#38`)**:
+     - `#33`: Tambah `syncSnapshot()` saat `proctor/live.php` kembali ke `live_ws` setelah `pubsub_degraded`, shutdown hook `SIGTERM`/`SIGINT` bersihkan `ws_presence` di `WebSocketServe`, dan perbaiki argumen ganda di `WebSocketServerHandler::validateStudentSessionsAsync()`.
+     - `#34`: Tambah resync snapshot ringan berkala (`30–60s`) di `proctor/live.php` + timer penurun status kiosk, dan tandai kedaluwarsa secara eksplisit untuk `student_access_requests` > 2 jam.
+     - `#35`: Satukan konstanta threshold Kiosk (`30s` online, `75s` stale/tolak, `120s` prune/audit, `240s` TTL Redis), kecualikan `api/kiosk/*` dari `multilogin`, bind `device_id` di `kiosk_hb_token` / `kiosk-heartbeat.php` bila tersedia, dan bersihkan binding `kiosk_device_user` saat attempt siswa selesai/dirilis.
+     - `#36`: Android Kiosk: reset `UiBundleManager.examActive` saat cold-start `onCreate()`, baca/simpan `clipboardGuardEnabled` & waiver izin di `prefs`/`savedInstanceState`, tambah generation counter pada `fetchServerKioskConfig()`, ganti `"TOKEN"` dengan nullable `token: String?`, dan pisahkan peredam sirene dari warning beep tombol.
+     - `#37`: Android Kiosk: pisahkan error jaringan dari lockout `OfflineExitCode` (10 menit), hapus entri `OfflineExitAudit` per-ID yang terkirim, pertahankan wajib `expectedZipSha` untuk sideload offline, dan hapus `PREF_SAVED_FILTER` hanya bila `setFilter()` sukses.
+     - `#38`: Tambah healthcheck `cron` (`docker-compose.yml`), samakan pembacaan `app.trustedProxyIPs` + cleanup rate-limit di `public/maintenance-check.php`, dan tambah deteksi/peringatan drift `.env` di `scripts/cbt.sh`.
+
+---
+
+# Banner First-Visit: "What's New / Apa yang Baru" (Admin) & "Bagaimana" (Siswa) — 2026-11-27
+
+- **Tujuan**: menampilkan banner onboarding berbasis `what-improve.md` (`v2.0.0`) saat pengguna pertama kali masuk setelah login, menggunakan `localStorage` ter-versi & per-user agar tidak muncul berulang setelah ditutup namun tetap dapat dibuka kembali sewaktu-waktu, tanpa mengubah skema DB, Redis, autentikasi, atau Railway.
+- **Keputusan Desain**:
+  1. **Banner Admin/Guru — "What's New · Apa yang Baru" (`views/admin/_whats_new_banner.php`, `views/admin/dashboard.php`)**:
+     - Disimpan di `localStorage` dengan kunci `cbt_whats_new_dismissed_v{app_version}_u{user_id}` (fallback aman jika storage diblokir).
+     - Anti-flicker: elemen di-render `hidden` secara default lalu langsung dievaluasi lewat skrip inline sinkron sebelum paint; tombol ghost **Apa yang Baru** di `.page-head .actions` muncul saat banner ditutup agar bisa dibuka ulang.
+     - Konten *role-aware* dari `what-improve.md`: role `admin` menampilkan 4 highlight utama + tautan cepat (Brankas Backup & Restore, Wizard Migrasi TMF/TCExam, Sandi Acak/Auto-Group/Kartu A4, Jadwal 24 Jam & Ujian Mobile 0% CDN); role `guru` hanya menampilkan 4 highlight sesuai hak aksesnya tanpa tautan khusus admin agar tidak memicu `403`.
+     - Selaras desain *Ink & Moss* (Light & Dark Mode, radius konsentris, Bootstrap Icons tanpa emoji).
+  2. **Banner Siswa — "Bagaimana Cara Mengerjakan Ujian?" (`views/student/_howto_banner.php`, `views/student/dashboard.php`)**:
+     - Disimpan di `localStorage` dengan kunci `cbt_student_howto_dismissed_v{app_version}_u{user_id}`.
+     - Menyajikan 4 langkah praktis bernomor (`01`–`04`, `tabular-nums`) yang mencerminkan UX ujian `v2.0.0`: (1) Pilih & Mulai Ujian, (2) Navigasi Bawah & Daftar Soal `1/N`, (3) Atur Ukuran Huruf `A-/A/A+` & Geser Rumus/Tabel, (4) Menjawab 5 Tipe Soal & Mengakhiri Ujian.
+     - Tombol pemicu ringan **Panduan Ujian** di `.sd-hero` saat banner ditutup; selaras token `--sd-*` & warna tema kustom `--color-primary`, nyaman di layar ponsel (`360px+`).
+  3. **Lokalisasi (`Language/id/App.php`, `Language/en/App.php`)**:
+     - Menambahkan kunci terjemahan ID & EN untuk judul, subjudul, tombol tutup/buka ulang, dan konten kedua banner.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: hanya di-include pada `views/admin/dashboard.php` (dipanggil `Admin\DashboardController::index()`) dan `views/student/dashboard.php` (dipanggil `Student\DashboardController::index()`). Tidak menyentuh controller, model, route, skema DB, Redis, autentikasi, ujian (`take.php`), Kiosk APK, maupun Railway.
+  - *Shared state*: hanya membaca `session('role')`, `session('user_id')`, `FrontendConfig::value('app_version')`, serta menulis 1 kunci `localStorage` terisolasi per versi & per user di browser klien.
+- **Trade-off & Batasan Validasi**:
+  - Memakai `localStorage` di sisi klien membuat fitur 0-overhead pada database/server, dengan *trade-off* banner akan muncul kembali jika pengguna berpindah perangkat/browser atau menghapus data situs (perilaku yang wajar untuk panduan onboarding).
+  - Validasi dilakukan via `php -l` (hanya memeriksa sintaks parser PHP, bukan eksekusi runtime browser), inspeksi manual alur logika & lokalisasi, serta pengujian rendering/DOM jika runtime tersedia; verifikasi visual akhir di browser fisik (Light/Dark Mode & mobile) tetap disarankan.
+
+---
+
+# Library Terisolasi Konten Kaya Word (OMML → MathML & Table Span) + Explicit State + Guard Quill + AI Prompt — disetujui 2026-11-25
+
+- **Tujuan**: menambahkan dukungan rumus MS Word (`<m:oMath>` / `<m:oMathPara>` → MathML Core native) dan sel gabungan tabel referensi (`w:gridSpan` / `w:vMerge` → `colspan` / `rowspan`) sebagai library mandiri terisolasi berbasis `ext-dom` murni (0 `ext-xsl`, 0 berkas `.xsl` eksternal, 0 JS tambahan di klien), ber-state eksplisit & *fail-closed* tanpa memicu *cascade* HTTP `503`, dilengkapi pelindung konten kaya pada editor soal manual serta pembaruan AI Prompt Optimizer, pada branch fitur lokal `feat/word-rich-content-lib` dari `main` (commit lokal saja).
+- **Keputusan Desain (disetujui user 2026-11-25 melalui 3 putaran review arsitektur)**:
+  1. **Library Mandiri Berbasis `ext-dom` Murni & Explicit State (`app/Libraries/WordImport/RichContent/`, `StateRegistry.php`)**:
+     - `OmmlMathConverter` mentranslasi ~18 konstruksi OMML standar sekolah (`m:oMath`, `m:oMathPara`, `m:r`/`m:t`, pecahan `m:f` termasuk `bar`/`lin`/`noBar`, pangkat & indeks `m:sSup`/`m:sSub`/`m:sSubSup`/`m:sPre` isotop, akar `m:rad` pangkat-2 & pangkat-n, operator besar `m:nary` dengan penempatan limit `undOvr`/`subSup`, fungsi `m:func`, limit `m:limLow`/`m:limUpp`, kurung/delimiter `m:d`, matriks `m:m`, sistem persamaan `m:eqArr`, aksen/bar/kurung kurawal/kotak `m:acc`/`m:bar`/`m:groupChr`/`m:box`/`m:borderBox`, dan `m:phant`) langsung menggunakan `DOMDocument::createElementNS` pada allowlist elemen MathML Core murni (menolak `<script>`, `<annotation-xml>`, `href`, `xlink:href`, `on*`, dan atribut `style` bebas).
+     - Batas keras anti-exhaustion per rumus (`MAX_MATH_DEPTH = 24`, `MAX_MATH_NODES = 500`) dan *per-document circuit breaker* (`TRIP_THRESHOLD = 3` kegagalan dalam 1 dokumen → state `tripped` sehingga sisa rumus berhenti membebani CPU/RAM).
+     - `RichContentState` terdaftar di `StateRegistry` (`word_rich_content_state`: `ready`, `disabled_by_config`, `unavailable_missing_ext`, `tripped`). Env `CBT_WORD_RICH_CONTENT=0` mengaktifkan `disabled_by_config` sebagai *kill-switch* darurat yang mengembalikan ekstraksi ke teks datar legacy (`extractOfficeMathText` + tabel datar).
+     - **Kebijakan Fail-Closed Ketat (`E011` & `E008`)**: saat fitur aktif (`!== disabled_by_config`), setiap `<m:oMath>` yang gagal dikonversi penuh atau melampaui batas ditolak keras melalui diagnostik terstruktur `E011` di `WordImportDiagnostics` sebelum menulis gambar/DB (0 rumus terdegradasi diam-diam). `DocxTableSpanHelper` merender `colspan`/`rowspan` (clamp `1..32`) untuk tabel referensi di badan soal, namun menolak tabel pasangan `Menjodohkan` / `Benar/Salah` yang memakai merge cell melalui `E008`.
+  2. **Resolusi Nonce Kontekstual Per-Slot & Sidik Jari Duplikat (`MathTokenVault`, `WordBlockExtractor`, `WordImporter`, `WordImportTriage`)**:
+     - Selama tahap parsing `WordQuestionParser`, hasil konversi disimpan di `MathTokenVault` dengan token bernonce kriptografis per-dokumen (`@@CBT_MATH_<nonce>_<idx>@@`) sehingga heuristik delimiter `/ ... \`, nomor soal, dan huruf opsi di `WordQuestionParser` tidak terganggu oleh tag `</math>`.
+     - Pasca-parse, token di-resolve sesuai konteks slot: menjadi `<math ...>...</math>` pada badan soal (`question`) dan pilihan PG (`options`), tetapi menjadi teks linear bersih (mis. `1/2`, `x^2`, `√(x)`) pada `answer_key` (`Jawaban:`) dan pasangan `matches` (`Menjodohkan` / `Benar/Salah`) agar pencocokan `ScoringEngine` dan `<option>` dropdown siswa tetap konsisten.
+     - `WordImportTriage::questionFingerprint()` menyertakan tanda tangan struktural elemen `<math>` di samping teks & gambar agar soal yang hanya berbeda struktur pangkat vs indeks (`x²` vs `x₂`) tidak salah diklasifikasikan sebagai soal kembar oleh `strip_tags()`.
+  3. **Guard Pelindung Konten Kaya terhadap Quill 1.x (`views/admin/questions/form.php`)**:
+     - Saat halaman Edit Soal memuat `description` atau `explanation` yang mengandung `<math>` atau `<table>`, editor mengaktifkan mode pratinjau terkunci secara default sehingga penyimpanan perubahan metadata/topik/opsi tidak melucuti struktur MathML dan `colspan`/`rowspan` oleh Parchment Quill 1.x; tersedia tombol eksplisit untuk mengedit HTML mentah atau membuka kunci ke editor visual dengan peringatan.
+  4. **Penyesuaian AI Prompt Optimizer (`public/assets/word-import-prompts.js`)**:
+     - Perbarui template **Claude**, **ChatGPT**, **Gemini**, dan **Universal**: gunakan simbol Unicode matematika bersih (`²`, `³`, `√`, `≤`, `≥`, `×`, `÷`, `π`, `°`) untuk ekspresi sebaris sederhana, gunakan objek Word Equation native (OMML) hanya untuk rumus bertingkat kompleks yang valid, larang keras meninggalkan sintaks LaTeX mentah (`$...$`, `$$...$$`, `\frac`, `\sum`) di dokumen, serta tegaskan tabel pasangan `Menjodohkan`/`Benar/Salah` wajib 2 kolom datar tanpa merge cell.
+- **Analisis Dampak Lintas Fitur**:
+  - *Callers & dependencies*: library baru di `app/Libraries/WordImport/RichContent/*`, definisi & verifikasi mesin state di `StateRegistry`, hook ekstraksi/diagnostik di `WordBlockExtractor`, `WordImporter`, `WordQuestionParser` (hanya penanda merge tabel pasangan), `WordImportDiagnostics` (`E011` & cek merge `E008`), `WordImportTriage` (sidik jari `<math>`), guard editor di `views/admin/questions/form.php`, dan `public/assets/word-import-prompts.js`.
+  - *Shared state*: nol perubahan skema database, Redis, autentikasi, `ScoringEngine`, `ExamService`, `ui-bundle` Kiosk siswa, Dockerfile, Windows Portable launcher, maupun Railway.
+- **Trade-off & Batasan Validasi**:
+  - Kebijakan *fail-closed* `E011` mencegah masuknya rumus setengah jadi ke bank soal, dengan *trade-off* satu konstruksi OMML langka di luar cakupan akan menolak seluruh dokumen hingga diperbaiki guru (atau di-bypass operator via `CBT_WORD_RICH_CONTENT=0` yang mengembalikan perilaku teks datar legacy).
+  - Mengandalkan MathML Core native browser menjaga ukuran aset JS siswa tetap 0 KB tambahan, dengan *trade-off* perangkat Android lama ber-System WebView < v109 (pra-2023) tidak merender layout pecahan/akar sebaik browser modern.
+  - Sanitasi konstruktif DOM MathML menutup injeksi tag/atribut HTML berbahaya dari `.docx` pada jalur impor Word selama penyimpanan tidak dimodifikasi ulang tanpa filter, namun halaman Edit HTML mentah di panel admin tetap mengikuti model kepercayaan aktor `admin`/`guru` pemilik soal sebagaimana editor soal existing.
+
+---
+
 # Delimiter Soal Panjang (`/ ... \`), Diagnostik Gaya `rustc`, Deteksi Anomali & Konfirmasi Impor Word — disetujui 2026-11-23
 
 - **Tujuan**: membuat soal paragraf panjang/berantakan di `.docx` (wacana multi-paragraf, sub-poin `1) 2)`, bullet, dialog `A. Yani`, tabel di tengah soal) terbaca secara konsisten tanpa menambah kompleksitas format bagi guru, dengan validasi *fail-closed* bergaya `rustc`, deteksi anomali ber-threshold tinggi, dan gerbang konfirmasi jumlah soal sebelum disimpan ke DB, pada branch fitur lokal `feat/word-import-delimiter-diagnostics` dari `main` (commit lokal saja).
@@ -565,3 +1196,96 @@ Keputusan user (2026-11-19):
 - **Touch target vs ruang soal:** tombol toolbar `36dp × 36dp` sedikit di bawah anjuran `48dp` Android demi toolbar `40dp` minimalis yang memuat 5 kontrol 1 baris bahkan di layar `320dp`; tetap diberi `contentDescription`, `tooltipText`, dan kontras ikon `>= 3:1` di mode terang & gelap.
 - **Injeksi CSS WebView:** langsung berlaku tanpa bergantung versi bundle, namun halaman eksternal dengan inline style spesifik mungkin tidak 100% seragam dibanding tema CSS bawaan bundle.
 - **Kompatibilitas mundur:** `kiosk-heartbeat.php` mempertahankan fallback `ws_student_token` selama perangkat APK lama masih beredar.
+
+---
+
+# Optimasi Perf Frontend Mobile Entry-Level (Helio G25) — 2026-11-29
+
+- **Tujuan & Batasan**: kurangi beban GPU (blur pass), CPU (tipografi mahal, transisi `all`), render-blocking, dan DOM ganda pada halaman ujian siswa tanpa mengubah backend/DB/Docker/Railway. Branch `perf/mobile-frontend-lite` dari HEAD `v2.0.0` (bukan `main`, karena file target di `main` sudah divergen besar — disetujui user). Hanya `Views` + `public/assets`.
+- **Keputusan Desain**:
+  1. **Blur**: hapus `backdrop-filter: blur()` di `.topbar` & `.sidebar-overlay` (admin), `.proctor-topbar`, 3 overlay `take.php`, `.image-lightbox` (`exam-app.css`). Ganti dengan latar solid/pekat semi-transparan tanpa blur (`.topbar` = `var(--bg-body)`; proctor = `var(--bg-surface)`; overlay tetap opak 0.88–0.97; lightbox tetap `rgba(0,0,0,0.9)`).
+  2. **Tipografi mahal**: hapus `text-rendering: optimizeLegibility` (student, exam, admin, proctor, login, take) dan `static_exam_template.php`; hapus `text-wrap: balance|pretty` di 6 file tugas + `static_exam_template.php`, `student/exam/prepare.php`, `review.php`, dan `result.php`. View admin lain, halaman error, dan `kiosk-bundle.css` tidak disentuh.
+  3. **Transisi**: ganti `transition: all` dengan properti spesifik (background-color, border-color, color, transform, opacity, box-shadow, right, left) di `exam-app.css`, `layouts/admin.php`, `layouts/proctor.php`, `take.php`. `exam-app.css` di-copy + di-hash `UiBundleBuilder`/`StaticExamController`, jadi aman untuk kiosk/statis. Animasi `rise`/`breathe`/`status-dot.loading` (admin) dan `rise` (proctor) dihentikan saat `prefers-reduced-motion: reduce`; `sd-pulse` di dashboard sudah punya guard.
+  4. **Render-blocking**: `sweetalert2.min.js` di `layouts/student.php` diberi `defer` (semua `Swal.fire` di pemakai layout ini dipicu interaksi/`DOMContentLoaded`). Di `take.php`, SweetAlert dipindah dari `<head>` ke bawah body (sebelum script inline `examApp`). Deteksi PHP `$hasMatching` (`question_type == 4`) → muat select2 CSS/JS hanya saat perlu (dan initialisasi `cbt-select2.js` dijaga `window.jQuery`); deteksi PHP `$hasMath` (`ql-formula`/`$$`/`\(`/`\[` pada soal & jawaban) → muat KaTeX CSS/JS/auto-render hanya saat perlu. `window.renderMath` jadi no-op aman bila KaTeX tidak dimuat. Urutan script inline jQuery/Bootstrap/Alpine tidak diubah.
+  5. **DOM & reaktivitas**: grid soal dirender sekali lewat `isDesktop` (`matchMedia('(min-width: 992px)')` + listener `change`) dengan `x-if`: `!isDesktop` → offcanvas mobile, `isDesktop` → drawer desktop; hanya satu `x-for` grid yang ada di DOM pada satu waktu. Saat viewport melebar, offcanvas ditutup dulu agar backdrop Bootstrap tidak tertinggal. Template memakai cache `answeredCount`/`flaggedCount`. `recalcCounts()` penuh hanya dipanggil saat init/restore; setiap `saveAnswer()` memakai `_answeredState` per `log_id` untuk delta `+1/-1`, dan `toggleFlag()` memakai delta yang sama. Gerbang final `confirmFinish()` tetap menghitung dari sumber, bukan cache. Catatan: `getGridButtonClass()` masih memanggil `isQuestionAnswered()` per tombol (O(n²) saat grid dirender ulang); tidak diubah karena di luar cakupan tugas.
+  6. **Lintas fitur**: `static_exam_template.php` & `bundle/_head.php` tetap kompatibel — keduanya memakai kelas yang sama (`.image-lightbox`, `.answer-option`, `.btn-nav`) dan sudah mematikan blur di kiosk (`kiosk-bundle.css`). Tidak ada perubahan perilaku Kiosk/SEB.
+  7. **Font**: ganti 5 TTF Inter + 5 TTF Outfit dengan variable WOFF2 `latin` + `latin-ext` versi sama (Inter `262210`, Outfit `72090`), `font-weight: 300 700`, `font-display: swap`, dan `unicode-range`. TTF lama disimpan sebagai rollback tetapi tidak direferensikan CSS. Cache-bust URL font memakai `?v=2`. Payload turun dari 1.868.644 B menjadi ±80.548 B (latin) atau ±180.424 B (latin+ext); static exam lama perlu diregenerasi agar memakai URL baru.
+- **Verifikasi**: `php -l`, `git diff --check`, dan audit statis. **Batas**: runtime di Chrome/Android WebView dan perangkat Helio G25 diuji manual oleh user; hasil `php -l` bukan bukti perilaku runtime.
+
+---
+
+# Perbaikan Migrasi `subjects` & Logout Spontan Sesi — 2026-12-01
+
+- **Migrasi `2026-11-27-000002_VirtualUniqueOnSoftDeleteTables.php`**:
+  - *Akar masalah*: `subjects` memiliki FK `subjects_module_id_foreign (module_id)` yang menumpang pada prefix leftmost `UNIQUE KEY module_id_name (module_id, name)`. InnoDB menolak `DROP INDEX module_id_name` dan juga menolak indeks kolom `VIRTUAL` (`uq_subjects_active_mod_name`) sebagai penopang FK.
+  - *Solusi*: tambahkan `INDEX idx_subjects_module_id (module_id)` secara idempoten sebelum mencabut `module_id_name` di `up()`, dan bersihkan kembali di `down()` hanya setelah `module_id_name` pulih.
+- **Logout spontan (browser/laptop & lebih parah di siswa)**:
+  - *Akar masalah utama*: `Config\Session::$matchIP` sebelumnya default `true`, sehingga `RedisHandler` memasukkan IP klien ke key Redis (`ci_session:ci_session:<ip>:<sid>`). Di balik Cloudflare dual-stack (Happy Eyeballs IPv4↔IPv6) dan terutama jaringan seluler/CGNAT siswa, perubahan IP klien menyebabkan cache miss sesi + `session.use_strict_mode = 1` langsung mengeluarkan sesi kosong (logout spontan).
+  - *Faktor sekunder*: `CbtPolling.request()` tidak otomatis menyertakan header `X-Requested-With: XMLHttpRequest`, sehingga polling `fetch()` ikut memicu `session_regenerate_id()` tiap `timeToUpdate` (600 detik).
+  - *Solusi*: ubah default `Config\Session::$matchIP = false` (opt-in lewat `.session_match_ip_on` dari Pengaturan Keamanan; tampilan checkbox membaca `config('Session')->matchIP`), naikkan `timeToUpdate` ke `1800` detik (login tetap memanggil `session()->regenerate(true)`), dan injeksikan default `X-Requested-With: XMLHttpRequest` di `CbtPolling.request()` bila belum disetel.
+  - *Trade-off*: menonaktifkan `matchIP` secara default mengurangi deteksi pemakaian ulang cookie lintas IP jika cookie dicuri, namun cookie sesi tetap `HttpOnly` + `Secure` (HTTPS), sesi siswa dijaga `MultiLoginFilter` (`login_token`) + `SessionTakeover` (`device_id`), dan semua peran dijaga `SessionGuardFilter` (`auth_version`/`cred_version`). Admin di LAN statis tetap dapat mengaktifkannya manual.
+  - *Catatan*: timeout idle siswa 30 menit (`StudentIdleSession::IDLE_TTL_SECONDS = 1800`, di mana `api/keep-alive` dan `api/exam/status/*` bersifat pasif) sengaja tidak diubah karena desain keamanan sebelumnya.
+
+---
+
+# Batas Akhir / Tutup Ujian Opsional (`end_time`) — 2026-12-01
+
+- **Tujuan**: memisahkan secara eksplisit **Durasi Pengerjaan (per peserta)** dari **Batas Akhir / Tutup Ujian (`end_time`, opsional)** agar ujian serentak ketat tetap cepat dikonfigurasi sekaligus mendukung ujian fleksibel/susulan/toleransi keterlambatan tanpa migrasi DB baru.
+- **Aturan**:
+  - `end_time` kosong (default) → dihitung otomatis `begin_time + duration_minutes` (mode serentak ketat, 100% kompatibel perilaku lama).
+  - `end_time` terisi manual → wajib `> begin_time` dan `>= begin_time + duration_minutes` (validasi di `TestController::resolveScheduleEndTime()` + validasi preview di `admin/tests/form.php`).
+  - Saat edit ujian lama yang `end_time === begin_time + duration_minutes`, picker manual dibiarkan kosong (mode otomatis) agar perubahan jam mulai/durasi tetap menghitung ulang otomatis; jika custom, picker terisi nilai manual beserta tombol `Gunakan Otomatis`.
+- **Konsistensi lintas fitur**:
+  - `ExamStatusController::show()` kini memilih `t.end_time` dan mengembalikan `min(started_at + duration_minutes, t.end_time)` agar fallback polling tidak melampaui batas tutup ruang ujian.
+  - Event WebSocket `extend_time` di `take.php` dan `exam-app.js` kini menerapkan `Math.min(explicitEnd, startedAt + durationMinutes)` agar perpanjangan waktu pada ujian berjendela panjang (mis. 08:00–16:00, durasi 60 mnt) tidak melonjakkan timer peserta menjadi 8 jam.
+- **Trade-off**: `TestController::extendTime()` tetap mempertahankan logika perpanjangan `duration_minutes` + `end_time`; apabila ujian berjendela panjang sudah melewati `end_time` lalu dibuka ulang via `extendTime`, `neededFromBegin` masih dihitung dari `begin_time` (perilaku lama tidak diubah untuk mencegah regresi pada alur reopen).
+- **Peringatan ujian statis lama**: `StaticExamController::isStaticExamOutdated()` membandingkan `static_generated_at` dan hash aset (`exam-app.js`, `exam-app.css`, `outfit.css?v=2`) pada berkas HTML statis terhadap versi template/aset terkini. Daftar ujian (`/admin/tests`) menampilkan banner peringatan global, badge `Perlu Update HTML` per baris, serta pengingat di menu aksi (`#actionSheet`) agar admin segera menekan **Update HTML**.
+
+---
+
+# Optimasi Komposisi Soal & Grup Peserta (`/admin/tests/config`) — 2026-12-01
+
+- **Perbaikan bug**:
+  1. Tambah `topic_id` ke `TestSubjectSetModel::$allowedFields` agar filter Topik/Bab benar-benar tersimpan.
+  2. Perbaiki JS `loadTopics()` di `admin/tests/config.php` dari `this.value[0]` (bug karakter pertama string pada ID >= 10) ke `selectedOptions[0].value` + sync Select2.
+  3. Tambahkan opsi tipe soal `4` (Menjodohkan/Isian) & `5` (Benar/Salah) di dropdown `#question_type`.
+  4. Perbaiki `TestController::updateGroups()` memakai `->asArray()` saat membaca `oldGroupIds` (`TestGroupModel` bertipe `object`, sebelumnya rawan fatal error PHP 8 saat ujian sudah punya grup).
+- **Optimasi DB (tanpa migrasi)**:
+  - Hilangkan N+1 di `TestSubjectSetModel::getSetsByTest()` menjadi 2 batch query `whereIn` (`test_subjects` + `topics`).
+  - Bungkus `updateGroups()` dan `addSubjectSet()` dalam transaksi + `insertBatch()` + validasi/deduplikasi ID.
+- **Optimasi UX ringan**:
+  - 1 query `GROUP BY subject_id` menampilkan jumlah soal aktif per subjek di dropdown + indikator/peringatan stok live bila `quantity` melebihi stok subjek terpilih.
+  - 1 query `GROUP BY group_id` menampilkan jumlah siswa aktif per grup, total estimasi peserta terpilih, serta tombol **Pilih tampil / Bersihkan** yang mengikuti filter pencarian grup.
+- **Trade-off**: estimasi total peserta terpilih adalah penjumlahan jumlah siswa per grup (siswa yang tergabung di lebih dari 1 grup terpilih bisa terhitung ganda pada angka pratinjau UI; otorisasi akses di backend tetap unik per `user_id`). Stok soal di UI menghitung total aktif per subjek sebelum potongan filter topik/tipe/level (tidak memblokir simpan jika admin ingin menambah soal belakangan).
+
+
+---
+
+# Migrasi Protobuf over HTTP & Binary WebSocket Real-Time — 2026-12-05
+
+- **Branch & Tujuan**: branch `feat/protobuf-http` dari HEAD `v2.0.0` (karena `main` belum mencakup Kiosk APK, `KioskLiveController`, `ProctorScope`, dan `FrontendConfig`). Mengganti serialisasi JSON + Gzip pada **seluruh endpoint sisi siswa**, **WebSocket frames**, serta **Admin/Proctor Tier 1 (traffic tinggi / polling)** menjadi **Protobuf v3 binary penuh (`application/x-protobuf`)** tanpa merombak infrastruktur dasar (Nginx + PHP-FPM + MariaDB + Redis), sekaligus mempercepat responsivitas endpoint yang sebelumnya lambat/non-real-time.
+- **Arsitektur & Skema (Opsi 1)**:
+  - Sumber kebenaran skema di `proto/cbt/*.proto` (`common.proto`, `exam.proto`, `student.proto`, `kiosk.proto`, `realtime.proto`, `proctor.proto`).
+  - **Typed `.proto`** untuk seluruh jalur siswa (ujian, portal/auth/queue/SEB, Kiosk APK, standalone), WebSocket frames, serta Proctor/Kiosk Live; dukungan **`google.protobuf.Struct`/`Value`** standar (wire-compatible resmi) untuk field/payload dinamis (mis. opsi soal heterogen, metadata, dan bagian dinamis Tier 1).
+  - **PHP Backend**: `App\Libraries\Protobuf\{ProtoWire, ProtoSchema, ProtoHttp}` yang 100% compliant Protobuf v3 binary wire format, standalone-safe (bisa dipakai langsung oleh `kiosk-heartbeat.php` & `maintenance-check.php` tanpa boot CI4), ditambah `pecl install protobuf` di `docker/php-fpm/Dockerfile`.
+  - **Frontend JS**: `src/public/assets/cbt-proto.js` (zero-dependency Protobuf v3 wire encoder/decoder + `CbtProto.fetch/post/get/wsEncode/wsDecode`), ikut dibundel ke `UiBundleBuilder` dan di-hash oleh `StaticExamController`.
+  - **Android Kiosk APK**: `cbt-kiosk-app/.../net/ProtobufWire.kt` & `KioskProto.kt` (zero-dependency Protobuf v3 wire format agar build offline Gradle/sidecar tetap jalan tanpa tambahan dependensi Maven eksternal).
+  - **Nginx**: `application/x-protobuf` tidak masuk `gzip_types` di `docker/nginx/default.conf` (menghindari kompresi CPU ulang pada payload biner).
+- **Cakupan Endpoint (Protobuf Penuh — Tanpa Fallback JSON)**:
+  1. **Siswa (100% seluruh endpoint)**:
+     - Ujian aktif: `api/exam/{init,start,autosave,auto-sync,finish,check-score,report-cheat,device-status}`, `api/exam/status/{id}`, `student/exam/{autosave,auto-sync,finish/{id},check-score,report-cheat}`.
+     - Portal/Auth/Antrean/SEB: `login` & `logout` (mode AJAX/Kiosk), `auth/access-request`, `auth/access-request-status`, `queue/ping`, `api/keep-alive`, `api/student/{exams,results,review}`, `api/seb/verify`.
+     - Kiosk APK & Standalone: `kiosk-heartbeat.php`, `maintenance-check.php`, `api/kiosk/{config,verify-exit,login-exit-token,can-exit,offline-exit-log}`, `api/intruder/report`.
+  2. **WebSocket (`WebSocketServerHandler.php`)**: seluruh frame masuk/keluar memakai binary frame Protobuf (`WsFrame` di `realtime.proto`).
+  3. **Admin & Proctor Tier 1 saja**:
+     - `proctor/live/{id}/snapshot` + 5 aksi (`eject-student`, `unban-student`, `force-finish`, `undo-force-finish`, `report-student`).
+     - `admin/kiosk/live-data` & `admin/kiosk/live/action`.
+     - `admin/notifications/proctor-reports` & `admin/notifications/resolve-request`.
+  4. **Tetap JSON**: `GET /health` (Docker healthcheck) dan endpoint Admin Tier 2/3 (CRUD traffic rendah).
+- **Peningkatan Real-Time (`FrontendConfig` & Kiosk)**:
+  - `exam_fallback_status_ms`: 15s → **4s**; `auto_sync_debounce_ms` / `exam_fallback_sync_ms`: 60s → **12s**; `queue_poll_ms`: 5s → **2s**; `access_request_poll_ms`: **2.5s** (+ push WS); `student_exams_poll_ms`: **8s** (sebelumnya manual refresh); `kiosk-heartbeat.php`: 15s → **5s** (`KIOSK_ONLINE_FRESH_SECONDS`: 30s → **15s**); `proctor_live_fallback_ms` & `kiosk_live_poll_ms`: 10s → **4s**; `access_request_dashboard_ms` / `default_ms`: 10s/20s → **4s/8s**.
+- **Trade-off & Batas Validasi**:
+  - **Breaking change sengaja (Protobuf penuh)**: APK Kiosk lama, UI Bundle lama, dan berkas HTML ujian statis lama wajib di-build/regenerasi ulang agar selaras dengan protokol biner.
+  - Mempercepat interval polling menurunkan latency, namun meningkatkan RPS PHP-FPM/Redis saat WS mati; jalur real-time utama tetap WS push (0 polling ketika WS sehat).
+  - Payload biner tidak human-readable di DevTools Network tanpa decoder `.proto`.
+  - Validasi otomatis mencakup PHPUnit + Node cross-language wire-format roundtrip tests + `php -l`; uji perangkat Android APK & beban nyata di Docker tetap memerlukan verifikasi runtime oleh user.

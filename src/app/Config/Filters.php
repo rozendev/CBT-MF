@@ -29,7 +29,7 @@ class Filters extends BaseFilters
      * or [filter_name => [classname1, classname2, ...]]
      */
     public array $aliases = [
-        'csrf'          => CSRF::class,
+        'csrf'          => \App\Filters\ProtoSafeCsrfFilter::class,
         'toolbar'       => DebugToolbar::class,
         'honeypot'      => Honeypot::class,
         'invalidchars'  => InvalidChars::class,
@@ -106,6 +106,8 @@ class Filters extends BaseFilters
                 // di CorsApiFilter); origin lain tetap diverifikasi di sana.
                 'api/exam/*',
                 'api/student/*',
+                'api/keep-alive',
+                'api/seb/verify',
                 'auth/access-request',
             ]],
             'sessionguard' => ['except' => [
@@ -113,15 +115,17 @@ class Filters extends BaseFilters
                 'logout',
                 'maintenance',
                 'health',
+                'manifest-staff.webmanifest',
                 'auth/access-request',
                 'auth/access-request-status',
                 'api/kiosk/*',
                 'api/intruder/report',
+                'admin/backup-restore-status/*',
             ]],
-            'multilogin' => ['except' => ['login', 'logout', 'auth/access-request', 'auth/access-request-status', 'maintenance', 'health', 'student/exam/stream/*', 'api/exam/stream/*']],
+            'multilogin' => ['except' => ['login', 'logout', 'auth/access-request', 'auth/access-request-status', 'maintenance', 'health', 'manifest-staff.webmanifest', 'admin/backup-restore-status/*', 'student/exam/stream/*', 'api/exam/stream/*', 'api/kiosk/*']],
         ],
         'after' => [
-            'secureheaders',
+            'secureheaders' => ['except' => ['api/*']],
             'csrfheader',
         ],
     ];
@@ -157,6 +161,6 @@ class Filters extends BaseFilters
         ],
         'loginratelimit' => ['before' => ['login']],
         'apiratelimit'   => ['before' => ['api/*', 'auth/access-request', 'auth/access-request-status']],
-        'kioskcsrflogin' => ['before' => ['login', 'logout', 'auth/access-request', 'api/exam/*', 'api/student/*']],
+        'kioskcsrflogin' => ['before' => ['login', 'logout', 'auth/access-request', 'api/exam/*', 'api/student/*', 'api/keep-alive', 'api/seb/verify']],
     ];
 }

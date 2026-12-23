@@ -2,6 +2,7 @@
 
 namespace App\Filters;
 
+use App\Libraries\PresencePolicy;
 use App\Libraries\SessionInvalidation;
 use App\Libraries\UserAuthState;
 use CodeIgniter\Filters\FilterInterface;
@@ -81,6 +82,24 @@ class SessionGuardFilter implements FilterInterface
         if ((string) $session->get('role') !== (string) $state['role']) {
             $session->set('role', (string) $state['role']);
         }
+
+        // Segarkan kehadiran sesi aktif di Redis secara berkala (sesuai PresencePolicy)
+        // agar peserta yang sedang ujian panjang tidak tergusur dari cleanup ONLINE_WINDOW_SECONDS.
+        if ($isLoggedIn && !$isQueued) {
+            $now        = time();
+            $lastSynced = (int) ($session->get('active_session_synced_at') ?? 0);
+            if ($now - $lastSynced >= PresencePolicy::SESSION_TOUCH_INTERVAL_SECONDS) {
+                try {
+                    $redis = \App\Libraries\RedisClient::getInstance();
+                    if ($redis !== null) {
+                        $redis->zAdd('active_sessions', $now, $userId);
+                    }
+                    $session->set('active_session_synced_at', $now);
+                } catch (\Throwable $e) {
+                    // Jangan blokir request bila Redis sesaat gagal merespons
+                }
+            }
+        }
     }
 
     public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)
@@ -90,9 +109,23 @@ class SessionGuardFilter implements FilterInterface
 
     private function deny(RequestInterface $request, string $message): ResponseInterface
     {
-        $path      = ltrim($request->getPath(), '/');
+        $path       = ltrim($request->getPath(), '/');
+        $wantsProto = \App\Libraries\Protobuf\ProtoHttp::wantsProtobuf($request)
+            || str_starts_with($path, 'api/');
+
+        if ($wantsProto) {
+            return \App\Libraries\Protobuf\ProtoHttp::error(
+                service('response'),
+                [
+                    'status'  => 'error',
+                    'action'  => 'logout',
+                    'message' => $message,
+                ],
+                401
+            );
+        }
+
         $wantsJson = $request->isAJAX()
-            || str_starts_with($path, 'api/')
             || str_contains($request->getHeaderLine('Accept'), 'application/json')
             || $request->getHeaderLine('X-Requested-With') === 'kiosk-bundle';
 
